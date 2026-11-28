@@ -23,7 +23,7 @@
 - ✅ **内容兜底（Markdown + 图片）**：瘦身后的 `mica-backup` 容器每日 03:00（UTC+8）增量导出至 `/data/mica/export`，由 **Zerobyte** 只读挂载并于每日 04:00（UTC+7，北京时间 05:00）接力增量备份至 `mica-backup/mica-md/`（复用同一把 `restic.pass`）。
 - ⏸️ **跨账号第二份**：**已拍板不做**（用户判断云账号级损失概率足够低）
 - ✅ **业务恢复最小密钥集**：**Databasus `secret.key` + Zerobyte `restic.pass` + OSS 读取凭据**（加上实例 `.env.secrets` 存密码库）。
-- ⚠️ **自动化演练待同步**：`.github/workflows/dr-drill.yml` 上次全绿实测（2026-11-19，见 §3）仍走旧 `rustic` + `rclone` 链路，后续需按 Databasus + Zerobyte 恢复链路改写并复测。
+- ⚠️ **自动化演练待同步**：[`dr-drill.md`](dr-drill.md) 已于 2026-11-28 按 **Databasus + Zerobyte** 恢复链路重写（步骤 4/6/7 标为 `[待复演]`），但尚缺一次按新文档跑通的空机复演，且 `.github/workflows/dr-drill.yml` 仍面向旧 `rustic` + `rclone` 链路待同步改写。
 
 **仍然没有答案的一件事**：RTO。恢复路径现在**存在**了，但端到端「换台机器把服务起回来」
 这条路**没有人走过**，所以「多久能恢复」目前只有猜测（5.5）。
@@ -778,4 +778,4 @@ ssh root@mica.cloudcele.com 'docker logs mica-backup-1 2>&1 | grep -E "pg_dump|s
   2. **RustFS → Zerobyte → `mica-backup/mica_s3/`**：必须异机保存 `restic.pass`（宿主机 `/root/.zerobyte-recovery/restic.pass`；每日 03:40 UTC+7，`keepLast: 30`）。
   3. **Markdown 镜像 → `mica-backup` 瘦身容器导出至 `/data/mica/export` → Zerobyte 只读接力 → `mica-backup/mica-md/`**：`deploy/Dockerfile.cli` 移除 `rustic` / `rclone` / `postgresql-client-18`，`mica-cli backup` 仅保留增量导出、独占锁、超时清理、`manifest.json` 覆盖校验与 `HEALTHCHECK_URL`；Zerobyte 以 `:ro` 挂载 `/data/mica/export:/data/mica-export:ro`，于每日 04:00（UTC+7 = 北京 05:00）增量备份（排除 `.mica-export` 与 `_pgdump`，`keepLast: 30`，复用同一把 `restic.pass`）。首份快照 `d3b05528` 实测 32,271 文件 / 1.24 GiB → 压后写入 OSS 740 MiB，耗时 2 分 41 秒。
 - **管理面恢复边界**：只恢复业务数据时，Databasus 用 `secret.key`，Zerobyte 用 `restic.pass`，两边均需能读 OSS；若要恢复管理界面与任务配置，还需配套保留 `databasus-data/`、`zerobyte-secrets/app-secret`、`zerobyte-data/` 与 `zerobyte-secrets/rclone.conf`。
-- **遗留待办**：`.github/workflows/dr-drill.yml` 仍面向旧 `rustic` / `rclone` 仓库，待后续按 Databasus + Zerobyte 恢复路径更新并跑通一次新链路恢复演练。详见 [`backup.md`](backup.md)。
+- **遗留待办**：[`dr-drill.md`](dr-drill.md) 手工恢复工作表已于 2026-11-28 同步为 Databasus + Zerobyte 恢复链路（步骤 4/6/7 待实机复演）；`.github/workflows/dr-drill.yml` 仍面向旧 `rustic` / `rclone` 仓库，待后续一并改写并跑通新链路演练。详见 [`backup.md`](backup.md)。
