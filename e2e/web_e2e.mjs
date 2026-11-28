@@ -174,7 +174,7 @@ async function waitForSyncBadge(page, timeoutMs = 20000) {
     await page.locator('[data-testid="ed-more"]').waitFor({ state: 'visible', timeout: timeoutMs });
     return;
   }
-  await page.getByText('已实时同步').waitFor({ state: 'visible', timeout: timeoutMs });
+  await page.locator('[data-testid="ed-sync-status-synced"]').waitFor({ state: 'visible', timeout: timeoutMs });
 }
 
 async function fillTestInput(page, testId, value) {

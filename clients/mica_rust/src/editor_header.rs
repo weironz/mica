@@ -565,15 +565,30 @@ pub(crate) fn editor_header_view(
                   .child(dynamic(move || {
                     let p = palette(dark_mode.get());
                     let badge = sync_badge.get();
-                    if !badge.trim().is_empty() {
+                    let (state_tid, icon) = if !badge.trim().is_empty() {
                       match sync_phase.get() {
-                        mica_sync::SyncPhase::Syncing => mica_icons::refresh_icon(p.accent_hex),
-                        mica_sync::SyncPhase::Offline => mica_icons::cloud_off(p.warning_hex),
-                        mica_sync::SyncPhase::Synced => mica_icons::cloud_check(p.text_muted_hex),
+                        mica_sync::SyncPhase::Syncing => {
+                          ("ed-sync-status-syncing", mica_icons::refresh_icon(p.accent_hex))
+                        }
+                        mica_sync::SyncPhase::Offline => {
+                          ("ed-sync-status-offline", mica_icons::cloud_off(p.warning_hex))
+                        }
+                        mica_sync::SyncPhase::Synced => {
+                          ("ed-sync-status-synced", mica_icons::cloud_check(p.text_muted_hex))
+                        }
                       }
                     } else {
-                      mica_icons::check_icon(p.text_faint_hex)
-                    }
+                      ("ed-sync-status-local", mica_icons::check_icon(p.text_faint_hex))
+                    };
+                    let a11y_label = format_sync_status_tooltip(&badge, &last_edited.get());
+                    view()
+                      .test_id(state_tid)
+                      .label(a11y_label)
+                      .w_full()
+                      .h_full()
+                      .items_center()
+                      .justify_center()
+                      .child(icon)
                   })),
                 move || format_sync_status_tooltip(&sync_badge.get(), &last_edited.get()),
               )
