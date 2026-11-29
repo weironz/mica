@@ -1203,7 +1203,7 @@ pub(crate) fn editor_context_menu_overlay(
         bridge.clone(),
         bridge.clone(),
       );
-      let on_comment = header.on_toggle_comments.clone();
+      let on_comment = header.on_add_comment.clone();
 
       let ctx_btn =
         move |tid: &'static str, label: &'static str, enabled: bool, on_act: Rc<dyn Fn()>| {

@@ -33,6 +33,7 @@ pub mod board_view;
 pub mod clipboard_platform;
 pub mod cloud_sync;
 pub mod comment_panel;
+mod comments;
 pub mod doc_sync_session;
 pub mod editor_bridge;
 pub mod editor_header;
@@ -1434,6 +1435,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     sync_tree_snapshots: sync_tree_snapshots.clone(),
     open_doc_internal: open_doc_internal.clone(),
   };
+  let comments_ctl = comments::CommentsController::new(cloud_session.clone());
 
   {
     let cs_views = cloud_session.clone();
@@ -2849,6 +2851,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       right_panel_tab.set(ToolsTab::Comments);
       right_panel_open.set(!right_panel_open.get_untracked());
     }),
+    on_add_comment: {
+      let ctl = comments_ctl.clone();
+      Rc::new(move || ctl.begin_add())
+    },
     on_toggle_properties: Rc::new(move || {
       show_properties.set(!show_properties.get_untracked());
     }),
@@ -2927,7 +2933,23 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     width: right_panel_width,
     active_tab: right_panel_tab,
     on_open_version_history: Some(on_open_version_history.clone()),
-    ..RightSidebarExtras::default()
+    comments: comments_ctl.threads,
+    on_focus_thread: Some({
+      let ctl = comments_ctl.clone();
+      Rc::new(move |tid: String| ctl.focus(&tid))
+    }),
+    on_reply_comment: Some({
+      let ctl = comments_ctl.clone();
+      Rc::new(move |tid: String, body: String| ctl.reply(tid, body))
+    }),
+    on_set_comment_resolved: Some({
+      let ctl = comments_ctl.clone();
+      Rc::new(move |tid: String, resolved: bool| ctl.set_resolved(tid, resolved))
+    }),
+    on_delete_comment: Some({
+      let ctl = comments_ctl.clone();
+      Rc::new(move |tid: String| ctl.delete(tid))
+    }),
   });
 
   // Cloud auth handlers shared between Settings and World Switcher
@@ -3770,7 +3792,17 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       },
       on_close_tab_at.clone(),
       on_new_page.clone(),
-    ));
+    ))
+    .child({
+      let (submit, close) = (comments_ctl.clone(), comments_ctl.clone());
+      comment_panel::add_comment_modal(
+        comments_ctl.composer_open,
+        comments_ctl.composer_quote,
+        dark_mode,
+        Rc::new(move |body: String| submit.submit(body)),
+        Rc::new(move || close.close_composer()),
+      )
+    });
 
   app_overlays::mount_app_overlays(
     root,

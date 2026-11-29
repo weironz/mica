@@ -40,13 +40,14 @@
 | --- | --- | --- | --- | --- |
 | `CAP-12-01` / `02` / `03` 页面顶栏、路径复制、标题联动与页面菜单 | P0 | 全端 | ✅ | `cloud_sync::tests::breadcrumb_folder_resolver_never_falls_back_to_workspace_name` + `app_flows::regression_recycle_bin_hidden_copy_path_appearance_and_board_click_edit` + `app_flows::regression_page_more_menu_dismisses_on_outside_click_anchor_and_escape` + `editor_view::tests::untitled_page_titles_render_empty_input_for_gray_placeholder` + `app_flows::regression_untitled_placeholder_folder_rename_and_batch_delete` |
 | `CAP-12-04` Front-Matter 属性面板 | P1 | 全端 | ✅ | `property_panel::tests` |
-| `CAP-12-05` / `06` 右侧大纲/评论双标签与页底反链 | P1 | 桌面/Web | ✅ | `comment_panel::tests` + `right_sidebar.rs` |
+| `CAP-12-05` / `06` 右侧大纲/评论双标签与页底反链 | P1 | 桌面/Web | ✅ | `comments::tests`（选区锚点 UTF-16、线程映射）+ `right_sidebar.rs`；2026-11-30 对真实 api-server 跑通 新建/列出/回复/解决/删除 |
 | `CAP-12-07` 双栏块级 Diff 版本历史 | P1 | 桌面/Web | ✅ | `version_history::tests` + `storage::tests::version_snapshots_increment_count_and_load_readonly_markdown` |
 
 ---
 
 ## 演进记录
 
+- **2026-11-30（评论接通）**：纯 Rust 客户端此前从未调用评论接口——侧栏评论永远为空、右键「添加评论」只切换侧栏。新增 `comments.rs` 控制器：随当前云端页面加载线程，右键「添加评论」按选区（UTF-16 偏移）打开撰写框，回复/解决/重开/删除后刷新，点击引用卡片定位原文；结果绑定 服务器/工作区/页面，切页后到达的旧结果丢弃。
 - **2026-11-23**：沉淀页面顶栏路径复制、属性面板、右侧大纲/评论、反向链接与块级 Diff 版本历史规格。
 - **2026-11-28（`1d28c14e` / `ecd2f266`）**：① 将页面右上角 `⋯` 菜单迁移至顶层 `overlay()` 并按 `ElementRef` 锚定定位，支持点击外部区域、再点按钮或按 `Esc` 立即收起（`CAP-12-03`）；② 修正面包屑父目录解析逻辑，根页面不再重复拼接工作区名（`CAP-12-01`）。
 - **2026-11-28（`bbea5159` / `abfa6d86`）**：新建/未命名页面（`""` / `"新页面"` / `"未命名页面"` / `"无标题"` / `"Untitled"`）在正文顶部 `page-title-input` 中统一映射为空输入并显示灰色占位符 `新页面`，用户无需先删除默认文字即可直接键入正式标题；新建页面默认名称及清空标题兜底文案统一为 `"新页面"`（同时保留对历史 `"未命名页面"` / `"无标题"` / `"Untitled"` 的兼容识别，`CAP-12-02`）。

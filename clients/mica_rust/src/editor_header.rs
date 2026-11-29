@@ -54,6 +54,8 @@ pub struct EditorHeaderProps {
   pub ai_enabled: Signal<bool>,
   pub on_share: Rc<dyn Fn()>,
   pub on_toggle_comments: Rc<dyn Fn()>,
+  /// 「添加评论」 on the current text selection (opens the composer).
+  pub on_add_comment: Rc<dyn Fn()>,
   pub on_toggle_properties: Rc<dyn Fn()>,
   pub on_export_zip: Rc<dyn Fn()>,
   pub on_export_pdf: Rc<dyn Fn()>,
