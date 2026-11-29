@@ -9,8 +9,10 @@ import re
 
 ci_text = Path('.github/workflows/ci.yml').read_text(encoding='utf-8')
 release_text = Path('.github/workflows/release.yml').read_text(encoding='utf-8')
+release_images_text = Path('.github/workflows/release-images.yml').read_text(encoding='utf-8')
 dryrun_text = Path('.github/workflows/release-dryrun.yml').read_text(encoding='utf-8')
 ship_text = Path('.github/workflows/ship.yml').read_text(encoding='utf-8')
+deploy_text = Path('.github/workflows/deploy.yml').read_text(encoding='utf-8')
 canary_text = Path('.github/workflows/release-canary.yml').read_text(encoding='utf-8')
 
 # 0. Validate every workflow YAML file (forbid column-0 heredoc `---`/`...` markers inside block scalars; full PyYAML parse when installed).
@@ -39,10 +41,17 @@ def job(name: str, workflow: str) -> str:
 ci_structure = job('structure', ci_text)
 assert 'cargo fmt --all --check' in ci_structure
 assert 'test-release-workflow.sh' in ci_structure
-for gated_job in ('rust', 'client', 'mcp', 'server-bins'):
+for gated_job in ('rust', 'client', 'windows-installer', 'mcp', 'server-bins'):
     jtxt = job(gated_job, ci_text)
     assert re.search(r'^    needs: \[paths, structure\]$', jtxt, re.M), f'ci::{gated_job} must depend on [paths, structure]'
-print('PASS: ci gates heavy jobs behind structure preflight (YAML lint + rustfmt)')
+ci_client = job('client', ci_text)
+assert 'web-preview-cache-key.sh' in ci_client
+assert 'MICA_PREVIEW_CACHE_DIR=' in ci_client
+ci_win = job('windows-installer', ci_text)
+assert "inputs.build_windows_installer && needs.paths.outputs.client == 'true'" in ci_win
+assert 'Add-MpPreference -ExclusionPath' in ci_win
+assert 'shared-key: mica-rust-win-release' in ci_win
+print('PASS: ci gates heavy jobs behind structure preflight and caches preview/Windows builds')
 
 # 1. Release dry-run calls release.yml with publish=false.
 dry_build = job('build', dryrun_text)
@@ -50,7 +59,20 @@ assert 'uses: ./.github/workflows/release.yml' in dry_build
 assert 'publish: false' in dry_build
 print('PASS: release-dryrun calls release.yml with publish=false')
 
-# 2. Release publish verifies checksums, auto-generates notes, and guards skipped optional jobs.
+# 2. Release wires windows fallback/artifact reuse, Defender exclusions, release-images, and publish checks.
+rel_win = job('windows', release_text)
+assert 'inputs.windows_installer_artifact' in rel_win
+assert 'Add-MpPreference -ExclusionPath' in rel_win
+assert 'shared-key: mica-rust-win-release' in rel_win
+rel_cli = job('cli', release_text)
+assert 'Add-MpPreference -ExclusionPath' in rel_cli
+rel_img = job('images', release_text)
+assert 'uses: ./.github/workflows/release-images.yml' in rel_img
+assert '!inputs.skip_images' in rel_img
+img_job = job('images', release_images_text)
+assert 'MICA_PREVIEW_CACHE_DIR=' in img_job
+assert 'docker/build-push-action' in img_job
+
 publish = job('publish', release_text)
 assert re.search(r'^    needs: \[draft, windows, cli, images, linux-deb\]$', publish, re.M)
 assert 'verify_asset' in publish and 'generate-notes' in publish
@@ -58,24 +80,50 @@ pub_cond = re.search(r'^    if: \$\{\{(.*?)\}\}\s*$', publish, re.M)
 assert pub_cond, 'publish has no job condition'
 assert '!failure() && !cancelled()' in pub_cond.group(1)
 assert 'inputs.publish' in pub_cond.group(1)
-print('PASS: release::publish checks manifests/digests, generates notes, and skips on dry-run')
+print('PASS: release wires Windows artifact reuse, Defender exclusions, release-images, and publish guards')
 
-# 3. Ship runs ci -> promote -> release -> parallel (deploy + canary) -> cleanup.
+# 3. Deploy checks expected_previous_tag when running in parallel with release/publish.
+dep_job = job('deploy', deploy_text)
+assert 'EXPECTED_PREVIOUS_TAG' in dep_job
+assert 'releases/latest' in dep_job
+print('PASS: deploy guards /releases/latest under both require_latest and expected_previous_tag')
+
+# 4. Ship parallelizes ci+windows-installer -> images -> parallel(deploy + release -> canary) -> cleanup.
+ship_ci = job('ci', ship_text)
+assert 'build_windows_installer: true' in ship_ci
+ship_img = job('images', ship_text)
+assert 'uses: ./.github/workflows/release-images.yml' in ship_img
+assert 'needs: [prepare, ci, promote]' in ship_img
 ship_rel = job('release', ship_text)
+assert 'needs: [prepare, ci, promote, images]' in ship_rel
+assert 'skip_images: true' in ship_rel
 assert 'web_bundle_artifact: ${{ needs.ci.outputs.web_bundle_artifact }}' in ship_rel
 assert 'server_bins_artifact: ${{ needs.ci.outputs.server_bins_artifact }}' in ship_rel
+assert 'windows_installer_artifact: ${{ needs.ci.outputs.windows_installer_artifact }}' in ship_rel
 ship_dep = job('deploy', ship_text)
-ship_can = job('canary', ship_text)
 assert 'uses: ./.github/workflows/deploy.yml' in ship_dep
+assert 'needs: [prepare, images]' in ship_dep
+assert 'expected_previous_tag: ${{ needs.prepare.outputs.previous_tag }}' in ship_dep
+ship_can = job('canary', ship_text)
 assert 'uses: ./.github/workflows/release-canary.yml' in ship_can
-assert '!inputs.dry_run && needs.release.result == \'success\'' in ship_can
+assert "!inputs.dry_run && needs.release.result == 'success'" in ship_can
 ship_clean = job('cleanup', ship_text)
-assert 'needs: [prepare, release, deploy, canary]' in ship_clean
+assert 'needs: [prepare, images, release, deploy, canary]' in ship_clean
+assert "needs.images.result == 'success'" in ship_clean
 assert "needs.deploy.result == 'success' && needs.canary.result == 'success'" in ship_clean
-print('PASS: ship wires parallel artifact reuse, deploy + canary, and cleanup guard')
+print('PASS: ship wires parallel Windows prebuild, images -> parallel(deploy + release/canary), and cleanup guard')
 
-# 4. Release canary exposes workflow_call and installs pure-Rust GTK4 deps on Linux.
+# 5. Release canary exposes workflow_call and installs pure-Rust GTK4 deps on Linux.
 assert 'workflow_call:' in canary_text
 assert 'libgtk-4-1' in canary_text and 'libgtk-3' not in canary_text
 print('PASS: release-canary supports workflow_call with pure-Rust GTK4 runtime')
 PY
+
+# 6. Verify web-preview-cache-key.sh determinism & output format.
+k1=$(bash scripts/web-preview-cache-key.sh)
+k2=$(bash scripts/web-preview-cache-key.sh)
+[[ "$k1" == "$k2" ]] || { echo "FAIL: web-preview-cache-key.sh is non-deterministic ($k1 vs $k2)" >&2; exit 1; }
+[[ "$k1" =~ ^[0-9a-f]{32}$ ]] || { echo "FAIL: unexpected preview key format: $k1" >&2; exit 1; }
+wbg=$(bash scripts/web-preview-cache-key.sh --wbg-version)
+[[ "$wbg" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "FAIL: unexpected wbg version: $wbg" >&2; exit 1; }
+echo "PASS: web-preview-cache-key.sh deterministic (preview=$k1, wbg=$wbg)"

@@ -27,6 +27,10 @@ on:
         description: 'Git ref for diff scope'
         type: string
         default: origin/main
+      build_windows_installer:
+        description: 'Build Windows desktop installer in parallel with CI (for Ship)'
+        type: boolean
+        default: false
     outputs:
       web_bundle_artifact:
         description: 'Uploaded deploy/web artifact name when client job ran'
@@ -34,6 +38,9 @@ on:
       server_bins_artifact:
         description: 'Uploaded glibc-2.36 mica-api-server + mica-cli artifact name when server-bins job ran'
         value: ${{ jobs.server-bins.outputs.server_bins_artifact }}
+      windows_installer_artifact:
+        description: 'Uploaded Windows desktop installer artifact name when windows-installer job ran'
+        value: ${{ jobs.windows-installer.outputs.windows_installer_artifact }}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ inputs.source_sha || github.ref }}
@@ -171,11 +178,16 @@ jobs:
         with:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: ./.github/actions/setup-rust
+      - name: Resolve Web cache keys
+        id: web-keys
+        run: |
+          echo "preview_key=$(bash scripts/web-preview-cache-key.sh)" >> "$GITHUB_OUTPUT"
+          echo "wbg_ver=$(bash scripts/web-preview-cache-key.sh --wbg-version)" >> "$GITHUB_OUTPUT"
       - name: Cache pinned WebAssembly tools (wasm-bindgen + binaryen)
         uses: actions/cache@v5
         with:
           path: ~/.local
-          key: ${{ runner.os }}-web-tools-bin123-${{ hashFiles('clients/mica_rust/Cargo.lock') }}
+          key: ${{ runner.os }}-web-tools-${{ steps.web-keys.outputs.wbg_ver }}-${{ hashFiles('scripts/install-web-tools.sh') }}
       - name: Install Linux GUI & wasm32 build dependencies
         run: |
           sudo apt-get update
@@ -186,6 +198,11 @@ jobs:
         with:
           workspaces: clients/mica_rust
           key: mica-rust-client
+      - name: Cache lazy mica_preview/{math,mermaid} WASM modules
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/mica-preview
+          key: ${{ runner.os }}-mica-preview-${{ steps.web-keys.outputs.preview_key }}
       - name: Clippy clients/mica_rust (deny warnings)
         run: cargo clippy --manifest-path clients/mica_rust/Cargo.toml --all-targets --locked -- -D warnings
       - name: Test clients/mica_rust (unit + storage/sync + headless E2E)
@@ -195,7 +212,7 @@ jobs:
       - name: Build pure-Rust WebAssembly bundle
         run: |
           bash scripts/test-web-csp-hashes.sh
-          bash scripts/build-web-rust.sh
+          MICA_PREVIEW_CACHE_DIR="$HOME/.cache/mica-preview" bash scripts/build-web-rust.sh
       - name: Record web bundle artifact name
         id: web-artifact
         run: echo "name=web-bundle-${{ inputs.source_sha || github.sha }}" >> "$GITHUB_OUTPUT"
@@ -203,6 +220,75 @@ jobs:
         with:
           name: ${{ steps.web-artifact.outputs.name }}
           path: deploy/web
+          retention-days: 1
+          if-no-files-found: error
+
+  windows-installer:
+    name: Windows Desktop Installer (clients/mica_rust)
+    runs-on: windows-latest
+    if: ${{ inputs.build_windows_installer && needs.paths.outputs.client == 'true' }}
+    needs: [paths, structure]
+    outputs:
+      windows_installer_artifact: ${{ steps.win-artifact.outputs.name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - name: Exclude workspace & Cargo from Windows Defender
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $(if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }),
+            $(if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $HOME '.rustup' })
+          ) | Where-Object { $_ } | Select-Object -Unique
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p -ErrorAction Stop } catch { Write-Warning "Defender exclusion skipped for ${p}: $_" }
+          }
+      - name: Test installer completion gate
+        shell: pwsh
+        run: ./scripts/test-installer-wait.ps1
+      - name: Resolve manifest version
+        id: ver
+        shell: bash
+        run: echo "version=$(bash scripts/manifest-version.sh)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/mica_rust
+          shared-key: mica-rust-win-release
+          cache-on-failure: true
+      - name: Build pure-Rust Windows desktop binary
+        run: cargo build --manifest-path clients/mica_rust/Cargo.toml --bin mica-rust --release --locked
+      - name: Install Inno Setup (skip if preinstalled)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          } else {
+            Write-Host "Inno Setup 6 already preinstalled"
+          }
+      - name: Build Windows installer
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:APP_VERSION" "clients\mica_rust\installer\mica.iss"
+      - name: Write installer checksum
+        shell: bash
+        working-directory: clients/mica_rust/installer/Output
+        run: sha256sum Mica-Setup-*.exe > sha256-windows-installer.txt && cat sha256-windows-installer.txt
+      - name: Record Windows installer artifact name
+        id: win-artifact
+        shell: bash
+        run: echo "name=windows-installer-${{ inputs.source_sha || github.sha }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.win-artifact.outputs.name }}
+          path: |
+            clients/mica_rust/installer/Output/Mica-Setup-${{ steps.ver.outputs.version }}.exe
+            clients/mica_rust/installer/Output/sha256-windows-installer.txt
           retention-days: 1
           if-no-files-found: error
 
@@ -314,11 +400,29 @@ jobs:
           path: deploy/web
       - uses: ./.github/actions/setup-rust
         if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+      - name: Resolve Web cache keys
+        id: web-keys
+        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+        run: |
+          echo "preview_key=$(bash scripts/web-preview-cache-key.sh)" >> "$GITHUB_OUTPUT"
+          echo "wbg_ver=$(bash scripts/web-preview-cache-key.sh --wbg-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache pinned WebAssembly tools (wasm-bindgen + binaryen)
+        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+        uses: actions/cache@v5
+        with:
+          path: ~/.local
+          key: ${{ runner.os }}-web-tools-${{ steps.web-keys.outputs.wbg_ver }}-${{ hashFiles('scripts/install-web-tools.sh') }}
       - uses: Swatinem/rust-cache@v2
         if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
         with:
           workspaces: clients/mica_rust
           key: mica-rust-client
+      - name: Cache lazy mica_preview/{math,mermaid} WASM modules
+        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/mica-preview
+          key: ${{ runner.os }}-mica-preview-${{ steps.web-keys.outputs.preview_key }}
       - name: Build pure-Rust Web bundle fallback (when client job was skipped)
         if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
         run: |
@@ -327,7 +431,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
           bash scripts/install-web-tools.sh
           bash scripts/test-web-csp-hashes.sh
-          bash scripts/build-web-rust.sh
+          MICA_PREVIEW_CACHE_DIR="$HOME/.cache/mica-preview" bash scripts/build-web-rust.sh
       - name: Download prebuilt glibc-2.36 server binaries from server-bins job
         uses: actions/download-artifact@v7
         with:

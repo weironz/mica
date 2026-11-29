@@ -20,25 +20,26 @@ gh workflow run ship.yml --repo weironz/mica --ref main -f dry_run=false -f vers
 ```mermaid
 flowchart LR
   subgraph S1["阶段一：构建与验证（Ship::prepare + ci.yml）"]
-    P["prepare：递增版本 / 更新双 Cargo.lock / 建候选分支"] --> CI["并行 CI 门禁：rustsec / structure / rust(Postgres) / client(WASM) / mcp / server-bins"]
+    P["prepare：递增版本 / 更新双 Cargo.lock / 建候选分支"] --> PRE["paths + structure：YAML / 体积 / rustfmt 预检"]
+    PRE --> CI["并行 CI + 预构建：rust / client(含 mica_preview 缓存) / windows-installer(Defender 排除) / mcp / server-bins"]
     CI -->|"上传 web-bundle + server-bins"| CON["container：组装三镜像 + Playwright Web E2E"]
   end
 
-  subgraph S2["阶段二：版本发布（Ship::promote + release.yml）"]
-    CON --> PR["promote：原子推进 main 并打 tag vX.Y.Z（dry_run 跳过）"]
-    PR --> DR["draft：创建草稿 Release"]
-    DR --> WIN["windows：纯 Rust exe + Inno 安装包"]
-    DR --> CLI["cli：win / linux-musl / 可选 macOS"]
-    DR --> IMG["images：复用预编译产物推 ACR & Docker Hub"]
+  subgraph S2["阶段二：推进、推镜像与发布（promote + release-images + release.yml）"]
+    CON & CI --> PR["promote：原子推进 main 并打 tag vX.Y.Z（dry_run 跳过）"]
+    PR --> IMG["images（release-images.yml）：复用 web-bundle / server-bins 推 ACR & Docker Hub"]
+    IMG --> DR["draft：创建草稿 Release"]
+    DR --> WIN["windows：复用/校验 CI 预编安装包（独立触发时回退现场编译）"]
+    DR --> CLI["cli：win(Defender 排除) / linux-musl / 可选 macOS"]
     DR --> DEB["可选 linux-deb：Ubuntu/Debian .deb"]
-    WIN & CLI & IMG & DEB --> PUB["publish：校验 SHA-256 + 自动 Notes 后公开"]
+    WIN & CLI & DEB --> PUB["publish：校验 SHA-256 + 自动 Notes 后公开"]
   end
 
-  subgraph S3["阶段三：生产部署与成品验收（Ship::deploy + canary）"]
-    PUB --> CHK["deploy --check --diff：只读彩排"]
+  subgraph S3["阶段三：生产部署（与阶段二后半并行）与成品验收"]
+    IMG -->|"推镜像完成即并行启动"| CHK["deploy --check --diff：校验 previous_tag/latest 并彩排"]
     CHK --> DPL["ansible/deploy.yml：tag compose + 迁移前 pg_dump + 拉镜像重启 + 清理旧镜像"]
     DPL --> VER["verify-prod + release-site-canary + Step Summary"]
-    PUB -->|"与 deploy 并行"| CAN["canary：Windows 静默升级 + Linux CLI 成品实跑"]
+    PUB --> CAN["canary：Windows 静默升级 + Linux CLI 成品实跑"]
     VER & CAN --> CLN["cleanup：清理临时候选分支"]
   end
 ```
@@ -69,7 +70,8 @@ flowchart LR
    - **`rustsec`**：使用钉死版本的 `cargo-audit` 审计根 `Cargo.lock` 与 `clients/mica_rust/Cargo.lock`。
    - **`structure`**：执行 `check-ignored-sources.sh`、`check-migration-tracking.sh`、`test-migration-tracking.sh`、`check-file-size.sh`（单文件行数预算/硬上限检查）。
    - **`rust`**：启动 `postgres:18.6-alpine`，执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、应用迁移、运行带可达 Postgres 的全量测试（`cargo_receipt` 校验实际通过数，禁止静默跳过）、`mica-core --features store` 及 `mica-md` 示例（去掉了冗余的额外 `cargo build`）。
-   - **`client`**：缓存 `$HOME/.local` 中钉死版本的 `wasm-bindgen-cli` 与 `binaryen`（`wasm-opt`），安装 Linux GUI 依赖及 `wasm32-unknown-unknown` / `brotli`，运行 `clients/mica_rust` 的 `clippy -D warnings`、全部单元与无头端到端测试（`cargo_receipt` 校验）、CSP 哈希一致检查（`test-web-csp-hashes.sh`）以及 `build-web-rust.sh`（含 4.0 MiB Brotli-11 预算检查），产出并上传 **`web-bundle-<sha>`**。
+   - **`client`**：基于 `scripts/web-preview-cache-key.sh` 缓存 `$HOME/.local`（按精确 `wasm-bindgen` 版本而非 `Cargo.lock` 整体，避免版本 bump 击穿）以及 `~/.cache/mica-preview` 中懒加载的 `math`/`mermaid` WASM 模块（通过 `MICA_PREVIEW_CACHE_DIR` 命中后跳过冷编但仍执行 gzip-9 预算门禁）；安装 Linux GUI 依赖及 `wasm32-unknown-unknown` / `brotli`，运行 `clients/mica_rust` 的 `clippy -D warnings`、全部单元与无头端到端测试（`cargo_receipt` 校验）、CSP 哈希一致检查（`test-web-csp-hashes.sh`）以及 `build-web-rust.sh`（含 4.0 MiB Brotli-11 预算检查），产出并上传 **`web-bundle-<sha>`**。
+   - **`windows-installer`**（仅当 `Ship` 传入 `build_windows_installer: true` 时与 `rust` / `client` / `server-bins` 并行触发）：在 `windows-latest` 上先排除工作区与 Cargo/Rustup 目录的 Windows Defender 实时扫描，运行 `test-installer-wait.ps1`，复用 `shared-key: mica-rust-win-release` 的 Rust 缓存编译纯 Rust 桌面端并用 Inno Setup 打包，产出并上传 **`windows-installer-<sha>`**（含 `Mica-Setup-X.Y.Z.exe` 与 `sha256-windows-installer.txt`）。
    - **`mcp`**：编译 `mica-cli` 并使用官方 `@modelcontextprotocol/inspector` 验证 `mica-cli mcp tools/list` schema 契约。
    - **`server-bins`**：在 `rust:<pin>-slim-bookworm` 容器内预编译适配运行环境的 glibc-2.36 `mica-api-server` 与 `mica-cli` 二进制，检查迁移文件原始 LF 字节，上传 **`server-bins-<sha>`**。
 3. **容器全栈与浏览器端到端（`ci.yml::container`）**：
@@ -87,14 +89,16 @@ flowchart LR
 
 1. **原子推进与打标（`Ship::promote`）**：
    - 核对 `main` 未在 CI 期间前进；若无冲突则将候选提交原子推进到 `main` 并推送不可变 tag `vX.Y.Z`（若期间 `main` 已变化则拒绝推进）。
-2. **创建草稿并校验版本一致性（`release.yml::draft`）**：
+2. **推送容器镜像（`Ship::images` → `.github/workflows/release-images.yml`）**：
+   - 复用阶段一传来的 `web-bundle-<sha>` 与 `server-bins-<sha>`，同号构建并推送 `mica-api`、`mica-web`、`mica-cli` 至阿里云 ACR 与 Docker Hub。一旦镜像推送成功，`Ship::deploy` 与 `Ship::release` 立即**并行分叉**：线上部署不必等待桌面端与 CLI 发布打包。
+3. **创建草稿并校验版本一致性（`release.yml::draft`）**：
    - 由 `release-version.sh` 统一解析版本并校验 `vX.Y.Z` tag 精确指向目标 `sha`；创建一个 **`draft: true`** 的 GitHub Release（所有子任务挂齐附件前对外不可见，`/releases/latest` 仍指向上一完整版本，保证 Windows 应用内更新器不会拉到半成品）。
-3. **跨平台产物并行构建与镜像推送**：
-   - **`windows`**：在 `windows-latest` 上执行 `test-installer-wait.ps1`、编译纯 Rust 桌面端 `clients/mica_rust`（`--bin mica-rust --release --locked`）、使用 Inno Setup 6（已预装则跳过安装）打 `Mica-Setup-X.Y.Z.exe` 并生成 `sha256-windows-installer.txt`，上传至草稿 Release。
-   - **`cli`**：按 `release-cli-matrix.py` 在 Windows / Ubuntu(`x86_64-unknown-linux-musl` 静态链接) / 可选 macOS 上并行编译 `mica-cli` 与 `sha256-<os>.txt`，上传至草稿 Release。
-   - **`images`**：直接复用阶段一传递过来的 `web_bundle_artifact` 与 `server_bins_artifact`（仅当脱离 `Ship` 单独触发 `Release` 时才触发容器/WASM 回退构建），以 `provenance: false`、`sbom: false` 同号构建并同时推送 `mica-api`、`mica-web`、`mica-cli` 到阿里云 ACR 与 Docker Hub。
+4. **跨平台产物并行构建与挂载**：
+   - **`windows`**：在 `Ship` 链路下切换至轻量 `ubuntu-latest` 直接下载阶段一产出的 **`windows-installer-<sha>`** 并核对 SHA-256 后挂载至草稿 Release（仅 ~15s）；独立手调 `Release` / `release-dryrun.yml` 时自动回退到 `windows-latest`（含 Defender 排除）现场编译打包。
+   - **`cli`**：按 `release-cli-matrix.py` 在 Windows（含 Defender 排除）/ Ubuntu(`x86_64-unknown-linux-musl` 静态链接) / 可选 macOS 上并行编译 `mica-cli` 与 `sha256-<os>.txt`，上传至草稿 Release。
+   - **`images`**（`skip_images: false` 时生效）：脱离 `Ship` 单独运行 `release.yml` 时调用 `release-images.yml` 推送三份镜像。
    - **`linux-deb`（可选）**：勾选 `build_linux_deb` 或启用仓库变量 `MICA_BUILD_LINUX_DEB=true` 时，调用 `scripts/build-linux-deb.sh` 构建并挂载 `.deb` 与 `sha256-linux-desktop.txt`。
-4. **公开版本与并行成品验收（`release.yml::publish` + `Ship::canary`）**：
+5. **公开版本与并行成品验收（`release.yml::publish` + `Ship::canary`）**：
    - 待 `windows`、`cli`、`images`、`linux-deb` 全部落定并核对 `releases/latest` 未被并发插队后，`publish` 对必需资产及已挂载可选资产逐一核对 `sha256-*.txt` 与 GitHub asset digest 一致；若发布正文为空则通过 GitHub `generate-notes` API 自动填充结构化变更日志与支持平台说明，随后将 Release 翻为正式公开版。
    - **成品实机冒烟（`Ship::canary` → `.github/workflows/release-canary.yml`）**：在 `Ship` 正式发布后**与生产部署并行执行**（不拖慢上线），在干净 `ubuntu-latest`（GTK4 运行时）与 `windows-latest` 中下载刚公开的 `Mica-Setup-*.exe` / `mica-cli` / 可选 `.deb`，核对 SHA-256、验证前序版本的静默安装覆盖升级、版本号输出与首帧存活。
 
@@ -107,11 +111,11 @@ flowchart LR
 
 ## 阶段三：生产部署与验收（`Ship::deploy` + `deploy.yml`）
 
-阶段二公开 Release 后，`Ship` 自动衔接阶段三部署生产（与 `canary` 并行；同样支持通过 [Actions → Deploy](https://github.com/weironz/mica/actions/workflows/deploy.yml) 或本地 `just deploy-prod X.Y.Z` 独立重放/回滚至任意已发布版本）：
+阶段二推送三份容器镜像后，`Ship` 立即并行启动 `deploy`（与 `release` + `canary` 并行，同样支持通过 [Actions → Deploy](https://github.com/weironz/mica/actions/workflows/deploy.yml) 或本地 `just deploy-prod X.Y.Z` 独立重放/回滚至任意已发布版本）：
 
 1. **前置检查与隔离环境（`deploy.yml`）**：
    - `concurrency: deploy-prod`（排队执行、不取消在途部署，防止并发写坏节点 `.env`）。
-   - 校验版本格式为 `X.Y.Z`；由 `Ship` 触发时校验 `require_latest: true`（拒绝把非最新测试版意外覆盖线上）。
+   - 校验版本格式为 `X.Y.Z`；`Ship` 并行路径传入 `expected_previous_tag`（校验 `/releases/latest` 仍为上一正式版或目标版 `vX.Y.Z`，拒绝并发插队后误覆盖线上），单独传 `require_latest: true` 时严格校验 `/releases/latest == vX.Y.Z`。
    - 恢复 `ansible-core` + `community.docker` 缓存，并将 `DEPLOY_SSH_KEY` / `DEPLOY_KNOWN_HOSTS` 隔离写入 `$RUNNER_TEMP/deploy-ssh`（配合 `ControlMaster` + `ANSIBLE_PIPELINING=1`，`if: always()` 自动清理临时私钥）。
 2. **强制先彩排、后真上**：
    - 每次部署**必先**执行 `scripts/deploy-prod.sh "$VERSION" --check --diff` 针对真实生产节点完成只读 dry-run（检查节点可达性、Postgres/RustFS 健康状态、还原点目录可写性及 compose/env diff），彩排通过后才正式运行 `scripts/deploy-prod.sh "$VERSION"`（手调 `Deploy` 时传 `-f check=true` 则彩排完即停）。

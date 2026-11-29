@@ -49,6 +49,7 @@ jobs:
     with:
       source_sha: ${{ needs.prepare.outputs.sha }}
       scope: full
+      build_windows_installer: true
 
   promote:
     if: ${{ !inputs.dry_run }}
@@ -68,9 +69,23 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: bash scripts/release-candidate.sh promote "$CANDIDATE" "$BASE" "$VERSION"
 
-  release:
+  images:
     needs: [prepare, ci, promote]
     if: ${{ !cancelled() && needs.ci.result == 'success' && (needs.promote.result == 'success' || (inputs.dry_run && needs.promote.result == 'skipped')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-images.yml
+    with:
+      source_sha: ${{ needs.prepare.outputs.sha }}
+      tag: v${{ needs.prepare.outputs.version }}
+      publish: ${{ !inputs.dry_run }}
+      web_bundle_artifact: ${{ needs.ci.outputs.web_bundle_artifact }}
+      server_bins_artifact: ${{ needs.ci.outputs.server_bins_artifact }}
+    secrets: inherit
+
+  release:
+    needs: [prepare, ci, promote, images]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && needs.images.result == 'success' && (needs.promote.result == 'success' || (inputs.dry_run && needs.promote.result == 'skipped')) }}
     permissions:
       contents: write
     uses: ./.github/workflows/release.yml
@@ -79,18 +94,20 @@ jobs:
       previous_tag: ${{ needs.prepare.outputs.previous_tag }}
       version: ${{ needs.prepare.outputs.version }}
       publish: ${{ !inputs.dry_run }}
+      skip_images: true
       web_bundle_artifact: ${{ needs.ci.outputs.web_bundle_artifact }}
       server_bins_artifact: ${{ needs.ci.outputs.server_bins_artifact }}
+      windows_installer_artifact: ${{ needs.ci.outputs.windows_installer_artifact }}
     secrets: inherit
 
   deploy:
-    needs: [prepare, release]
-    # Release includes optional skipped jobs. Check its explicit result.
-    if: ${{ !cancelled() && !inputs.dry_run && needs.release.result == 'success' }}
+    needs: [prepare, images]
+    # Run in parallel with release/canary as soon as container images are pushed.
+    if: ${{ !cancelled() && !inputs.dry_run && needs.images.result == 'success' }}
     uses: ./.github/workflows/deploy.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
-      require_latest: true
+      expected_previous_tag: ${{ needs.prepare.outputs.previous_tag }}
     secrets: inherit
 
   canary:
@@ -103,8 +120,8 @@ jobs:
     secrets: inherit
 
   cleanup:
-    needs: [prepare, release, deploy, canary]
-    if: ${{ !cancelled() && needs.release.result == 'success' && (inputs.dry_run || (needs.deploy.result == 'success' && needs.canary.result == 'success')) }}
+    needs: [prepare, images, release, deploy, canary]
+    if: ${{ !cancelled() && needs.images.result == 'success' && needs.release.result == 'success' && (inputs.dry_run || (needs.deploy.result == 'success' && needs.canary.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

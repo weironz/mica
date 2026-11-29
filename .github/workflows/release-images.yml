@@ -1,0 +1,118 @@
+name: Release Images
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: 'Commit SHA to build container images from'
+        type: string
+        required: true
+      tag:
+        description: 'Immutable release tag (vX.Y.Z)'
+        type: string
+        required: true
+      publish:
+        description: 'Push images to ACR and Docker Hub'
+        type: boolean
+        default: false
+      web_bundle_artifact:
+        description: 'Prebuilt deploy/web artifact name uploaded by CI for the same SHA'
+        type: string
+        default: ''
+      server_bins_artifact:
+        description: 'Prebuilt glibc-2.36 api+cli binaries artifact name uploaded by CI for the same SHA'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    name: images (${{ matrix.img }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - img: api
+            web: false
+          - img: web
+            web: true
+          - img: cli
+            web: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
+      - name: Download prebuilt pure-Rust Web bundle from CI
+        if: ${{ matrix.web && inputs.web_bundle_artifact != '' }}
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.web_bundle_artifact }}
+          path: deploy/web
+      - uses: ./.github/actions/setup-rust
+        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
+      - name: Resolve Web cache keys (standalone fallback)
+        id: web-keys
+        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
+        run: |
+          echo "preview_key=$(bash scripts/web-preview-cache-key.sh)" >> "$GITHUB_OUTPUT"
+          echo "wbg_ver=$(bash scripts/web-preview-cache-key.sh --wbg-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache pinned WebAssembly tools (standalone fallback)
+        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
+        uses: actions/cache@v5
+        with:
+          path: ~/.local
+          key: ${{ runner.os }}-web-tools-${{ steps.web-keys.outputs.wbg_ver }}-${{ hashFiles('scripts/install-web-tools.sh') }}
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
+        with:
+          workspaces: clients/mica_rust
+          key: mica-rust-client
+      - name: Cache lazy mica_preview/{math,mermaid} WASM modules (standalone fallback)
+        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/mica-preview
+          key: ${{ runner.os }}-mica-preview-${{ steps.web-keys.outputs.preview_key }}
+      - name: Build pure-Rust WebAssembly bundle (standalone fallback)
+        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends brotli clang
+          rustup target add wasm32-unknown-unknown
+          bash scripts/install-web-tools.sh
+          bash scripts/test-web-csp-hashes.sh
+          MICA_PREVIEW_CACHE_DIR="$HOME/.cache/mica-preview" bash scripts/build-web-rust.sh
+      - name: Download prebuilt glibc-2.36 server binaries from CI
+        if: ${{ !matrix.web && inputs.server_bins_artifact != '' }}
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.server_bins_artifact }}
+          path: deploy/prebuilt
+      - uses: docker/setup-buildx-action@v3
+      - name: Login to Aliyun ACR
+        if: ${{ inputs.publish }}
+        uses: docker/login-action@v3
+        with:
+          registry: registry.cn-shenzhen.aliyuncs.com
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - name: Login to Docker Hub
+        if: ${{ inputs.publish }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build + push mica-${{ matrix.img }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.${{ matrix.img }}
+          target: ${{ (!matrix.web && inputs.server_bins_artifact != '') && 'runtime-prebuilt' || '' }}
+          provenance: false
+          sbom: false
+          push: ${{ inputs.publish }}
+          tags: |
+            registry.cn-shenzhen.aliyuncs.com/willspace/mica-${{ matrix.img }}:${{ inputs.tag }}
+            willdockerhub/mica-${{ matrix.img }}:${{ inputs.tag }}

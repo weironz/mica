@@ -113,27 +113,52 @@ else
 fi
 
 # W4: Build lazy opt-in Math (ratex) and Mermaid (merman) preview WASM modules.
-root_target_dir=$(cargo metadata --format-version 1 --no-deps --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null || echo "target")
+preview_cache_dir="${MICA_PREVIEW_CACHE_DIR:-}"
+preview_key=""
+preview_cached=false
+if [[ -n "$preview_cache_dir" ]]; then
+  preview_key=$(bash scripts/web-preview-cache-key.sh)
+  if [[ -f "$preview_cache_dir/.cache-key" ]] \
+    && [[ "$(cat "$preview_cache_dir/.cache-key")" == "$preview_key" ]] \
+    && [[ -s "$preview_cache_dir/math.js" ]] \
+    && [[ -s "$preview_cache_dir/math_bg.wasm" ]] \
+    && [[ -s "$preview_cache_dir/mermaid.js" ]] \
+    && [[ -s "$preview_cache_dir/mermaid_bg.wasm" ]]; then
+    preview_cached=true
+  fi
+fi
+
+if [[ "$preview_cached" == true ]]; then
+  echo "==> Reusing cached mica_preview/{math,mermaid} (key=${preview_key})..."
+  cp "$preview_cache_dir/math.js" "$preview_cache_dir/math_bg.wasm" \
+     "$preview_cache_dir/mermaid.js" "$preview_cache_dir/mermaid_bg.wasm" \
+     "$out/mica_preview/"
+else
+  root_target_dir=$(cargo metadata --format-version 1 --no-deps --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null || echo "target")
+fi
+
 for kind in math mermaid; do
-  echo "==> Building lazy mica_preview/${kind}.wasm..."
-  CARGO_PROFILE_RELEASE_LTO=true \
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-  CARGO_PROFILE_RELEASE_PANIC=abort \
-  CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
-    cargo build --locked -p mica-md-wasm --lib --release \
-      --target wasm32-unknown-unknown \
-      --no-default-features \
-      --features "preview-$kind"
-  wasm-bindgen \
-    --target web \
-    --no-typescript \
-    --remove-name-section \
-    --remove-producers-section \
-    --out-dir "$out/mica_preview" \
-    --out-name "$kind" \
-    "$root_target_dir/wasm32-unknown-unknown/release/mica_md_wasm.wasm"
-  wasm-opt "${WASM_OPT_FLAGS[@]}" "$out/mica_preview/${kind}_bg.wasm" -o "$out/mica_preview/${kind}_bg.opt.wasm"
-  mv "$out/mica_preview/${kind}_bg.opt.wasm" "$out/mica_preview/${kind}_bg.wasm"
+  if [[ "$preview_cached" != true ]]; then
+    echo "==> Building lazy mica_preview/${kind}.wasm..."
+    CARGO_PROFILE_RELEASE_LTO=true \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+    CARGO_PROFILE_RELEASE_PANIC=abort \
+    CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
+      cargo build --locked -p mica-md-wasm --lib --release \
+        --target wasm32-unknown-unknown \
+        --no-default-features \
+        --features "preview-$kind"
+    wasm-bindgen \
+      --target web \
+      --no-typescript \
+      --remove-name-section \
+      --remove-producers-section \
+      --out-dir "$out/mica_preview" \
+      --out-name "$kind" \
+      "$root_target_dir/wasm32-unknown-unknown/release/mica_md_wasm.wasm"
+    wasm-opt "${WASM_OPT_FLAGS[@]}" "$out/mica_preview/${kind}_bg.wasm" -o "$out/mica_preview/${kind}_bg.opt.wasm"
+    mv "$out/mica_preview/${kind}_bg.opt.wasm" "$out/mica_preview/${kind}_bg.wasm"
+  fi
   p_wasm=$(gzip -n -9 -c "$out/mica_preview/${kind}_bg.wasm" | wc -c)
   p_js=$(gzip -n -9 -c "$out/mica_preview/${kind}.js" | wc -c)
   p_total=$((p_wasm + p_js))
@@ -147,6 +172,14 @@ for kind in math mermaid; do
   fi
   echo "    mica_preview/${kind} gzip-9: wasm=${p_wasm} B js=${p_js} B total=${p_total} B (budget ${p_budget} B)"
 done
+
+if [[ -n "$preview_cache_dir" ]] && [[ "$preview_cached" != true ]]; then
+  mkdir -p "$preview_cache_dir"
+  cp "$out/mica_preview/math.js" "$out/mica_preview/math_bg.wasm" \
+     "$out/mica_preview/mermaid.js" "$out/mica_preview/mermaid_bg.wasm" \
+     "$preview_cache_dir/"
+  printf '%s' "$preview_key" > "$preview_cache_dir/.cache-key"
+fi
 
 # Stamp content hashes ONLY onto <link> preload tags and <meta> tags so the
 # inline <script type="module"> remains byte-identical to source (CSP sha256 invariant).

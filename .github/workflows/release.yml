@@ -55,6 +55,14 @@ on:
         description: 'Prebuilt glibc-2.36 api+cli binaries artifact uploaded by CI for the same SHA'
         type: string
         default: ''
+      windows_installer_artifact:
+        description: 'Prebuilt Windows desktop installer artifact name uploaded by CI for the same SHA'
+        type: string
+        default: ''
+      skip_images:
+        description: 'Skip building/pushing container images when Ship already ran release-images'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -104,23 +112,63 @@ jobs:
 
   windows:
     needs: draft
-    runs-on: windows-latest
+    runs-on: ${{ inputs.windows_installer_artifact != '' && 'ubuntu-latest' || 'windows-latest' }}
     steps:
+      - name: Download prebuilt Windows installer from CI
+        if: ${{ inputs.windows_installer_artifact != '' }}
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.windows_installer_artifact }}
+          path: clients/mica_rust/installer/Output
+      - name: Verify prebuilt Windows installer checksum
+        if: ${{ inputs.windows_installer_artifact != '' }}
+        shell: bash
+        working-directory: clients/mica_rust/installer/Output
+        env:
+          APP_VERSION: ${{ needs.draft.outputs.version }}
+        run: |
+          set -euo pipefail
+          installer="Mica-Setup-${APP_VERSION}.exe"
+          test -s "$installer" || { echo "::error::Missing prebuilt installer $installer"; exit 1; }
+          test -s sha256-windows-installer.txt || { echo "::error::Missing sha256-windows-installer.txt"; exit 1; }
+          esc_ver="${APP_VERSION//./\\.}"
+          grep -Eq "^[0-9a-fA-F]{64} [ *]Mica-Setup-${esc_ver}\\.exe$" sha256-windows-installer.txt \
+            || { echo "::error::sha256-windows-installer.txt does not match $installer"; cat sha256-windows-installer.txt; exit 1; }
+          sha256sum -c sha256-windows-installer.txt
       - uses: actions/checkout@v6
+        if: ${{ inputs.windows_installer_artifact == '' }}
         with:
           ref: ${{ needs.draft.outputs.sha }}
+      - name: Exclude workspace & Cargo from Windows Defender
+        if: ${{ inputs.windows_installer_artifact == '' }}
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $(if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }),
+            $(if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $HOME '.rustup' })
+          ) | Where-Object { $_ } | Select-Object -Unique
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p -ErrorAction Stop } catch { Write-Warning "Defender exclusion skipped for ${p}: $_" }
+          }
       - name: Test installer completion gate
+        if: ${{ inputs.windows_installer_artifact == '' }}
         shell: pwsh
         run: ./scripts/test-installer-wait.ps1
       - uses: ./.github/actions/setup-rust
+        if: ${{ inputs.windows_installer_artifact == '' }}
       - uses: Swatinem/rust-cache@v2
+        if: ${{ inputs.windows_installer_artifact == '' }}
         with:
           workspaces: clients/mica_rust
           shared-key: mica-rust-win-release
           cache-on-failure: true
       - name: Build pure-Rust Windows desktop binary
+        if: ${{ inputs.windows_installer_artifact == '' }}
         run: cargo build --manifest-path clients/mica_rust/Cargo.toml --bin mica-rust --release --locked
       - name: Install Inno Setup (skip if preinstalled)
+        if: ${{ inputs.windows_installer_artifact == '' }}
         shell: pwsh
         run: |
           if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
@@ -129,12 +177,14 @@ jobs:
             Write-Host "Inno Setup 6 already preinstalled"
           }
       - name: Build Windows installer
+        if: ${{ inputs.windows_installer_artifact == '' }}
         shell: pwsh
         env:
           APP_VERSION: ${{ needs.draft.outputs.version }}
         run: |
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:APP_VERSION" "clients\mica_rust\installer\mica.iss"
       - name: Write installer checksum
+        if: ${{ inputs.windows_installer_artifact == '' }}
         shell: bash
         working-directory: clients/mica_rust/installer/Output
         run: sha256sum Mica-Setup-*.exe > sha256-windows-installer.txt && cat sha256-windows-installer.txt
@@ -167,6 +217,19 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.draft.outputs.sha }}
+      - name: Exclude workspace & Cargo from Windows Defender
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $(if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }),
+            $(if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $HOME '.rustup' })
+          ) | Where-Object { $_ } | Select-Object -Unique
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p -ErrorAction Stop } catch { Write-Warning "Defender exclusion skipped for ${p}: $_" }
+          }
       - uses: ./.github/actions/setup-rust
       - name: Install musl tools
         if: ${{ matrix.target == 'x86_64-unknown-linux-musl' }}
@@ -207,74 +270,15 @@ jobs:
 
   images:
     needs: draft
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - img: api
-            web: false
-          - img: web
-            web: true
-          - img: cli
-            web: false
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.draft.outputs.sha }}
-      - name: Download prebuilt pure-Rust Web bundle from CI
-        if: ${{ matrix.web && inputs.web_bundle_artifact != '' }}
-        uses: actions/download-artifact@v7
-        with:
-          name: ${{ inputs.web_bundle_artifact }}
-          path: deploy/web
-      - uses: ./.github/actions/setup-rust
-        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
-      - uses: Swatinem/rust-cache@v2
-        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
-        with:
-          workspaces: clients/mica_rust
-          key: mica-rust-client
-      - name: Build pure-Rust WebAssembly bundle (standalone fallback)
-        if: ${{ matrix.web && inputs.web_bundle_artifact == '' }}
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends brotli clang
-          rustup target add wasm32-unknown-unknown
-          bash scripts/install-web-tools.sh
-          bash scripts/test-web-csp-hashes.sh
-          bash scripts/build-web-rust.sh
-      - name: Download prebuilt glibc-2.36 server binaries from CI
-        if: ${{ !matrix.web && inputs.server_bins_artifact != '' }}
-        uses: actions/download-artifact@v7
-        with:
-          name: ${{ inputs.server_bins_artifact }}
-          path: deploy/prebuilt
-      - uses: docker/setup-buildx-action@v3
-      - name: Login to Aliyun ACR
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish }}
-        uses: docker/login-action@v3
-        with:
-          registry: registry.cn-shenzhen.aliyuncs.com
-          username: ${{ secrets.ACR_USERNAME }}
-          password: ${{ secrets.ACR_PASSWORD }}
-      - name: Login to Docker Hub
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish }}
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Build + push mica-${{ matrix.img }}
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/Dockerfile.${{ matrix.img }}
-          target: ${{ (!matrix.web && inputs.server_bins_artifact != '') && 'runtime-prebuilt' || '' }}
-          provenance: false
-          sbom: false
-          push: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish }}
-          tags: |
-            registry.cn-shenzhen.aliyuncs.com/willspace/mica-${{ matrix.img }}:${{ needs.draft.outputs.tag }}
-            willdockerhub/mica-${{ matrix.img }}:${{ needs.draft.outputs.tag }}
+    if: ${{ !inputs.skip_images }}
+    uses: ./.github/workflows/release-images.yml
+    with:
+      source_sha: ${{ needs.draft.outputs.sha }}
+      tag: ${{ needs.draft.outputs.tag }}
+      publish: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish }}
+      web_bundle_artifact: ${{ inputs.web_bundle_artifact }}
+      server_bins_artifact: ${{ inputs.server_bins_artifact }}
+    secrets: inherit
 
   linux-deb:
     needs: draft

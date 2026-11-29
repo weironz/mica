@@ -25,6 +25,10 @@ on:
       require_latest:
         type: boolean
         default: false
+      expected_previous_tag:
+        description: 'Previous latest release tag before this Ship release (allows deploying in parallel with publish)'
+        type: string
+        default: ''
 
 # Two deploys at once would race on the node's .env (both rewrite MICA_VERSION).
 # Queue instead of cancelling: a half-applied deploy is worse than a slow one.
@@ -72,6 +76,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
           REQUIRE_LATEST: ${{ inputs.require_latest }}
+          EXPECTED_PREVIOUS_TAG: ${{ inputs.expected_previous_tag }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
@@ -80,6 +85,12 @@ jobs:
             latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
             [[ "$latest" == "v$VERSION" ]] \
               || { echo "::error::Latest is $latest; refusing to deploy v$VERSION from Ship"; exit 1; }
+          elif [[ -n "$EXPECTED_PREVIOUS_TAG" ]]; then
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            if [[ "$latest" != "v$VERSION" && "$latest" != "$EXPECTED_PREVIOUS_TAG" ]]; then
+              echo "::error::Latest moved to $latest (expected $EXPECTED_PREVIOUS_TAG or v$VERSION); refusing to deploy stale v$VERSION"
+              exit 1
+            fi
           fi
 
       - name: Cache ansible & collections
