@@ -641,6 +641,20 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     access_token: None,
     email: None,
   })));
+  // Every refresh rotation lands in the shared connector and the vault, no
+  // matter which task led it or what it did with the result (#195).
+  {
+    let shared = cloud_connector.clone();
+    let vault_rot = vault.clone();
+    cloud_sync::set_rotation_sink(Rc::new(move |server, spent, rotated| {
+      if let Ok(mut c) = shared.try_borrow_mut() {
+        cloud_sync::adopt_rotation(&mut c, server, spent, rotated);
+      }
+      if allow_local {
+        cloud_sync::persist_rotation_if_owned(&vault_rot, server, rotated);
+      }
+    }));
+  }
   let auth_gen = signal(0u64);
   let probe_gen = signal(0u64);
   let check_gen = signal(0u64);

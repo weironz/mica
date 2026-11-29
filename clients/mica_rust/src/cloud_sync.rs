@@ -266,6 +266,85 @@ impl RefreshGate {
 
 thread_local! {
   static REFRESH_GATE: Rc<RefCell<RefreshGate>> = Rc::new(RefCell::new(RefreshGate::default()));
+  static ROTATION_SINK: RefCell<Option<RotationSink>> = const { RefCell::new(None) };
+}
+
+/// Receives every successful native refresh-token rotation as
+/// `(canonical server, spent refresh token, connector holding the new pair)`,
+/// whichever task led it.
+///
+/// The server spends a refresh token on use and revokes the whole sign-in on
+/// any replay (`rotate_refresh_token`), so a rotation that only lands in a
+/// task-local `CloudConnector` clone is fatal: the shared connector and the
+/// vault keep the spent token, and the next refresh — or the next app start —
+/// replays it and logs the user out (#195). Callers used to write rotations back
+/// themselves, and several paths dropped them (retry after refresh failed, the
+/// active origin changed mid-request, bootstrap failed after refreshing). The
+/// sink makes write-back independent of what the caller does with the result.
+pub(crate) type RotationSink = Rc<dyn Fn(&str, &str, &CloudConnector)>;
+
+/// Install the app's [`RotationSink`] (once, at startup).
+pub(crate) fn set_rotation_sink(sink: RotationSink) {
+  ROTATION_SINK.with(|s| *s.borrow_mut() = Some(sink));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn notify_rotation(server: &str, spent_refresh: &str, rotated: &CloudConnector) {
+  let sink = ROTATION_SINK.with(|s| s.borrow().clone());
+  if let Some(sink) = sink {
+    sink(server, spent_refresh, rotated);
+  }
+}
+
+/// Adopt `rotated`'s token pair into `shared` when `shared` still holds the
+/// refresh token that rotation spent on the same server. A connector that
+/// already moved on (newer login, other server) is left alone.
+pub(crate) fn adopt_rotation(
+  shared: &mut CloudConnector,
+  server: &str,
+  spent_refresh: &str,
+  rotated: &CloudConnector,
+) -> bool {
+  if canonicalize_cloud_url(shared.base_url()) != server
+    || shared.refresh_token() != Some(spent_refresh)
+  {
+    return false;
+  }
+  RotatedSession::from_connector(rotated).apply_to(shared);
+  true
+}
+
+/// Persist `rotated`'s pair over the vault's saved credential for `server`.
+///
+/// Only while a credential for that server still exists (logout and expiry
+/// clear it, so a late rotation cannot resurrect a signed-out session) and
+/// belongs to the same account. The saved refresh token is deliberately NOT
+/// required to equal the spent one: a vault left behind by an earlier dropped
+/// rotation must be able to catch up, or it stays a guaranteed replay.
+pub(crate) fn persist_rotation_if_owned(
+  vault: &VaultStore,
+  server: &str,
+  rotated: &CloudConnector,
+) -> bool {
+  let Some((email, account_id, _, _)) = vault.saved_server_credential_record(server) else {
+    return false;
+  };
+  if let Some(uid) = rotated.user_id()
+    && !uid.is_empty()
+    && !account_id.is_empty()
+    && uid != account_id
+  {
+    return false;
+  }
+  let (Some(access), Some(refresh)) = (rotated.access_token(), rotated.refresh_token()) else {
+    return false;
+  };
+  if access.trim().is_empty() || refresh.trim().is_empty() {
+    return false;
+  }
+  vault
+    .save_server_credential_with_refresh(server, &email, access, refresh)
+    .is_ok()
 }
 
 /// Clear any cached single-flight token rotations for `server_url` (called on
@@ -323,10 +402,16 @@ pub async fn refresh_session_single_flight(
         })
       };
       #[cfg(not(target_arch = "wasm32"))]
+      let spent_refresh = conn.refresh_token().map(str::to_string);
+      #[cfg(not(target_arch = "wasm32"))]
       let refresh_res = conn.refresh_session().await;
 
       match refresh_res {
         Ok(()) => {
+          #[cfg(not(target_arch = "wasm32"))]
+          if let Some(spent) = spent_refresh.as_deref() {
+            notify_rotation(&canonicalize_cloud_url(conn.base_url()), spent, conn);
+          }
           let rot = RotatedSession::from_connector(conn);
           let pair = rot.token_pair();
           guard.complete(Ok(rot));
@@ -2445,6 +2530,84 @@ impl CloudSessionHandles {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  const SRV: &str = "https://mica.example.test";
+
+  fn conn_with(access: &str, refresh: &str, uid: &str) -> CloudConnector {
+    CloudConnector::new(CloudConfig {
+      server_url: SRV.to_string(),
+      access_token: Some(access.to_string()),
+      email: Some("a@example.test".to_string()),
+    })
+    .with_refresh_token(Some(refresh.to_string()))
+    .with_user_id(Some(uid.to_string()))
+  }
+
+  // #195: a rotation led by a task-local clone must reach the shared
+  // connector, or its next refresh replays the spent token and the server
+  // revokes the whole sign-in.
+  #[test]
+  fn rotation_is_adopted_by_shared_connector_still_holding_spent_token() {
+    let mut shared = conn_with("a0", "r0", "u1");
+    let rotated = conn_with("a1", "r1", "u1");
+    assert!(adopt_rotation(&mut shared, SRV, "r0", &rotated));
+    assert_eq!(shared.access_token(), Some("a1"));
+    assert_eq!(shared.refresh_token(), Some("r1"));
+  }
+
+  #[test]
+  fn rotation_never_overwrites_a_connector_that_moved_on() {
+    let mut newer_login = conn_with("b0", "s0", "u2");
+    let rotated = conn_with("a1", "r1", "u1");
+    assert!(!adopt_rotation(&mut newer_login, SRV, "r0", &rotated));
+    assert_eq!(newer_login.refresh_token(), Some("s0"));
+    let mut other_server = conn_with("a0", "r0", "u1");
+    assert!(!adopt_rotation(
+      &mut other_server,
+      "https://other.test",
+      "r0",
+      &rotated
+    ));
+    assert_eq!(other_server.refresh_token(), Some("r0"));
+  }
+
+  #[test]
+  fn rotation_is_persisted_even_when_vault_lags_behind() {
+    let vault = VaultStore::in_memory();
+    // The vault still holds r0 although memory already rotated to r1 once
+    // (the old dropped-rotation bug); the next rotation must still land.
+    vault
+      .save_server_credential_full(SRV, "a@example.test", "u1", "a0", "r0")
+      .unwrap();
+    assert!(persist_rotation_if_owned(
+      &vault,
+      SRV,
+      &conn_with("a2", "r2", "u1")
+    ));
+    let (_, _, tok, refresh) = vault.saved_server_credential_record(SRV).unwrap();
+    assert_eq!((tok.as_str(), refresh.as_str()), ("a2", "r2"));
+  }
+
+  #[test]
+  fn rotation_does_not_resurrect_signed_out_or_foreign_credentials() {
+    let vault = VaultStore::in_memory();
+    assert!(!persist_rotation_if_owned(
+      &vault,
+      SRV,
+      &conn_with("a1", "r1", "u1")
+    ));
+    assert!(vault.saved_server_credential_record(SRV).is_none());
+    vault
+      .save_server_credential_full(SRV, "b@example.test", "u2", "b0", "s0")
+      .unwrap();
+    assert!(!persist_rotation_if_owned(
+      &vault,
+      SRV,
+      &conn_with("a1", "r1", "u1")
+    ));
+    let (_, _, _, refresh) = vault.saved_server_credential_record(SRV).unwrap();
+    assert_eq!(refresh, "s0");
+  }
 
   #[test]
   fn canonicalize_cloud_url_adds_scheme_and_strips_slash() {
