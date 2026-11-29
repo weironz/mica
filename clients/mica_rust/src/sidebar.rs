@@ -62,8 +62,8 @@ pub struct SidebarCallbacks {
   pub on_rename_view: Rc<dyn Fn(Uuid, String)>,
   pub on_trash_view: Rc<dyn Fn(Uuid)>,
   pub on_move_view: Rc<dyn Fn(Uuid, i32)>,
-  pub on_open_board: Rc<dyn Fn()>,
-  pub on_restore_view: Rc<dyn Fn(Uuid)>,
+  /// Double-click on a folder row: open its overview pane.
+  pub on_open_folder_overview: Rc<dyn Fn(Uuid)>,
   pub on_open_search: Rc<dyn Fn()>,
   pub on_open_settings: Rc<dyn Fn()>,
   pub on_toggle_workspace_menu: Rc<dyn Fn()>,
@@ -104,8 +104,7 @@ impl Default for SidebarCallbacks {
       on_rename_view: noop_us(),
       on_trash_view: noop_u(),
       on_move_view: Rc::new(|_, _| {}),
-      on_open_board: noop0(),
-      on_restore_view: noop_u(),
+      on_open_folder_overview: noop_u(),
       on_open_search: noop0(),
       on_open_settings: noop0(),
       on_toggle_workspace_menu: noop0(),
@@ -1514,6 +1513,12 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
                     }
                     return;
                   }
+                  if row.is_folder && e.clicks >= 2 {
+                    // The first click already toggled; the second opens the
+                    // overview instead of toggling back.
+                    (ctx_press.cb.on_open_folder_overview)(row.view_id);
+                    return;
+                  }
                   if row.is_folder {
                     ctx_press.tree.borrow_mut().toggle_expanded(row.view_id);
                     ctx_press
@@ -2478,7 +2483,21 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
                 context_menu.set(None);
                 (cb_dup.on_duplicate_view)(view_id);
               },
-            ));
+            ))
+            .child(menu_item_row("ctx-move-up", "上移", dark_mode, false, {
+              let mv = ctx_in.cb.on_move_view.clone();
+              move || {
+                context_menu.set(None);
+                mv(view_id, -1);
+              }
+            }))
+            .child(menu_item_row("ctx-move-down", "下移", dark_mode, false, {
+              let mv = ctx_in.cb.on_move_view.clone();
+              move || {
+                context_menu.set(None);
+                mv(view_id, 1);
+              }
+            }));
 
           if is_folder {
             let (tree_tog, rev_tog) = (ctx_in.tree.clone(), ctx_in.tree_rev);

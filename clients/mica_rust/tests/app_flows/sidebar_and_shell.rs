@@ -1149,3 +1149,156 @@ fn regression_new_page_focuses_title_and_new_folder_starts_inline_rename() {
     .unwrap();
   app.wait_for("margin").unwrap();
 }
+
+// 右键「上移」 moves a tree row above its previous sibling (the sidebar's
+// on_move_view used to be passed in and never called).
+#[test]
+fn regression_sidebar_context_menu_move_up_reorders_row() {
+  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:sidebar-row-0").unwrap();
+  for name in ["Alpha page", "Beta page"] {
+    app.press("id:new-page-btn").unwrap();
+    app.wait_for("id:page-title-input").unwrap();
+    app.press_key("mod+a").unwrap();
+    app.type_text("id:page-title-input", name).unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for(name).unwrap();
+  }
+  // The texts laid out inside `sidebar-row-{i}` (walking parent links).
+  let row_texts = |app: &mut Headless, i: usize| -> Vec<String> {
+    let nodes = app.screen().layout_nodes();
+    let id = format!("sidebar-row-{i}");
+    let Some(row) = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some(id.as_str()))
+    else {
+      return Vec::new();
+    };
+    let row_id = row.id;
+    let parent_of: std::collections::HashMap<_, _> =
+      nodes.iter().map(|n| (n.id, n.parent)).collect();
+    let inside = |start| {
+      let mut cur = start;
+      for _ in 0..64 {
+        if cur == row_id {
+          return true;
+        }
+        match parent_of.get(&cur) {
+          Some(&p) if p != cur => cur = p,
+          _ => return false,
+        }
+      }
+      false
+    };
+    let out: Vec<String> = nodes
+      .iter()
+      .filter(|n| inside(n.id))
+      .filter_map(|n| n.text.as_ref().map(|t| t.text.text.clone()))
+      .collect();
+    out
+  };
+  let find = |app: &mut Headless, name: &str| -> usize {
+    (0..16)
+      .find(|&i| row_texts(app, i).iter().any(|t| t == name))
+      .unwrap_or_else(|| panic!("no sidebar row shows {name}"))
+  };
+  // Keyed rows keep their test id when they move, so compare screen position.
+  let row_y = |app: &mut Headless, i: usize| -> f32 {
+    let id = format!("sidebar-row-{i}");
+    app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some(id.as_str()))
+      .map(|n| n.bounds.origin.y.0)
+      .unwrap()
+  };
+  let (a, b) = (find(&mut app, "Alpha page"), find(&mut app, "Beta page"));
+  assert_eq!(b, a + 1, "Beta is created right after Alpha");
+  app.right_click(&format!("id:sidebar-row-{b}")).unwrap();
+  app.wait_for("id:ctx-move-up").unwrap();
+  app.press("id:ctx-move-up").unwrap();
+  app.settle();
+  assert!(
+    row_y(&mut app, b) < row_y(&mut app, a),
+    "Beta must now be drawn above Alpha"
+  );
+}
+
+// With no page open (the last one trashed) the editor area shows the start
+// pane instead of an editable blank page; 新建页面 there opens a page.
+#[test]
+fn regression_empty_workspace_shows_home_screen_and_creates_page() {
+  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  assert!(
+    app
+      .wait_for_gone("id:home-screen", std::time::Duration::from_millis(50))
+      .is_ok(),
+    "a page is open, so no start pane"
+  );
+  // Expand 知识库 and trash its only page, the one that is open.
+  app.press("id:sidebar-row-0").unwrap();
+  app.wait_for("id:sidebar-row-1").unwrap();
+  app.right_click("id:sidebar-row-1").unwrap();
+  app.wait_for("id:ctx-delete").unwrap();
+  app.press("id:ctx-delete").unwrap();
+  app.settle();
+  app.wait_for("id:home-screen").unwrap();
+  app.press("id:home-new-page-btn").unwrap();
+  app
+    .wait_for_gone("id:home-screen", std::time::Duration::from_millis(800))
+    .unwrap();
+}
+
+// Double-clicking a folder opens its overview (children as cards + breadcrumb);
+// opening a card returns to the editor on that page.
+#[test]
+fn regression_folder_double_click_opens_overview_pane() {
+  use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
+
+  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  let folder = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("sidebar-row-0"))
+    .expect("知识库 folder row");
+  let local = point(px(40.0), px(folder.bounds.size.height.0 * 0.5));
+  let page = point(
+    folder.bounds.origin.x + local.x,
+    folder.bounds.origin.y + local.y,
+  );
+  for clicks in [1, 2] {
+    app.engine().control().dispatch_event(
+      folder.id,
+      EventKind::Press,
+      EventPayload::Press(PressEvent {
+        position: local,
+        page_position: page,
+        modifiers: Modifiers::default(),
+        clicks,
+      }),
+    );
+    app.settle();
+  }
+  app.wait_for("id:overview-pane").unwrap();
+  app.wait_for("id:overview-crumb-0").unwrap();
+  app.wait_for("全部页面").unwrap();
+  app.wait_for("id:overview-card-0").unwrap();
+  app.press("id:overview-card-0").unwrap();
+  app
+    .wait_for_gone("id:overview-pane", std::time::Duration::from_millis(800))
+    .unwrap();
+  app.wait_for("id:mica-rich-editor").unwrap();
+}

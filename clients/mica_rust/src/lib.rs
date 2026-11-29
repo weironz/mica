@@ -44,6 +44,7 @@ pub mod editor_slash;
 pub mod editor_view;
 pub mod emoji_picker;
 mod focus_utils;
+mod folder_overview;
 pub mod graph_dialog;
 pub mod image_blocks;
 pub mod mica_icons;
@@ -128,6 +129,8 @@ use crate::{
 
 pub(crate) const MODE_DOC: u8 = 0;
 const MODE_BOARD: u8 = 1;
+/// Folder / workspace overview pane (`folder_overview`).
+const MODE_FOLDER: u8 = 2;
 const DEFAULT_BOARD_ID: &str = "workspace-default-board";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -783,6 +786,28 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     allow_local,
     account_email,
   );
+  // Share the local caret with peers in the same document room (their
+  // positions arrive in `presence_users`). Only real moves are sent; the
+  // server's per-connection presence budget bounds the rate.
+  {
+    let (ds, br) = (doc_sync.clone(), bridge.clone());
+    type Caret = (Option<String>, Option<i64>);
+    let last_sent: Rc<RefCell<Option<Caret>>> = Rc::new(RefCell::new(None));
+    effect(move || {
+      let caret = br.selection_signal().get().map(|sel| {
+        let pos = sel.focus_pos();
+        (br.block_at(pos.node).map(|b| b.id), i64::from(pos.offset))
+      });
+      let next = match caret {
+        Some((block, offset)) => (block, Some(offset)),
+        None => (None, None),
+      };
+      if last_sent.borrow().as_ref() != Some(&next) {
+        *last_sent.borrow_mut() = Some(next.clone());
+        ds.send_presence_cursor(next.0, next.1);
+      }
+    });
+  }
   let views_watcher = doc_sync_session::ViewsWsWatcher::new(
     vault.clone(),
     cloud_connector.clone(),
@@ -1810,6 +1835,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let v = vault.clone();
     let reload = reload_tree_from_vault.clone();
     let cs = cloud_session.clone();
+    let tree_t = tree.clone();
+    let open_next = open_doc_internal.clone();
     Rc::new(move |vid: Uuid| {
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
@@ -1820,7 +1847,50 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       {
         focused_nav_id.set(None);
       }
+      // Documents behind the trashed views (looked up before the reload drops them).
+      let trashed_docs: Vec<Uuid> = {
+        let t = tree_t.borrow();
+        std::iter::once(vid)
+          .chain(trashed.iter().copied())
+          .filter_map(|id| t.get(id).map(|v| v.object_id))
+          .collect()
+      };
       reload();
+      // A trashed page must not stay open and editable: close its tabs and
+      // move to the next open one, or to the start pane when none remain.
+      if active_doc
+        .get_untracked()
+        .is_some_and(|d| trashed_docs.contains(&d))
+      {
+        let remaining: Vec<OpenTab> = open_tabs
+          .get_untracked()
+          .into_iter()
+          .filter(|t| !trashed_docs.contains(&t.doc_id))
+          .collect();
+        if let Some(next) = remaining.first().cloned() {
+          open_tabs.set(remaining);
+          active_tab_idx.set(0);
+          open_next(next.doc_id, next.title, false, false);
+        } else {
+          cs.close_active_doc();
+        }
+      } else {
+        let tabs = open_tabs.get_untracked();
+        if tabs.iter().any(|t| trashed_docs.contains(&t.doc_id)) {
+          let active = active_doc.get_untracked();
+          let kept: Vec<OpenTab> = tabs
+            .into_iter()
+            .filter(|t| !trashed_docs.contains(&t.doc_id))
+            .collect();
+          active_tab_idx.set(
+            kept
+              .iter()
+              .position(|t| Some(t.doc_id) == active)
+              .unwrap_or(0),
+          );
+          open_tabs.set(kept);
+        }
+      }
       cs.spawn_cloud_op("云端移入回收站", move |c| async move {
         c.delete_view(cur_ws, vid).await
       });
@@ -2349,6 +2419,36 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let open_s = on_open_search_with.clone();
     Rc::new(move || open_s(None, false))
   };
+  // Folder overview pane: which folder (None = workspace root) and its data.
+  let overview_folder: Signal<Option<Uuid>> = signal(None);
+  let overview_items: Signal<Vec<workspace_views::OverviewItem>> = signal(Vec::new());
+  let overview_crumbs: Signal<Vec<(Option<Uuid>, String)>> = signal(Vec::new());
+  {
+    let tree_o = tree.clone();
+    effect(move || {
+      tree_rev.get();
+      let folder = overview_folder.get();
+      if active_mode.get() != MODE_FOLDER {
+        return;
+      }
+      let t = tree_o.borrow();
+      overview_items.set(folder_overview::overview_items(&t, folder));
+      overview_crumbs.set(folder_overview::breadcrumb(&t, folder));
+    });
+  }
+  // Empty-tab start pane (`home_screen_view`): recently edited pages.
+  let home_recents: Signal<Vec<(Uuid, String, String)>> = signal(Vec::new());
+  {
+    let tree_h = tree.clone();
+    effect(move || {
+      tree_rev.get();
+      let items = search_view::derive_recents_from_tree(&tree_h.borrow())
+        .into_iter()
+        .map(|r| (r.document_id, r.title, r.relative_time))
+        .collect();
+      home_recents.set(items);
+    });
+  }
 
   let on_open_settings: Rc<dyn Fn()> = {
     let close_p = close_all_popovers.clone();
@@ -2565,14 +2665,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_rename_view: on_rename_view.clone(),
     on_trash_view: on_trash_view.clone(),
     on_move_view,
-    on_open_board: Rc::new(move || {
-      active_mode.set(if active_mode.get_untracked() == MODE_BOARD {
-        MODE_DOC
-      } else {
-        MODE_BOARD
-      });
+    on_open_folder_overview: Rc::new(move |fid: Uuid| {
+      overview_folder.set(Some(fid));
+      active_mode.set(MODE_FOLDER);
     }),
-    on_restore_view: on_restore_view.clone(),
     on_open_search: on_open_search.clone(),
     on_open_settings: on_open_settings.clone(),
     on_toggle_workspace_menu: Rc::new(move || {
@@ -3670,6 +3766,43 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                   move || editor_view::editor_view(br.clone(), hdr.clone(), dark_mode)
                 }))
                 .child(when(
+                  move || {
+                    active_mode.get() == MODE_DOC
+                      && active_doc.get().is_none()
+                      && !doc_loading.get()
+                      && doc_load_error.get().is_none()
+                  },
+                  {
+                    let (np, os, sel, tree_o) = (
+                      on_new_page.clone(),
+                      on_open_search.clone(),
+                      on_select_doc.clone(),
+                      tree.clone(),
+                    );
+                    move || {
+                      let (sel, tree_o) = (sel.clone(), tree_o.clone());
+                      view().absolute().inset_0().z_index(5).child(
+                        workspace_views::home_screen_view(
+                          home_recents,
+                          dark_mode,
+                          np.clone(),
+                          os.clone(),
+                          Rc::new(move |doc_id: Uuid| {
+                            let title = tree_o
+                              .borrow()
+                              .all_live_rows()
+                              .into_iter()
+                              .find(|r| r.object_id == doc_id)
+                              .map(|r| r.name)
+                              .unwrap_or_default();
+                            sel(doc_id, title);
+                          }),
+                        ),
+                      )
+                    }
+                  },
+                ))
+                .child(when(
                   move || active_mode.get() == MODE_DOC && doc_loading.get(),
                   move || app_chrome::render_doc_loading_skeleton(active_title, dark_mode),
                 ))
@@ -3719,6 +3852,41 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                     }
                   },
                 ))
+                .child(when(move || active_mode.get() == MODE_FOLDER, {
+                  let (sel, np) = (on_select_doc.clone(), on_new_page.clone());
+                  let tree_f = tree.clone();
+                  move || {
+                    let (sel, tree_f) = (sel.clone(), tree_f.clone());
+                    workspace_views::overview_pane_view(
+                      overview_crumbs,
+                      overview_items,
+                      dark_mode,
+                      Rc::new(move |id: Uuid, is_folder: bool| {
+                        if is_folder {
+                          overview_folder.set(Some(id));
+                        } else {
+                          let title = tree_f
+                            .borrow()
+                            .all_live_rows()
+                            .into_iter()
+                            .find(|r| r.object_id == id)
+                            .map(|r| r.name)
+                            .unwrap_or_default();
+                          active_mode.set(MODE_DOC);
+                          sel(id, title);
+                        }
+                      }),
+                      Rc::new(move |f: Option<Uuid>| overview_folder.set(f)),
+                      {
+                        let np = np.clone();
+                        Rc::new(move || {
+                          active_mode.set(MODE_DOC);
+                          np();
+                        })
+                      },
+                    )
+                  }
+                }))
                 .child(when(move || active_mode.get() == MODE_BOARD, {
                   let bs = board_session.clone();
                   let pb = on_persist_board.clone();

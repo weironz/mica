@@ -1133,16 +1133,7 @@ impl CloudSessionHandles {
         self.doc_sync.close();
       }
     } else {
-      self.doc_sync.close();
-      self.doc_loading.set(false);
-      self.doc_load_error.set(None);
-      self.active_doc.set(None);
-      self.active_doc_id_str.set(String::new());
-      self.active_title.set("暂无页面".to_string());
-      self.active_is_favorite.set(false);
-      self.bridge.load_markdown("");
-      self.open_tabs.set(Vec::new());
-      self.active_tab_idx.set(0);
+      self.close_active_doc();
     }
 
     if is_cloud && self.is_cloud_signed_in.get_untracked() && !ws_id.is_nil() {
@@ -1155,6 +1146,21 @@ impl CloudSessionHandles {
     (self.refresh_favorite_pages)();
     self.active_mode.set(MODE_DOC);
     (self.sync_tree_snapshots)();
+  }
+
+  /// Leave the editor with no page open (the start pane shows instead): used
+  /// when a workspace has no pages and when the last open page is trashed.
+  pub(crate) fn close_active_doc(&self) {
+    self.doc_sync.close();
+    self.doc_loading.set(false);
+    self.doc_load_error.set(None);
+    self.active_doc.set(None);
+    self.active_doc_id_str.set(String::new());
+    self.active_title.set("暂无页面".to_string());
+    self.active_is_favorite.set(false);
+    self.bridge.load_markdown("");
+    self.open_tabs.set(Vec::new());
+    self.active_tab_idx.set(0);
   }
 
   /// Lightweight sidebar-only tree refresh triggered by `/ws/workspaces/{ws}/views`

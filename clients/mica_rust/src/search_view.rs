@@ -842,7 +842,7 @@ pub fn matching_workspaces(
     .collect()
 }
 
-fn derive_recents_from_tree(tree: &PageTreeModel) -> Vec<SearchRecentItem> {
+pub(crate) fn derive_recents_from_tree(tree: &PageTreeModel) -> Vec<SearchRecentItem> {
   let now = Utc::now();
   let mut pages = Vec::new();
   for row in tree.all_live_rows() {

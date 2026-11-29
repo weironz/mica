@@ -344,7 +344,6 @@ impl DocSyncController {
   }
 
   /// Broadcast the local caret position to remote peers in the same document room.
-  #[allow(dead_code)]
   pub(crate) fn send_presence_cursor(&self, block_id: Option<String>, offset: Option<i64>) {
     let (sgen, effects) = {
       let mut inner = self.inner.borrow_mut();

@@ -25,8 +25,6 @@ use uuid::Uuid;
 /// Schema identifier embedded in exported `.mica.json` workspace bundles.
 pub const WORKSPACE_BUNDLE_FORMAT: &str = "mica-workspace-bundle-v1";
 
-const DEFAULT_DOC_FALLBACK: &str = "untitled";
-const DEFAULT_WORKSPACE_FALLBACK: &str = "mica-workspace";
 const MAX_FILENAME_CHARS: usize = 80;
 
 /// Single page entry inside a [`WorkspaceBundle`].
@@ -875,7 +873,7 @@ pub async fn pick_import_folder() -> Result<Option<PathBuf>, String> {
   }
 }
 
-// ── Legacy / Direct Disk Export & Import Helpers ─────────────────────────────
+// ── Direct Disk Import Helpers (and the save-dialog fallback directory) ───────
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn default_export_dir() -> PathBuf {
@@ -883,107 +881,6 @@ pub fn default_export_dir() -> PathBuf {
     .or_else(dirs_next::desktop_dir)
     .unwrap_or_else(std::env::temp_dir)
     .join("mica-exports")
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn write_export_file(dir: &Path, filename: &str, content: &str) -> Result<String, String> {
-  std::fs::create_dir_all(dir)
-    .map_err(|e| format!("failed to create export directory {}: {e}", dir.display()))?;
-  let target = dir.join(filename);
-  std::fs::write(&target, content)
-    .map_err(|e| format!("failed to write export file {}: {e}", target.display()))?;
-  Ok(target.display().to_string())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn export_markdown_to_dir(dir: &Path, title: &str, markdown: &str) -> Result<String, String> {
-  let stem = sanitize_filename(title, DEFAULT_DOC_FALLBACK);
-  write_export_file(dir, &format!("{stem}.md"), markdown)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn export_html_to_dir(dir: &Path, title: &str, html_body: &str) -> Result<String, String> {
-  let stem = sanitize_filename(title, DEFAULT_DOC_FALLBACK);
-  let html_doc = wrap_standalone_html(title, html_body);
-  write_export_file(dir, &format!("{stem}.html"), &html_doc)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn export_workspace_bundle_to_dir(
-  dir: &Path,
-  workspace_name: &str,
-  pages: &[(String, String)],
-) -> Result<String, String> {
-  let stem = sanitize_filename(workspace_name, DEFAULT_WORKSPACE_FALLBACK);
-  let json = serialize_workspace_bundle(workspace_name, pages)?;
-  write_export_file(dir, &format!("{stem}.mica.json"), &json)
-}
-
-/// Export a Markdown document to `<Downloads|Desktop|temp>/mica-exports/<safe_title>.md`
-/// on desktop and return the written file path, or return a summary string on `wasm32`.
-pub fn export_markdown_file(title: &str, markdown: &str) -> Result<String, String> {
-  #[cfg(not(target_arch = "wasm32"))]
-  {
-    export_markdown_to_dir(&default_export_dir(), title, markdown)
-  }
-  #[cfg(target_arch = "wasm32")]
-  {
-    let filename = format!("{}.md", sanitize_filename(title, DEFAULT_DOC_FALLBACK));
-    crate::web_runtime::web_download_bytes(
-      &filename,
-      "text/markdown;charset=utf-8",
-      markdown.as_bytes(),
-    )?;
-    Ok(format!("已下载 {filename}（{} 字节）", markdown.len()))
-  }
-}
-
-/// Wrap `html_body` in a standalone warm-paper HTML5 document (`#FFFFFF` /
-/// `#37352F`), write it to `<export_dir>/<safe_title>.html` on desktop, and
-/// return the written path (or a summary string on `wasm32`).
-pub fn export_html_file(title: &str, html_body: &str) -> Result<String, String> {
-  #[cfg(not(target_arch = "wasm32"))]
-  {
-    export_html_to_dir(&default_export_dir(), title, html_body)
-  }
-  #[cfg(target_arch = "wasm32")]
-  {
-    let filename = format!("{}.html", sanitize_filename(title, DEFAULT_DOC_FALLBACK));
-    let doc = wrap_standalone_html(title, html_body);
-    crate::web_runtime::web_download_bytes(&filename, "text/html;charset=utf-8", doc.as_bytes())?;
-    Ok(format!("已下载 {filename}（{} 字节）", doc.len()))
-  }
-}
-
-/// Export all workspace pages as a `mica-workspace-bundle-v1` JSON file to
-/// `<export_dir>/<safe_ws>.mica.json` on desktop, returning the written path
-/// (or a summary string on `wasm32`).
-pub fn export_workspace_bundle(
-  workspace_name: &str,
-  pages: &[(String, String)],
-) -> Result<String, String> {
-  #[cfg(not(target_arch = "wasm32"))]
-  {
-    export_workspace_bundle_to_dir(&default_export_dir(), workspace_name, pages)
-  }
-  #[cfg(target_arch = "wasm32")]
-  {
-    let filename = format!(
-      "{}.mica.json",
-      sanitize_filename(workspace_name, DEFAULT_WORKSPACE_FALLBACK)
-    );
-    let json = serialize_workspace_bundle(workspace_name, pages)?;
-    crate::web_runtime::web_download_bytes(
-      &filename,
-      "application/json;charset=utf-8",
-      json.as_bytes(),
-    )?;
-    Ok(format!(
-      "已下载 {filename}（{} 篇页面，{} 字节）",
-      pages.len(),
-      json.len()
-    ))
-  }
 }
 
 /// Read a UTF-8 `.md` file from disk on desktop and return
@@ -1109,9 +1006,12 @@ mod tests {
   #[test]
   fn markdown_export_and_import_round_trip() {
     let dir = temp_test_dir("md");
+    std::fs::create_dir_all(&dir).expect("create temp dir");
     let body = "# 架构记录\n\n纯 Rust 导出与导入测试。\n\n- 条目 1\n- 条目 2\n";
-    let written = export_markdown_to_dir(&dir, "架构记录: v1/2", body).expect("export md");
-    assert!(written.ends_with(".md"));
+    let stem = sanitize_filename("架构记录: v1/2", "untitled");
+    let path = dir.join(format!("{stem}.md"));
+    std::fs::write(&path, body).expect("write md fixture");
+    let written = path.display().to_string();
 
     let (title, imported) = import_markdown_from_path(&written).expect("import md");
     assert_eq!(title, "架构记录-v1-2");
@@ -1132,35 +1032,19 @@ mod tests {
     let _ = std::fs::remove_dir_all(&dir);
   }
 
-  #[cfg(not(target_arch = "wasm32"))]
   #[test]
-  fn html_and_workspace_bundle_export_round_trip() {
-    let dir = temp_test_dir("bundle");
-
-    let html_path =
-      export_html_to_dir(&dir, "会议纪要", "<h1>会议纪要</h1><p>内容</p>").expect("export html");
-    let html_raw = std::fs::read_to_string(&html_path).expect("read html");
-    assert!(html_raw.contains("<title>会议纪要</title>"));
-    assert!(html_raw.contains("<h1>会议纪要</h1>"));
-
+  fn workspace_bundle_serializes_every_page() {
     let pages = vec![
       ("首页".to_string(), "# 首页\n\n欢迎".to_string()),
       ("路线图".to_string(), "- M3 完成".to_string()),
     ];
-    let bundle_path =
-      export_workspace_bundle_to_dir(&dir, "Mica 本地工作区", &pages).expect("export bundle");
-    assert!(bundle_path.ends_with(".mica.json"));
-
-    let raw_json = std::fs::read_to_string(&bundle_path).expect("read bundle");
+    let raw_json = serialize_workspace_bundle("Mica 本地工作区", &pages).expect("bundle json");
     let parsed: WorkspaceBundle = serde_json::from_str(&raw_json).expect("parse bundle json");
     assert_eq!(parsed.format, WORKSPACE_BUNDLE_FORMAT);
     assert_eq!(parsed.workspace_name, "Mica 本地工作区");
     assert_eq!(parsed.page_count, 2);
-    assert_eq!(parsed.pages.len(), 2);
     assert_eq!(parsed.pages[0].title, "首页");
     assert_eq!(parsed.pages[1].markdown, "- M3 完成");
-
-    let _ = std::fs::remove_dir_all(&dir);
   }
 
   #[test]
