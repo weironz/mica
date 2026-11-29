@@ -27,6 +27,15 @@ bash scripts/test-migration-tracking.sh
 
 note "structure: per-unit size gate"
 bash scripts/check-file-size.sh
+note "CI, release and deploy script regressions (same list as ci.yml structure)"
+bash scripts/test-release-workflow.sh
+for t in ci-paths structure-gate rust-audit release-version release-canary \
+         release-site-canary ship smoke-installer verify-prod; do
+  bash "scripts/test-$t.sh"
+done
+python3 scripts/test-compose-api-env.py
+python3 scripts/test-release-cli-matrix.py
+bash scripts/nginx-limit-check.sh
 
 if [ "$part" = all ] || [ "$part" = rust ]; then
   note "rust: fmt (--check, as CI)"
@@ -45,7 +54,9 @@ if [ "$part" = all ] || [ "$part" = rust ]; then
   note "rust: migrations"
   cargo run -q -p mica-infra --example apply_migrations
   note "rust: tests"
-  cargo_receipt 500 cargo test --workspace
+  cargo_receipt 550 cargo test --workspace
+  cargo_receipt 70 cargo test -p mica-editor
+  cargo_receipt 30 cargo test -p mica-client
   note "rust: mica-core gated SQLite store"
   cargo_receipt 1 cargo test -p mica-core --features store
   note "rust: mica-md shipped examples"
@@ -58,7 +69,7 @@ if [ "$part" = all ] || [ "$part" = client ]; then
   note "client: clients/mica_rust clippy (-D warnings)"
   cargo clippy --manifest-path clients/mica_rust/Cargo.toml --all-targets -- -D warnings
   note "client: clients/mica_rust unit + storage/sync + headless E2E tests"
-  cargo_receipt 15 cargo test --manifest-path clients/mica_rust/Cargo.toml
+  cargo_receipt 110 cargo test --manifest-path clients/mica_rust/Cargo.toml
   note "client: clients/mica_rust native binary build"
   cargo build --manifest-path clients/mica_rust/Cargo.toml --bin mica-rust
 fi

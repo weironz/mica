@@ -117,6 +117,19 @@ jobs:
           bash scripts/test-migration-tracking.sh
       - name: Check Rust file-size gate
         run: bash scripts/check-file-size.sh
+      # Offline self-tests of the CI/release/deploy scripts (stubbed curl, gh,
+      # docker and fixture repos) and the nginx body-size rule. They dropped out
+      # of every gate in the Flutter retirement; test-verify-prod.sh then
+      # drifted from verify-prod.sh unnoticed.
+      - name: CI, release and deploy script regressions
+        run: |
+          for t in ci-paths structure-gate rust-audit release-version release-canary \
+                   release-site-canary ship smoke-installer verify-prod; do
+            bash "scripts/test-$t.sh"
+          done
+          python3 scripts/test-compose-api-env.py
+          python3 scripts/test-release-cli-matrix.py
+          bash scripts/nginx-limit-check.sh
       - uses: ./.github/actions/setup-rust
       - name: rustfmt (deny drift)
         run: cargo fmt --all --check
