@@ -295,10 +295,10 @@ pub fn fold_hourly_to_daily(
     if tracked_created_docs.contains(&doc.document_id) {
       continue;
     }
-    if let Some(since) = tracking_since_secs {
-      if doc.created_at_secs >= since {
-        continue;
-      }
+    if let Some(since) = tracking_since_secs
+      && doc.created_at_secs >= since
+    {
+      continue;
     }
     let local_day = (doc.created_at_secs + tz_offset_secs).div_euclid(86_400);
     if local_day < window_min_day || local_day > today_local_day {

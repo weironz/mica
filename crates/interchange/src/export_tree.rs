@@ -344,10 +344,11 @@ impl<'a> TreeExport<'a> {
         }
         dir.push_str(base);
         manifest_pages.push(manifest_entry(node, &dir, "folder"));
-      } else if node.object_type == "document" && has_payload(&node.object_id) {
-        if let Some(path) = self.path_by_view.get(&node.id) {
-          manifest_pages.push(manifest_entry(node, path, "document"));
-        }
+      } else if node.object_type == "document"
+        && has_payload(&node.object_id)
+        && let Some(path) = self.path_by_view.get(&node.id)
+      {
+        manifest_pages.push(manifest_entry(node, path, "document"));
       }
     }
     if manifest_pages.is_empty() {
@@ -385,10 +386,10 @@ impl<'a> TreeExport<'a> {
       if b.kind != "image" {
         continue;
       }
-      if let Some(id) = b.data.get("file_id").and_then(|v| v.as_str()) {
-        if !wanted.iter().any(|w| w == id) {
-          wanted.push(id.to_string());
-        }
+      if let Some(id) = b.data.get("file_id").and_then(|v| v.as_str())
+        && !wanted.iter().any(|w| w == id)
+      {
+        wanted.push(id.to_string());
       }
     }
     wanted

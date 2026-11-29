@@ -167,10 +167,10 @@ pub async fn update_view(
   // An emoji is one grapheme; anything longer is either a mistake or someone
   // trying to stuff a label in here. Bound it rather than letting the tree render
   // arbitrary text where an icon goes.
-  if let Some(icon) = payload.icon.as_deref() {
-    if icon.chars().count() > 8 {
-      return Err(ApiError::BadRequest("icon is too long".into()));
-    }
+  if let Some(icon) = payload.icon.as_deref()
+    && icon.chars().count() > 8
+  {
+    return Err(ApiError::BadRequest("icon is too long".into()));
   }
   let view = sqlx::query_as::<_, View>(concat!(
     r#"

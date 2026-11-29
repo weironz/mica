@@ -8,12 +8,12 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 
 use crate::store::{LocalStore, StoreError};
 use crate::usage_stats::{
-  fold_hourly_to_daily, format_unix_rfc3339, ActivitySource, HourlyActivityRow, UsageHealth,
-  UsageStatsActivity, UsageStatsOverview, UsageSummary, WorkspaceUsageItem,
+  ActivitySource, HourlyActivityRow, UsageHealth, UsageStatsActivity, UsageStatsOverview,
+  UsageSummary, WorkspaceUsageItem, fold_hourly_to_daily, format_unix_rfc3339,
 };
 
 /// Optional per-workspace file/blob metrics supplied by the desktop shell when

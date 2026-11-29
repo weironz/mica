@@ -76,9 +76,9 @@ fn deleting_the_anchored_text_orphans_the_thread() {
   let mut doc = doc_with("hello world");
   let anchor = doc.sticky_for_range("a", 6, "a", 11).expect("anchor");
   doc.text_delete("a", 6, 5); // delete "world"
-                              // Either outcome is an orphan, and the caller must treat them alike: yrs
-                              // keeps tombstones, so the indexes may still resolve with the range collapsed
-                              // to zero length rather than failing outright.
+  // Either outcome is an orphan, and the caller must treat them alike: yrs
+  // keeps tombstones, so the indexes may still resolve with the range collapsed
+  // to zero length rather than failing outright.
   match doc.resolve_range(&anchor) {
     None => {}
     Some(range) => assert!(

@@ -3,7 +3,9 @@ name = "mica-rust"
 version = "0.15.7"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-rust-version = "1.97"
+# Same number as the root workspace and rust-toolchain.toml (separate workspace,
+# so it cannot inherit).
+rust-version = "1.100"
 publish = false
 description = "Mica L3 pure-Rust cross-platform client (Route 2-B: owned L1/L2 Rust cores + NSH native desktop & Web shell)"
 

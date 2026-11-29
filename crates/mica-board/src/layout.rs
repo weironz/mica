@@ -27,10 +27,11 @@ pub fn layout_mindmap(snap: &mut BoardSnapshot) {
     id_to_idx.insert(n.id.clone(), i);
   }
   for (i, n) in snap.nodes.iter().enumerate() {
-    if let Some(pid) = &n.parent_id {
-      if id_to_idx.contains_key(pid) && pid != &n.id {
-        children.entry(pid.clone()).or_default().push(i);
-      }
+    if let Some(pid) = &n.parent_id
+      && id_to_idx.contains_key(pid)
+      && pid != &n.id
+    {
+      children.entry(pid.clone()).or_default().push(i);
     }
   }
   for list in children.values_mut() {
@@ -212,12 +213,12 @@ pub fn markdown_to_mindmap(markdown: &str, title: Option<&str>) -> BoardSnapshot
 
   if items.is_empty() {
     let mut snap = BoardSnapshot::template_mindmap();
-    if let Some(t) = title {
-      if !t.trim().is_empty() {
-        snap.title = t.trim().to_string();
-        if let Some(root) = snap.nodes.first_mut() {
-          root.text = t.trim().to_string();
-        }
+    if let Some(t) = title
+      && !t.trim().is_empty()
+    {
+      snap.title = t.trim().to_string();
+      if let Some(root) = snap.nodes.first_mut() {
+        root.text = t.trim().to_string();
       }
     }
     return snap;
@@ -362,11 +363,12 @@ pub fn mindmap_to_markdown(snap: &BoardSnapshot) -> String {
   let mut roots: Vec<&BoardNode> = Vec::new();
 
   for node in &snap.nodes {
-    if let Some(pid) = node.parent_id.as_deref() {
-      if id_set.contains(pid) && pid != node.id {
-        children.entry(pid).or_default().push(node);
-        continue;
-      }
+    if let Some(pid) = node.parent_id.as_deref()
+      && id_set.contains(pid)
+      && pid != node.id
+    {
+      children.entry(pid).or_default().push(node);
+      continue;
     }
     roots.push(node);
   }

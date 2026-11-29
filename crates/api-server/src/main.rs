@@ -125,15 +125,15 @@ async fn main() -> anyhow::Result<()> {
   )
   .fetch_optional(&db)
   .await
+    && users > 0
+    && admins == 0
   {
-    if users > 0 && admins == 0 {
-      tracing::warn!(
-        users,
-        "no account on this instance is an admin, so nobody can change the AI \
+    tracing::warn!(
+      users,
+      "no account on this instance is an admin, so nobody can change the AI \
          provider settings. Set MICA_ADMIN_EMAIL to the operator's address and \
          restart."
-      );
-    }
+    );
   }
 
   // Any import still marked `running` belonged to a process that no longer

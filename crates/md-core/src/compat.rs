@@ -131,10 +131,10 @@ pub fn set_image_srcs(snapshot: &mut DocumentSnapshotPayload, srcs: &BTreeMap<St
     let Some(file_id) = block.data.get("file_id").and_then(Value::as_str) else {
       continue;
     };
-    if let Some(src) = srcs.get(file_id) {
-      if let Value::Object(map) = &mut block.data {
-        map.insert("url".to_string(), Value::String(src.clone()));
-      }
+    if let Some(src) = srcs.get(file_id)
+      && let Value::Object(map) = &mut block.data
+    {
+      map.insert("url".to_string(), Value::String(src.clone()));
     }
   }
 }

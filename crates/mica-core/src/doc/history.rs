@@ -1,9 +1,9 @@
 //! Local editor history. Remote updates and non-editor writers have no origin
 //! and never enter this manager, even while an editor batch is open.
 
-use yrs::{undo, Doc, Transact, TransactionMut, UndoManager};
+use yrs::{Doc, Transact, TransactionMut, UndoManager, undo};
 
-use super::{MicaDoc, BLOCKS};
+use super::{BLOCKS, MicaDoc};
 
 #[path = "history_placements.rs"]
 mod placements;
@@ -60,12 +60,12 @@ impl MicaDoc {
   /// Close an editor undo group. Calling this without a matching begin is a
   /// no-op. A subsequent batch always creates a separate undo step.
   pub fn end_history_batch(&mut self) {
-    if let Some(history) = &mut self.history {
-      if history.batch_depth > 0 {
-        history.batch_depth -= 1;
-        if history.batch_depth == 0 {
-          history.manager.reset();
-        }
+    if let Some(history) = &mut self.history
+      && history.batch_depth > 0
+    {
+      history.batch_depth -= 1;
+      if history.batch_depth == 0 {
+        history.manager.reset();
       }
     }
   }

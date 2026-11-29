@@ -16,7 +16,7 @@ use mica_core::{Block, MicaDoc, QuoteIndex};
 
 fn doc_with(blocks: &[(&str, &str)]) -> MicaDoc {
   let mut all = vec![
-    Block::new("r", "page").with_children(blocks.iter().map(|(id, _)| id.to_string()).collect())
+    Block::new("r", "page").with_children(blocks.iter().map(|(id, _)| id.to_string()).collect()),
   ];
   for (id, text) in blocks {
     all.push(Block::new(*id, "paragraph").with_text(text.to_string()));
@@ -198,7 +198,9 @@ fn offsets_are_utf16_like_everything_else_in_the_anchor_path() {
   let found = index(&doc).find("party", Some("a")).expect("found");
   assert_eq!((found.start_offset, found.end_offset), (5, 10));
   // And the offsets are usable as an anchor (they are in range for yrs).
-  assert!(doc
-    .sticky_for_range("a", found.start_offset, "a", found.end_offset)
-    .is_some());
+  assert!(
+    doc
+      .sticky_for_range("a", found.start_offset, "a", found.end_offset)
+      .is_some()
+  );
 }

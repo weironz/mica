@@ -582,10 +582,10 @@ async fn db_snapshot(state: &AppState) -> Option<DbSnapshot> {
       .unwrap_or_else(|e| e.into_inner());
     guard.clone()
   };
-  if let Some((at, snap)) = &cached {
-    if at.elapsed() < DB_SNAPSHOT_TTL {
-      return Some(snap.clone());
-    }
+  if let Some((at, snap)) = &cached
+    && at.elapsed() < DB_SNAPSHOT_TTL
+  {
+    return Some(snap.clone());
   }
   match load_db_snapshot(&state.db).await {
     Some(fresh) => {

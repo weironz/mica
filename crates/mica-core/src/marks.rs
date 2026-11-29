@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use yrs::types::Attrs;
 use yrs::Any;
+use yrs::types::Attrs;
 
 /// The inline mark types Mica supports (mirrors the Dart `marks.dart` set).
 /// Used to wipe a text range's formatting before re-applying a block's
@@ -420,12 +420,14 @@ mod diff_tests {
 
   #[test]
   fn an_empty_text_emits_nothing() {
-    assert!(marks_diff_format_ops(
-      &[],
-      &target(serde_json::json!([
-          {"start": 0, "end": 5, "type": "bold"}
-      ]))
-    )
-    .is_empty());
+    assert!(
+      marks_diff_format_ops(
+        &[],
+        &target(serde_json::json!([
+            {"start": 0, "end": 5, "type": "bold"}
+        ]))
+      )
+      .is_empty()
+    );
   }
 }

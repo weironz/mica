@@ -316,10 +316,10 @@ impl BoardSession {
     // Close active inline editor when clicking outside the editing node.
     let mut pre_delta: Option<SnapshotDelta> = None;
     if let Some(edit_id) = self.editing_node_id.clone() {
-      if let Some(editing) = self.node_by_id(&edit_id) {
-        if Rect::from_node(editing).contains(world) {
-          return self.noop_patch();
-        }
+      if let Some(editing) = self.node_by_id(&edit_id)
+        && Rect::from_node(editing).contains(world)
+      {
+        return self.noop_patch();
       }
       pre_delta = self.finish_editing_internal();
     }
@@ -1487,10 +1487,10 @@ impl BoardSession {
       .is_some_and(|n| n.kind == "mind_root" || n.kind == "mind_node");
     self.editing_node_id = None;
     self.editing_edge_id = None;
-    if let Some(before) = self.editing_before_snapshot.take() {
-      if before != self.snapshot {
-        self.push_undo(Some(before));
-      }
+    if let Some(before) = self.editing_before_snapshot.take()
+      && before != self.snapshot
+    {
+      self.push_undo(Some(before));
     }
     let delta = if edited_is_mind {
       layout_mindmap(&mut self.snapshot);
@@ -1817,11 +1817,11 @@ impl BoardSession {
     let mut removed_node_ids: Vec<String> = Vec::new();
     let mut removed_edge_ids: Vec<String> = Vec::new();
 
-    if let Some(eid) = self.selected_edge_id.take() {
-      if self.snapshot.edges.iter().any(|e| e.id == eid) {
-        self.snapshot.edges.retain(|e| e.id != eid);
-        removed_edge_ids.push(eid);
-      }
+    if let Some(eid) = self.selected_edge_id.take()
+      && self.snapshot.edges.iter().any(|e| e.id == eid)
+    {
+      self.snapshot.edges.retain(|e| e.id != eid);
+      removed_edge_ids.push(eid);
     }
 
     if !self.selected_node_ids.is_empty() {
@@ -1832,10 +1832,11 @@ impl BoardSession {
       while grew {
         grew = false;
         for n in &self.snapshot.nodes {
-          if let Some(pid) = &n.parent_id {
-            if to_delete.contains(pid) && to_delete.insert(n.id.clone()) {
-              grew = true;
-            }
+          if let Some(pid) = &n.parent_id
+            && to_delete.contains(pid)
+            && to_delete.insert(n.id.clone())
+          {
+            grew = true;
           }
         }
       }
@@ -1856,16 +1857,16 @@ impl BoardSession {
         .snapshot
         .edges
         .retain(|e| !to_delete.contains(&e.from_id) && !to_delete.contains(&e.to_id));
-      if let Some(edit_id) = &self.editing_node_id {
-        if to_delete.contains(edit_id) {
-          self.editing_node_id = None;
-          self.editing_before_snapshot = None;
-        }
+      if let Some(edit_id) = &self.editing_node_id
+        && to_delete.contains(edit_id)
+      {
+        self.editing_node_id = None;
+        self.editing_before_snapshot = None;
       }
-      if let Some(hid) = &self.hovered_node_id {
-        if to_delete.contains(hid) {
-          self.hovered_node_id = None;
-        }
+      if let Some(hid) = &self.hovered_node_id
+        && to_delete.contains(hid)
+      {
+        self.hovered_node_id = None;
       }
       self.selected_node_ids.clear();
     }

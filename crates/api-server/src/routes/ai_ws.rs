@@ -197,16 +197,16 @@ async fn stream_completion(
       if is_provider_finish(config.provider, &value) {
         return Completion::Done;
       }
-      if let Some(text) = extract_delta(config.provider, &value) {
-        if !text.is_empty() {
-          let sent = sink
-            .send(Message::Text(
-              json!({"type": "delta", "text": text}).to_string().into(),
-            ))
-            .await;
-          if sent.is_err() {
-            return Completion::ClientGone;
-          }
+      if let Some(text) = extract_delta(config.provider, &value)
+        && !text.is_empty()
+      {
+        let sent = sink
+          .send(Message::Text(
+            json!({"type": "delta", "text": text}).to_string().into(),
+          ))
+          .await;
+        if sent.is_err() {
+          return Completion::ClientGone;
         }
       }
     }

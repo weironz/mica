@@ -209,17 +209,17 @@ fn collapsed_descendants(snap: &BoardSnapshot) -> HashSet<&str> {
   let mut hidden = HashSet::new();
   let mut stack: Vec<&str> = Vec::new();
   for n in &snap.nodes {
-    if n.collapsed {
-      if let Some(kids) = children.get(n.id.as_str()) {
-        stack.extend(kids.iter().copied());
-      }
+    if n.collapsed
+      && let Some(kids) = children.get(n.id.as_str())
+    {
+      stack.extend(kids.iter().copied());
     }
   }
   while let Some(id) = stack.pop() {
-    if hidden.insert(id) {
-      if let Some(kids) = children.get(id) {
-        stack.extend(kids.iter().copied());
-      }
+    if hidden.insert(id)
+      && let Some(kids) = children.get(id)
+    {
+      stack.extend(kids.iter().copied());
     }
   }
   hidden
@@ -457,18 +457,18 @@ fn draw_node(out: &mut String, n: &BoardNode, t: &BoardSvgTheme) {
 
   // Optional tech architecture icon glyph
   let mut text_offset_y = 0.0;
-  if let Some(icon_name) = n.icon.as_deref() {
-    if let Some(inner) = tech_icon_svg_inner(icon_name) {
-      let icon_size = 24.0;
-      let ix = cx - icon_size / 2.0;
-      let iy = y + 10.0;
-      let icon_stroke = if stroke == "none" { &t.accent } else { stroke };
-      let _ = write!(
-        out,
-        r#"<g transform="translate({ix:.1},{iy:.1})" fill="none" stroke="{icon_stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{inner}</g>"#
-      );
-      text_offset_y = 14.0;
-    }
+  if let Some(icon_name) = n.icon.as_deref()
+    && let Some(inner) = tech_icon_svg_inner(icon_name)
+  {
+    let icon_size = 24.0;
+    let ix = cx - icon_size / 2.0;
+    let iy = y + 10.0;
+    let icon_stroke = if stroke == "none" { &t.accent } else { stroke };
+    let _ = write!(
+      out,
+      r#"<g transform="translate({ix:.1},{iy:.1})" fill="none" stroke="{icon_stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{inner}</g>"#
+    );
+    text_offset_y = 14.0;
   }
 
   // Node text lines

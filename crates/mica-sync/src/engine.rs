@@ -320,10 +320,10 @@ impl SyncEngine {
   /// resulting mirror effects.
   pub fn compact_now(&mut self) -> Vec<SyncEffect> {
     let mut effects = Vec::new();
-    if self.doc.is_some() {
-      if let Some(store) = self.storage.as_mut() {
-        let _ = store.compact();
-      }
+    if self.doc.is_some()
+      && let Some(store) = self.storage.as_mut()
+    {
+      let _ = store.compact();
     }
     self.drain_mirror_ops(&mut effects);
     effects
@@ -821,14 +821,14 @@ impl SyncEngine {
       }
     }
 
-    if let Some(rid) = rid {
-      if rid > self.cursor {
-        self.cursor = rid;
-        if let Some(store) = self.storage.as_mut() {
-          let stored_rid = store.cursor().map(|c| c.last_synced_rid).unwrap_or(0);
-          if rid > stored_rid {
-            let _ = store.advance_cursor(Some(rid), None);
-          }
+    if let Some(rid) = rid
+      && rid > self.cursor
+    {
+      self.cursor = rid;
+      if let Some(store) = self.storage.as_mut() {
+        let stored_rid = store.cursor().map(|c| c.last_synced_rid).unwrap_or(0);
+        if rid > stored_rid {
+          let _ = store.advance_cursor(Some(rid), None);
         }
       }
     }
@@ -890,10 +890,10 @@ impl SyncEngine {
     if self.pending_local_diff.is_some() && self.flush_pending_local_diff(effects).is_err() {
       // Previous persist still failing: fold the new diff into the single retry
       // slot so neither edit is dropped or reordered.
-      if let Some(existing) = self.pending_local_diff.as_ref() {
-        if let Ok(merged) = merge_yrs_updates(&[existing.as_slice(), diff.as_slice()]) {
-          self.pending_local_diff = Some(merged);
-        }
+      if let Some(existing) = self.pending_local_diff.as_ref()
+        && let Ok(merged) = merge_yrs_updates(&[existing.as_slice(), diff.as_slice()])
+      {
+        self.pending_local_diff = Some(merged);
       }
       self.local_persist_faults += 1;
       effects.push(SyncEffect::Fault {
@@ -1299,10 +1299,10 @@ impl SyncEngine {
     }
     self.appends_since_compact_check = 0;
     let store = self.storage.as_mut().unwrap();
-    if let Ok(sizes) = store.log_sizes() {
-      if sizes.local + sizes.remote > COMPACT_THRESHOLD {
-        let _ = store.compact();
-      }
+    if let Ok(sizes) = store.log_sizes()
+      && sizes.local + sizes.remote > COMPACT_THRESHOLD
+    {
+      let _ = store.compact();
     }
   }
 
@@ -1404,14 +1404,14 @@ impl SyncEngine {
       if let Some(n) = data.get("name").and_then(Value::as_str) {
         name = n.to_string();
       }
-      if let Some(cursor) = data.get("cursor").and_then(Value::as_object) {
-        if let (Some(block), Some(offset)) = (
+      if let Some(cursor) = data.get("cursor").and_then(Value::as_object)
+        && let (Some(block), Some(offset)) = (
           cursor.get("block").and_then(Value::as_str),
           cursor.get("offset").and_then(Value::as_i64),
-        ) {
-          cursor_block_id = Some(block.to_string());
-          cursor_offset = Some(offset);
-        }
+        )
+      {
+        cursor_block_id = Some(block.to_string());
+        cursor_offset = Some(offset);
       }
     }
 

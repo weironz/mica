@@ -604,7 +604,7 @@ pub async fn start_import(
 const PERSIST_EVERY: usize = 25;
 
 async fn persist_progress(state: &AppState, job_id: Uuid, done: usize) {
-  if done % PERSIST_EVERY != 0 {
+  if !done.is_multiple_of(PERSIST_EVERY) {
     return;
   }
   let snapshot = state.import_jobs.read().await.get(&job_id).cloned();
@@ -965,8 +965,8 @@ async fn run_import(
     // Comment threads from a native page (N2). Their anchors name block ids,
     // which only the native path keeps, so the planner hands them over only
     // with native blocks. A failure here costs the comments, not the page.
-    if let Some(threads) = &page.comments {
-      if let Err(error) = mica_app_core::comments::import_threads(
+    if let Some(threads) = &page.comments
+      && let Err(error) = mica_app_core::comments::import_threads(
         &state.db,
         document_id,
         user_id,
@@ -974,9 +974,8 @@ async fn run_import(
         threads,
       )
       .await
-      {
-        tracing::warn!(%document_id, ?error, "import: comment threads not restored");
-      }
+    {
+      tracing::warn!(%document_id, ?error, "import: comment threads not restored");
     }
 
     for (url, block_id, reason, attempted) in page_failures {

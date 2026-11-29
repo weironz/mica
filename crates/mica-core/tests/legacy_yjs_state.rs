@@ -16,7 +16,7 @@
 //! the live harness made. Never regenerate this file: there is no yjs left to
 //! regenerate it with, and its value is that it was written by the real one.
 
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use mica_core::MicaDoc;
 
 #[test]

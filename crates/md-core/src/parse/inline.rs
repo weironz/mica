@@ -1019,12 +1019,12 @@ pub(crate) fn parse_inline_memo(
         i += 2;
         continue;
       }
-      if c == '`' || c == '<' {
-        if let Some(end) = inline_span_end_memo(&src_chars, i, Some(&mut scans)) {
-          chars.extend_from_slice(&src_chars[i..end]);
-          i = end;
-          continue;
-        }
+      if (c == '`' || c == '<')
+        && let Some(end) = inline_span_end_memo(&src_chars, i, Some(&mut scans))
+      {
+        chars.extend_from_slice(&src_chars[i..end]);
+        i = end;
+        continue;
       }
       if c == '\n' {
         // Hard break = 2+ SPACES immediately before the newline; any other
@@ -1143,22 +1143,23 @@ pub(crate) fn parse_inline_memo(
     // Inline math, dollar form: `$ … $` — the opener may not be followed
     // by whitespace, the closer may not be preceded by whitespace or
     // followed by a digit (the Pandoc rules; keeps `$5 and $10` literal).
-    if chars[i] == '$' && chars.get(i + 1) != Some(&'$') {
-      if let Some(close) = find_math_closer(&chars, i + 1, &mut scans) {
-        let inner: String = chars[i + 1..close].iter().collect();
-        let start = out_len;
-        out.push_str(&inner);
-        out_len += inner.encode_utf16().count();
-        marks.push(InlineMark {
-          start,
-          end: out_len,
-          kind: "math".into(),
-          href: None,
-          title: None,
-        });
-        i = close + 1;
-        continue;
-      }
+    if chars[i] == '$'
+      && chars.get(i + 1) != Some(&'$')
+      && let Some(close) = find_math_closer(&chars, i + 1, &mut scans)
+    {
+      let inner: String = chars[i + 1..close].iter().collect();
+      let start = out_len;
+      out.push_str(&inner);
+      out_len += inner.encode_utf16().count();
+      marks.push(InlineMark {
+        start,
+        end: out_len,
+        kind: "math".into(),
+        href: None,
+        title: None,
+      });
+      i = close + 1;
+      continue;
     }
     // Backslash escape: `\*` is a literal `*` (any ASCII punctuation).
     if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1].is_ascii_punctuation() {
@@ -1233,21 +1234,22 @@ pub(crate) fn parse_inline_memo(
     {
       let label: String = chars[i + 2..close].iter().collect();
       if !label.is_empty() {
-        if close + 1 < chars.len() && chars[close + 1] == '(' {
-          if let Some((href, title, next)) = parse_link_suffix(&chars, close + 2) {
-            push_link(
-              "image",
-              &label,
-              href,
-              title,
-              &mut out,
-              &mut out_len,
-              &mut marks,
-              cache,
-            );
-            i = next;
-            continue;
-          }
+        if close + 1 < chars.len()
+          && chars[close + 1] == '('
+          && let Some((href, title, next)) = parse_link_suffix(&chars, close + 2)
+        {
+          push_link(
+            "image",
+            &label,
+            href,
+            title,
+            &mut out,
+            &mut out_len,
+            &mut marks,
+            cache,
+          );
+          i = next;
+          continue;
         }
         if !defs.is_empty() {
           let (ref_label, next) = if close + 1 < chars.len() && chars[close + 1] == '[' {
@@ -1342,23 +1344,23 @@ pub(crate) fn parse_inline_memo(
       // (differential-fuzzed, ~2.8M inputs, zero divergence), and the memo is a
       // pure cache over a pure function. Pinned by tests/nested_bracket_perf.rs.
       // Inline form — empty text is allowed (`[](/url)` → empty anchor).
-      if close + 1 < chars.len() && chars[close + 1] == '(' {
-        if let Some((href, title, next)) = parse_link_suffix(&chars, close + 2) {
-          if !label_has_link_cached(&label, defs, cache) {
-            push_link(
-              "link",
-              &label,
-              href,
-              title,
-              &mut out,
-              &mut out_len,
-              &mut marks,
-              cache,
-            );
-            i = next;
-            continue;
-          }
-        }
+      if close + 1 < chars.len()
+        && chars[close + 1] == '('
+        && let Some((href, title, next)) = parse_link_suffix(&chars, close + 2)
+        && !label_has_link_cached(&label, defs, cache)
+      {
+        push_link(
+          "link",
+          &label,
+          href,
+          title,
+          &mut out,
+          &mut out_len,
+          &mut marks,
+          cache,
+        );
+        i = next;
+        continue;
       }
       if !label.is_empty() {
         // Reference forms (full / collapsed / shortcut).
@@ -1378,21 +1380,21 @@ pub(crate) fn parse_inline_memo(
           } else {
             (label.clone(), close + 1) // shortcut [text]
           };
-          if let Some((dest, title)) = defs.get(&normalize_label(&ref_label)) {
-            if !label_has_link_cached(&label, defs, cache) {
-              push_link(
-                "link",
-                &label,
-                dest.clone(),
-                title.clone(),
-                &mut out,
-                &mut out_len,
-                &mut marks,
-                cache,
-              );
-              i = next;
-              continue;
-            }
+          if let Some((dest, title)) = defs.get(&normalize_label(&ref_label))
+            && !label_has_link_cached(&label, defs, cache)
+          {
+            push_link(
+              "link",
+              &label,
+              dest.clone(),
+              title.clone(),
+              &mut out,
+              &mut out_len,
+              &mut marks,
+              cache,
+            );
+            i = next;
+            continue;
           }
         }
       }
@@ -1790,8 +1792,8 @@ pub(crate) fn process_emphasis(
       // Rule of 3.
       let cl = &delims[closer_i];
       if (o.can_close || cl.can_open)
-        && (o.orig + cl.orig) % 3 == 0
-        && !(o.orig % 3 == 0 && cl.orig % 3 == 0)
+        && (o.orig + cl.orig).is_multiple_of(3)
+        && !(o.orig.is_multiple_of(3) && cl.orig.is_multiple_of(3))
       {
         continue;
       }

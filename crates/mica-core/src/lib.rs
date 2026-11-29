@@ -30,10 +30,10 @@ pub mod view_ops;
 /// Single authoritative CJK + Latin word & character counting.
 pub mod word_count;
 
-pub use block::page_link_targets;
 pub use block::Block;
+pub use block::page_link_targets;
 pub use doc::{DocError, MicaDoc};
-pub use marks::{marks_from_data, Mark};
+pub use marks::{Mark, marks_from_data};
 pub use quote_match::QuoteIndex;
 #[cfg(feature = "store")]
 pub use store::{
@@ -42,7 +42,7 @@ pub use store::{
 };
 #[cfg(feature = "store")]
 pub use store_stats::LocalWorkspaceMedia;
-pub use text_diff::{utf16_text_diff, TextDiff};
+pub use text_diff::{TextDiff, utf16_text_diff};
 pub use usage_stats::{
   ActivitySource, DailyActivityPoint, FallbackDocCreation, HeatmapDayPoint, HourlyActivityRow,
   UsageActivityTotals, UsageHealth, UsageStatsActivity, UsageStatsOverview, UsageSummary,
@@ -50,4 +50,4 @@ pub use usage_stats::{
 };
 #[cfg(feature = "store")]
 pub use view_ops::CloneViewOutcome;
-pub use word_count::{count_blocks, count_doc, count_text, WordCount};
+pub use word_count::{WordCount, count_blocks, count_doc, count_text};

@@ -292,10 +292,10 @@ impl BoardSession {
       }
       _ => {}
     }
-    if let Some(edit_id) = &self.editing_node_id {
-      if !ids.contains(edit_id) {
-        ids.push(edit_id.clone());
-      }
+    if let Some(edit_id) = &self.editing_node_id
+      && !ids.contains(edit_id)
+    {
+      ids.push(edit_id.clone());
     }
     ids
   }
@@ -524,17 +524,17 @@ pub fn compute_collapsed_descendants(snap: &BoardSnapshot) -> HashSet<String> {
   let mut hidden: HashSet<String> = HashSet::new();
   let mut stack: Vec<&str> = Vec::new();
   for n in &snap.nodes {
-    if n.collapsed {
-      if let Some(kids) = children.get(n.id.as_str()) {
-        stack.extend(kids.iter().copied());
-      }
+    if n.collapsed
+      && let Some(kids) = children.get(n.id.as_str())
+    {
+      stack.extend(kids.iter().copied());
     }
   }
   while let Some(id) = stack.pop() {
-    if hidden.insert(id.to_string()) {
-      if let Some(kids) = children.get(id) {
-        stack.extend(kids.iter().copied());
-      }
+    if hidden.insert(id.to_string())
+      && let Some(kids) = children.get(id)
+    {
+      stack.extend(kids.iter().copied());
     }
   }
   hidden

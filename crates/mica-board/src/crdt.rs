@@ -195,13 +195,13 @@ impl BoardDoc {
     let mut edges = Vec::new();
     if let Some(emap) = txn.get_map(BOARD_EDGES) {
       for (_, val) in emap.iter(&txn) {
-        if let Out::Any(Any::String(s)) = val {
-          if let Ok(mut e) = serde_json::from_str::<BoardEdge>(&s) {
-            if e.style.stroke.is_empty() {
-              e.style = EdgeStyle::default();
-            }
-            edges.push(e);
+        if let Out::Any(Any::String(s)) = val
+          && let Ok(mut e) = serde_json::from_str::<BoardEdge>(&s)
+        {
+          if e.style.stroke.is_empty() {
+            e.style = EdgeStyle::default();
           }
+          edges.push(e);
         }
       }
     }
@@ -210,10 +210,10 @@ impl BoardDoc {
     let mut strokes = Vec::new();
     if let Some(smap) = txn.get_map(BOARD_STROKES) {
       for (_, val) in smap.iter(&txn) {
-        if let Out::Any(Any::String(s)) = val {
-          if let Ok(st) = serde_json::from_str::<BoardStroke>(&s) {
-            strokes.push(st);
-          }
+        if let Out::Any(Any::String(s)) = val
+          && let Ok(st) = serde_json::from_str::<BoardStroke>(&s)
+        {
+          strokes.push(st);
         }
       }
     }

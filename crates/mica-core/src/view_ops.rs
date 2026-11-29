@@ -17,11 +17,11 @@
 //! Parent/position/lookup reads stay single POINT queries — a write passing
 //! `parent_accepts_children` used to cost a full `list_views` scan each time.
 
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 use crate::doc::MicaDoc;
 use crate::store::{LocalStore, LocalView, StoreError};
-use crate::tree_rules::{judge_parent, MissingParent, ParentLookup, ParentRefusal};
+use crate::tree_rules::{MissingParent, ParentLookup, ParentRefusal, judge_parent};
 
 /// What [`LocalStore::clone_view`] produced: where the copy landed, the name it
 /// settled on after sibling dedup, and how many documents were actually copied
@@ -793,9 +793,11 @@ mod tests {
   fn parent_check_is_one_indexed_lookup() {
     let (store, _dir) = tmp_store();
     assert!(store.parent_accepts_children("local", None).unwrap());
-    assert!(store
-      .parent_accepts_children("local", Some("ghost"))
-      .unwrap());
+    assert!(
+      store
+        .parent_accepts_children("local", Some("ghost"))
+        .unwrap()
+    );
     store
       .save_view(&folder("f", None, "F", "0000000010"))
       .unwrap();
@@ -808,9 +810,11 @@ mod tests {
     let mut remote = folder("d", None, "RD", "0000000010");
     remote.origin = "https://example.test".into();
     store.save_view(&remote).unwrap();
-    assert!(store
-      .parent_accepts_children("https://example.test", Some("d"))
-      .unwrap());
+    assert!(
+      store
+        .parent_accepts_children("https://example.test", Some("d"))
+        .unwrap()
+    );
   }
 
   #[test]
@@ -1131,9 +1135,11 @@ mod tests {
     store
       .save_view(&view("b", None, "B", "0000000030"))
       .unwrap();
-    assert!(store
-      .reorder_views("local", Some("b"), &["a".into(), "f".into()])
-      .is_err());
+    assert!(
+      store
+        .reorder_views("local", Some("b"), &["a".into(), "f".into()])
+        .is_err()
+    );
     let rows = store.list_views("local").unwrap();
     assert!(rows.iter().all(|v| v.parent_id.is_none()), "{rows:?}");
   }

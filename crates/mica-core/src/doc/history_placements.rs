@@ -4,10 +4,10 @@
 use std::collections::HashSet;
 
 use yrs::{
-  Any, Array, ArrayRef, Assoc, Doc, IndexedSequence, Map, MapRef, Out, ReadTxn, Transact, ID,
+  Any, Array, ArrayRef, Assoc, Doc, ID, IndexedSequence, Map, MapRef, Out, ReadTxn, Transact,
 };
 
-use super::super::{get_children, BLOCKS};
+use super::super::{BLOCKS, get_children};
 
 pub(super) struct ChildPlacements(HashSet<ID>);
 

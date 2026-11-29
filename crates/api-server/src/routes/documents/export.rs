@@ -153,16 +153,16 @@ async fn collect_assets(
       continue;
     }
     let file_id = block.data.get("file_id").and_then(|v| v.as_str());
-    if let Some(id) = file_id {
-      if !wanted.iter().any(|(w, _)| w == id) {
-        let name = block
-          .data
-          .get("name")
-          .and_then(|v| v.as_str())
-          .unwrap_or("image")
-          .to_string();
-        wanted.push((id.to_string(), name));
-      }
+    if let Some(id) = file_id
+      && !wanted.iter().any(|(w, _)| w == id)
+    {
+      let name = block
+        .data
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("image")
+        .to_string();
+      wanted.push((id.to_string(), name));
     }
   }
   if wanted.is_empty() {
@@ -1552,10 +1552,10 @@ async fn collect_asset_data_uris(
     if block.kind != "image" {
       continue;
     }
-    if let Some(id) = block.data.get("file_id").and_then(|v| v.as_str()) {
-      if !wanted.iter().any(|w| w == id) {
-        wanted.push(id.to_string());
-      }
+    if let Some(id) = block.data.get("file_id").and_then(|v| v.as_str())
+      && !wanted.iter().any(|w| w == id)
+    {
+      wanted.push(id.to_string());
     }
   }
   if wanted.is_empty() {

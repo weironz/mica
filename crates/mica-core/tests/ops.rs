@@ -1,7 +1,7 @@
 //! P2-M1: editor-intent operations on MicaDoc.
 
 use mica_core::{Block, MicaDoc};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn para(id: &str, text: &str) -> Block {
   Block::new(id, "paragraph").with_text(text)

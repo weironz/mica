@@ -163,10 +163,10 @@ impl MicaDoc {
     }
     // Append any orphans (not reachable from root), id-sorted for determinism.
     for id in all_ids {
-      if !seen.contains(&id) {
-        if let Some(block) = self.read_block(&txn, &blocks_map, &id) {
-          out.push(block);
-        }
+      if !seen.contains(&id)
+        && let Some(block) = self.read_block(&txn, &blocks_map, &id)
+      {
+        out.push(block);
       }
     }
     out
@@ -674,16 +674,14 @@ fn find_parent<T: ReadTxn>(
   preferred_parent: Option<&str>,
   child_id: &str,
 ) -> Option<(MapRef, u32)> {
-  if let Some(root_id) = preferred_parent {
-    if !root_id.is_empty() {
-      if let Some(bm) = get_block_map(txn, blocks_map, root_id) {
-        if let Some(children) = get_children(txn, &bm) {
-          for (i, v) in children.iter(txn).enumerate() {
-            if out_string(v).as_deref() == Some(child_id) {
-              return Some((bm, i as u32));
-            }
-          }
-        }
+  if let Some(root_id) = preferred_parent
+    && !root_id.is_empty()
+    && let Some(bm) = get_block_map(txn, blocks_map, root_id)
+    && let Some(children) = get_children(txn, &bm)
+  {
+    for (i, v) in children.iter(txn).enumerate() {
+      if out_string(v).as_deref() == Some(child_id) {
+        return Some((bm, i as u32));
       }
     }
   }
@@ -926,11 +924,11 @@ impl MicaDoc {
     let blocks_map = self.doc.get_or_insert_map(BLOCKS);
     let mut txn = self.editor_transaction();
     write_block(&mut txn, &blocks_map, block);
-    if let Some(parent) = get_block_map(&txn, &blocks_map, parent_id) {
-      if let Some(children) = get_children(&txn, &parent) {
-        let i = (index as u32).min(children.len(&txn));
-        children.insert(&mut txn, i, block.id.clone());
-      }
+    if let Some(parent) = get_block_map(&txn, &blocks_map, parent_id)
+      && let Some(children) = get_children(&txn, &parent)
+    {
+      let i = (index as u32).min(children.len(&txn));
+      children.insert(&mut txn, i, block.id.clone());
     }
   }
 
@@ -938,10 +936,10 @@ impl MicaDoc {
   pub fn update_block_kind(&mut self, id: &str, kind: &str) {
     let blocks_map = self.doc.get_or_insert_map(BLOCKS);
     let mut txn = self.editor_transaction();
-    if let Some(bm) = get_block_map(&txn, &blocks_map, id) {
-      if bm.get(&txn, "ty").and_then(out_string).as_deref() != Some(kind) {
-        bm.insert(&mut txn, "ty", kind.to_string());
-      }
+    if let Some(bm) = get_block_map(&txn, &blocks_map, id)
+      && bm.get(&txn, "ty").and_then(out_string).as_deref() != Some(kind)
+    {
+      bm.insert(&mut txn, "ty", kind.to_string());
     }
   }
 
@@ -962,13 +960,12 @@ impl MicaDoc {
   pub fn set_block_marks(&mut self, id: &str, block_marks: &[Mark]) {
     let blocks_map = self.doc.get_or_insert_map(BLOCKS);
     let mut txn = self.editor_transaction();
-    if let Some(bm) = get_block_map(&txn, &blocks_map, id) {
-      if let Some(t) = get_text(&txn, &bm) {
-        if t.len(&txn) > 0 {
-          for (start, l, attrs) in marks::marks_diff_format_ops(&text_runs(&txn, &t), block_marks) {
-            t.format(&mut txn, start, l, attrs);
-          }
-        }
+    if let Some(bm) = get_block_map(&txn, &blocks_map, id)
+      && let Some(t) = get_text(&txn, &bm)
+      && t.len(&txn) > 0
+    {
+      for (start, l, attrs) in marks::marks_diff_format_ops(&text_runs(&txn, &t), block_marks) {
+        t.format(&mut txn, start, l, attrs);
       }
     }
   }
@@ -1014,11 +1011,11 @@ impl MicaDoc {
   pub fn text_insert(&mut self, id: &str, at: u32, s: &str) {
     let blocks_map = self.doc.get_or_insert_map(BLOCKS);
     let mut txn = self.editor_transaction();
-    if let Some(bm) = get_block_map(&txn, &blocks_map, id) {
-      if let Some(t) = get_text(&txn, &bm) {
-        let at = at.min(t.len(&txn));
-        t.insert(&mut txn, at, s);
-      }
+    if let Some(bm) = get_block_map(&txn, &blocks_map, id)
+      && let Some(t) = get_text(&txn, &bm)
+    {
+      let at = at.min(t.len(&txn));
+      t.insert(&mut txn, at, s);
     }
   }
 
@@ -1026,14 +1023,14 @@ impl MicaDoc {
   pub fn text_delete(&mut self, id: &str, at: u32, len: u32) {
     let blocks_map = self.doc.get_or_insert_map(BLOCKS);
     let mut txn = self.editor_transaction();
-    if let Some(bm) = get_block_map(&txn, &blocks_map, id) {
-      if let Some(t) = get_text(&txn, &bm) {
-        let total = t.len(&txn);
-        let at = at.min(total);
-        let len = len.min(total - at);
-        if len > 0 {
-          t.remove_range(&mut txn, at, len);
-        }
+    if let Some(bm) = get_block_map(&txn, &blocks_map, id)
+      && let Some(t) = get_text(&txn, &bm)
+    {
+      let total = t.len(&txn);
+      let at = at.min(total);
+      let len = len.min(total - at);
+      if len > 0 {
+        t.remove_range(&mut txn, at, len);
       }
     }
   }
@@ -1045,11 +1042,11 @@ impl MicaDoc {
     }
     let blocks_map = self.doc.get_or_insert_map(BLOCKS);
     let mut txn = self.editor_transaction();
-    if let Some(bm) = get_block_map(&txn, &blocks_map, id) {
-      if let Some(t) = get_text(&txn, &bm) {
-        for (start, l, attrs) in marks::marks_to_format_ops(std::slice::from_ref(mark)) {
-          t.format(&mut txn, start, l, attrs);
-        }
+    if let Some(bm) = get_block_map(&txn, &blocks_map, id)
+      && let Some(t) = get_text(&txn, &bm)
+    {
+      for (start, l, attrs) in marks::marks_to_format_ops(std::slice::from_ref(mark)) {
+        t.format(&mut txn, start, l, attrs);
       }
     }
   }
@@ -1068,13 +1065,13 @@ impl MicaDoc {
       .map(|c| c.iter(&txn).filter_map(out_string).collect())
       .unwrap_or_default();
 
-    if let Some((parent, idx)) = find_parent(&txn, &blocks_map, Some(root_id.as_str()), id) {
-      if let Some(pchildren) = get_children(&txn, &parent) {
-        pchildren.remove(&mut txn, idx);
-        if bring_children_to_parent {
-          for (k, cid) in child_ids.iter().enumerate() {
-            pchildren.insert(&mut txn, idx + k as u32, cid.clone());
-          }
+    if let Some((parent, idx)) = find_parent(&txn, &blocks_map, Some(root_id.as_str()), id)
+      && let Some(pchildren) = get_children(&txn, &parent)
+    {
+      pchildren.remove(&mut txn, idx);
+      if bring_children_to_parent {
+        for (k, cid) in child_ids.iter().enumerate() {
+          pchildren.insert(&mut txn, idx + k as u32, cid.clone());
         }
       }
     }
@@ -1087,16 +1084,16 @@ impl MicaDoc {
     let meta = self.doc.get_or_insert_map(META);
     let mut txn = self.editor_transaction();
     let root_id = read_root(&meta, &txn);
-    if let Some((old, oidx)) = find_parent(&txn, &blocks_map, Some(root_id.as_str()), id) {
-      if let Some(oc) = get_children(&txn, &old) {
-        oc.remove(&mut txn, oidx);
-      }
+    if let Some((old, oidx)) = find_parent(&txn, &blocks_map, Some(root_id.as_str()), id)
+      && let Some(oc) = get_children(&txn, &old)
+    {
+      oc.remove(&mut txn, oidx);
     }
-    if let Some(np) = get_block_map(&txn, &blocks_map, new_parent) {
-      if let Some(nc) = get_children(&txn, &np) {
-        let i = (index as u32).min(nc.len(&txn));
-        nc.insert(&mut txn, i, id.to_string());
-      }
+    if let Some(np) = get_block_map(&txn, &blocks_map, new_parent)
+      && let Some(nc) = get_children(&txn, &np)
+    {
+      let i = (index as u32).min(nc.len(&txn));
+      nc.insert(&mut txn, i, id.to_string());
     }
   }
 
@@ -1149,10 +1146,10 @@ impl MicaDoc {
     };
     write_block(&mut txn, &blocks_map, &tail);
 
-    if let Some((parent, idx)) = find_parent(&txn, &blocks_map, Some(root_id.as_str()), id) {
-      if let Some(pc) = get_children(&txn, &parent) {
-        pc.insert(&mut txn, idx + 1, new_id.to_string());
-      }
+    if let Some((parent, idx)) = find_parent(&txn, &blocks_map, Some(root_id.as_str()), id)
+      && let Some(pc) = get_children(&txn, &parent)
+    {
+      pc.insert(&mut txn, idx + 1, new_id.to_string());
     }
   }
 

@@ -820,10 +820,10 @@ pub(crate) fn quote_group(
     if li_ctx.is_none() {
       ctx.st.list_stack.clear();
       ctx.st.last_list = None;
-    } else if ctx.st.pending_loose {
-      if let Some((prev_idx, _, _)) = ctx.st.last_list {
-        data_insert(&mut ctx.blocks[prev_idx].data, "loose", json!(true));
-      }
+    } else if ctx.st.pending_loose
+      && let Some((prev_idx, _, _)) = ctx.st.last_list
+    {
+      data_insert(&mut ctx.blocks[prev_idx].data, "loose", json!(true));
     }
     ctx.st.pending_loose = false;
     let qrest_trim = qrest.trim_start();

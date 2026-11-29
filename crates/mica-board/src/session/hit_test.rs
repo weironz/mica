@@ -47,10 +47,10 @@ impl BoardSession {
         candidates.push(id.as_str());
       }
     }
-    if let Some(hid) = self.hovered_node_id.as_deref() {
-      if !candidates.contains(&hid) {
-        candidates.push(hid);
-      }
+    if let Some(hid) = self.hovered_node_id.as_deref()
+      && !candidates.contains(&hid)
+    {
+      candidates.push(hid);
     }
     let hit_radius = ANCHOR_PORT_HIT_RADIUS / self.zoom;
     for id in candidates {

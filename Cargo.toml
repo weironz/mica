@@ -30,7 +30,9 @@ resolver = "2"
 version = "0.15.7"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-rust-version = "1.85"
+# MSRV = the pinned toolchain (rust-toolchain.toml): the only compiler anything
+# here is built or tested with. Every crate inherits it; bump them together.
+rust-version = "1.100"
 
 [workspace.dependencies]
 anyhow = "1.0"

@@ -7,7 +7,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::doc::{DocError, MicaDoc};
 
@@ -273,12 +273,12 @@ fn blob_crc(bytes: &[u8]) -> i64 {
 /// the existing `contain_yrs_panic` guard. Such rows gain integrity protection
 /// when next rewritten; the checksum does not retroactively bless old data.
 fn verify_blob_crc(doc_id: &str, bytes: &[u8], stored_crc: Option<i64>) -> Result<(), StoreError> {
-  if let Some(expected) = stored_crc {
-    if blob_crc(bytes) != expected {
-      return Err(StoreError::CorruptDoc {
-        doc_id: doc_id.to_string(),
-      });
-    }
+  if let Some(expected) = stored_crc
+    && blob_crc(bytes) != expected
+  {
+    return Err(StoreError::CorruptDoc {
+      doc_id: doc_id.to_string(),
+    });
   }
   Ok(())
 }
@@ -946,13 +946,12 @@ impl LocalStore {
   /// The persisted identity, minting + storing one on first use.
   pub fn identity(&self) -> Result<Identity, StoreError> {
     if let (Some(device_id), Some(cid)) = (self.meta_get("device_id")?, self.meta_get("client_id")?)
+      && let Ok(client_id) = cid.parse::<u64>()
     {
-      if let Ok(client_id) = cid.parse::<u64>() {
-        return Ok(Identity {
-          device_id,
-          client_id,
-        });
-      }
+      return Ok(Identity {
+        device_id,
+        client_id,
+      });
     }
     let device_id = uuid::Uuid::new_v4().to_string();
     let raw = uuid::Uuid::new_v4();

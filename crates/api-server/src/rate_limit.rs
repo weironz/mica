@@ -47,14 +47,14 @@ use tokio::sync::Semaphore;
 /// when XFF is absent or entirely private (e.g. a same-LAN client — acceptable,
 /// mica's real clients reach it over the internet).
 pub fn client_ip(headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
-  if is_proxy_hop(peer.ip()) {
-    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-      for part in xff.rsplit(',') {
-        if let Ok(ip) = part.trim().parse::<IpAddr>() {
-          if !is_proxy_hop(ip) {
-            return ip;
-          }
-        }
+  if is_proxy_hop(peer.ip())
+    && let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+  {
+    for part in xff.rsplit(',') {
+      if let Ok(ip) = part.trim().parse::<IpAddr>()
+        && !is_proxy_hop(ip)
+      {
+        return ip;
       }
     }
   }

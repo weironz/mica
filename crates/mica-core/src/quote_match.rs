@@ -26,8 +26,8 @@
 //! (the list endpoint calls [`crate::doc::MicaDoc::resolve_range`]); the client is
 //! handed finished offsets and never learns what a sticky index is.
 
-use crate::doc::CommentRange;
 use crate::Block;
+use crate::doc::CommentRange;
 
 /// Below this length a fuzzy hit is noise — "the API" is within one edit of far
 /// too much prose. Short quotes still get the exact tier.

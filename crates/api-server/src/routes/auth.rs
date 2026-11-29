@@ -1022,10 +1022,10 @@ async fn resolve_pat(db: &sqlx::PgPool, token: &str) -> ApiResult<Auth> {
   .await?
   .ok_or(ApiError::Unauthorized)?;
 
-  if let Some(expires_at) = row.expires_at {
-    if expires_at <= Utc::now() {
-      return Err(ApiError::Unauthorized);
-    }
+  if let Some(expires_at) = row.expires_at
+    && expires_at <= Utc::now()
+  {
+    return Err(ApiError::Unauthorized);
   }
 
   // Best-effort last-used bookkeeping; a failure here must not block the request.

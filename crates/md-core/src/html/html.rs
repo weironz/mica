@@ -639,23 +639,23 @@ pub(crate) fn append_html_block(
       // Mermaid renders to a self-contained inline SVG (feature `render`); a
       // syntax/render failure or the feature being off falls through to the
       // plain code block below, so the source is never lost.
-      if lang == "mermaid" {
-        if let Some(svg) = render_mermaid_svg_with_id(&block.text, &mermaid_id(&block.id), None) {
-          out.push_str("<div class=\"mermaid\">");
-          out.push_str(&svg);
-          out.push_str("</div>\n");
-          append_html_children(snapshot, index, &block.id, out)?;
-          return Ok(());
-        }
+      if lang == "mermaid"
+        && let Some(svg) = render_mermaid_svg_with_id(&block.text, &mermaid_id(&block.id), None)
+      {
+        out.push_str("<div class=\"mermaid\">");
+        out.push_str(&svg);
+        out.push_str("</div>\n");
+        append_html_children(snapshot, index, &block.id, out)?;
+        return Ok(());
       }
-      if lang == "mica-board" {
-        if let Some(svg) = render_board_svg(&block.text) {
-          out.push_str("<div class=\"mica-board\">");
-          out.push_str(&svg);
-          out.push_str("</div>\n");
-          append_html_children(snapshot, index, &block.id, out)?;
-          return Ok(());
-        }
+      if lang == "mica-board"
+        && let Some(svg) = render_board_svg(&block.text)
+      {
+        out.push_str("<div class=\"mica-board\">");
+        out.push_str(&svg);
+        out.push_str("</div>\n");
+        append_html_children(snapshot, index, &block.id, out)?;
+        return Ok(());
       }
       let class = if lang.is_empty() {
         String::new()

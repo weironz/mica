@@ -161,15 +161,17 @@ impl Arena {
       );
       self.live += text.len();
     }
-    if self.lock == LockState::Locked && !self.buffer.locked && self.buffer.text.capacity() > 0 {
-      if let Err(why) = self.buffer.lock() {
-        tracing::warn!(
-          reason = %why,
-          "search index could not be locked in memory; it stays swappable \
-           (needs CAP_IPC_LOCK — compose `cap_add: [IPC_LOCK]` — or set MICA_SEARCH_INDEX_MLOCK=off)"
-        );
-        self.lock = LockState::Failed(why);
-      }
+    if self.lock == LockState::Locked
+      && !self.buffer.locked
+      && self.buffer.text.capacity() > 0
+      && let Err(why) = self.buffer.lock()
+    {
+      tracing::warn!(
+        reason = %why,
+        "search index could not be locked in memory; it stays swappable \
+         (needs CAP_IPC_LOCK — compose `cap_add: [IPC_LOCK]` — or set MICA_SEARCH_INDEX_MLOCK=off)"
+      );
+      self.lock = LockState::Failed(why);
     }
   }
 

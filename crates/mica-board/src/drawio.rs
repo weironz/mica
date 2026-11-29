@@ -164,23 +164,23 @@ fn extract_mxfile_from_png(bytes: &[u8]) -> Result<String, DrawioError> {
     }
     let data = &bytes[data_start..data_end];
     if kind == b"tEXt" {
-      if let Some(nul) = data.iter().position(|&b| b == 0) {
-        if &data[..nul] == b"mxfile" {
-          let raw = String::from_utf8_lossy(&data[nul + 1..]);
-          let decoded = percent_decode_str(&raw).decode_utf8_lossy().into_owned();
-          return Ok(decoded);
-        }
+      if let Some(nul) = data.iter().position(|&b| b == 0)
+        && &data[..nul] == b"mxfile"
+      {
+        let raw = String::from_utf8_lossy(&data[nul + 1..]);
+        let decoded = percent_decode_str(&raw).decode_utf8_lossy().into_owned();
+        return Ok(decoded);
       }
-    } else if kind == b"zTXt" {
-      if let Some(nul) = data.iter().position(|&b| b == 0) {
-        if &data[..nul] == b"mxfile" && nul + 2 < data.len() {
-          let inflated =
-            inflate_zlib(&data[nul + 2..]).map_err(|e| DrawioError::Decode(e.to_string()))?;
-          let raw = String::from_utf8_lossy(&inflated);
-          let decoded = percent_decode_str(&raw).decode_utf8_lossy().into_owned();
-          return Ok(decoded);
-        }
-      }
+    } else if kind == b"zTXt"
+      && let Some(nul) = data.iter().position(|&b| b == 0)
+      && &data[..nul] == b"mxfile"
+      && nul + 2 < data.len()
+    {
+      let inflated =
+        inflate_zlib(&data[nul + 2..]).map_err(|e| DrawioError::Decode(e.to_string()))?;
+      let raw = String::from_utf8_lossy(&inflated);
+      let decoded = percent_decode_str(&raw).decode_utf8_lossy().into_owned();
+      return Ok(decoded);
     }
     pos = data_end + 4;
   }
@@ -344,14 +344,13 @@ fn parse_mx_graph_model(
   // Collect edge labels attached as child vertices of edges.
   let mut edge_child_labels: HashMap<String, String> = HashMap::new();
   for cell in &cells {
-    if cell.vertex && !cell.value.is_empty() {
-      if let Some(pid) = &cell.parent {
-        if let Some(&pidx) = cell_by_id.get(pid) {
-          if cells[pidx].edge {
-            edge_child_labels.insert(pid.clone(), cell.value.clone());
-          }
-        }
-      }
+    if cell.vertex
+      && !cell.value.is_empty()
+      && let Some(pid) = &cell.parent
+      && let Some(&pidx) = cell_by_id.get(pid)
+      && cells[pidx].edge
+    {
+      edge_child_labels.insert(pid.clone(), cell.value.clone());
     }
   }
 
@@ -362,10 +361,10 @@ fn parse_mx_graph_model(
   for cell in &cells {
     if cell.vertex {
       // Skip child label vertices belonging to edges.
-      if let Some(pid) = &cell.parent {
-        if cell_by_id.get(pid).is_some_and(|&i| cells[i].edge) {
-          continue;
-        }
+      if let Some(pid) = &cell.parent
+        && cell_by_id.get(pid).is_some_and(|&i| cells[i].edge)
+      {
+        continue;
       }
       let (ax, ay) = abs_pos
         .get(&cell.id)

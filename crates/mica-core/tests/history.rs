@@ -1,7 +1,7 @@
 //! Personal editor history over real yrs replicas. Each sync exchanges encoded
 //! diffs, including undo/redo's delete sets; no document snapshot is replayed.
 
-use mica_core::{marks_from_data, Block, Mark, MicaDoc};
+use mica_core::{Block, Mark, MicaDoc, marks_from_data};
 use serde_json::json;
 
 fn paragraph(id: &str, text: &str) -> Block {

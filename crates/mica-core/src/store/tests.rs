@@ -195,10 +195,12 @@ fn checkpoint_and_rollback() {
   assert!(!has_edit(
     &store.load_doc("local", "d", cid).unwrap().unwrap()
   ));
-  assert!(store
-    .rollback_doc("local", "missing", cid)
-    .unwrap()
-    .is_none());
+  assert!(
+    store
+      .rollback_doc("local", "missing", cid)
+      .unwrap()
+      .is_none()
+  );
 }
 
 #[test]
@@ -240,15 +242,19 @@ fn local_version_history_captures_names_and_restores() {
   ));
 
   // A missing version id is a clean None, not an error.
-  assert!(store
-    .restore_local_version("local", "d", "nope", cid)
-    .unwrap()
-    .is_none());
+  assert!(
+    store
+      .restore_local_version("local", "d", "nope", cid)
+      .unwrap()
+      .is_none()
+  );
   // No snapshot yet → naming returns None rather than an empty version.
-  assert!(store
-    .create_local_version("local", "ghost", "x")
-    .unwrap()
-    .is_none());
+  assert!(
+    store
+      .create_local_version("local", "ghost", "x")
+      .unwrap()
+      .is_none()
+  );
 }
 
 #[test]
@@ -388,11 +394,13 @@ fn views_crud_and_tree_fields() {
       .trashed
   );
   store.purge_view("local", "v1").unwrap();
-  assert!(store
-    .list_views("local")
-    .unwrap()
-    .iter()
-    .all(|v| v.id != "v1"));
+  assert!(
+    store
+      .list_views("local")
+      .unwrap()
+      .iter()
+      .all(|v| v.id != "v1")
+  );
 }
 
 #[test]
@@ -1018,11 +1026,13 @@ fn workspaces_crud_and_default() {
   let views = store.list_views("local").unwrap();
   assert!(views.iter().any(|v| v.id == "b"));
   assert!(views.iter().all(|v| v.id != "a"));
-  assert!(store
-    .list_workspaces("local")
-    .unwrap()
-    .iter()
-    .all(|w| w.id != "w2"));
+  assert!(
+    store
+      .list_workspaces("local")
+      .unwrap()
+      .iter()
+      .all(|w| w.id != "w2")
+  );
 }
 
 #[test]
@@ -1067,11 +1077,13 @@ fn origin_scopes_views_and_workspaces() {
   assert_eq!(cloud_views[0].origin, cloud);
 
   // Default "local" workspace exists; cloud origin sees only its own.
-  assert!(store
-    .list_workspaces("local")
-    .unwrap()
-    .iter()
-    .any(|w| w.id == "local"));
+  assert!(
+    store
+      .list_workspaces("local")
+      .unwrap()
+      .iter()
+      .any(|w| w.id == "local")
+  );
   let cloud_ws = store.list_workspaces(cloud).unwrap();
   assert_eq!(cloud_ws.len(), 1);
   assert_eq!(cloud_ws[0].id, "cw");
@@ -1139,11 +1151,13 @@ fn composite_pk_isolates_same_id_across_origins() {
 
   // Purge one origin's row only.
   store.purge_view("local", "x").unwrap();
-  assert!(store
-    .list_views("local")
-    .unwrap()
-    .iter()
-    .all(|v| v.id != "x"));
+  assert!(
+    store
+      .list_views("local")
+      .unwrap()
+      .iter()
+      .all(|v| v.id != "x")
+  );
   assert!(
     store.list_views(cloud).unwrap().iter().any(|v| v.id == "x"),
     "cloud row untouched"
@@ -1186,16 +1200,20 @@ fn composite_pk_isolates_same_id_across_origins() {
       .any(|v| v.id == "v-owner"),
     "local view kept"
   );
-  assert!(store
-    .list_workspaces(cloud)
-    .unwrap()
-    .iter()
-    .all(|w| w.id != "w"));
-  assert!(store
-    .list_views(cloud)
-    .unwrap()
-    .iter()
-    .all(|v| v.id != "v-editor"));
+  assert!(
+    store
+      .list_workspaces(cloud)
+      .unwrap()
+      .iter()
+      .all(|w| w.id != "w")
+  );
+  assert!(
+    store
+      .list_views(cloud)
+      .unwrap()
+      .iter()
+      .all(|v| v.id != "v-editor")
+  );
 }
 
 #[test]
@@ -2406,9 +2424,11 @@ mod local_data_correctness {
     let base_before = raw_base(&store);
     let versions_before = count(&store, "SELECT COUNT(*) FROM doc_version");
 
-    assert!(store
-      .restore_local_version("local", "d", "bad", cid)
-      .is_err());
+    assert!(
+      store
+        .restore_local_version("local", "d", "bad", cid)
+        .is_err()
+    );
 
     assert_eq!(
       raw_base(&store),
@@ -2492,9 +2512,11 @@ mod local_data_correctness {
     let base_before = raw_base(&store);
     let versions_before = count(&store, "SELECT COUNT(*) FROM doc_version");
 
-    assert!(store
-      .restore_local_version("local", "d", &v.id, cid)
-      .is_err());
+    assert!(
+      store
+        .restore_local_version("local", "d", &v.id, cid)
+        .is_err()
+    );
     assert_eq!(
       raw_base(&store),
       base_before,
@@ -2908,10 +2930,12 @@ fn legacy_documents_upgrade_to_their_views_origin() {
     store.sync_cursor("local", "d-cloud").unwrap(),
     SyncCursor::default()
   );
-  assert!(store
-    .list_local_versions("local", "d-cloud")
-    .unwrap()
-    .is_empty());
+  assert!(
+    store
+      .list_local_versions("local", "d-cloud")
+      .unwrap()
+      .is_empty()
+  );
   // The two logs that do not have a reader yet must be carried over with
   // their payloads intact — a rebuild that loses them would silently break
   // the next sync (issue #102 review).
@@ -2921,18 +2945,22 @@ fn legacy_documents_upgrade_to_their_views_origin() {
     update,
     "remote payload byte-identical after the rebuild"
   );
-  assert!(store
-    .doc_remote_updates("local", "d-cloud")
-    .unwrap()
-    .is_empty());
+  assert!(
+    store
+      .doc_remote_updates("local", "d-cloud")
+      .unwrap()
+      .is_empty()
+  );
   assert!(
     store.rollback_doc(cloud, "d-cloud", cid).unwrap().is_some(),
     "the checkpoint row moved with its document"
   );
-  assert!(store
-    .rollback_doc("local", "d-cloud", cid)
-    .unwrap()
-    .is_none());
+  assert!(
+    store
+      .rollback_doc("local", "d-cloud", cid)
+      .unwrap()
+      .is_none()
+  );
   // Reopen is a no-op: the composite-key probe skips every rebuild.
   drop(store);
   let again = LocalStore::open(p).unwrap();
@@ -3126,10 +3154,12 @@ fn an_appended_edit_is_visible_to_search_and_links_straight_away() {
       .unwrap();
   }
   let ws = "workspace-same";
-  assert!(store
-    .search_local(ws, "UNIQUE_TOKEN", 10)
-    .unwrap()
-    .is_empty());
+  assert!(
+    store
+      .search_local(ws, "UNIQUE_TOKEN", 10)
+      .unwrap()
+      .is_empty()
+  );
 
   // The edit goes through the LOG only — the shape every local page has
   // between two compactions. It adds both the token and a link to v2.
@@ -3178,17 +3208,21 @@ fn an_appended_edit_is_visible_to_search_and_links_straight_away() {
   // Compaction is not a second source of truth: same answers afterwards.
   assert!(store.compact_local("local", "doc-same", cid).unwrap());
   assert_eq!(store.search_local(ws, "UNIQUE_TOKEN", 10).unwrap().len(), 1);
-  assert!(store
-    .backlinks_local(ws, "v2")
-    .unwrap()
-    .iter()
-    .any(|b| b.view_id == "v1"));
-  assert!(store
-    .graph_local(ws)
-    .unwrap()
-    .edges
-    .iter()
-    .any(|e| e.source == "v1" && e.target == "v2"));
+  assert!(
+    store
+      .backlinks_local(ws, "v2")
+      .unwrap()
+      .iter()
+      .any(|b| b.view_id == "v1")
+  );
+  assert!(
+    store
+      .graph_local(ws)
+      .unwrap()
+      .edges
+      .iter()
+      .any(|e| e.source == "v1" && e.target == "v2")
+  );
 }
 
 /// Review finding (#102/#104): the v7 rebuild must DERIVE `projection_stale`

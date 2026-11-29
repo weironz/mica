@@ -1104,10 +1104,10 @@ impl EditorSession {
           if !marks.is_empty() {
             m.insert("marks".to_string(), marks_to_json(&marks));
           }
-          if EditorBlock::is_attachable_kind(&kind) {
-            if let Some(lv) = prev_li.or(attach_owner) {
-              m.insert("li".to_string(), json!(lv));
-            }
+          if EditorBlock::is_attachable_kind(&kind)
+            && let Some(lv) = prev_li.or(attach_owner)
+          {
+            m.insert("li".to_string(), json!(lv));
           }
         }
         let b = &mut self.blocks[block_index];

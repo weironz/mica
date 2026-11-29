@@ -207,17 +207,17 @@ fn key_span(lines: &[&str], key: &str) -> Option<(usize, usize)> {
     if raw.starts_with(' ') || raw.starts_with('\t') {
       continue;
     }
-    if let Some((k, _)) = split_key(raw) {
-      if k == key {
-        let mut end = idx + 1;
-        while end < lines.len()
-          && (lines[end].starts_with(' ') || lines[end].starts_with('\t'))
-          && !lines[end].trim().is_empty()
-        {
-          end += 1;
-        }
-        return Some((idx, end));
+    if let Some((k, _)) = split_key(raw)
+      && k == key
+    {
+      let mut end = idx + 1;
+      while end < lines.len()
+        && (lines[end].starts_with(' ') || lines[end].starts_with('\t'))
+        && !lines[end].trim().is_empty()
+      {
+        end += 1;
       }
+      return Some((idx, end));
     }
   }
   None
@@ -285,12 +285,12 @@ fn infer_scalar(text: &str) -> PropertyValue {
   // Numbers: only unquoted, finite, and byte-identical to their reformat (so
   // `007` or `1.0` stay Text — reformatting them would lose the source shape,
   // breaking the parse∘render stability we test).
-  if !text.starts_with(['"', '\'']) {
-    if let Ok(n) = text.parse::<f64>() {
-      if n.is_finite() && format_number(n) == text {
-        return PropertyValue::Number(n);
-      }
-    }
+  if !text.starts_with(['"', '\''])
+    && let Ok(n) = text.parse::<f64>()
+    && n.is_finite()
+    && format_number(n) == text
+  {
+    return PropertyValue::Number(n);
   }
   if is_iso_date(text) {
     return PropertyValue::Date(text.to_string());

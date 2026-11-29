@@ -87,16 +87,16 @@ pub fn count_blocks(blocks: &[Block]) -> WordCount {
     if !trimmed.is_empty() {
       total = total.saturating_add(count_text(trimmed));
     }
-    if block.kind == "table" {
-      if let Some(rows) = block.data.get("rows").and_then(|v| v.as_array()) {
-        for row in rows {
-          if let Some(cells) = row.as_array() {
-            for cell in cells {
-              if let Some(s) = cell.as_str() {
-                if !s.is_empty() {
-                  total = total.saturating_add(count_text(s));
-                }
-              }
+    if block.kind == "table"
+      && let Some(rows) = block.data.get("rows").and_then(|v| v.as_array())
+    {
+      for row in rows {
+        if let Some(cells) = row.as_array() {
+          for cell in cells {
+            if let Some(s) = cell.as_str()
+              && !s.is_empty()
+            {
+              total = total.saturating_add(count_text(s));
             }
           }
         }

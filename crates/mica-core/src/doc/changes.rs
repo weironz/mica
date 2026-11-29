@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use yrs::types::{Event, PathSegment};
 use yrs::{DeepObservable, Map};
 
-use super::{MicaDoc, BLOCKS, META};
+use super::{BLOCKS, META, MicaDoc};
 
 /// Past this many distinct blocks a full read is as cheap; stop listing them.
 const MAX_LISTED: usize = 1024;
