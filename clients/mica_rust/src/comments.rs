@@ -94,16 +94,32 @@ impl CommentsController {
     let mut conn = self.cs.cloud_connector.borrow().clone();
     self.cs.spawn_on_app(async move {
       let (ws, doc) = (t.ws, t.doc);
-      let res = with_auto_refresh(
-        &mut conn,
-        move |c| async move { c.list_comments(ws, doc).await },
-      )
+      // The list endpoint carries author ids only; names come from the
+      // workspace member list (best effort — a failure leaves the fallback).
+      let res = with_auto_refresh(&mut conn, move |c| async move {
+        let threads = c.list_comments(ws, doc).await?;
+        let names: HashMap<String, String> = c
+          .list_members(ws)
+          .await
+          .unwrap_or_default()
+          .into_iter()
+          .map(|m| {
+            let name = if m.display_name.trim().is_empty() {
+              m.email
+            } else {
+              m.display_name
+            };
+            (m.user_id, name)
+          })
+          .collect();
+        Ok((threads, names))
+      })
       .await;
       if me.load_gen.get() != generation || !me.still_on(&t) {
         return;
       }
       match res {
-        Ok((list, _)) => {
+        Ok(((list, names), _)) => {
           let account = me.cs.account_id.get_untracked();
           *me.anchors.borrow_mut() = list
             .iter()
@@ -112,7 +128,7 @@ impl CommentsController {
           me.threads.set(
             list
               .iter()
-              .map(|th| thread_to_entry(th, &account))
+              .map(|th| thread_to_entry(th, &account, &names))
               .collect(),
           );
         }
@@ -231,7 +247,13 @@ impl CommentsController {
 }
 
 /// Map a server thread to the sidebar's view model. Only the author may delete.
-pub(crate) fn thread_to_entry(th: &CommentThread, account_id: &str) -> CommentThreadEntry {
+/// `names` maps user ids to display names (the API sends author ids only).
+pub(crate) fn thread_to_entry(
+  th: &CommentThread,
+  account_id: &str,
+  names: &HashMap<String, String>,
+) -> CommentThreadEntry {
+  let now = chrono::Utc::now();
   CommentThreadEntry {
     id: th.id.clone(),
     quote: th.quote.clone(),
@@ -243,13 +265,16 @@ pub(crate) fn thread_to_entry(th: &CommentThread, account_id: &str) -> CommentTh
       .iter()
       .map(|c| CommentItem {
         id: c.id.clone(),
-        author: if c.author_name.trim().is_empty() {
-          "成员".to_string()
-        } else {
-          c.author_name.clone()
-        },
+        author: names
+          .get(&c.author_id)
+          .filter(|n| !n.trim().is_empty())
+          .cloned()
+          .or_else(|| (!c.author_name.trim().is_empty()).then(|| c.author_name.clone()))
+          .unwrap_or_else(|| "成员".to_string()),
         body: c.body.clone(),
-        created_at: c.created_at.clone(),
+        created_at: chrono::DateTime::parse_from_rfc3339(&c.created_at)
+          .map(|t| crate::settings_view::format_relative_time(t.with_timezone(&chrono::Utc), now))
+          .unwrap_or_else(|_| c.created_at.clone()),
       })
       .collect(),
   }
@@ -387,25 +412,44 @@ mod tests {
       status: "orphaned".into(),
       quote: "q".into(),
       created_by: "u1".into(),
-      comments: vec![NetComment {
-        id: "c1".into(),
-        author_name: " ".into(),
-        body: "hi".into(),
-        ..Default::default()
-      }],
+      comments: vec![
+        NetComment {
+          id: "c1".into(),
+          author_name: " ".into(),
+          body: "hi".into(),
+          created_at: "2026-11-29T20:28:52.408599+00:00".into(),
+          ..Default::default()
+        },
+        NetComment {
+          id: "c2".into(),
+          author_id: "u2".into(),
+          body: "named".into(),
+          ..Default::default()
+        },
+      ],
       ..Default::default()
     };
-    let mine = thread_to_entry(&th, "u1");
+    let names = HashMap::from([("u2".to_string(), "Bob".to_string())]);
+    let mine = thread_to_entry(&th, "u1", &names);
     assert!(mine.is_orphaned && mine.can_delete && !mine.is_resolved);
-    assert_eq!(mine.comments[0].author, "成员");
-    assert!(!thread_to_entry(&th, "u2").can_delete);
-    assert!(!thread_to_entry(&th, "").can_delete);
+    assert_eq!(mine.comments[0].author, "成员", "unknown author falls back");
+    assert_eq!(
+      mine.comments[1].author, "Bob",
+      "author id resolved via members"
+    );
+    assert!(
+      !mine.comments[0].created_at.contains('T'),
+      "timestamp shown relative, not raw RFC 3339: {}",
+      mine.comments[0].created_at
+    );
+    assert!(!thread_to_entry(&th, "u2", &names).can_delete);
+    assert!(!thread_to_entry(&th, "", &names).can_delete);
     let resolved = CommentThread {
       resolved: true,
       start_block: Some("b0".into()),
       ..th
     };
-    let e = thread_to_entry(&resolved, "u1");
+    let e = thread_to_entry(&resolved, "u1", &names);
     assert!(
       e.is_resolved && e.is_orphaned,
       "status orphaned wins over a stale anchor"
