@@ -14,30 +14,25 @@ Claude 的图标并排放进同一条任务栏,问题不是"能不能看见",是
 
 M 没有这个问题:16px 上轮廓和中间那个 V 形缺口都还在(实测四档,见下)。
 
-## 一份源,四个出口
+## 一份源,三个出口
 
 | 出口 | 文件 | 怎么来的 |
 | --- | --- | --- |
 | **源** | `assets/mica-logo.svg` | 1024×1024 矢量,透明底 |
-| 应用内(登录页 / About) | `assets/logo_mark.png` → `lib/widgets/mica_logo.dart` | golden 测试从 SVG 光栅出的 512 |
-| 任务栏 / exe | `windows/runner/resources/app_icon.ico` | 七帧,各自从 SVG 光栅后打包 |
-| 系统托盘 | `assets/tray_icon.ico` | 同上,与上一行**字节相同** |
-| 浏览器标签 | `web/favicon.svg` | 源 SVG 的**逐字节拷贝** |
+| 应用内(登录页 / 关于 / 工作区切换器) | `clients/mica_rust/src/mica_icons.rs` | `include_str!` 直接编译进客户端 |
+| 任务栏 / exe / 安装包 | `clients/mica_rust/assets/app_icon.ico` | 七帧,手工从 SVG 光栅后打包;`build.rs` 嵌入为资源 ID 1 |
+| 浏览器标签 | `clients/mica_rust/web/favicon.svg` | 源 SVG 的**逐字节拷贝** |
 
-**为什么托盘要单独一个文件**:`tray_manager` 收的是 Flutter asset 路径,拿不到
-`windows/runner/resources/` 里的东西,磁盘上必须有第二份。**这正是它烂掉的原因** ——
-2026-07-20 到 2026-08-28 之间应用图标换过一次、托盘那份没跟着换,托盘一直显示
-**Flutter 脚手架自带的官方 logo**,一个多月没人发现。现在 `scripts/release-check.sh`
-在两个文件不一致时**拒绝发版**。
+**为什么 favicon 只能是拷贝**:标签页图标必须在 wasm 应用启动之前就存在,没法由应用生成。
+拷贝可以被机器检查:`mica_icons::tests::web_favicon_is_a_byte_copy_of_the_logo_source`
+比对两者,不一致就红。
 
-**为什么 favicon 只能是拷贝**:标签页图标必须在 Flutter 启动之前就存在,没法由应用生成。
-但它不再是"照着公式手工重画"(上一版是),而是 `cp` —— 拷贝可以被机器检查,重画不能。
-`test/mica_logo_test.dart` 比对两者,不一致就红。
+**`app_icon.ico` 没有自动守护**:仓库里没有光栅化工具,改标志时要手工重导并提交,
+详见 `assets/README.md`。
 
 ## 改动流程
 
-改 `assets/mica-logo.svg`,然后跑 `assets/README.md` 里那三条命令。**忘了跑会怎样**:
-`test/icon_export_test.dart` 是 golden 测试,CI 当场红并附 diff 图。
+改 `assets/mica-logo.svg`,然后按 `assets/README.md` 拷贝 favicon、重导 `app_icon.ico`。
 
 ## 没有尺寸变体了
 
@@ -54,8 +49,8 @@ M 没有这个问题:16px 上轮廓和中间那个 V 形缺口都还在(实测�
 渐变 `#4F7CFF` → `#6357E8` → `#8B4DE8`(蓝 → 靛 → 紫),左右两笔另有两道副渐变做折面。
 深浅两种背景上都验过。
 
-**不要靠模糊做层次**:图标链走 `flutter_svg`,它**静默丢弃 `<filter>`**。上一版靠两圈
-高斯模糊做的核心辉光,在应用里从来就是硬边的。
+**不要靠模糊做层次**:不保证每个出口的 SVG 渲染器都支持 `<filter>`。上一版靠两圈
+高斯模糊做的核心辉光,在旧 Flutter 客户端里从来就是硬边的。
 
 ## 还没进仓库的东西
 

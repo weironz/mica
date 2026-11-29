@@ -1,50 +1,38 @@
 # 品牌资产
 
-**`mica-logo.svg` 是唯一的源**,应用里每一处标志都由它生成 —— 没有第二份手工维护的
-拷贝,除了 `web/favicon.svg`(逐字节拷贝,有测试盯着)。
+**`mica-logo.svg` 是唯一的源。** 应用里每一处标志都直接用它,或是它的逐字节拷贝。
 
-> 2026-09-02 起,这个目录下不再放旧稿的位图导出(`mica-logo.png` / `mica-logo.ico`)。
-> 它们是上一版「晶体」标志的产物,SVG 一换就成了错的,而放在一个写着「唯一的源」的
-> 目录里,迟早有人拿它们当输入。要回看用 `git log -- assets/`。
+> 这个目录不放位图导出或旧稿。它们迟早会被当成输入,而 SVG 一换就成了错的。
+> 要回看历史用 `git log -- assets/`。
 
 ## 它怎么变成应用里的图标
 
 ```
 assets/mica-logo.svg
    │
-   ├─ clients/mica_flutter/test/icon_export_test.dart   (golden 测试,每次 CI 都跑)
-   │     ├─ test/icon_src/{16,24,32,48,64,128,256}.png
-   │     │     └─ scripts/gen-icons.py
-   │     │           ├─ clients/mica_flutter/windows/runner/resources/app_icon.ico  (任务栏 / exe)
-   │     │           └─ clients/mica_flutter/assets/tray_icon.ico                   (托盘)
-   │     └─ clients/mica_flutter/assets/logo_mark.png   (512,应用内 MicaLogo 画的就是它)
+   ├─ clients/mica_rust/src/mica_icons.rs      include_str! 编译进客户端(登录页 / 关于 / 工作区切换器)
    │
-   └─ clients/mica_flutter/web/favicon.svg   (逐字节拷贝 —— 标签页图标必须早于 Flutter 存在)
+   ├─ clients/mica_rust/web/favicon.svg        逐字节拷贝(标签页图标必须早于 wasm 应用存在)
+   │     └─ 守护:mica_icons::tests::web_favicon_is_a_byte_copy_of_the_logo_source
+   │
+   └─ clients/mica_rust/assets/app_icon.ico    Windows 任务栏 / exe / 安装包图标(16–256 七帧)
+         └─ build.rs 嵌入为 Win32 资源 ID 1;tests/windows_app_icon.rs 校验能被 LoadIconW 读到
 ```
 
-**每一档都是各自从矢量光栅出来的,不是把大的缩小。** 实测(2026-09-02):512 → 16 走
-`FilterQuality.medium`,M 中间那个 V 形缺口会被糊掉一半;直接在 16 上光栅则保得住。
-`.ico` 本来就是个容器,就该每档放各自的画。
-
-**`logo_mark.png` 本身就是那道 golden**(512 那一帧)。所以生成器和门禁是同一次动作,
-它不可能悄悄落后于 SVG —— 改了 SVG 不重新生成,CI 当场红。
-
-## 改了 SVG 之后,跑这三条
+## 改了 SVG 之后
 
 ```bash
-cd clients/mica_flutter
-flutter test --update-goldens test/icon_export_test.dart   # 七帧 + logo_mark.png
-cd ../.. && python scripts/gen-icons.py                     # 打包两个 .ico
-cp assets/mica-logo.svg clients/mica_flutter/web/favicon.svg
+cp assets/mica-logo.svg clients/mica_rust/web/favicon.svg
 ```
 
-两个 `.ico` 必须一起重新生成并提交 —— 发版门禁(`scripts/release-check.sh`)会比对它们
-是否逐字节相同。因为托盘图标曾经因为「改了一处忘了另一处」显示了一个多月的 Flutter
-官方 logo。favicon 那条同理,由 `test/mica_logo_test.dart` 盯着。
+`cargo test --manifest-path clients/mica_rust/Cargo.toml` 会在 favicon 没跟上时失败。
 
-## 这个渲染器的边界
+`app_icon.ico` **没有生成器,也没有与 SVG 的自动比对**:仓库里没有光栅化工具链,它是手工
+从 SVG 导出 16/24/32/48/64/128/256 七帧后打包提交的。改标志时必须同步重导,否则任务栏
+会继续显示旧标志。每一档都要各自从矢量光栅,不要把大图缩小 —— 16px 下 M 中间的 V 形缺口
+会被糊掉。
 
-图标链走 `flutter_svg`,它是 SVG 的**子集**:**`<filter>` / `feGaussianBlur` /
-`feDropShadow` 会被静默丢弃**。上一版 SVG 靠两圈高斯模糊做核心辉光,在应用里其实一直是
-硬边的 —— 浏览器里好看不等于应用里好看。层次只能用 `linearGradient` / `radialGradient`
-和实体路径做。
+## 渲染边界
+
+客户端内嵌的 SVG 由 NSH 的 SVG 渲染器绘制。层次用 `linearGradient` / `radialGradient` 和
+实体路径做,不要依赖 `<filter>` 模糊做辉光 —— 不保证所有出口都支持。

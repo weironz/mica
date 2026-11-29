@@ -483,3 +483,18 @@ pub fn circle_arrow_up(color: &str) -> Svg {
     r##"<circle cx="10" cy="10" r="6.8"/><path d="M10 13.5V6.8M7.2 9.5L10 6.7L12.8 9.5"/>"##,
   )
 }
+
+#[cfg(test)]
+mod tests {
+  /// The browser tab icon has to exist before the wasm app does, so it is a
+  /// file copy rather than generated; this keeps the copy honest.
+  #[test]
+  fn web_favicon_is_a_byte_copy_of_the_logo_source() {
+    assert_eq!(
+      include_str!("../web/favicon.svg"),
+      super::MICA_LOGO_SVG,
+      "clients/mica_rust/web/favicon.svg drifted from assets/mica-logo.svg — \
+       re-copy it: cp assets/mica-logo.svg clients/mica_rust/web/favicon.svg"
+    );
+  }
+}

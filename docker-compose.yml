@@ -111,7 +111,7 @@ services:
   # Dev web server: serves the pure-Rust WebAssembly bundle (`just dev-web` ->
   # ./deploy/web) with production-identical routing on :8090.
   web:
-    image: nginx:alpine
+    image: nginx:1.31.10-alpine
     container_name: mica-web-dev
     restart: unless-stopped
     ports:
