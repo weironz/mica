@@ -1067,7 +1067,49 @@ pub fn try_handle_pasted_image_url(
     bridge.insert_image_block(Some(fid), None, name, "");
     return true;
   }
+  // 「转存网络图片」: an external image link becomes an image block and is
+  // re-hosted into Mica storage. Off (or not image-shaped) falls through to the
+  // normal paste, which keeps it as a standard external Markdown link.
+  if ctx.rehost_images.get_untracked() && looks_like_image_url(trimmed) {
+    if let Some(new_id) = insert_external_image_block(bridge, trimmed) {
+      rehost_external_image_block(bridge.clone(), ctx.clone(), new_id, trimmed.to_string());
+    }
+    return true;
+  }
   false
+}
+
+/// Insert an image block pointing at external `url` and return its block id.
+fn insert_external_image_block(bridge: &MicaDocumentBridge, url: &str) -> Option<String> {
+  let image_ids_with_url = |br: &MicaDocumentBridge| -> Vec<String> {
+    (0..br.block_len())
+      .filter_map(|i| br.block_at(i))
+      .filter(|b| b.kind == "image" && b.data.get("url").and_then(|u| u.as_str()) == Some(url))
+      .map(|b| b.id)
+      .collect()
+  };
+  let before = image_ids_with_url(bridge);
+  bridge.insert_image_block(
+    None,
+    Some(url.to_string()),
+    infer_filename_from_url(url),
+    "",
+  );
+  image_ids_with_url(bridge)
+    .into_iter()
+    .find(|id| !before.contains(id))
+}
+
+/// `true` when the URL path ends in a raster/vector image extension.
+fn looks_like_image_url(url: &str) -> bool {
+  let path = url
+    .split(['?', '#'])
+    .next()
+    .unwrap_or("")
+    .to_ascii_lowercase();
+  [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]
+    .iter()
+    .any(|ext| path.ends_with(ext))
 }
 
 fn find_block_index_by_id(bridge: &MicaDocumentBridge, block_id: &str) -> Option<usize> {
@@ -2305,6 +2347,57 @@ mod tests {
     let rt = nsh_core::element::Runtime::default();
     let _g = rt.enter();
     f();
+  }
+
+  fn image_urls(br: &MicaDocumentBridge) -> Vec<String> {
+    (0..br.block_len())
+      .filter_map(|i| br.block_at(i))
+      .filter(|b| b.kind == "image")
+      .filter_map(|b| {
+        b.data
+          .get("url")
+          .and_then(|u| u.as_str())
+          .map(str::to_string)
+      })
+      .collect()
+  }
+
+  #[test]
+  fn rehost_switch_decides_whether_a_pasted_image_link_becomes_an_image_block() {
+    with_runtime(|| {
+      let url = "https://cdn.example.test/a/photo.png?x=1";
+      let ctx = ImageContext::offline_default();
+      ctx.rehost_images.set(false);
+      let off = MicaDocumentBridge::from_markdown("hello");
+      assert!(!try_handle_pasted_image_url(url, &off, &ctx));
+      assert!(image_urls(&off).is_empty());
+
+      // On: the link becomes an image block (the async re-host upload is
+      // started from there and needs the app executor, so it is not run here).
+      let on = MicaDocumentBridge::from_markdown("hello");
+      let id = insert_external_image_block(&on, url).expect("image block inserted");
+      assert_eq!(image_urls(&on), vec![url.to_string()]);
+      assert!(
+        (0..on.block_len())
+          .filter_map(|i| on.block_at(i))
+          .any(|b| b.id == id && b.kind == "image")
+      );
+
+      // A non-image link is never turned into an image, switch or not.
+      assert!(!try_handle_pasted_image_url(
+        "https://example.test/page",
+        &on,
+        &ctx
+      ));
+    });
+  }
+
+  #[test]
+  fn image_url_detection_ignores_query_and_case() {
+    assert!(looks_like_image_url("https://x.test/a.JPG?w=2#f"));
+    assert!(looks_like_image_url("http://x.test/a.webp"));
+    assert!(!looks_like_image_url("https://x.test/png"));
+    assert!(!looks_like_image_url("https://x.test/a.png.html"));
   }
 
   #[test]

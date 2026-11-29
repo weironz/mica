@@ -446,7 +446,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let show_format_bar = signal(init_show_format_bar);
   let show_page_title = signal(init_show_page_title);
   let show_properties = signal(false);
-  let ai_enabled = signal(true);
+  let ai_enabled = signal(vault.bool_pref("aiEnabled", true));
+  let rehost_images_sig = signal(vault.bool_pref("rehostImages", true));
   let dark_mode = signal(init_dark);
   let locale_zh = signal(init_locale_zh);
   let init_ui_scale = match vault.get_pref("uiFontScale").as_deref() {
@@ -537,6 +538,22 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     effect(move || {
       let w = sidebar_width.get();
       let _ = v_sw.set_sidebar_width(w);
+    });
+  }
+  // Settings switches that are read at startup must also be written, or they
+  // silently reset to their defaults on every launch.
+  for (key, sig) in [
+    ("showFormatBar", show_format_bar),
+    ("showPageTitle", show_page_title),
+    ("aiEnabled", ai_enabled),
+    ("rehostImages", rehost_images_sig),
+  ] {
+    let v = vault.clone();
+    effect(move || {
+      let on = sig.get();
+      if v.bool_pref(key, !on) != on {
+        let _ = v.set_bool_pref(key, on);
+      }
     });
   }
 
@@ -2730,7 +2747,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     })));
   }
 
-  let rehost_images_sig = signal(true);
   let image_ctx = image_blocks::ImageContext::new(
     is_cloud_signed_in,
     server_url,
