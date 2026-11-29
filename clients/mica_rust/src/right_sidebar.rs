@@ -118,12 +118,6 @@ impl Default for RightSidebarExtras {
   }
 }
 
-/// Backwards-compatible entry point with built-in resizable `300px` (`220..480px`) width
-/// and `大纲` / `评论` tabs.
-pub fn right_sidebar_view(props: Rc<RightSidebarProps>) -> impl IntoElement {
-  right_sidebar_view_with_extras(props, Rc::new(RightSidebarExtras::default()))
-}
-
 /// Upgraded resizable right tools rail (`220..480px`, default `300px`, `surface_base`)
 /// with full comments + version history modal hooks.
 pub fn right_sidebar_view_with_extras(

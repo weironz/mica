@@ -4,8 +4,8 @@
 //! - Left `200px` warm-gray nav rail with 4 groups (`通用` / `账户` / `工作区` / `其他`)
 //!   + 8 tabs + pinned bottom `关于` footer behind a `1px` divider
 //! - Right scrollable detail pane (`28px` padding, `24px w600` title, `13px` subtitle)
-//! - Backward-compatible [`SettingsCallbacks`] + [`settings_modal_view`] alongside the
-//!   full [`SettingsViewProps`] + [`settings_modal_view_with_props`] entrypoint.
+//! - [`SettingsViewProps`] + [`settings_modal_view_with_props`] entrypoint; legacy
+//!   [`SettingsCallbacks`] wrap into props via [`SettingsViewProps::from_legacy`].
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -484,11 +484,6 @@ fn ai_preset_label(id: &str) -> String {
 }
 
 // ── Public Entrypoints ───────────────────────────────────────────────────────
-
-/// Backward-compatible entrypoint called by existing `lib.rs`.
-pub fn settings_modal_view(cb: Rc<SettingsCallbacks>) -> impl IntoElement {
-  settings_modal_view_with_props(Rc::new(SettingsViewProps::from_legacy(cb)))
-}
 
 /// Full 1:1 `1120×840` Settings modal dialog with all 8 tabs and pinned About footer.
 pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl IntoElement {

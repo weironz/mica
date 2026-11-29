@@ -261,11 +261,6 @@ pub fn wrap_standalone_html(title: &str, html_body: &str) -> String {
   )
 }
 
-/// Alias for [`wrap_standalone_html`].
-pub fn build_standalone_html(title: &str, html_body: &str) -> String {
-  wrap_standalone_html(title, html_body)
-}
-
 /// Build a structured [`WorkspaceBundle`] payload for export or testing.
 pub fn build_workspace_bundle(workspace_name: &str, pages: &[(String, String)]) -> WorkspaceBundle {
   let ws_name = if workspace_name.trim().is_empty() {
@@ -931,11 +926,6 @@ pub fn export_markdown_file(title: &str, markdown: &str) -> Result<String, Strin
   }
 }
 
-/// Alias for [`export_markdown_file`].
-pub fn export_markdown_to_disk(title: &str, markdown: &str) -> Result<String, String> {
-  export_markdown_file(title, markdown)
-}
-
 /// Wrap `html_body` in a standalone warm-paper HTML5 document (`#FFFFFF` /
 /// `#37352F`), write it to `<export_dir>/<safe_title>.html` on desktop, and
 /// return the written path (or a summary string on `wasm32`).
@@ -951,11 +941,6 @@ pub fn export_html_file(title: &str, html_body: &str) -> Result<String, String> 
     crate::web_runtime::web_download_bytes(&filename, "text/html;charset=utf-8", doc.as_bytes())?;
     Ok(format!("已下载 {filename}（{} 字节）", doc.len()))
   }
-}
-
-/// Alias for [`export_html_file`].
-pub fn export_html_to_disk(title: &str, html_body: &str) -> Result<String, String> {
-  export_html_file(title, html_body)
 }
 
 /// Export all workspace pages as a `mica-workspace-bundle-v1` JSON file to
@@ -980,14 +965,6 @@ pub fn export_workspace_bundle(
       json.len()
     ))
   }
-}
-
-/// Alias for [`export_workspace_bundle`].
-pub fn export_workspace_bundle_to_disk(
-  workspace_name: &str,
-  pages: &[(String, String)],
-) -> Result<String, String> {
-  export_workspace_bundle(workspace_name, pages)
 }
 
 /// Read a UTF-8 `.md` file from disk on desktop and return
@@ -1032,11 +1009,6 @@ pub fn import_markdown_from_path(path: &str) -> Result<(String, String), String>
     let _ = trimmed;
     Err("Web 端暂不支持直接读取本地文件路径".to_string())
   }
-}
-
-/// Alias for [`import_markdown_from_path`].
-pub fn import_markdown_from_disk(path: &str) -> Result<(String, String), String> {
-  import_markdown_from_path(path)
 }
 
 fn strip_surrounding_quotes(s: &str) -> &str {

@@ -109,12 +109,6 @@ const DEFAULT_MD_OUTLINE: &str =
 // Public 3-Way Merge Helpers & View Entry Points
 // ============================================================================
 
-/// 3-way semantic merge of board JSON snapshots (preserves concurrent local and
-/// remote edits when saving embedded whiteboard blocks back into a document).
-pub fn merge_board_snapshot_3way(base_json: &str, local_json: &str, remote_json: &str) -> String {
-  mica_board::merge_board_json(base_json, local_json, remote_json)
-}
-
 /// Apply a 3-way semantic merge between `base_json`, the current `session`
 /// state, and `remote_json`. Returns `true` if the session snapshot changed.
 pub fn merge_session_with_remote(
@@ -134,31 +128,9 @@ pub fn merge_session_with_remote(
   false
 }
 
-/// Backward-compatible whiteboard view entry point used by `lib.rs`.
-pub fn board_view(
-  session: Rc<RefCell<BoardSession>>,
-  rev: Signal<u64>,
-  dark_mode: Signal<bool>,
-  on_persist_board: Rc<dyn Fn(String)>,
-) -> impl IntoElement {
-  board_view_with_rev_and_close(session, rev, dark_mode, on_persist_board, None)
-}
-
-/// Full Feishu-style whiteboard view with `on_change` notification and optional
-/// `on_close` callback (invoked by `#3370FF` `完成` and idle `Escape`).
-pub fn board_view_with_close(
-  session: Rc<RefCell<BoardSession>>,
-  dark_mode: Signal<bool>,
-  on_change: Rc<dyn Fn()>,
-  on_close: Option<Rc<dyn Fn()>>,
-) -> impl IntoElement {
-  let rev = signal(0u64);
-  let on_persist: Rc<dyn Fn(String)> = Rc::new(move |_| on_change());
-  board_view_with_rev_and_close(session, rev, dark_mode, on_persist, on_close)
-}
-
-/// Whiteboard view accepting external `rev`, JSON persistence callback, and
-/// optional `on_close` callback.
+/// Full Feishu-style whiteboard view accepting external `rev`, a JSON
+/// persistence callback, and an optional `on_close` callback (invoked by
+/// `#3370FF` `完成` and idle `Escape`).
 pub fn board_view_with_rev_and_close(
   session: Rc<RefCell<BoardSession>>,
   rev: Signal<u64>,

@@ -56,7 +56,6 @@ use crate::{
   },
 };
 
-pub use crate::editor_bridge::OutlineItem;
 pub use crate::editor_header::EditorHeaderProps;
 
 pub(crate) const SLASH_MENU_WIDTH: f32 = 248.0;

@@ -10,8 +10,7 @@ use nsh_core::{color::Rgba, geometry::px, prelude::*};
 use crate::mica_theme::palette;
 
 pub use mica_editor::interaction::{
-  MARQUEE_DRAG_SLOP, MARQUEE_GUTTER_WIDTH, MARQUEE_SCROLLBAR_STRIP, RectF, hit_block_range,
-  starts_marquee_in_margin,
+  MARQUEE_DRAG_SLOP, RectF, hit_block_range, starts_marquee_in_margin,
 };
 
 /// Reactive state for block-mode marquee selection.
@@ -49,18 +48,8 @@ impl BlockMarqueeState {
   }
 
   /// Returns `true` while dragging a marquee or while blocks are block-selected.
-  pub fn is_active(&self) -> bool {
-    self.active_rect.get().is_some() || self.selected_range.get().is_some()
-  }
-
-  /// Untracked variant of [`Self::is_active`] for event handlers.
   pub fn is_active_untracked(&self) -> bool {
     self.active_rect.get_untracked().is_some() || self.selected_range.get_untracked().is_some()
-  }
-
-  /// Returns the currently selected contiguous top-level block range, if any.
-  pub fn selected_blocks(&self) -> Option<(usize, usize)> {
-    self.selected_range.get()
   }
 
   /// Updates the live drag rectangle and recomputes hit blocks + highlight rects.

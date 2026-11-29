@@ -334,10 +334,6 @@ pub fn sun_icon(color: &str) -> Svg {
   )
 }
 
-pub fn moon_icon(color: &str) -> Svg {
-  stroked(15.0, color, r##"<path d="M15.2 12.4A5.8 5.8 0 0 1 7.6 4.8A5.8 5.8 0 1 0 15.2 12.4Z"/>"##)
-}
-
 pub fn outline_icon(color: &str) -> Svg {
   stroked(15.0, color, r##"<path d="M3.5 5.5H16.5M6.5 10H16.5M6.5 14.5H13.5"/>"##)
 }

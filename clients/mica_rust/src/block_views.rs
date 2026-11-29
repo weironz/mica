@@ -45,8 +45,6 @@ use crate::{
   },
 };
 
-pub use crate::table_view::compute_adaptive_table_layout;
-
 pub(crate) type TextMeasureFn = Rc<dyn Fn(&str, &str) -> Points>;
 
 pub(crate) const TRANSPARENT_RGBA: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };

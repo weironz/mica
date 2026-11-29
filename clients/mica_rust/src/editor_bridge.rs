@@ -130,14 +130,6 @@ impl MicaDocumentBridge {
     Self::from_session(session_from_markdown(markdown))
   }
 
-  /// Constructs a live [`MicaDocumentBridge`] from an encoded yrs CRDT state update.
-  pub fn from_update(bytes: &[u8]) -> Result<Rc<Self>, String> {
-    let doc = MicaDoc::from_update(bytes).map_err(|e| e.to_string())?;
-    let br = Self::from_session(EditorSession::from_doc(doc));
-    br.crdt_synced.set(true);
-    Ok(br)
-  }
-
   fn from_session(session: EditorSession) -> Rc<Self> {
     let ids: Vec<String> = session.blocks().iter().map(|b| b.id.clone()).collect();
     let id_to_index: HashMap<String, usize> = ids
@@ -1066,21 +1058,6 @@ impl MicaDocumentBridge {
     );
   }
 
-  /// Like [`Self::update_block_source_at`], but skips bumping `block_rev` for the
-  /// actively focused inline editor (`nsh_base::editor()` inside code/mermaid/math)
-  /// so keystrokes never destroy & remount the live editor!
-  pub fn update_block_source_live(&self, block_index: usize, new_source: &str) {
-    self.dispatch_inner_opts(
-      EditorCommand::SetBlockText {
-        block_index,
-        text: new_source.to_owned(),
-      },
-      true,
-      None,
-      true,
-    );
-  }
-
   /// Updates a single JSON `data` key on block at `block_index` (e.g. `language`,
   /// `wrap`, `lineNumbers`, `title`, `width`, `height`, `align`, `alert`).
   pub fn update_block_data_attr_at(&self, block_index: usize, key: &str, value: Value) {
@@ -1481,10 +1458,6 @@ impl MicaDocumentBridge {
     patch.clipboard_out
   }
 
-  pub fn cut_selection(&self) -> Option<ClipboardPayload> {
-    self.cut_selection_with_images(BTreeMap::new())
-  }
-
   pub fn cut_selection_with_images(
     &self,
     image_urls: BTreeMap<String, String>,
@@ -1544,13 +1517,6 @@ impl MicaDocumentBridge {
       self.set_selection(p);
     }
     payload
-  }
-
-  pub fn copy_block_range_markdown(&self, lo: usize, hi: usize) -> String {
-    self
-      .copy_block_range_payload(lo, hi)
-      .map(|c| c.markdown)
-      .unwrap_or_default()
   }
 
   pub fn set_link_mark(&self, href: &str) {
@@ -1650,11 +1616,6 @@ impl MicaDocumentBridge {
       false,
       Some(ScrollMode::Jump),
     );
-  }
-
-  pub fn front_matter(&self) -> String {
-    let s = self.session.borrow();
-    read_root_front_matter(s.doc(), s.root_block_id())
   }
 
   pub fn set_front_matter(&self, yaml: &str) {
@@ -1774,9 +1735,6 @@ impl MicaDocumentBridge {
       .map(|(_, g)| g.wrapping_add(1))
       .unwrap_or(1);
     self.status_flash.set(Some((msg.into(), next_gen)));
-  }
-  pub fn session_rev_signal(&self) -> Signal<u64> {
-    self.session_rev
   }
 }
 

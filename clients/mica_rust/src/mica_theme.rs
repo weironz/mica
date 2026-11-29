@@ -39,10 +39,6 @@ impl UiAppearance {
     self.zoom_factor.get().clamp(0.65, 1.80)
   }
 
-  pub fn scaled(&self, base_px: f32) -> f32 {
-    (base_px * self.scale()).round()
-  }
-
   pub fn is_zh(&self) -> bool {
     self.locale_zh.get()
   }

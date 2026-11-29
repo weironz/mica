@@ -76,17 +76,6 @@ pub struct CloudBootstrapPayload {
   pub active_workspace_id: Option<Uuid>,
   pub views: Vec<View>,
   pub initial_doc: Option<(Uuid, String)>,
-  pub refreshed_tokens: Option<(String, String)>,
-}
-
-/// Atomic single-workspace snapshot fetched when switching cloud workspaces or
-/// triggering a manual sync.
-#[derive(Debug, Clone)]
-pub struct CloudWorkspaceSnapshot {
-  pub workspace_id: Uuid,
-  pub views: Vec<View>,
-  pub initial_doc: Option<(Uuid, String)>,
-  pub refreshed_tokens: Option<(String, String)>,
 }
 
 /// TTL for reusing a just-completed single-flight token rotation when a sibling
@@ -461,7 +450,6 @@ pub async fn fetch_cloud_bootstrap(
   conn: &mut CloudConnector,
   preferred_ws: Option<Uuid>,
 ) -> Result<CloudBootstrapPayload, String> {
-  let mut refreshed_tokens: Option<(String, String)> = None;
   let (account_id, display_name, avatar_version) =
     if let (Some(uid), Some(dname)) = (conn.user_id(), conn.display_name()) {
       (
@@ -470,10 +458,7 @@ pub async fn fetch_cloud_bootstrap(
         conn.avatar_version().map(str::to_string),
       )
     } else {
-      let (me, rot) = with_auto_refresh(conn, |c| async move { c.fetch_me().await }).await?;
-      if rot.is_some() {
-        refreshed_tokens = rot;
-      }
+      let (me, _) = with_auto_refresh(conn, |c| async move { c.fetch_me().await }).await?;
       let uid = me
         .id
         .filter(|s| !s.trim().is_empty())
@@ -492,21 +477,15 @@ pub async fn fetch_cloud_bootstrap(
       (uid, dname, av)
     };
 
-  let (workspaces, rot_ws) =
+  let (workspaces, _) =
     with_auto_refresh(conn, |c| async move { c.list_workspaces().await }).await?;
-  if rot_ws.is_some() {
-    refreshed_tokens = rot_ws;
-  }
   let target_ws_id = preferred_ws
     .filter(|&id| workspaces.iter().any(|w| w.id == id))
     .or_else(|| workspaces.first().map(|w| w.id));
 
   let (views, initial_doc) = if let Some(ws_id) = target_ws_id {
-    let ((v, d), rotated) =
+    let ((v, d), _) =
       with_auto_refresh(conn, move |c| async move { fetch_views_and_first_doc(&c, ws_id, None).await }).await?;
-    if rotated.is_some() {
-      refreshed_tokens = rotated;
-    }
     (v, d)
   } else {
     (Vec::new(), None)
@@ -520,25 +499,6 @@ pub async fn fetch_cloud_bootstrap(
     active_workspace_id: target_ws_id,
     views,
     initial_doc,
-    refreshed_tokens,
-  })
-}
-
-/// Refresh a single cloud workspace's view tree and active/opening page Markdown.
-pub async fn fetch_cloud_workspace_snapshot(
-  conn: &mut CloudConnector,
-  ws_id: Uuid,
-  preferred_doc: Option<Uuid>,
-) -> Result<CloudWorkspaceSnapshot, String> {
-  let ((views, initial_doc), refreshed_tokens) = with_auto_refresh(conn, move |c| async move {
-    fetch_views_and_first_doc(&c, ws_id, preferred_doc).await
-  })
-  .await?;
-  Ok(CloudWorkspaceSnapshot {
-    workspace_id: ws_id,
-    views,
-    initial_doc,
-    refreshed_tokens,
   })
 }
 

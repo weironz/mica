@@ -11,7 +11,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use chrono::Utc;
-use mica_client::{PageTreeModel, SearchHit, search_cached_documents};
+use mica_client::{PageTreeModel, search_cached_documents};
 use mica_md::{ParseMode, parse_body};
 use nsh_base::{button, input};
 use nsh_core::{SubmitBehavior, color::rgba, geometry::px, prelude::*};
@@ -75,31 +75,6 @@ pub struct SearchViewProps {
   pub on_reveal_folder: Option<Rc<dyn Fn(Uuid)>>,
   pub on_switch_workspace: Option<Rc<dyn Fn(Uuid)>>,
   pub on_close: Rc<dyn Fn()>,
-}
-
-/// Backward-compatible entrypoint called by existing `lib.rs`.
-pub fn search_modal_view(
-  tree: Rc<RefCell<PageTreeModel>>,
-  docs: Rc<RefCell<HashMap<Uuid, String>>>,
-  dark_mode: Signal<bool>,
-  on_open_doc: Rc<dyn Fn(Uuid, String)>,
-  on_close: Rc<dyn Fn()>,
-) -> impl IntoElement {
-  search_modal_view_with_props(Rc::new(SearchViewProps {
-    tree,
-    docs,
-    dark_mode,
-    current_workspace_id: None,
-    current_workspace_name: None,
-    workspaces: Vec::new(),
-    recents: Vec::new(),
-    initial_query: None,
-    on_open_doc,
-    on_open_doc_new_tab: None,
-    on_reveal_folder: None,
-    on_switch_workspace: None,
-    on_close,
-  }))
 }
 
 /// Full 1:1 `600×440` Search dialog supporting workspaces, recents, folders, highlights,
@@ -999,37 +974,6 @@ pub fn run_rich_workspace_search(
   }
 
   out
-}
-
-/// Legacy page-only search helper kept for backward compatibility.
-pub fn run_workspace_search(
-  tree: &PageTreeModel,
-  docs: &HashMap<Uuid, String>,
-  query: &str,
-) -> Vec<SearchHit> {
-  if query.trim().is_empty() {
-    return Vec::new();
-  }
-  let mut corpus = Vec::new();
-  for row in tree.all_live_rows() {
-    if row.is_folder {
-      continue;
-    }
-    let md = docs.get(&row.object_id).map(String::as_str).unwrap_or("");
-    let md_blocks = parse_body(md, ParseMode::Document);
-    let core_blocks: Vec<mica_core::Block> = md_blocks
-      .into_iter()
-      .map(|b| mica_core::Block {
-        id: b.id,
-        kind: b.kind,
-        text: b.text,
-        data: b.data,
-        children: Vec::new(),
-      })
-      .collect();
-    corpus.push((row.object_id, row.name, core_blocks));
-  }
-  search_cached_documents(&corpus, query, 20)
 }
 
 #[cfg(test)]
