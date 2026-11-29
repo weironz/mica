@@ -6,9 +6,8 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.89"
 
 # Plain Rust library — the storage/transport-agnostic data plane (Phase 2).
-# Shared by the cloud server and, via a thin flutter_rust_bridge crate
-# (clients/mica_flutter/rust), the desktop client. Kept FFI-agnostic on purpose:
-# no flutter_rust_bridge dependency lives here, so the server never pulls it in.
+# Shared by the cloud server and the pure-Rust client (clients/mica_rust, via
+# mica-sync / mica-client); client-only pieces sit behind the `store` feature.
 [lib]
 
 [dependencies]
@@ -36,6 +35,7 @@ base64 = "0.22"
 proptest = "1"
 
 [features]
-# Local SQLite store + on-device identity (P2-M2). Enabled by the desktop FFI
-# crate; off for the server.
+# Local SQLite store + on-device identity (P2-M2). Enabled for the native
+# client (clients/mica_rust, mica-client / mica-sync `sqlite`); off for the
+# server and wasm32.
 store = ["dep:rusqlite", "dep:uuid"]

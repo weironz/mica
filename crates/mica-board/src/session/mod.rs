@@ -1,9 +1,9 @@
 //! Pure-Rust headless interactive state machine `BoardSession` for Mica's
 //! infinite whiteboard, mind map, and flowchart editor.
 //!
-//! Zero UI / browser dependencies. Exposed via Serde JSON commands & patches
-//! for direct passthrough over desktop FFI (`clients/mica_flutter/rust`) and
-//! Web WASM (`crates/board-wasm`).
+//! Zero UI / browser dependencies. Driven directly by the pure-Rust client
+//! (`clients/mica_rust`); Serde JSON commands & patches remain for headless
+//! callers.
 
 pub mod catalog;
 mod hit_test;

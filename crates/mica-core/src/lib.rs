@@ -51,9 +51,3 @@ pub use usage_stats::{
 #[cfg(feature = "store")]
 pub use view_ops::CloneViewOutcome;
 pub use word_count::{count_blocks, count_doc, count_text, WordCount};
-
-/// The core crate version, so the desktop client can confirm which native build
-/// it is actually bound to (catches stale-dylib mistakes early).
-pub fn core_version() -> &'static str {
-  env!("CARGO_PKG_VERSION")
-}

@@ -36,17 +36,6 @@ pub struct YrsVersionMeta {
   pub created_at: DateTime<Utc>,
 }
 
-/// A lightweight entry in the append-only change log. Excludes the operation
-/// payload so history listings stay cheap.
-#[derive(Debug, Clone, Serialize, FromRow)]
-pub struct UpdateLogEntry {
-  pub id: Uuid,
-  pub seq: i64,
-  pub actor_id: Uuid,
-  pub update_kind: String,
-  pub created_at: DateTime<Utc>,
-}
-
 /// Metadata for an uploaded file/object.
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct FileRecord {
@@ -550,8 +539,6 @@ pub(crate) async fn lock_document_tx(
   .await
   .map_err(ApiError::from)
 }
-/// Maximum number of change-log entries returned in a single history page.
-pub const MAX_HISTORY_PAGE: i64 = 200;
 
 // ── Public sharing (publish a page to a /s/{token} URL) ──────────────────────
 

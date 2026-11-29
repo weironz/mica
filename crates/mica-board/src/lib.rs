@@ -2,8 +2,8 @@
 //! connector router, 3-way semantic merge, and headless SVG renderer.
 //!
 //! Pure Rust, zero UI/browser dependency — shared identically by `mica-md`
-//! HTML export, desktop FFI (`clients/mica_flutter/rust`), Web WASM
-//! (`crates/board-wasm`), CLI, and MCP.
+//! HTML export, the L2 `BoardSession`, and the pure-Rust client
+//! (`clients/mica_rust`, native and wasm32).
 
 #[cfg(feature = "crdt")]
 pub mod crdt;
