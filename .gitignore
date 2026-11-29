@@ -27,8 +27,7 @@
 # OS files
 .DS_Store
 
-# Claude Code personal overrides + Playwright MCP screenshots
-.claude/settings.local.json
+# Playwright MCP screenshots
 .playwright-mcp/
 
 # production secrets + built web bundle staging + desktop installer output
@@ -40,9 +39,8 @@ dist/
 .env
 .mcp.json
 
-# Local tooling state
+# Local tooling state (`.claude/` covers settings.local.json and worktrees/)
 .playwright-cli/
-.claude/worktrees/
 .claude/
 skills-lock.json
 
@@ -71,7 +69,6 @@ password.txt
 !*credential*.rs
 !*credential*.sql
 *.pem
-*.key
 
 # The web e2e harness installs Playwright locally.
 e2e/node_modules/

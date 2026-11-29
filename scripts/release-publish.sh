@@ -89,9 +89,8 @@ if grep -qxF "mica-cli-$version-macos-arm64" <<<"$assets"; then
 else
   note "note: no macOS CLI attached (not required; REQUIRE_MACOS=1 to insist)"
 fi
-for a in "Mica-$version-linux-amd64.deb"; do
-  if grep -qxF "$a" <<<"$assets"; then verify_asset "$a"; fi
-done
+deb="Mica-$version-linux-amd64.deb"
+if grep -qxF "$deb" <<<"$assets"; then verify_asset "$deb"; fi
 
 note "publishing $tag"
 gh release edit "$tag" --repo "$GH_REPO" --draft=false --latest
