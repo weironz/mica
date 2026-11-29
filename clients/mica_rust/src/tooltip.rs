@@ -142,7 +142,11 @@ where
         return;
       };
       let tok = my_token.get_untracked();
-      if host.entry.get_untracked().is_some_and(|cur| cur.token == tok) {
+      if host
+        .entry
+        .get_untracked()
+        .is_some_and(|cur| cur.token == tok)
+      {
         host.entry.set(None);
       }
     })
@@ -151,49 +155,52 @@ where
 
 /// Root-level non-interactive overlay rendering the active dark tooltip pill.
 pub fn tooltip_overlay(host: TooltipHost, dark_mode: Signal<bool>) -> impl IntoElement {
-  when(move || host.entry.get().is_some(), move || {
-    let Some(cur) = host.entry.get() else {
-      return view().into_element();
-    };
-    let vw = host.viewport_w.get().max(320.0);
-    let (left, top) = compute_tooltip_pos(
-      &cur.label,
-      cur.anchor_x,
-      cur.anchor_top,
-      cur.anchor_bottom,
-      vw,
-    );
-    let dark = dark_mode.get();
-    view()
-      .test_id("hover-tooltip")
-      .absolute()
-      .left(px(left))
-      .top(px(top))
-      .z_index(120)
-      .pointer_events(PointerEvents::None)
-      .px(px(9.0))
-      .py(px(4.0))
-      .rounded(px(6.0))
-      .bg(if dark {
-        rgba(0x26262AF5)
-      } else {
-        rgba(0x111111F0)
-      })
-      .border_1()
-      .border_color(if dark {
-        rgb(0x3F3F46)
-      } else {
-        rgba(0x111111F0)
-      })
-      .shadow_sm()
-      .child(
-        text(cur.label)
-          .text_size(px(12.0))
-          .font_weight(FontWeight::MEDIUM)
-          .text_color(white()),
-      )
-      .into_element()
-  })
+  when(
+    move || host.entry.get().is_some(),
+    move || {
+      let Some(cur) = host.entry.get() else {
+        return view().into_element();
+      };
+      let vw = host.viewport_w.get().max(320.0);
+      let (left, top) = compute_tooltip_pos(
+        &cur.label,
+        cur.anchor_x,
+        cur.anchor_top,
+        cur.anchor_bottom,
+        vw,
+      );
+      let dark = dark_mode.get();
+      view()
+        .test_id("hover-tooltip")
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .z_index(120)
+        .pointer_events(PointerEvents::None)
+        .px(px(9.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(if dark {
+          rgba(0x26262AF5)
+        } else {
+          rgba(0x111111F0)
+        })
+        .border_1()
+        .border_color(if dark {
+          rgb(0x3F3F46)
+        } else {
+          rgba(0x111111F0)
+        })
+        .shadow_sm()
+        .child(
+          text(cur.label)
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(white()),
+        )
+        .into_element()
+    },
+  )
 }
 
 #[cfg(test)]
@@ -203,11 +210,17 @@ mod tests {
   #[test]
   fn tooltip_places_above_editor_header_and_flips_below_titlebar() {
     let (l_above, t_above) = compute_tooltip_pos("收藏", 900.0, 42.0, 70.0, 1280.0);
-    assert!(t_above < 42.0, "editor header tooltip should sit above button");
+    assert!(
+      t_above < 42.0,
+      "editor header tooltip should sit above button"
+    );
     assert!(l_above > 850.0 && l_above < 900.0);
 
     let (_l_below, t_below) = compute_tooltip_pos("应用菜单", 20.0, 2.0, 32.0, 1280.0);
-    assert!(t_below > 32.0, "top titlebar tooltip should flip below button");
+    assert!(
+      t_below > 32.0,
+      "top titlebar tooltip should flip below button"
+    );
   }
 
   #[test]
@@ -215,7 +228,8 @@ mod tests {
     let (l_left, _) = compute_tooltip_pos("应用菜单", 6.0, 42.0, 70.0, 1280.0);
     assert!((l_left - 8.0).abs() < 0.01);
 
-    let (l_right, _) = compute_tooltip_pos("切换右侧大纲与页面信息边栏", 1270.0, 42.0, 70.0, 1280.0);
+    let (l_right, _) =
+      compute_tooltip_pos("切换右侧大纲与页面信息边栏", 1270.0, 42.0, 70.0, 1280.0);
     let est_w = estimate_tooltip_width("切换右侧大纲与页面信息边栏");
     assert!(l_right + est_w <= 1280.0 - 7.5);
   }

@@ -14,7 +14,9 @@ use nsh_core::{
 const MICA_LOGO_SVG: &str = include_str!("../../../assets/mica-logo.svg");
 
 fn icon_svg(size_px: f32, body: String) -> Svg {
-  svg(ImageSrc::svg_markup(&body)).w(px(size_px)).h(px(size_px))
+  svg(ImageSrc::svg_markup(&body))
+    .w(px(size_px))
+    .h(px(size_px))
 }
 
 fn stroked(size_px: f32, color: &str, inner: &str) -> Svg {
@@ -70,7 +72,11 @@ pub fn import_icon(color: &str) -> Svg {
 }
 
 pub fn close_sm(color: &str) -> Svg {
-  stroked(13.0, color, r##"<path d="M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5"/>"##)
+  stroked(
+    13.0,
+    color,
+    r##"<path d="M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5"/>"##,
+  )
 }
 
 pub fn check_icon(color: &str) -> Svg {
@@ -102,7 +108,11 @@ pub fn cloud_off(color: &str) -> Svg {
 }
 
 pub fn chevrons_up_down(color: &str) -> Svg {
-  stroked(13.0, color, r##"<path d="M7 8L10 5L13 8M7 12L10 15L13 12"/>"##)
+  stroked(
+    13.0,
+    color,
+    r##"<path d="M7 8L10 5L13 8M7 12L10 15L13 12"/>"##,
+  )
 }
 
 pub fn search(color: &str) -> Svg {
@@ -162,23 +172,39 @@ pub fn whiteboard(color: &str) -> Svg {
 }
 
 pub fn undo(color: &str) -> Svg {
-  stroked(17.0, color, r##"<path d="M7 6L3.5 9.5L7 13"/><path d="M4 9.5H12.5A3.5 3.5 0 0 1 16 13A3.5 3.5 0 0 1 12.5 16.5H10"/>"##)
+  stroked(
+    17.0,
+    color,
+    r##"<path d="M7 6L3.5 9.5L7 13"/><path d="M4 9.5H12.5A3.5 3.5 0 0 1 16 13A3.5 3.5 0 0 1 12.5 16.5H10"/>"##,
+  )
 }
 
 pub fn redo(color: &str) -> Svg {
-  stroked(17.0, color, r##"<path d="M13 6L16.5 9.5L13 13"/><path d="M16 9.5H7.5A3.5 3.5 0 0 0 4 13A3.5 3.5 0 0 0 7.5 16.5H10"/>"##)
+  stroked(
+    17.0,
+    color,
+    r##"<path d="M13 6L16.5 9.5L13 13"/><path d="M16 9.5H7.5A3.5 3.5 0 0 0 4 13A3.5 3.5 0 0 0 7.5 16.5H10"/>"##,
+  )
 }
 
 pub fn align_text(color: &str) -> Svg {
-  stroked(17.0, color, r##"<path d="M3.5 5.5H16.5M3.5 10H16.5M3.5 14.5H11.5"/>"##)
+  stroked(
+    17.0,
+    color,
+    r##"<path d="M3.5 5.5H16.5M3.5 10H16.5M3.5 14.5H11.5"/>"##,
+  )
 }
 
 /// Pure-vector rounded box with crisp `<path>` digits `1`, `2`, `3` (zero `<text>` dependency).
 pub fn heading_box(level: &str, color: &str) -> Svg {
   let glyph = match level {
     "1" => r##"<path d="M8.7 7.6L10.3 6.3V13.7M8.5 13.7H12"/>"##,
-    "2" => r##"<path d="M7.8 8.0C7.8 6.8 8.7 6.2 10.0 6.2C11.3 6.2 12.2 6.9 12.2 8.0C12.2 9.0 11.4 9.7 10.1 10.7L7.8 13.6H12.4"/>"##,
-    _ => r##"<path d="M7.9 7.5C8.2 6.7 9.0 6.2 10.1 6.2C11.4 6.2 12.2 6.9 12.2 7.9C12.2 8.9 11.4 9.6 10.2 9.8C11.5 10.0 12.4 10.8 12.4 11.9C12.4 13.0 11.4 13.8 10.0 13.8C8.9 13.8 8.1 13.3 7.7 12.5"/>"##,
+    "2" => {
+      r##"<path d="M7.8 8.0C7.8 6.8 8.7 6.2 10.0 6.2C11.3 6.2 12.2 6.9 12.2 8.0C12.2 9.0 11.4 9.7 10.1 10.7L7.8 13.6H12.4"/>"##
+    }
+    _ => {
+      r##"<path d="M7.9 7.5C8.2 6.7 9.0 6.2 10.1 6.2C11.4 6.2 12.2 6.9 12.2 7.9C12.2 8.9 11.4 9.6 10.2 9.8C11.5 10.0 12.4 10.8 12.4 11.9C12.4 13.0 11.4 13.8 10.0 13.8C8.9 13.8 8.1 13.3 7.7 12.5"/>"##
+    }
   };
   stroked(
     17.0,
@@ -196,7 +222,11 @@ pub fn bold_icon(color: &str) -> Svg {
 }
 
 pub fn italic_icon(color: &str) -> Svg {
-  stroked(17.0, color, r##"<path d="M8.5 4.5H14.5M5.5 15.5H11.5M11.8 4.5L8.2 15.5"/>"##)
+  stroked(
+    17.0,
+    color,
+    r##"<path d="M8.5 4.5H14.5M5.5 15.5H11.5M11.8 4.5L8.2 15.5"/>"##,
+  )
 }
 
 pub fn strikethrough_icon(color: &str) -> Svg {
@@ -216,7 +246,11 @@ pub fn highlight_icon(color: &str) -> Svg {
 }
 
 pub fn code_icon(color: &str) -> Svg {
-  stroked(17.0, color, r##"<path d="M7.5 6.5L4 10L7.5 13.5M12.5 6.5L16 10L12.5 13.5"/>"##)
+  stroked(
+    17.0,
+    color,
+    r##"<path d="M7.5 6.5L4 10L7.5 13.5M12.5 6.5L16 10L12.5 13.5"/>"##,
+  )
 }
 
 pub fn list_bullet(color: &str) -> Svg {
@@ -335,7 +369,11 @@ pub fn sun_icon(color: &str) -> Svg {
 }
 
 pub fn outline_icon(color: &str) -> Svg {
-  stroked(15.0, color, r##"<path d="M3.5 5.5H16.5M6.5 10H16.5M6.5 14.5H13.5"/>"##)
+  stroked(
+    15.0,
+    color,
+    r##"<path d="M3.5 5.5H16.5M6.5 10H16.5M6.5 14.5H13.5"/>"##,
+  )
 }
 
 pub fn history_icon(color: &str) -> Svg {

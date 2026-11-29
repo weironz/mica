@@ -160,7 +160,9 @@ pub(crate) fn compute_backlinks_for(
 
 pub(crate) fn resolve_parent_folder_name(tree: &PageTreeModel, doc_id: Uuid) -> Option<String> {
   let rows = tree.all_live_rows();
-  let page = rows.iter().find(|r| !r.is_folder && r.object_id == doc_id)?;
+  let page = rows
+    .iter()
+    .find(|r| !r.is_folder && r.object_id == doc_id)?;
   let mut ancestors = Vec::new();
   let mut cursor = page.parent_view_id;
   let mut seen = std::collections::HashSet::new();
@@ -265,7 +267,9 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
       Rc::new(move |enable: bool| {
         let orig = active_origin.get_untracked();
         if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
-          error.set(Some("公开分享仅支持云端工作区，请先登录云端账号。".to_string()));
+          error.set(Some(
+            "公开分享仅支持云端工作区，请先登录云端账号。".to_string(),
+          ));
           return;
         }
         let Some(doc_id) = active_doc.get_untracked() else {
@@ -290,11 +294,13 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
               if enable {
                 c.create_share(ws, doc_id).await
               } else {
-                c.delete_share(ws, doc_id).await.map(|_| crate::net::ShareState {
-                  shared: false,
-                  token: None,
-                  url: None,
-                })
+                c.delete_share(ws, doc_id)
+                  .await
+                  .map(|_| crate::net::ShareState {
+                    shared: false,
+                    token: None,
+                    url: None,
+                  })
               }
             })
             .await
@@ -397,7 +403,10 @@ pub(crate) fn build_ai_dialog_states(ctx: AiDialogsCtx) -> (GlobalAiState, Inlin
         app_owner.run(move || {
           spawn(async move {
             let res = conn
-              .stream_ai_prompt("你是 Mica 知识库写作助手，请直接输出干净的 Markdown。", &prompt)
+              .stream_ai_prompt(
+                "你是 Mica 知识库写作助手，请直接输出干净的 Markdown。",
+                &prompt,
+              )
               .await;
             if ai_gen.get_untracked() != epoch {
               return;
@@ -455,7 +464,9 @@ pub(crate) fn build_ai_dialog_states(ctx: AiDialogsCtx) -> (GlobalAiState, Inlin
         let conn = cc.borrow().clone();
         app_owner.run(move || {
           spawn(async move {
-            let res = conn.stream_ai_prompt(ai_dialog::K_AI_REWRITE_SYSTEM, &full).await;
+            let res = conn
+              .stream_ai_prompt(ai_dialog::K_AI_REWRITE_SYSTEM, &full)
+              .await;
             if ai_gen.get_untracked() != epoch {
               return;
             }
@@ -549,7 +560,12 @@ pub(crate) fn build_ws_switcher_callbacks(ctx: WsSwitcherCtx) -> Rc<WorkspaceSwi
         let id = Uuid::new_v4();
         let origin = DEFAULT_ORIGIN.to_string();
         let _ = v.save_workspace_name(&origin, id, &name);
-        let entry = WorkspaceEntry { id, name, origin, page_count: None };
+        let entry = WorkspaceEntry {
+          id,
+          name,
+          origin,
+          page_count: None,
+        };
         let mut all = workspaces.get_untracked();
         all.push(entry.clone());
         workspaces.set(all);
@@ -583,7 +599,9 @@ pub(crate) fn build_ws_switcher_callbacks(ctx: WsSwitcherCtx) -> Rc<WorkspaceSwi
       Rc::new(move |ws_id: Uuid| exp(Some(ws_id), ArchiveExportFormat::BackupMicaZip))
     },
     on_export_markdown: {
-      Rc::new(move |ws_id: Uuid| export_workspace_zip(Some(ws_id), ArchiveExportFormat::MarkdownZip))
+      Rc::new(move |ws_id: Uuid| {
+        export_workspace_zip(Some(ws_id), ArchiveExportFormat::MarkdownZip)
+      })
     },
     on_import_files: Rc::new(move |_| on_import_files_picker(None)),
     on_import_folder: Rc::new(move |_| on_import_folder_picker(None)),
@@ -599,7 +617,9 @@ pub(crate) fn build_ws_switcher_callbacks(ctx: WsSwitcherCtx) -> Rc<WorkspaceSwi
         if let Some(target) = all.iter().find(|w| w.id == id) {
           let _ = v.delete_workspace(&target.origin, id);
         }
-        cs.spawn_cloud_op("云端删除工作区", move |c| async move { c.delete_workspace(id).await });
+        cs.spawn_cloud_op("云端删除工作区", move |c| async move {
+          c.delete_workspace(id).await
+        });
         all.retain(|w| w.id != id);
         let next = all[0].clone();
         workspaces.set(all);

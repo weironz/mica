@@ -176,7 +176,11 @@ pub fn compute_destination_rows(
       .push(n);
   }
   for list in children_by_parent.values_mut() {
-    list.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.name.cmp(&b.name)));
+    list.sort_by(|a, b| {
+      a.position
+        .cmp(&b.position)
+        .then_with(|| a.name.cmp(&b.name))
+    });
   }
 
   let q = filter_query.trim().to_lowercase();
@@ -268,9 +272,15 @@ fn walk_dest_rows(
 
 /// First root-level node sorted by position (used for `根目录顶部` placement).
 pub fn first_root_node(nodes: &[TransferDestinationNode]) -> Option<&TransferDestinationNode> {
-  let mut roots: Vec<&TransferDestinationNode> =
-    nodes.iter().filter(|n| n.parent_view_id.is_none()).collect();
-  roots.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.name.cmp(&b.name)));
+  let mut roots: Vec<&TransferDestinationNode> = nodes
+    .iter()
+    .filter(|n| n.parent_view_id.is_none())
+    .collect();
+  roots.sort_by(|a, b| {
+    a.position
+      .cmp(&b.position)
+      .then_with(|| a.name.cmp(&b.name))
+  });
   roots.into_iter().next()
 }
 
@@ -431,14 +441,11 @@ pub fn transfer_dialog_modal(
             .px_5()
             .py_4()
             .child(if destinations.is_empty() {
-              view()
-                .w_full()
-                .py_4()
-                .child(
-                  text("当前没有其他目标工作区，请先在左上角工作区切换器中新建一个工作区。")
-                    .text_size(px(13.5))
-                    .text_color(move || palette(dark_mode.get()).text_muted),
-                )
+              view().w_full().py_4().child(
+                text("当前没有其他目标工作区，请先在左上角工作区切换器中新建一个工作区。")
+                  .text_size(px(13.5))
+                  .text_color(move || palette(dark_mode.get()).text_muted),
+              )
             } else {
               let dests_for_list = destinations.clone();
               let select_ws = select_workspace.clone();
@@ -701,21 +708,25 @@ pub fn transfer_dialog_modal(
                 .child(
                   text(move || {
                     if busy.get() {
-                      if is_copy { "复制中…" } else { "移动中…" }
+                      if is_copy {
+                        "复制中…"
+                      } else {
+                        "移动中…"
+                      }
                     } else {
                       confirm_label
                     }
                   })
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || {
-                      let p = palette(dark_mode.get());
-                      if selected_dest.get().is_some() && !busy.get() {
-                        p.on_primary
-                      } else {
-                        p.text_ghost
-                      }
-                    }),
+                  .text_size(px(13.0))
+                  .font_weight(FontWeight::MEDIUM)
+                  .text_color(move || {
+                    let p = palette(dark_mode.get());
+                    if selected_dest.get().is_some() && !busy.get() {
+                      p.on_primary
+                    } else {
+                      p.text_ghost
+                    }
+                  }),
                 ),
             ),
         ),
@@ -855,10 +866,13 @@ fn destination_tree_picker(
             let mut row_wrap = view().w_full();
             if is_before {
               row_wrap = row_wrap.child(
-                view()
-                  .pl(px(indent_px))
-                  .pr_2()
-                  .child(view().w_full().h(px(2.0)).rounded(px(1.0)).bg(p.text_primary)),
+                view().pl(px(indent_px)).pr_2().child(
+                  view()
+                    .w_full()
+                    .h(px(2.0))
+                    .rounded(px(1.0))
+                    .bg(p.text_primary),
+                ),
               );
             }
 
@@ -956,10 +970,13 @@ fn destination_tree_picker(
 
             if is_after {
               row_wrap = row_wrap.child(
-                view()
-                  .pl(px(indent_px))
-                  .pr_2()
-                  .child(view().w_full().h(px(2.0)).rounded(px(1.0)).bg(p.text_primary)),
+                view().pl(px(indent_px)).pr_2().child(
+                  view()
+                    .w_full()
+                    .h(px(2.0))
+                    .rounded(px(1.0))
+                    .bg(p.text_primary),
+                ),
               );
             }
 
@@ -974,88 +991,89 @@ fn destination_tree_picker(
       let nodes = dest_tree.get();
       let sel = selection.get();
       let p = palette(dark_mode.get());
-      let by_id: HashMap<Uuid, &TransferDestinationNode> = nodes.iter().map(|n| (n.id, n)).collect();
+      let by_id: HashMap<Uuid, &TransferDestinationNode> =
+        nodes.iter().map(|n| (n.id, n)).collect();
 
       if sel.placement != TargetPlacement::RootTop
         && let Some(anchor_id) = sel.before_view_id.or(sel.after_view_id)
         && let Some(anchor) = by_id.get(&anchor_id)
       {
-            let is_folder = anchor.is_folder;
-            let anchor_parent = anchor.parent_view_id;
-            let mut bar = view()
-              .test_id("destination-placement-bar")
-              .w_full()
-              .flex_row()
-              .gap_1()
-              .p_1()
-              .rounded(px(8.0))
-              .bg(p.surface_sunken);
+        let is_folder = anchor.is_folder;
+        let anchor_parent = anchor.parent_view_id;
+        let mut bar = view()
+          .test_id("destination-placement-bar")
+          .w_full()
+          .flex_row()
+          .gap_1()
+          .p_1()
+          .rounded(px(8.0))
+          .bg(p.surface_sunken);
 
-            if is_folder {
-              let cb = on_select_bar.clone();
-              bar = bar.child(placement_chip(
-                "placement-inside",
-                "放入文件夹内",
-                false,
-                dark_mode,
-                move || cb(DestinationPick::inside_folder(anchor_id)),
-              ));
-            }
-            let cb_b = on_select_bar.clone();
-            let cb_a = on_select_bar.clone();
-            return bar
-              .child(placement_chip(
-                "placement-before",
-                "插在此项之前",
-                sel.before_view_id == Some(anchor_id),
-                dark_mode,
-                move || cb_b(DestinationPick::before_node(anchor_parent, anchor_id)),
-              ))
-              .child(placement_chip(
-                "placement-after",
-                "插在此项之后",
-                sel.after_view_id == Some(anchor_id),
-                dark_mode,
-                move || cb_a(DestinationPick::after_node(anchor_parent, anchor_id)),
-              ));
+        if is_folder {
+          let cb = on_select_bar.clone();
+          bar = bar.child(placement_chip(
+            "placement-inside",
+            "放入文件夹内",
+            false,
+            dark_mode,
+            move || cb(DestinationPick::inside_folder(anchor_id)),
+          ));
+        }
+        let cb_b = on_select_bar.clone();
+        let cb_a = on_select_bar.clone();
+        return bar
+          .child(placement_chip(
+            "placement-before",
+            "插在此项之前",
+            sel.before_view_id == Some(anchor_id),
+            dark_mode,
+            move || cb_b(DestinationPick::before_node(anchor_parent, anchor_id)),
+          ))
+          .child(placement_chip(
+            "placement-after",
+            "插在此项之后",
+            sel.after_view_id == Some(anchor_id),
+            dark_mode,
+            move || cb_a(DestinationPick::after_node(anchor_parent, anchor_id)),
+          ));
       }
 
       if let Some(folder_id) = sel.parent_view_id
         && let Some(folder) = by_id.get(&folder_id)
       {
-          let folder_parent = folder.parent_view_id;
-          let cb_i = on_select_bar.clone();
-          let cb_b = on_select_bar.clone();
-          let cb_a = on_select_bar.clone();
-          return view()
-            .test_id("destination-placement-bar")
-            .w_full()
-            .flex_row()
-            .gap_1()
-            .p_1()
-            .rounded(px(8.0))
-            .bg(p.surface_sunken)
-            .child(placement_chip(
-              "placement-inside",
-              "放入文件夹内",
-              true,
-              dark_mode,
-              move || cb_i(DestinationPick::inside_folder(folder_id)),
-            ))
-            .child(placement_chip(
-              "placement-before",
-              "插在此项之前",
-              false,
-              dark_mode,
-              move || cb_b(DestinationPick::before_node(folder_parent, folder_id)),
-            ))
-            .child(placement_chip(
-              "placement-after",
-              "插在此项之后",
-              false,
-              dark_mode,
-              move || cb_a(DestinationPick::after_node(folder_parent, folder_id)),
-            ));
+        let folder_parent = folder.parent_view_id;
+        let cb_i = on_select_bar.clone();
+        let cb_b = on_select_bar.clone();
+        let cb_a = on_select_bar.clone();
+        return view()
+          .test_id("destination-placement-bar")
+          .w_full()
+          .flex_row()
+          .gap_1()
+          .p_1()
+          .rounded(px(8.0))
+          .bg(p.surface_sunken)
+          .child(placement_chip(
+            "placement-inside",
+            "放入文件夹内",
+            true,
+            dark_mode,
+            move || cb_i(DestinationPick::inside_folder(folder_id)),
+          ))
+          .child(placement_chip(
+            "placement-before",
+            "插在此项之前",
+            false,
+            dark_mode,
+            move || cb_b(DestinationPick::before_node(folder_parent, folder_id)),
+          ))
+          .child(placement_chip(
+            "placement-after",
+            "插在此项之后",
+            false,
+            dark_mode,
+            move || cb_a(DestinationPick::after_node(folder_parent, folder_id)),
+          ));
       }
 
       if let Some(first_root) = first_root_node(&nodes) {

@@ -87,7 +87,10 @@ pub fn acquire() -> Option<SingleInstanceGuard> {
 }
 
 #[cfg(target_os = "windows")]
-fn acquire_named_windows_mutex(mutex_name: &str, focus_existing: bool) -> Option<SingleInstanceGuard> {
+fn acquire_named_windows_mutex(
+  mutex_name: &str,
+  focus_existing: bool,
+) -> Option<SingleInstanceGuard> {
   let wide = win32::to_wide(mutex_name);
   let handle = unsafe { win32::CreateMutexW(core::ptr::null(), 1, wide.as_ptr()) };
   if handle.is_null() {
@@ -149,7 +152,12 @@ mod win32 {
   fn normalize_full_path(raw: &str) -> String {
     let wide = to_wide(raw);
     let needed = unsafe {
-      GetFullPathNameW(wide.as_ptr(), 0, core::ptr::null_mut(), core::ptr::null_mut())
+      GetFullPathNameW(
+        wide.as_ptr(),
+        0,
+        core::ptr::null_mut(),
+        core::ptr::null_mut(),
+      )
     };
     if needed == 0 {
       return super::normalize_dir_key(raw);
@@ -259,7 +267,10 @@ mod tests {
     assert!(first.is_some(), "first acquisition must succeed");
 
     let second = acquire_named_windows_mutex(&unique, false);
-    assert!(second.is_none(), "second acquisition while held must return None");
+    assert!(
+      second.is_none(),
+      "second acquisition while held must return None"
+    );
 
     drop(first);
     let third = acquire_named_windows_mutex(&unique, false);

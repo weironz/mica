@@ -19,10 +19,12 @@ fn regression_workspace_settings_modal_body_is_visible() {
   app.press("id:ws-settings-rename-save").unwrap();
   app.press("id:ws-settings-close").unwrap();
   app
-    .wait_for_gone("id:workspace-settings-modal", std::time::Duration::from_millis(800))
+    .wait_for_gone(
+      "id:workspace-settings-modal",
+      std::time::Duration::from_millis(800),
+    )
     .unwrap();
 }
-
 
 #[test]
 fn regression_usage_statistics_dashboard_and_live_updates() {
@@ -51,8 +53,12 @@ fn regression_usage_statistics_dashboard_and_live_updates() {
   app.wait_for("id:usage-stats-health").unwrap();
   app.wait_for("id:usage-stats-table").unwrap();
   app.wait_for("本地存储 · 无配额上限").unwrap();
-  app.wait_for("新建 1 篇 · 编辑 0 篇 · 新增 +0 词 · 净增 0 词 · 活跃 1 天").unwrap();
-  app.wait_for("活跃 1 天 · 当前连续 1 天 · 最长连续 1 天").unwrap();
+  app
+    .wait_for("新建 1 篇 · 编辑 0 篇 · 新增 +0 词 · 净增 0 词 · 活跃 1 天")
+    .unwrap();
+  app
+    .wait_for("活跃 1 天 · 当前连续 1 天 · 最长连续 1 天")
+    .unwrap();
   app.wait_for("156").unwrap();
 
   // 4. Switch time range, metric selector, include-imports toggle, and table sort.
@@ -66,15 +72,17 @@ fn regression_usage_statistics_dashboard_and_live_updates() {
   // 5. Close settings cleanly.
   app.press("id:settings-close-btn").unwrap();
   app
-    .wait_for_gone("id:usage-stats-panel", std::time::Duration::from_millis(800))
+    .wait_for_gone(
+      "id:usage-stats-panel",
+      std::time::Duration::from_millis(800),
+    )
     .unwrap();
 }
 
-
 #[test]
 fn regression_web_cloud_only_hides_local_workspace_controls() {
-  use std::rc::Rc;
   use nsh_core::prelude::*;
+  use std::rc::Rc;
 
   struct WebOnlySignInRoot;
   impl Component for WebOnlySignInRoot {
@@ -126,14 +134,32 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
   app.wait_for("mica.example.com").unwrap();
   app.wait_for("登录到 Mica").unwrap();
   app.wait_for("云端协作知识库").unwrap();
-  assert!(!app.shows("id:world-env-list"), "Web must not show multi-host environment list");
-  assert!(!app.shows("id:world-tab-local"), "Web must not show local mode tab");
-  assert!(!app.shows("id:world-tab-cloud"), "Web must not show world tabs switcher");
-  assert!(!app.shows("id:world-server-chevron"), "Web same-origin must not show server dropdown");
-  assert!(!app.shows("id:world-switcher-close"), "Unauthenticated Web sign-in must not be dismissible");
+  assert!(
+    !app.shows("id:world-env-list"),
+    "Web must not show multi-host environment list"
+  );
+  assert!(
+    !app.shows("id:world-tab-local"),
+    "Web must not show local mode tab"
+  );
+  assert!(
+    !app.shows("id:world-tab-cloud"),
+    "Web must not show world tabs switcher"
+  );
+  assert!(
+    !app.shows("id:world-server-chevron"),
+    "Web same-origin must not show server dropdown"
+  );
+  assert!(
+    !app.shows("id:world-switcher-close"),
+    "Unauthenticated Web sign-in must not be dismissible"
+  );
   assert!(!app.shows("本地离线库"), "Web must not mention local vault");
   assert!(!app.shows("本地模式"), "Web must not mention local mode");
-  assert!(!app.shows("本地工作区"), "Web must not mention local workspace");
+  assert!(
+    !app.shows("本地工作区"),
+    "Web must not mention local workspace"
+  );
 
   struct WebOnlyAccountMenuRoot;
   impl Component for WebOnlyAccountMenuRoot {
@@ -182,7 +208,9 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
   let mut menu_app = Headless::start(menu_cfg).unwrap();
   menu_app.wait_for("id:account-menu-popover").unwrap();
   menu_app.wait_for("id:account-menu-settings-btn").unwrap();
-  menu_app.wait_for("id:account-menu-usage-stats-btn").unwrap();
+  menu_app
+    .wait_for("id:account-menu-usage-stats-btn")
+    .unwrap();
   menu_app.wait_for("id:account-menu-signout-btn").unwrap();
   assert!(
     !menu_app.shows("id:account-quick-switch-card"),
@@ -276,11 +304,10 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
   );
 }
 
-
 #[nsh_core::prelude::component]
 fn ShareToggleRegressionHarness() -> impl nsh_core::prelude::IntoElement {
-  use std::rc::Rc;
   use nsh_core::prelude::*;
+  use std::rc::Rc;
 
   let app_owner = Owner::current();
   let open = signal(true);
@@ -326,7 +353,9 @@ fn ShareToggleRegressionHarness() -> impl nsh_core::prelude::IntoElement {
   view()
     .flex_1()
     .relative()
-    .child(mica_rust::share_dialog::share_dialog_modal(state, dark_mode))
+    .child(mica_rust::share_dialog::share_dialog_modal(
+      state, dark_mode,
+    ))
 }
 
 #[test]
@@ -339,7 +368,9 @@ fn regression_share_dialog_public_toggle_survives_busy_rebuild_and_reveals_url()
   // Enable public sharing: setting `busy = true` rebuilds the dynamic body; the
   // spawned async request must NOT be cancelled by that rebuild.
   app.press("id:share-public-toggle").unwrap();
-  app.wait_for("text:https://mica.example.com/s/tok_live_123").unwrap();
+  app
+    .wait_for("text:https://mica.example.com/s/tok_live_123")
+    .unwrap();
 
   // Copy button inside the dynamic body must also flip cleanly to `已复制`.
   app.press("id:share-copy-btn").unwrap();
@@ -351,7 +382,6 @@ fn regression_share_dialog_public_toggle_survives_busy_rebuild_and_reveals_url()
     .wait_for_gone("id:share-url-box", std::time::Duration::from_millis(500))
     .unwrap();
 }
-
 
 mod wave2_settings_tests {
   use std::rc::Rc;
@@ -391,13 +421,9 @@ mod wave2_settings_tests {
         "https://mica.example.com/api/users/u1/avatar?v=1".to_string(),
       ));
     }
-    view()
-      .w_full()
-      .h_full()
-      .relative()
-      .child(mica_rust::settings_view::settings_modal_view_with_props(
-        Rc::new(props),
-      ))
+    view().w_full().h_full().relative().child(
+      mica_rust::settings_view::settings_modal_view_with_props(Rc::new(props)),
+    )
   }
 
   #[derive(Default)]
@@ -504,11 +530,11 @@ mod wave2_settings_tests {
       "settings-clear-cache-btn",
     ] {
       assert!(
-        nodes.iter().all(|n| n.test_id.as_deref() != Some(hidden_id)),
+        nodes
+          .iter()
+          .all(|n| n.test_id.as_deref() != Some(hidden_id)),
         "Desktop-only Data control {hidden_id} should be hidden on Web"
       );
     }
   }
 }
-
-

@@ -131,174 +131,175 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
             )
             .child(
               // Body
-              view()
-                .px_5()
-                .py_4()
-                .child(dynamic(move || {
-                  let p = palette(dark_mode.get());
-                  if st_body.loading.get() {
-                    return view()
-                      .test_id("share-dialog-loading")
-                      .h(px(80.0))
-                      .items_center()
-                      .justify_center()
-                      .child(text("加载中…").text_size(px(13.0)).text_color(p.text_muted))
-                      .into_element();
-                  }
+              view().px_5().py_4().child(dynamic(move || {
+                let p = palette(dark_mode.get());
+                if st_body.loading.get() {
+                  return view()
+                    .test_id("share-dialog-loading")
+                    .h(px(80.0))
+                    .items_center()
+                    .justify_center()
+                    .child(text("加载中…").text_size(px(13.0)).text_color(p.text_muted))
+                    .into_element();
+                }
 
-                  let is_shared = st_body.shared.get();
-                  let is_busy = st_body.busy.get();
-                  let token_opt = st_body.token.get();
-                  let origin = st_body.origin.get();
-                  let error_opt = st_body.error.get();
-                  let on_toggle = st_body.on_toggle_public.clone();
+                let is_shared = st_body.shared.get();
+                let is_busy = st_body.busy.get();
+                let token_opt = st_body.token.get();
+                let origin = st_body.origin.get();
+                let error_opt = st_body.error.get();
+                let on_toggle = st_body.on_toggle_public.clone();
 
-                  let mut content = view().w_full().gap_3();
+                let mut content = view().w_full().gap_3();
 
-                  // Public access switch row
+                // Public access switch row
+                content = content.child(
+                  button()
+                    .test_id("share-public-toggle")
+                    .accessibility_label("切换公开访问")
+                    .disabled(is_busy)
+                    .w_full()
+                    .py_1()
+                    .rounded(px(6.0))
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .opacity(if is_busy { 0.6_f32 } else { 1.0_f32 })
+                    .on_press(move || {
+                      copied.set(false);
+                      on_toggle(!is_shared);
+                    })
+                    .child(
+                      view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .child(
+                          text("公开访问")
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.text_primary),
+                        )
+                        .child(
+                          text("任何有链接的人都能只读查看，无需登录")
+                            .text_size(px(12.0))
+                            .text_color(p.text_muted),
+                        ),
+                    )
+                    .child(pill_switch(is_shared, p.accent, p.border_strong)),
+                );
+
+                // Read-only public URL box + copy button with green check flash
+                if is_shared && let Some(tok) = token_opt.filter(|t| !t.trim().is_empty()) {
+                  let url = build_share_url(&origin, &tok);
+                  let url_for_copy = url.clone();
+                  let is_copied = copied.get();
+
                   content = content.child(
-                    button()
-                      .test_id("share-public-toggle")
-                      .accessibility_label("切换公开访问")
-                      .disabled(is_busy)
+                    view()
+                      .test_id("share-url-box")
                       .w_full()
-                      .py_1()
+                      .px_3()
+                      .py_2()
                       .rounded(px(6.0))
+                      .border_1()
+                      .border_color(p.border_subtle)
+                      .bg(p.surface_raised)
                       .flex_row()
                       .items_center()
-                      .justify_between()
-                      .gap_3()
-                      .opacity(if is_busy { 0.6_f32 } else { 1.0_f32 })
-                      .on_press(move || {
-                        copied.set(false);
-                        on_toggle(!is_shared);
-                      })
+                      .gap_2()
                       .child(
-                        view()
+                        scroll()
+                          .horizontal()
+                          .scrollbar(false)
                           .flex_1()
                           .min_w(px(0.0))
-                          .gap(px(2.0))
                           .child(
-                            text("公开访问")
-                              .text_size(px(14.0))
-                              .font_weight(FontWeight::MEDIUM)
+                            text(url)
+                              .test_id("share-url-text")
+                              .selectable(true)
+                              .text_size(px(12.5))
                               .text_color(p.text_primary),
-                          )
-                          .child(
-                            text("任何有链接的人都能只读查看，无需登录")
-                              .text_size(px(12.0))
-                              .text_color(p.text_muted),
                           ),
                       )
-                      .child(pill_switch(is_shared, p.accent, p.border_strong)),
-                  );
-
-                  // Read-only public URL box + copy button with green check flash
-                  if is_shared
-                    && let Some(tok) = token_opt.filter(|t| !t.trim().is_empty())
-                  {
-                      let url = build_share_url(&origin, &tok);
-                      let url_for_copy = url.clone();
-                      let is_copied = copied.get();
-
-                      content = content.child(
-                        view()
-                          .test_id("share-url-box")
-                          .w_full()
-                          .px_3()
-                          .py_2()
-                          .rounded(px(6.0))
-                          .border_1()
-                          .border_color(p.border_subtle)
-                          .bg(p.surface_raised)
+                      .child(
+                        button()
+                          .test_id("share-copy-btn")
+                          .accessibility_label(if is_copied {
+                            "已复制"
+                          } else {
+                            "复制链接"
+                          })
+                          .px_2()
+                          .py(px(4.0))
+                          .rounded(px(5.0))
                           .flex_row()
                           .items_center()
-                          .gap_2()
+                          .gap(px(4.0))
+                          .flex_shrink_0()
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || {
+                            set_clipboard(url_for_copy.clone());
+                            let next_gen = copy_gen.get_untracked().wrapping_add(1);
+                            copy_gen.set(next_gen);
+                            copied.set(true);
+                            // Run under `modal_owner` so rebuilding this `dynamic(...)`
+                            // body for `copied = true` does not cancel the reset timer.
+                            modal_owner.run(move || {
+                              drop(set_timeout(COPY_DONE_DURATION, move || {
+                                if copy_gen.get_untracked() == next_gen {
+                                  copied.set(false);
+                                }
+                              }));
+                            });
+                          })
+                          .child(if is_copied {
+                            mica_icons::check_icon(p.success_hex)
+                          } else {
+                            mica_icons::copy_icon(p.text_faint_hex)
+                          })
                           .child(
-                            scroll()
-                              .horizontal()
-                              .scrollbar(false)
-                              .flex_1()
-                              .min_w(px(0.0))
-                              .child(
-                                text(url)
-                                  .test_id("share-url-text")
-                                  .selectable(true)
-                                  .text_size(px(12.5))
-                                  .text_color(p.text_primary),
-                              ),
-                          )
-                          .child(
-                            button()
-                              .test_id("share-copy-btn")
-                              .accessibility_label(if is_copied { "已复制" } else { "复制链接" })
-                              .px_2()
-                              .py(px(4.0))
-                              .rounded(px(5.0))
-                              .flex_row()
-                              .items_center()
-                              .gap(px(4.0))
-                              .flex_shrink_0()
-                              .hover(move |s| {
-                                s.bg(palette(dark_mode.get_untracked()).surface_hover)
-                              })
-                              .on_press(move || {
-                                set_clipboard(url_for_copy.clone());
-                                let next_gen = copy_gen.get_untracked().wrapping_add(1);
-                                copy_gen.set(next_gen);
-                                copied.set(true);
-                                // Run under `modal_owner` so rebuilding this `dynamic(...)`
-                                // body for `copied = true` does not cancel the reset timer.
-                                modal_owner.run(move || {
-                                  drop(set_timeout(COPY_DONE_DURATION, move || {
-                                    if copy_gen.get_untracked() == next_gen {
-                                      copied.set(false);
-                                    }
-                                  }));
-                                });
-                              })
-                              .child(if is_copied {
-                                mica_icons::check_icon(p.success_hex)
-                              } else {
-                                mica_icons::copy_icon(p.text_faint_hex)
-                              })
-                              .child(
-                                text(if is_copied { "已复制" } else { "复制链接" })
-                                  .text_size(px(12.0))
-                                  .font_weight(if is_copied {
-                                    FontWeight::MEDIUM
-                                  } else {
-                                    FontWeight::NORMAL
-                                  })
-                                  .text_color(if is_copied {
-                                    p.copy_done
-                                  } else {
-                                    p.text_muted
-                                  }),
-                              ),
-                          ),
-                      );
-                  }
-
-                  if let Some(err) = error_opt {
-                    content = content.child(
-                      view()
-                        .test_id("share-dialog-error")
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(6.0))
-                        .bg(p.danger_wash)
-                        .child(
-                          text(format!("操作失败：{err}"))
+                            text(if is_copied {
+                              "已复制"
+                            } else {
+                              "复制链接"
+                            })
                             .text_size(px(12.0))
-                            .text_color(p.danger),
-                        ),
-                    );
-                  }
+                            .font_weight(if is_copied {
+                              FontWeight::MEDIUM
+                            } else {
+                              FontWeight::NORMAL
+                            })
+                            .text_color(if is_copied {
+                              p.copy_done
+                            } else {
+                              p.text_muted
+                            }),
+                          ),
+                      ),
+                  );
+                }
 
-                  content.into_element()
-                })),
+                if let Some(err) = error_opt {
+                  content = content.child(
+                    view()
+                      .test_id("share-dialog-error")
+                      .w_full()
+                      .px_3()
+                      .py_2()
+                      .rounded(px(6.0))
+                      .bg(p.danger_wash)
+                      .child(
+                        text(format!("操作失败：{err}"))
+                          .text_size(px(12.0))
+                          .text_color(p.danger),
+                      ),
+                  );
+                }
+
+                content.into_element()
+              })),
             )
             .child(
               // Footer

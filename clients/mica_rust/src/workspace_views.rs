@@ -235,10 +235,7 @@ fn ws_divider(dark_mode: Signal<bool>) -> impl IntoElement {
     .bg(move || palette(dark_mode.get()).border_subtle)
 }
 
-fn ws_details_section(
-  state: WorkspaceSettingsState,
-  dark_mode: Signal<bool>,
-) -> impl IntoElement {
+fn ws_details_section(state: WorkspaceSettingsState, dark_mode: Signal<bool>) -> impl IntoElement {
   view().w_full().gap(px(8.0)).child(dynamic(move || {
     let p = palette(dark_mode.get());
     let role = state.role.get();
@@ -835,7 +832,8 @@ pub fn overview_pane_view(
             let content_w = (pane_width.get() - 48.0).max(220.0);
             match cur_mode {
               OverviewMode::Cards => {
-                overview_card_grid(list, content_w, dark_mode, p, on_open_item.clone()).into_element()
+                overview_card_grid(list, content_w, dark_mode, p, on_open_item.clone())
+                  .into_element()
               }
               OverviewMode::List => {
                 overview_directory_list(list, content_w, dark_mode, p, on_open_item.clone())
@@ -974,10 +972,18 @@ fn mode_toggle_btn(
     .items_center()
     .justify_center()
     .rounded(px(6.0))
-    .bg(if selected { p.surface_hover } else { p.surface_base })
+    .bg(if selected {
+      p.surface_hover
+    } else {
+      p.surface_base
+    })
     .hover(move |s| {
       let pal = palette(dark_mode.get_untracked());
-      s.bg(if selected { pal.surface_hover } else { pal.surface_sunken })
+      s.bg(if selected {
+        pal.surface_hover
+      } else {
+        pal.surface_sunken
+      })
     })
     .on_press(on_press)
     .child(icon)
@@ -1004,7 +1010,11 @@ fn overview_card_grid(
   let mut grid = view().w_full().flex_row().flex_wrap().gap(px(12.0));
   for (i, item) in items.into_iter().enumerate() {
     let open = on_open_item.clone();
-    let target_id = if item.is_folder { item.view_id } else { item.object_id };
+    let target_id = if item.is_folder {
+      item.view_id
+    } else {
+      item.object_id
+    };
     let is_folder = item.is_folder;
     let meta = if !item.updated_label.is_empty() {
       item.updated_label.clone()
@@ -1086,7 +1096,11 @@ fn overview_directory_list(
 
   for (i, item) in items.into_iter().enumerate() {
     let open = on_open_item.clone();
-    let target_id = if item.is_folder { item.view_id } else { item.object_id };
+    let target_id = if item.is_folder {
+      item.view_id
+    } else {
+      item.object_id
+    };
     let is_folder = item.is_folder;
     let trailing = if is_folder {
       format!("{}", item.child_count)
@@ -1122,11 +1136,7 @@ fn overview_directory_list(
           ),
         )
         .child(dashed_leader(dark_mode))
-        .child(
-          text(trailing)
-            .text_size(px(12.0))
-            .text_color(p.text_faint),
-        ),
+        .child(text(trailing).text_size(px(12.0)).text_color(p.text_faint)),
     );
   }
   col

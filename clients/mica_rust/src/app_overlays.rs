@@ -273,7 +273,11 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       }
     }))
     // 4. Top-left Application Menu & About modal
-    .child(app_menu::app_menu_popover(app_menu_open, dark_mode, p.app_menu_cb))
+    .child(app_menu::app_menu_popover(
+      app_menu_open,
+      dark_mode,
+      p.app_menu_cb,
+    ))
     .child(app_menu::about_modal_view(app_menu::AboutModalProps {
       open: about_modal_open,
       dark_mode,
@@ -296,11 +300,18 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       dark_mode,
       p.ws_switcher_cb,
     ))
-    .child(app_menu::account_menu_popover(account_menu_open, dark_mode, p.account_menu_state))
+    .child(app_menu::account_menu_popover(
+      account_menu_open,
+      dark_mode,
+      p.account_menu_state,
+    ))
     // 6. Full-Window Split World Switcher (`切换世界…`)
     .child(world_switcher::world_switcher_overlay(p.world_state))
     // 7. Workspace Settings, Knowledge Graph (900×640), Version History Diff (980×640), Share (440px)
-    .child(workspace_views::workspace_settings_modal(p.ws_settings_state, dark_mode))
+    .child(workspace_views::workspace_settings_modal(
+      p.ws_settings_state,
+      dark_mode,
+    ))
     .child(graph_dialog::graph_dialog_modal(
       graph_modal_open,
       modals.graph_data,
@@ -323,7 +334,10 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       },
       Rc::new(move || graph_modal_open.set(false)),
     ))
-    .child(version_history::version_history_dialog(p.version_history_state, dark_mode))
+    .child(version_history::version_history_dialog(
+      p.version_history_state,
+      dark_mode,
+    ))
     .child(share_dialog::share_dialog_modal(p.share_state, dark_mode))
     // 8. Global & Inline AI Dialogs
     .child(ai_dialog::global_ai_dialog(p.global_ai_state, dark_mode))
@@ -419,7 +433,10 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
         let ws_chips: Vec<SearchWorkspaceChip> = workspaces
           .get_untracked()
           .into_iter()
-          .map(|w| SearchWorkspaceChip { id: w.id, name: w.name })
+          .map(|w| SearchWorkspaceChip {
+            id: w.id,
+            name: w.name,
+          })
           .collect();
         let recents: Vec<SearchRecentItem> = ts
           .borrow()
@@ -436,7 +453,11 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           })
           .collect();
         let open_in_new = search_open_in_new_tab.get_untracked();
-        let on_open_primary = if open_in_new { od_new.clone() } else { od.clone() };
+        let on_open_primary = if open_in_new {
+          od_new.clone()
+        } else {
+          od.clone()
+        };
         let sw_c = sw.clone();
         search_view::search_modal_view_with_props(Rc::new(SearchViewProps {
           tree: ts.clone(),
@@ -457,7 +478,11 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
             })
           }),
           on_switch_workspace: Some(Rc::new(move |ws_id: Uuid| {
-            if let Some(entry) = workspaces.get_untracked().into_iter().find(|w| w.id == ws_id) {
+            if let Some(entry) = workspaces
+              .get_untracked()
+              .into_iter()
+              .find(|w| w.id == ws_id)
+            {
               sw_c(entry);
             }
           })),

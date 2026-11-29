@@ -16,11 +16,7 @@ pub fn is_full_width(w: f32) -> bool {
 
 /// Returns the layout cap for a stored page width (`INFINITY` for full width).
 pub fn page_column_cap(w: f32) -> f32 {
-  if is_full_width(w) {
-    f32::INFINITY
-  } else {
-    w
-  }
+  if is_full_width(w) { f32::INFINITY } else { w }
 }
 
 /// Computes the actual rendered column width given the stored width and

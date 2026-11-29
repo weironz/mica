@@ -234,106 +234,104 @@ pub fn emoji_picker_modal(
                 .bg(move || palette(dark_mode.get()).border_subtle),
             )
             // Scrollable 8-column category grid or empty state
-            .child(
-              scroll().flex_1().min_h(px(0.0)).child(dynamic(move || {
-                let q = query.get();
-                let sections = filter_emoji_sections(&q);
-                let cur = current_icon.get();
-                let p = palette(dark_mode.get());
+            .child(scroll().flex_1().min_h(px(0.0)).child(dynamic(move || {
+              let q = query.get();
+              let sections = filter_emoji_sections(&q);
+              let cur = current_icon.get();
+              let p = palette(dark_mode.get());
 
-                if sections.is_empty() {
-                  return view()
-                    .w_full()
-                    .h(px(290.0))
-                    .px(px(26.0))
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .child(
-                      view()
-                        .w(px(46.0))
-                        .h(px(46.0))
-                        .rounded(px(8.0))
-                        .bg(p.surface_sunken)
+              if sections.is_empty() {
+                return view()
+                  .w_full()
+                  .h(px(290.0))
+                  .px(px(26.0))
+                  .items_center()
+                  .justify_center()
+                  .gap_2()
+                  .child(
+                    view()
+                      .w(px(46.0))
+                      .h(px(46.0))
+                      .rounded(px(8.0))
+                      .bg(p.surface_sunken)
+                      .items_center()
+                      .justify_center()
+                      .child(mica_icons::search(p.text_faint_hex)),
+                  )
+                  .child(
+                    text("没有匹配的表情")
+                      .text_size(px(14.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(p.text_primary),
+                  )
+                  .child(
+                    text("换个关键词试试，或清空搜索查看全部图标")
+                      .text_size(px(12.0))
+                      .text_color(p.text_faint),
+                  );
+              }
+
+              let mut body = view()
+                .w_full()
+                .pl(px(14.0))
+                .pr(px(14.0))
+                .pt(px(8.0))
+                .pb(px(12.0))
+                .gap(px(10.0));
+
+              for (label, rows) in sections {
+                let mut section = view().w_full().gap(px(CELL_GAP));
+                section = section.child(
+                  view().pb(px(3.0)).child(
+                    text(label)
+                      .text_size(px(12.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(p.text_faint),
+                  ),
+                );
+
+                for chunk in rows.chunks(GRID_COLUMNS) {
+                  let mut grid_row = view().flex_row().items_center().gap(px(CELL_GAP));
+                  for entry in chunk {
+                    let glyph = entry.glyph;
+                    let is_selected = cur.as_deref() == Some(glyph);
+                    let pick_cell = pick_grid.clone();
+                    let close_cell = close_grid.clone();
+                    grid_row = grid_row.child(
+                      button()
+                        .test_id(&format!("emoji-cell-{glyph}"))
+                        .accessibility_label(format!("选择图标 {glyph}"))
+                        .w(px(CELL_SIZE))
+                        .h(px(CELL_SIZE))
                         .items_center()
                         .justify_center()
-                        .child(mica_icons::search(p.text_faint_hex)),
-                    )
-                    .child(
-                      text("没有匹配的表情")
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text_primary),
-                    )
-                    .child(
-                      text("换个关键词试试，或清空搜索查看全部图标")
-                        .text_size(px(12.0))
-                        .text_color(p.text_faint),
+                        .rounded(px(8.0))
+                        .border(if is_selected { px(1.0) } else { px(0.0) })
+                        .border_color(if is_selected {
+                          p.text_primary
+                        } else {
+                          p.surface_overlay
+                        })
+                        .bg(if is_selected {
+                          p.selection_bg
+                        } else {
+                          p.surface_overlay
+                        })
+                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_sunken))
+                        .on_press(move || {
+                          pick_cell(Some(glyph.to_string()));
+                          close_cell();
+                        })
+                        .child(text(glyph).text_size(px(20.0))),
                     );
-                }
-
-                let mut body = view()
-                  .w_full()
-                  .pl(px(14.0))
-                  .pr(px(14.0))
-                  .pt(px(8.0))
-                  .pb(px(12.0))
-                  .gap(px(10.0));
-
-                for (label, rows) in sections {
-                  let mut section = view().w_full().gap(px(CELL_GAP));
-                  section = section.child(
-                    view().pb(px(3.0)).child(
-                      text(label)
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text_faint),
-                    ),
-                  );
-
-                  for chunk in rows.chunks(GRID_COLUMNS) {
-                    let mut grid_row = view().flex_row().items_center().gap(px(CELL_GAP));
-                    for entry in chunk {
-                      let glyph = entry.glyph;
-                      let is_selected = cur.as_deref() == Some(glyph);
-                      let pick_cell = pick_grid.clone();
-                      let close_cell = close_grid.clone();
-                      grid_row = grid_row.child(
-                        button()
-                          .test_id(&format!("emoji-cell-{glyph}"))
-                          .accessibility_label(format!("选择图标 {glyph}"))
-                          .w(px(CELL_SIZE))
-                          .h(px(CELL_SIZE))
-                          .items_center()
-                          .justify_center()
-                          .rounded(px(8.0))
-                          .border(if is_selected { px(1.0) } else { px(0.0) })
-                          .border_color(if is_selected {
-                            p.text_primary
-                          } else {
-                            p.surface_overlay
-                          })
-                          .bg(if is_selected {
-                            p.selection_bg
-                          } else {
-                            p.surface_overlay
-                          })
-                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_sunken))
-                          .on_press(move || {
-                            pick_cell(Some(glyph.to_string()));
-                            close_cell();
-                          })
-                          .child(text(glyph).text_size(px(20.0))),
-                      );
-                    }
-                    section = section.child(grid_row);
                   }
-                  body = body.child(section);
+                  section = section.child(grid_row);
                 }
+                body = body.child(section);
+              }
 
-                body
-              })),
-            ),
+              body
+            }))),
         )
     }
   })

@@ -294,11 +294,7 @@ fn thread_tile_view(
   let next_resolved = !thread.resolved;
   let delete_id = thread.id.clone();
 
-  let mut actions = view()
-    .w_full()
-    .flex_row()
-    .items_center()
-    .gap(px(4.0));
+  let mut actions = view().w_full().flex_row().items_center().gap(px(4.0));
 
   if is_replying {
     actions = actions

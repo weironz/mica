@@ -81,35 +81,38 @@ pub fn show_toast(msg: impl Into<String>) -> bool {
 /// Root-mounted floating bottom-center toast pill (`test_id("app-toast")`).
 pub fn toast_overlay(host: ToastHost, dark_mode: Signal<bool>) -> impl IntoElement {
   let entry = host.entry;
-  when(move || entry.get().is_some(), move || {
-    view()
-      .absolute()
-      .bottom(px(20.0))
-      .left_0()
-      .right_0()
-      .items_center()
-      .z_index(80)
-      .pointer_events(PointerEvents::None)
-      .child(
-        view()
-          .test_id("app-toast")
-          .px_4()
-          .py_2()
-          .max_w(px(420.0))
-          .rounded(px(8.0))
-          .items_center()
-          .justify_center()
-          .bg(move || palette(dark_mode.get()).surface_overlay)
-          .border_1()
-          .border_color(move || palette(dark_mode.get()).border_normal)
-          .shadow_md()
-          .child(
-            text(move || entry.get().map(|(m, _)| m).unwrap_or_default())
-              .text_size(px(12.5))
-              .text_color(move || palette(dark_mode.get()).text_primary),
-          ),
-      )
-  })
+  when(
+    move || entry.get().is_some(),
+    move || {
+      view()
+        .absolute()
+        .bottom(px(20.0))
+        .left_0()
+        .right_0()
+        .items_center()
+        .z_index(80)
+        .pointer_events(PointerEvents::None)
+        .child(
+          view()
+            .test_id("app-toast")
+            .px_4()
+            .py_2()
+            .max_w(px(420.0))
+            .rounded(px(8.0))
+            .items_center()
+            .justify_center()
+            .bg(move || palette(dark_mode.get()).surface_overlay)
+            .border_1()
+            .border_color(move || palette(dark_mode.get()).border_normal)
+            .shadow_md()
+            .child(
+              text(move || entry.get().map(|(m, _)| m).unwrap_or_default())
+                .text_size(px(12.5))
+                .text_color(move || palette(dark_mode.get()).text_primary),
+            ),
+        )
+    },
+  )
 }
 
 #[cfg(test)]
@@ -127,15 +130,24 @@ mod tests {
     with_runtime(|| {
       let entry: Signal<Option<(String, u64)>> = signal(None);
       let gen1 = push_toast_entry(entry, "第一条提示".to_string());
-      assert_eq!(entry.get_untracked(), Some(("第一条提示".to_string(), gen1)));
+      assert_eq!(
+        entry.get_untracked(),
+        Some(("第一条提示".to_string(), gen1))
+      );
 
       let gen2 = push_toast_entry(entry, "第二条提示".to_string());
       assert_ne!(gen1, gen2);
-      assert_eq!(entry.get_untracked(), Some(("第二条提示".to_string(), gen2)));
+      assert_eq!(
+        entry.get_untracked(),
+        Some(("第二条提示".to_string(), gen2))
+      );
 
       // An expired timer carrying `gen1` must NOT clear `gen2`.
       clear_toast_if_gen(entry, gen1);
-      assert_eq!(entry.get_untracked(), Some(("第二条提示".to_string(), gen2)));
+      assert_eq!(
+        entry.get_untracked(),
+        Some(("第二条提示".to_string(), gen2))
+      );
 
       // Only the matching `gen2` timer clears it.
       clear_toast_if_gen(entry, gen2);

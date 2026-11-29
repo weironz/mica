@@ -103,9 +103,8 @@ impl VisibleLayoutCache {
     if lines.is_empty() && !entry.lines.is_empty() {
       return false;
     }
-    let changed = entry.lines != lines
-      || entry.font != font
-      || (entry.line_height - line_height).abs() > 0.1;
+    let changed =
+      entry.lines != lines || entry.font != font || (entry.line_height - line_height).abs() > 0.1;
     if changed {
       entry.lines = lines;
       entry.font = font;
@@ -161,8 +160,13 @@ impl VisibleLayoutCache {
   pub fn prune_to_live(&mut self, live_ids: &std::collections::HashSet<&str>) {
     self.blocks.retain(|id, _| live_ids.contains(id.as_str()));
     self.row_refs.retain(|id, _| live_ids.contains(id.as_str()));
-    self.text_refs.retain(|id, _| live_ids.contains(id.as_str()));
-    self.synth_cache.get_mut().retain(|id, _| live_ids.contains(id.as_str()));
+    self
+      .text_refs
+      .retain(|id, _| live_ids.contains(id.as_str()));
+    self
+      .synth_cache
+      .get_mut()
+      .retain(|id, _| live_ids.contains(id.as_str()));
   }
 
   pub fn get(&self, block_id: &str) -> Option<&BlockTextLayout> {
@@ -266,8 +270,8 @@ impl VisibleLayoutCache {
       && !info.lines.is_empty()
       && (info.font.is_empty() || info.font == eff_font)
     {
-      let native_w_match = info.text_frame.size.width.0 > 24.0
-        && (info.text_frame.size.width.0 - eff_w).abs() <= 0.5;
+      let native_w_match =
+        info.text_frame.size.width.0 > 24.0 && (info.text_frame.size.width.0 - eff_w).abs() <= 0.5;
       synthesize_wrapped_lines_reusing(
         text,
         eff_w,
@@ -509,7 +513,13 @@ where
   for para in clean.split('\n') {
     let para_u16_len = utf16_len(para);
     if para.is_empty() {
-      out.push(make_line("", para_u16_start, para_u16_start, line_idx as f32 * lh, 0.0));
+      out.push(make_line(
+        "",
+        para_u16_start,
+        para_u16_start,
+        line_idx as f32 * lh,
+        0.0,
+      ));
       line_idx += 1;
       para_u16_start = para_u16_start.saturating_add(1);
       continue;
@@ -624,8 +634,12 @@ where
         if next_ch.is_ascii_alphanumeric() {
           let min_back = cur + ((cut - cur) * 2 / 5).max(1);
           for k in (min_back..cut).rev() {
-            let prev_ch = para[byte_offs[k - 1]..byte_offs[k]].chars().next().unwrap_or('a');
-            if prev_ch.is_ascii_whitespace() || matches!(prev_ch, '-' | '/' | '，' | '。' | '、') {
+            let prev_ch = para[byte_offs[k - 1]..byte_offs[k]]
+              .chars()
+              .next()
+              .unwrap_or('a');
+            if prev_ch.is_ascii_whitespace() || matches!(prev_ch, '-' | '/' | '，' | '。' | '、')
+            {
               cut = k;
               break;
             }
@@ -679,7 +693,9 @@ where
     .map(|i| i.text_frame.size.width.0)
     .filter(|&w| w > 24.0)
     .unwrap_or(fallback_width);
-  let prev_lines = cached.filter(|i| !i.lines.is_empty()).map(|i| i.lines.as_slice());
+  let prev_lines = cached
+    .filter(|i| !i.lines.is_empty())
+    .map(|i| i.lines.as_slice());
   let prev_w_match = cached.is_some_and(|i| {
     i.text_frame.size.width.0 > 24.0 && (i.text_frame.size.width.0 - eff_w).abs() <= 0.5
   });
@@ -771,7 +787,11 @@ where
   let line = &lines[idx];
   let rel = offset.saturating_sub(line.start);
   let dx = measure_line_prefix(line, rel, font, measure);
-  let h = if line.height.0 > 0.0 { line.height.0 } else { h_fallback };
+  let h = if line.height.0 > 0.0 {
+    line.height.0
+  } else {
+    h_fallback
+  };
   (line.x.0 + dx, line.y.0, h)
 }
 
@@ -787,7 +807,11 @@ pub fn selection_rects_for_range<F>(
 where
   F: Fn(&str, &str) -> Points,
 {
-  let (lo, hi) = if start <= end { (start, end) } else { (end, start) };
+  let (lo, hi) = if start <= end {
+    (start, end)
+  } else {
+    (end, start)
+  };
   if lo == hi {
     return Vec::new();
   }
@@ -811,7 +835,11 @@ where
     } else {
       line.x.0 + measure_line_prefix(line, seg_end, font, measure)
     };
-    let h = if line.height.0 > 0.0 { line.height.0 } else { h_fallback };
+    let h = if line.height.0 > 0.0 {
+      line.height.0
+    } else {
+      h_fallback
+    };
     let w = (x1 - x0).max(4.0);
     rects.push((x0, line.y.0, w, h));
   }
@@ -1031,14 +1059,8 @@ mod tests {
       },
       row_frame: Bounds::default(),
     };
-    let resolved = resolve_lines_for_block(
-      Some(&empty_cache),
-      text,
-      320.0,
-      "",
-      26.0,
-      &fixed_measure,
-    );
+    let resolved =
+      resolve_lines_for_block(Some(&empty_cache), text, 320.0, "", 26.0, &fixed_measure);
     assert!(
       resolved.len() >= 2,
       "long bullet text at 320px must wrap across >=2 lines, got {:?}",
@@ -1059,7 +1081,10 @@ mod tests {
     );
     // Hit-testing middle of line 1 resolves a real mid-string offset, never stuck at 0!
     let hit = offset_at_point(&resolved, 160.0, 12.0, "", &fixed_measure);
-    assert!(hit > 10 && hit < total_u16, "expected mid-line hit offset, got {hit}");
+    assert!(
+      hit > 10 && hit < total_u16,
+      "expected mid-line hit offset, got {hit}"
+    );
   }
 
   #[test]
@@ -1087,8 +1112,15 @@ mod tests {
     };
     let mut ws_line = mk_line("    ", 0, 0.0);
     ws_line.width = Points(0.0);
-    let (cx4, _, _) = caret_rect_for_offset(&[ws_line.clone()], 4, "14px monospace", 22.0, &dwrite_like_measure);
-    let (cx2, _, _) = caret_rect_for_offset(&[ws_line], 2, "14px monospace", 22.0, &dwrite_like_measure);
+    let (cx4, _, _) = caret_rect_for_offset(
+      &[ws_line.clone()],
+      4,
+      "14px monospace",
+      22.0,
+      &dwrite_like_measure,
+    );
+    let (cx2, _, _) =
+      caret_rect_for_offset(&[ws_line], 2, "14px monospace", 22.0, &dwrite_like_measure);
     assert!(
       (cx4 - 33.6).abs() < 0.5,
       "caret after 4 spaces must render at col 4 (~33.6px), never frozen at x=0, got {cx4}"
@@ -1103,7 +1135,9 @@ mod tests {
   fn resolve_lines_cached_reuses_unchanged_lines_and_memoizes_same_frame_reads() {
     use std::cell::Cell;
 
-    let mut lines_src: Vec<String> = (0..60).map(|i| format!("line_{i:02}: set option_{i} enable")).collect();
+    let mut lines_src: Vec<String> = (0..60)
+      .map(|i| format!("line_{i:02}: set option_{i} enable"))
+      .collect();
     let initial_text = lines_src.join("\n");
     let measure_calls = Cell::new(0usize);
     let counting_measure = |font: &str, s: &str| -> Points {
@@ -1113,7 +1147,8 @@ mod tests {
 
     let mut cache = VisibleLayoutCache::default();
     // Seed native layout from initial 60-line code block.
-    let initial_lines = synthesize_wrapped_lines(&initial_text, 760.0, "14px monospace", 22.0, &fixed_measure);
+    let initial_lines =
+      synthesize_wrapped_lines(&initial_text, 760.0, "14px monospace", 22.0, &fixed_measure);
     cache.update_lines("code-1", initial_lines, "14px monospace".into(), 22.0);
     cache.update_text_frame(
       "code-1",
@@ -1127,7 +1162,14 @@ mod tests {
     lines_src[59].pop();
     let after_bs = lines_src.join("\n");
     measure_calls.set(0);
-    let resolved1 = cache.resolve_lines_cached("code-1", &after_bs, 760.0, "14px monospace", 22.0, &counting_measure);
+    let resolved1 = cache.resolve_lines_cached(
+      "code-1",
+      &after_bs,
+      760.0,
+      "14px monospace",
+      22.0,
+      &counting_measure,
+    );
     assert_eq!(resolved1.len(), 60);
     assert!(
       measure_calls.get() <= 2,
@@ -1137,7 +1179,14 @@ mod tests {
 
     // Second read on the exact same frame (e.g. IME sink + caret overlay) hits O(1) cache!
     let calls_before_second = measure_calls.get();
-    let resolved2 = cache.resolve_lines_cached("code-1", &after_bs, 760.0, "14px monospace", 22.0, &counting_measure);
+    let resolved2 = cache.resolve_lines_cached(
+      "code-1",
+      &after_bs,
+      760.0,
+      "14px monospace",
+      22.0,
+      &counting_measure,
+    );
     assert_eq!(resolved2.len(), 60);
     assert_eq!(
       measure_calls.get(),

@@ -20,9 +20,7 @@ use crate::doc_sync_session::{DocSyncController, ViewsWsWatcher};
 use crate::editor_bridge::MicaDocumentBridge;
 use crate::net::{CloudConfig, CloudConnector};
 use crate::storage::{DEFAULT_ORIGIN, VaultStore};
-use crate::workspace_views::{
-  PendingInvitationEntry, WorkspaceMemberEntry, WorkspaceStorageUsage,
-};
+use crate::workspace_views::{PendingInvitationEntry, WorkspaceMemberEntry, WorkspaceStorageUsage};
 use crate::world_switcher::{self, LOCAL_ORIGIN};
 use crate::{MODE_DOC, OpenTab, WorkspaceEntry};
 
@@ -55,9 +53,8 @@ pub fn canonicalize_cloud_url(raw: &str) -> String {
     return trimmed.to_string();
   }
   let lower = trimmed.to_ascii_lowercase();
-  let is_loopback = lower.starts_with("localhost")
-    || lower.starts_with("127.0.0.1")
-    || lower.starts_with("[::1]");
+  let is_loopback =
+    lower.starts_with("localhost") || lower.starts_with("127.0.0.1") || lower.starts_with("[::1]");
   if is_loopback {
     format!("http://{trimmed}")
   } else {
@@ -206,7 +203,8 @@ impl InFlightGuard {
     let waiters = {
       let mut g = self.gate.borrow_mut();
       if let Ok(ref rot) = result {
-        g.completed.insert(self.key.clone(), (refresh_now_ms(), rot.clone()));
+        g.completed
+          .insert(self.key.clone(), (refresh_now_ms(), rot.clone()));
       }
       g.in_flight.remove(&self.key).unwrap_or_default()
     };
@@ -301,7 +299,10 @@ pub async fn refresh_session_single_flight(
       #[cfg(target_arch = "wasm32")]
       let refresh_res = {
         let before_ms = crate::web_runtime::web_last_refresh_ms();
-        let lock_name = format!("mica_auth_refresh:{}", canonicalize_cloud_url(conn.base_url()));
+        let lock_name = format!(
+          "mica_auth_refresh:{}",
+          canonicalize_cloud_url(conn.base_url())
+        );
         let mut conn_owned = conn.clone();
         let locked = crate::web_runtime::with_cross_tab_lock(&lock_name, move || async move {
           if crate::web_runtime::web_last_refresh_ms() > before_ms {
@@ -426,7 +427,11 @@ async fn fetch_views_and_first_doc(
   let merged = merge_live_and_trash(live, trash, ws_id);
 
   let target_doc_id = preferred_doc
-    .filter(|&did| merged.iter().any(|v| is_page_view(v) && !v.is_deleted && v.object_id == did))
+    .filter(|&did| {
+      merged
+        .iter()
+        .any(|v| is_page_view(v) && !v.is_deleted && v.object_id == did)
+    })
     .or_else(|| {
       merged
         .iter()
@@ -435,7 +440,10 @@ async fn fetch_views_and_first_doc(
     });
 
   let initial_doc = if let Some(doc_id) = target_doc_id {
-    let md = conn.fetch_document_markdown(ws_id, doc_id).await.unwrap_or_default();
+    let md = conn
+      .fetch_document_markdown(ws_id, doc_id)
+      .await
+      .unwrap_or_default();
     Some((doc_id, md))
   } else {
     None
@@ -484,8 +492,10 @@ pub async fn fetch_cloud_bootstrap(
     .or_else(|| workspaces.first().map(|w| w.id));
 
   let (views, initial_doc) = if let Some(ws_id) = target_ws_id {
-    let ((v, d), _) =
-      with_auto_refresh(conn, move |c| async move { fetch_views_and_first_doc(&c, ws_id, None).await }).await?;
+    let ((v, d), _) = with_auto_refresh(conn, move |c| async move {
+      fetch_views_and_first_doc(&c, ws_id, None).await
+    })
+    .await?;
     (v, d)
   } else {
     (Vec::new(), None)
@@ -751,7 +761,10 @@ impl CloudSessionHandles {
     next_name: String,
   ) {
     if !is_cloud_origin(origin) || !self.is_cloud_signed_in.get_untracked() || ws_id.is_nil() {
-      self.pending_view_ops.borrow_mut().clear_pending_title(view_id);
+      self
+        .pending_view_ops
+        .borrow_mut()
+        .clear_pending_title(view_id);
       return;
     }
     self
@@ -764,7 +777,11 @@ impl CloudSessionHandles {
       "云端重命名",
       move |c| {
         let rename_req = rename_req.clone();
-        async move { c.update_view(ws_id, view_id, &rename_req, None).await.map(|_| ()) }
+        async move {
+          c.update_view(ws_id, view_id, &rename_req, None)
+            .await
+            .map(|_| ())
+        }
       },
       Some(Box::new(move |_ok| {
         ops_done
@@ -800,7 +817,9 @@ impl CloudSessionHandles {
     self.is_cloud_signed_in.set(false);
     self.doc_loading.set(false);
     self.world_error.set("登录已过期，请重新登录".to_string());
-    self.cloud_status.set("云端登录已过期，请重新登录".to_string());
+    self
+      .cloud_status
+      .set("云端登录已过期，请重新登录".to_string());
 
     // Never leave an uncached cloud page looking like a blank empty document.
     if is_cloud_origin(&self.active_origin.get_untracked())
@@ -865,7 +884,9 @@ impl CloudSessionHandles {
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
-      let res = with_auto_refresh(&mut conn, op).await.map(|(_, r)| (conn, r));
+      let res = with_auto_refresh(&mut conn, op)
+        .await
+        .map(|(_, r)| (conn, r));
       let ok = res.is_ok();
       if let Some(cb) = on_done {
         cb(ok);
@@ -914,15 +935,16 @@ impl CloudSessionHandles {
     self
       .views_refresh_gen
       .set(self.views_refresh_gen.get_untracked().wrapping_add(1));
-    self.pending_view_ops.borrow_mut().clear_all_pending_titles();
+    self
+      .pending_view_ops
+      .borrow_mut()
+      .clear_all_pending_titles();
     let is_cloud = is_cloud_origin(&origin);
     if mirror_to_vault {
       let _ = self.vault.replace_workspace_views(&origin, ws_id, &views);
       // For cloud origins, `SqliteSyncStorage` owns the authoritative Yrs CRDT
       // `doc_snapshot`; never overwrite it with a synthetic Markdown parse.
-      if !is_cloud
-        && let Some((did, ref md)) = initial_doc
-      {
+      if !is_cloud && let Some((did, ref md)) = initial_doc {
         let _ = self.vault.save_markdown(&origin, did, md);
       }
     }
@@ -1055,14 +1077,15 @@ impl CloudSessionHandles {
   /// without disturbing the active editor CRDT document, any in-flight local view
   /// mutation, or an in-progress title edit.
   pub(crate) fn refresh_views_only(&self, server_url: String, cache_origin: String, ws_id: Uuid) {
-    if !is_cloud_origin(&cache_origin) || !self.is_cloud_signed_in.get_untracked() || ws_id.is_nil() {
+    if !is_cloud_origin(&cache_origin) || !self.is_cloud_signed_in.get_untracked() || ws_id.is_nil()
+    {
       return;
     }
-    if self
-      .pending_view_ops
-      .borrow_mut()
-      .defer_if_busy(server_url.clone(), cache_origin.clone(), ws_id)
-    {
+    if self.pending_view_ops.borrow_mut().defer_if_busy(
+      server_url.clone(),
+      cache_origin.clone(),
+      ws_id,
+    ) {
       return;
     }
     let refresh_epoch = self.views_refresh_gen.get_untracked().wrapping_add(1);
@@ -1106,7 +1129,9 @@ impl CloudSessionHandles {
             }
           }
         }
-        let _ = h.vault.replace_workspace_views(&cache_origin, ws_id, &merged);
+        let _ = h
+          .vault
+          .replace_workspace_views(&cache_origin, ws_id, &merged);
         let page_cnt = merged
           .iter()
           .filter(|v| is_page_view(v) && !v.is_deleted)
@@ -1127,7 +1152,11 @@ impl CloudSessionHandles {
             .find(|v| is_page_view(v) && !v.is_deleted && v.object_id == cur_doc)
         {
           let editing_this_title = h.title_input_focused.get_untracked()
-            || h.pending_view_ops.borrow().pending_title_for(row.id).is_some();
+            || h
+              .pending_view_ops
+              .borrow()
+              .pending_title_for(row.id)
+              .is_some();
           if !editing_this_title && h.active_title.get_untracked() != row.name {
             h.active_title.set(row.name.clone());
             let mut tabs = h.open_tabs.get_untracked();
@@ -1153,7 +1182,10 @@ impl CloudSessionHandles {
     self
       .views_refresh_gen
       .set(self.views_refresh_gen.get_untracked().wrapping_add(1));
-    self.pending_view_ops.borrow_mut().clear_all_pending_titles();
+    self
+      .pending_view_ops
+      .borrow_mut()
+      .clear_all_pending_titles();
     self.doc_sync.close();
     self.views_watcher.stop();
 
@@ -1201,7 +1233,9 @@ impl CloudSessionHandles {
     let epoch = self.cloud_load_gen.get_untracked().wrapping_add(1);
     self.cloud_load_gen.set(epoch);
     self.doc_load_error.set(None);
-    self.cloud_status.set(format!("正在同步云端工作区：{ws_name}…"));
+    self
+      .cloud_status
+      .set(format!("正在同步云端工作区：{ws_name}…"));
     let srv_url = self.server_url.get_untracked();
     let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
@@ -1237,11 +1271,8 @@ impl CloudSessionHandles {
             }
           }
           h.workspaces.set(all);
-          let initial_hint = preferred_doc.and_then(|did| {
-            h.vault
-              .load_markdown(&origin, did)
-              .map(|md| (did, md))
-          });
+          let initial_hint =
+            preferred_doc.and_then(|did| h.vault.load_markdown(&origin, did).map(|md| (did, md)));
           h.apply_workspace_views(origin, ws_id, ws_name.clone(), merged, initial_hint, true);
           h.cloud_status.set(format!("已同步云端工作区：{ws_name}"));
         }
@@ -1274,8 +1305,12 @@ impl CloudSessionHandles {
     clear_refresh_gate_for_server(&server_url);
     self.doc_load_error.set(None);
     let Ok(cache_origin) = mica_client::cloud_cache_origin(&server_url, &payload.account_id) else {
-      self.cloud_status.set("云端账户标识无效，无法建立隔离缓存".to_string());
-      self.world_error.set("云端账户标识无效，请重新登录".to_string());
+      self
+        .cloud_status
+        .set("云端账户标识无效，无法建立隔离缓存".to_string());
+      self
+        .world_error
+        .set("云端账户标识无效，请重新登录".to_string());
       return;
     };
 
@@ -1332,7 +1367,9 @@ impl CloudSessionHandles {
       .iter()
       .map(|w| (w.id, w.name.clone()))
       .collect();
-    let _ = self.vault.replace_origin_workspaces(&cache_origin, &ws_pairs);
+    let _ = self
+      .vault
+      .replace_origin_workspaces(&cache_origin, &ws_pairs);
 
     let ws_entries: Vec<WorkspaceEntry> = payload
       .workspaces
@@ -1393,7 +1430,9 @@ impl CloudSessionHandles {
     self.world_busy.set(true);
     self.world_error.set(String::new());
     self.world_info.set(String::new());
-    self.cloud_status.set("正在登录并加载云端工作区…".to_string());
+    self
+      .cloud_status
+      .set("正在登录并加载云端工作区…".to_string());
 
     let h = self.clone();
     let url_req = url.clone();
@@ -1434,7 +1473,9 @@ impl CloudSessionHandles {
     else {
       if interactive || !self.allow_local {
         if interactive {
-          self.world_error.set("未找到该服务器的登录凭证，请重新登录".to_string());
+          self
+            .world_error
+            .set("未找到该服务器的登录凭证，请重新登录".to_string());
         }
         if !self.allow_local {
           self.world_can_close.set(false);
@@ -1449,7 +1490,9 @@ impl CloudSessionHandles {
       creds.retain(|(o, _)| o != &origin);
       self.signed_in_origins_sig.set(creds);
       if interactive || !self.allow_local {
-        self.world_error.set("登录凭证已失效，请重新输入密码登录".to_string());
+        self
+          .world_error
+          .set("登录凭证已失效，请重新输入密码登录".to_string());
         if !self.allow_local {
           self.world_can_close.set(false);
         }
@@ -1491,7 +1534,9 @@ impl CloudSessionHandles {
       self.world_active_origin.set(origin.clone());
       self.account_id.set(saved_account_id.clone());
       self.account_email.set(email.clone());
-      self.account_name.set(crate::sidebar::format_footer_account_label(&email));
+      self
+        .account_name
+        .set(crate::sidebar::format_footer_account_label(&email));
       self.is_cloud_signed_in.set(true);
       let entries: Vec<WorkspaceEntry> = cached_ws
         .iter()
@@ -1618,7 +1663,9 @@ impl CloudSessionHandles {
   pub(crate) fn logout_to_local(&self) {
     self.doc_sync.close();
     self.views_watcher.stop();
-    self.auth_gen.set(self.auth_gen.get_untracked().wrapping_add(1));
+    self
+      .auth_gen
+      .set(self.auth_gen.get_untracked().wrapping_add(1));
     self
       .cloud_load_gen
       .set(self.cloud_load_gen.get_untracked().wrapping_add(1));
@@ -1645,7 +1692,11 @@ impl CloudSessionHandles {
         }
         let web_origin = {
           let cur = h.selected_cloud_origin.get_untracked();
-          if cur.is_empty() { h.server_url.get_untracked() } else { cur }
+          if cur.is_empty() {
+            h.server_url.get_untracked()
+          } else {
+            cur
+          }
         };
         let prev_server = h.server_url.get_untracked();
         if is_cloud_origin(&prev_server) {
@@ -1675,7 +1726,14 @@ impl CloudSessionHandles {
         h.world_error.set(String::new());
         h.world_info.set(String::new());
         h.workspaces.set(Vec::new());
-        h.apply_workspace_views(web_origin, Uuid::nil(), String::new(), Vec::new(), None, false);
+        h.apply_workspace_views(
+          web_origin,
+          Uuid::nil(),
+          String::new(),
+          Vec::new(),
+          None,
+          false,
+        );
         h.world_busy.set(false);
         h.world_can_close.set(false);
         h.world_switcher_open.set(true);
@@ -1699,7 +1757,9 @@ impl CloudSessionHandles {
     self.account_name.set("本地工作区".to_string());
     self.account_avatar_version.set(None);
     self.avatar_cache_bust_rev.set(0);
-    self.cloud_status.set("已切换回本地离线 SQLite Vault".to_string());
+    self
+      .cloud_status
+      .set("已切换回本地离线 SQLite Vault".to_string());
 
     let local_all = self.vault.list_views(DEFAULT_ORIGIN);
     let mut saved_ws = self.vault.list_workspaces(DEFAULT_ORIGIN);
@@ -1813,8 +1873,7 @@ impl CloudSessionHandles {
         Ok::<_, String>((conn, view, rot))
       }
       .await;
-      if h.active_origin.get_untracked() != origin
-        || h.active_workspace_id.get_untracked() != ws_id
+      if h.active_origin.get_untracked() != origin || h.active_workspace_id.get_untracked() != ws_id
       {
         return;
       }
@@ -1840,7 +1899,9 @@ impl CloudSessionHandles {
           if let Some(ref ordered) = reorder_ids
             && h.vault.reorder_views(&origin, parent, ordered).is_ok()
           {
-            Self::reload_tree_preserving_expanded(&h.tree, &h.vault, &origin, ws_id, view_id, false);
+            Self::reload_tree_preserving_expanded(
+              &h.tree, &h.vault, &origin, ws_id, view_id, false,
+            );
           }
           h.root_focused.set(false);
           h.focused_nav_id.set(Some(view_id));
@@ -1848,7 +1909,8 @@ impl CloudSessionHandles {
           (h.sync_tree_snapshots)();
           (h.open_doc_internal)(doc_id, title, true, in_new_tab);
           if is_blank {
-            h.focus_title_rev.set(h.focus_title_rev.get_untracked().wrapping_add(1));
+            h.focus_title_rev
+              .set(h.focus_title_rev.get_untracked().wrapping_add(1));
           }
 
           if let Some(ordered) = reorder_ids {
@@ -1925,8 +1987,7 @@ impl CloudSessionHandles {
         Ok::<_, String>((conn, view, rot))
       }
       .await;
-      if h.active_origin.get_untracked() != origin
-        || h.active_workspace_id.get_untracked() != ws_id
+      if h.active_origin.get_untracked() != origin || h.active_workspace_id.get_untracked() != ws_id
       {
         return;
       }
@@ -2034,7 +2095,14 @@ impl CloudSessionHandles {
           let mut all = h.workspaces.get_untracked();
           all.push(entry);
           h.workspaces.set(all);
-          h.apply_workspace_views(origin.clone(), ws.id, ws.name.clone(), Vec::new(), None, false);
+          h.apply_workspace_views(
+            origin.clone(),
+            ws.id,
+            ws.name.clone(),
+            Vec::new(),
+            None,
+            false,
+          );
           h.refresh_workspace(origin, ws.id, ws.name, None);
         }
         Err(err) => h.cloud_status.set(format!("云端新建工作区失败：{err}")),
@@ -2051,11 +2119,17 @@ impl CloudSessionHandles {
     base_parent: Option<Uuid>,
     specs: Vec<crate::transfer::ImportedPageSpec>,
   ) {
-    if specs.is_empty() || !is_cloud_origin(&origin) || !self.is_cloud_signed_in.get_untracked() || ws_id.is_nil() {
+    if specs.is_empty()
+      || !is_cloud_origin(&origin)
+      || !self.is_cloud_signed_in.get_untracked()
+      || ws_id.is_nil()
+    {
       return;
     }
     let total = specs.len();
-    self.cloud_status.set(format!("正在导入 {total} 篇页面到云端…"));
+    self
+      .cloud_status
+      .set(format!("正在导入 {total} 篇页面到云端…"));
     let srv_url = self.server_url.get_untracked();
     let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
@@ -2128,8 +2202,7 @@ impl CloudSessionHandles {
         Ok::<_, String>((conn, created_views, created_docs, rot))
       }
       .await;
-      if h.active_origin.get_untracked() != origin
-        || h.active_workspace_id.get_untracked() != ws_id
+      if h.active_origin.get_untracked() != origin || h.active_workspace_id.get_untracked() != ws_id
       {
         return;
       }
@@ -2280,15 +2353,21 @@ impl CloudSessionHandles {
     self.spawn_on_app(async move {
       let res = async {
         let (usage, mut rot) =
-          match with_auto_refresh(&mut conn, move |c| async move { c.workspace_usage(ws_id).await })
-            .await
+          match with_auto_refresh(
+            &mut conn,
+            move |c| async move { c.workspace_usage(ws_id).await },
+          )
+          .await
           {
             Ok((u, r)) => (Some(u), r),
             Err(_) => (None, None),
           };
         let members =
-          match with_auto_refresh(&mut conn, move |c| async move { c.list_members(ws_id).await })
-            .await
+          match with_auto_refresh(
+            &mut conn,
+            move |c| async move { c.list_members(ws_id).await },
+          )
+          .await
           {
             Ok((m, r)) => {
               if r.is_some() {
@@ -2327,10 +2406,12 @@ impl CloudSessionHandles {
           persist_refreshed_tokens(&h.vault, &srv_url, &email, rot);
         }
       }
-      storage_usage.set(usage.map(|(used_bytes, quota_bytes)| WorkspaceStorageUsage {
-        used_bytes,
-        quota_bytes,
-      }));
+      storage_usage.set(
+        usage.map(|(used_bytes, quota_bytes)| WorkspaceStorageUsage {
+          used_bytes,
+          quota_bytes,
+        }),
+      );
       members_sig.set(
         members
           .into_iter()
@@ -2502,9 +2583,15 @@ mod tests {
             )
           } else {
             // Strict server-side single-use refresh token reuse detection!
-            ("401 Unauthorized", r#"{"error":"refresh token reused - family revoked"}"#)
+            (
+              "401 Unauthorized",
+              r#"{"error":"refresh token reused - family revoked"}"#,
+            )
           }
-        } else if req.to_ascii_lowercase().contains("authorization: bearer jwt-fresh") {
+        } else if req
+          .to_ascii_lowercase()
+          .contains("authorization: bearer jwt-fresh")
+        {
           ("200 OK", r#"{"markdown":"fresh content"}"#)
         } else {
           ("401 Unauthorized", r#"{"error":"access token expired"}"#)
@@ -2580,7 +2667,9 @@ mod tests {
       "6 concurrent 401s must trigger EXACTLY ONE POST /api/auth/refresh"
     );
     for (idx, res) in results.into_iter().enumerate() {
-      let (md, rot) = res.unwrap().unwrap_or_else(|e| panic!("task {idx} failed: {e}"));
+      let (md, rot) = res
+        .unwrap()
+        .unwrap_or_else(|e| panic!("task {idx} failed: {e}"));
       assert_eq!(md, "fresh content");
       assert_eq!(rot, Some(("jwt-fresh".to_string(), "rt-fresh".to_string())));
     }
@@ -2632,12 +2721,12 @@ mod tests {
   #[cfg(not(target_arch = "wasm32"))]
   #[test]
   fn cloud_rename_and_batch_trash_survive_disposed_when_scope_owner() {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
     use nsh_core::geometry::{px, size};
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
 
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock view ops server");
     let addr = listener.local_addr().unwrap();
@@ -2715,41 +2804,48 @@ mod tests {
       let app_owner = Owner::current();
       let modal_open = signal(true);
       let done_count = signal(0usize);
-      let (base_url, ws_id, view_id) = MOCK_TARGET.lock().unwrap().clone().expect("mock target set");
+      let (base_url, ws_id, view_id) = MOCK_TARGET
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("mock target set");
 
       view()
         .flex_1()
         .child(text(move || format!("done-{}", done_count.get())))
-        .child(when(move || modal_open.get(), move || {
-          let base = base_url.clone();
-          nsh_base::button()
-            .test_id("trigger-modal-cloud-ops")
-            .on_press(move || {
-              modal_open.set(false);
-              let base_c = base.clone();
-              app_owner.run(move || {
-                spawn(async move {
-                  nsh_core::prelude::next_frame().await;
-                  nsh_core::prelude::next_frame().await;
-                  let conn = CloudConnector::new(CloudConfig {
-                    server_url: base_c,
-                    access_token: Some("tok".to_string()),
-                    email: Some("w@mica.dev".to_string()),
+        .child(when(
+          move || modal_open.get(),
+          move || {
+            let base = base_url.clone();
+            nsh_base::button()
+              .test_id("trigger-modal-cloud-ops")
+              .on_press(move || {
+                modal_open.set(false);
+                let base_c = base.clone();
+                app_owner.run(move || {
+                  spawn(async move {
+                    nsh_core::prelude::next_frame().await;
+                    nsh_core::prelude::next_frame().await;
+                    let conn = CloudConnector::new(CloudConfig {
+                      server_url: base_c,
+                      access_token: Some("tok".to_string()),
+                      email: Some("w@mica.dev".to_string()),
+                    });
+                    conn
+                      .update_view(ws_id, view_id, "架构归档", None)
+                      .await
+                      .expect("mock PATCH /views must succeed");
+                    conn
+                      .batch_trash_views(ws_id, &[view_id])
+                      .await
+                      .expect("mock POST /views/batch-trash must succeed");
+                    done_count.set(2);
                   });
-                  conn
-                    .update_view(ws_id, view_id, "架构归档", None)
-                    .await
-                    .expect("mock PATCH /views must succeed");
-                  conn
-                    .batch_trash_views(ws_id, &[view_id])
-                    .await
-                    .expect("mock POST /views/batch-trash must succeed");
-                  done_count.set(2);
                 });
-              });
-            })
-            .child(text("提交云端变更"))
-        }))
+              })
+              .child(text("提交云端变更"))
+          },
+        ))
     }
 
     let mut config = EngineConfig::new(Root::of::<DisposedModalCloudOpHarness>());
@@ -2761,11 +2857,15 @@ mod tests {
 
     let hits = recorded_methods.lock().unwrap().clone();
     assert!(
-      hits.iter().any(|h| h.starts_with(&format!("PATCH /api/workspaces/{ws_id}/views/{view_id}"))),
+      hits
+        .iter()
+        .any(|h| h.starts_with(&format!("PATCH /api/workspaces/{ws_id}/views/{view_id}"))),
       "expected PATCH folder rename after modal closed, got: {hits:?}"
     );
     assert!(
-      hits.iter().any(|h| h.starts_with(&format!("POST /api/workspaces/{ws_id}/views/batch-trash"))),
+      hits
+        .iter()
+        .any(|h| h.starts_with(&format!("POST /api/workspaces/{ws_id}/views/batch-trash"))),
       "expected POST batch-trash after menu closed, got: {hits:?}"
     );
     let _ = server_thread.join();
@@ -2775,7 +2875,8 @@ mod tests {
   fn breadcrumb_folder_resolver_never_falls_back_to_workspace_name() {
     let ws_id = Uuid::new_v4();
     let folder_id = Uuid::new_v4();
-    let folder = crate::app_modals::make_view(ws_id, folder_id, "网络", "folder", None, "0000000010");
+    let folder =
+      crate::app_modals::make_view(ws_id, folder_id, "网络", "folder", None, "0000000010");
     let root_page =
       crate::app_modals::make_view(ws_id, Uuid::new_v4(), "根页面", "page", None, "0000000020");
     let nested_page = crate::app_modals::make_view(
@@ -2788,7 +2889,10 @@ mod tests {
     );
 
     let empty_tree = PageTreeModel::new(Vec::new());
-    assert_eq!(crate::app_modals::resolve_parent_folder_name(&empty_tree, root_page.object_id), None);
+    assert_eq!(
+      crate::app_modals::resolve_parent_folder_name(&empty_tree, root_page.object_id),
+      None
+    );
 
     let root_only_tree = PageTreeModel::new(vec![folder.clone(), root_page.clone()]);
     assert_eq!(

@@ -14,7 +14,9 @@ use std::{cell::RefCell, rc::Rc};
 use mica_editor::{DocPosition, DocSelection, EditorCommand, utf16::utf16_len};
 use nsh_base::button;
 use nsh_core::{
-  element::{ElementRef, ResponderEvent, TouchClaim, clipboard_string, set_clipboard, text_measurer},
+  element::{
+    ElementRef, ResponderEvent, TouchClaim, clipboard_string, set_clipboard, text_measurer,
+  },
   geometry::px,
   prelude::*,
 };
@@ -406,233 +408,228 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
       if is_start { a.start } else { a.end }
     });
 
-    when(move || visible.get() && pos_sig.get().is_some(), move || {
-      let br_s = br_start.clone();
-      let br_m = br_move.clone();
-      let lay_s = layouts_start.clone();
-      let lay_m = layouts_move.clone();
-      let ds = drag_start.clone();
-      let dm = drag_move.clone();
-      let der = drag_end_r.clone();
-      let det = drag_end_t.clone();
-      let mm = measure_move.clone();
+    when(
+      move || visible.get() && pos_sig.get().is_some(),
+      move || {
+        let br_s = br_start.clone();
+        let br_m = br_move.clone();
+        let lay_s = layouts_start.clone();
+        let lay_m = layouts_move.clone();
+        let ds = drag_start.clone();
+        let dm = drag_move.clone();
+        let der = drag_end_r.clone();
+        let det = drag_end_t.clone();
+        let mm = measure_move.clone();
 
-      let finish_drag = move |slot: &Rc<RefCell<Option<ActiveHandleDrag>>>| {
-        *slot.borrow_mut() = None;
-        dragging_sig.set(false);
-        autoscroll_speed.set(0.0);
-        bubble_recalc_rev.update(|v| *v = v.wrapping_add(1));
-      };
-      let finish_r = finish_drag;
-      let finish_t = finish_drag;
+        let finish_drag = move |slot: &Rc<RefCell<Option<ActiveHandleDrag>>>| {
+          *slot.borrow_mut() = None;
+          dragging_sig.set(false);
+          autoscroll_speed.set(0.0);
+          bubble_recalc_rev.update(|v| *v = v.wrapping_add(1));
+        };
+        let finish_r = finish_drag;
+        let finish_t = finish_drag;
 
-      let mut knob = view()
-        .w(px(TOUCH_HANDLE_KNOB))
-        .h(px(TOUCH_HANDLE_KNOB))
-        .bg(move || palette(dark_mode.get()).accent)
-        .border_1()
-        .border_color(move || palette(dark_mode.get()).surface_base)
-        .pointer_events(PointerEvents::None);
+        let mut knob = view()
+          .w(px(TOUCH_HANDLE_KNOB))
+          .h(px(TOUCH_HANDLE_KNOB))
+          .bg(move || palette(dark_mode.get()).accent)
+          .border_1()
+          .border_color(move || palette(dark_mode.get()).surface_base)
+          .pointer_events(PointerEvents::None);
 
-      if is_start {
-        // Teardrop pointing top-right toward the selection start edge
-        knob = knob
-          .rounded_tl(px(TOUCH_HANDLE_KNOB * 0.5))
-          .rounded_bl(px(TOUCH_HANDLE_KNOB * 0.5))
-          .rounded_br(px(TOUCH_HANDLE_KNOB * 0.5))
-          .rounded_tr(px(2.0));
-      } else {
-        // Teardrop pointing top-left toward the selection end edge
-        knob = knob
-          .rounded_tr(px(TOUCH_HANDLE_KNOB * 0.5))
-          .rounded_br(px(TOUCH_HANDLE_KNOB * 0.5))
-          .rounded_bl(px(TOUCH_HANDLE_KNOB * 0.5))
-          .rounded_tl(px(2.0));
-      }
+        if is_start {
+          // Teardrop pointing top-right toward the selection start edge
+          knob = knob
+            .rounded_tl(px(TOUCH_HANDLE_KNOB * 0.5))
+            .rounded_bl(px(TOUCH_HANDLE_KNOB * 0.5))
+            .rounded_br(px(TOUCH_HANDLE_KNOB * 0.5))
+            .rounded_tr(px(2.0));
+        } else {
+          // Teardrop pointing top-left toward the selection end edge
+          knob = knob
+            .rounded_tr(px(TOUCH_HANDLE_KNOB * 0.5))
+            .rounded_br(px(TOUCH_HANDLE_KNOB * 0.5))
+            .rounded_bl(px(TOUCH_HANDLE_KNOB * 0.5))
+            .rounded_tl(px(2.0));
+        }
 
-      view()
-        .test_id(tid)
-        .label(label)
-        .absolute()
-        .left(move || {
-          let (ex, _) = pos_sig.get().unwrap_or((0.0, 0.0));
-          let x = if is_start {
-            ex - TOUCH_HANDLE_GRAB
-          } else {
-            ex
-          };
-          px(x)
-        })
-        .top(move || {
-          let (_, ey) = pos_sig.get().unwrap_or((0.0, 0.0));
-          px((ey - 2.0).max(0.0))
-        })
-        .w(px(TOUCH_HANDLE_GRAB))
-        .h(px(TOUCH_HANDLE_GRAB))
-        .z_index(36)
-        .items_start()
-        .justify_start()
-        .claim_touches(TouchClaim::on_start().block_native(true))
-        .keep_touches(true)
-        .on_responder_start(move |e: &ResponderEvent| {
-          let Some(sel) = br_s.selection() else {
-            return;
-          };
-          let fixed = if is_start {
-            sel.end_pos()
-          } else {
-            sel.start_pos()
-          };
-          dragging_sig.set(true);
-
-          // Approximate grab offset from handle anchor to touch point so initial
-          // contact never jumps the selection edge onto the next line.
-          let anchor_local = pos_sig.get_untracked().unwrap_or((0.0, 0.0));
-          let scroll_start_y = scroll_offset_y.get_untracked();
-          let start_page = (e.page.x.0, e.page.y.0);
-          let handle_origin_local_x = if is_start {
-            anchor_local.0 - TOUCH_HANDLE_GRAB
-          } else {
-            anchor_local.0
-          };
-          let handle_origin_local_y = (anchor_local.1 - 2.0).max(0.0);
-          let approx_paper_origin = (
-            start_page.0 - (handle_origin_local_x + e.location.x.0),
-            start_page.1 - (handle_origin_local_y + e.location.y.0),
-          );
-          let grab_offset_x = (start_page.0 - approx_paper_origin.0) - anchor_local.0;
-          let grab_offset_y = HANDLE_GRAB_LIFT_Y;
-
-          *ds.borrow_mut() = Some(ActiveHandleDrag {
-            fixed,
-            paper_origin_page: approx_paper_origin,
-            scroll_start_y,
-            grab_offset_x,
-            grab_offset_y,
-            rows: Vec::new(),
-          });
-
-          // Snapshot mounted rows & text boxes asynchronously once at drag start.
-          let row_refs = lay_s.borrow().snapshot_row_refs();
-          let text_refs_map: std::collections::HashMap<String, ElementRef> =
-            lay_s.borrow().text_refs.clone();
-          let br_snap = br_s.clone();
-          let ds_snap = ds.clone();
-          spawn(async move {
-            let Some(pm) = pref_start.measure().await else {
+        view()
+          .test_id(tid)
+          .label(label)
+          .absolute()
+          .left(move || {
+            let (ex, _) = pos_sig.get().unwrap_or((0.0, 0.0));
+            let x = if is_start { ex - TOUCH_HANDLE_GRAB } else { ex };
+            px(x)
+          })
+          .top(move || {
+            let (_, ey) = pos_sig.get().unwrap_or((0.0, 0.0));
+            px((ey - 2.0).max(0.0))
+          })
+          .w(px(TOUCH_HANDLE_GRAB))
+          .h(px(TOUCH_HANDLE_GRAB))
+          .z_index(36)
+          .items_start()
+          .justify_start()
+          .claim_touches(TouchClaim::on_start().block_native(true))
+          .keep_touches(true)
+          .on_responder_start(move |e: &ResponderEvent| {
+            let Some(sel) = br_s.selection() else {
               return;
             };
-            let mut measured = Vec::with_capacity(row_refs.len());
-            for (bid, idx, rref) in row_refs {
-              let Some(block) = br_snap.block_at(idx) else {
-                continue;
-              };
-              let Some(rm) = rref.measure().await else {
-                continue;
-              };
-              let row_top = rm.page.y.0 - pm.page.y.0;
-              let row_bottom = row_top + rm.frame.size.height.0;
-              if row_bottom <= row_top {
-                continue;
-              }
-              let tm = if let Some(tref) = text_refs_map.get(&bid).copied() {
-                tref.measure().await
-              } else {
-                None
-              };
-              let (text_left, text_top, text_right) = if let Some(t) = tm {
-                let tl = t.page.x.0 - pm.page.x.0;
-                let tt = t.page.y.0 - pm.page.y.0;
-                (tl, tt, tl + t.frame.size.width.0)
-              } else {
-                let rl = rm.page.x.0 - pm.page.x.0;
-                (rl + 24.0, row_top, rl + (rm.frame.size.width.0 - 24.0).max(24.0))
-              };
-              measured.push(MeasuredBlockRow {
-                block_idx: idx,
-                block_id: bid,
-                non_prose: is_atomic_selection_kind(effective_block_kind(&block)),
-                row_top,
-                row_bottom,
-                text_left,
-                text_top,
-                text_right,
-                text_u16_len: utf16_len(&block.text),
-              });
-            }
-            measured.sort_by_key(|r| r.block_idx);
-            if let Some(active) = ds_snap.borrow_mut().as_mut() {
-              active.paper_origin_page = (pm.page.x.0, pm.page.y.0);
-              active.rows = measured;
-            }
-          });
-        })
-        .on_responder_move(move |e: &ResponderEvent| {
-          let state_opt = dm.borrow().clone();
-          let Some(state) = state_opt else {
-            return;
-          };
-          let scroll_delta = scroll_offset_y.get_untracked() - state.scroll_start_y;
-          let local_x = e.page.x.0 - state.paper_origin_page.0 - state.grab_offset_x;
-          let local_y_vp = e.page.y.0 - state.paper_origin_page.1 - state.grab_offset_y;
-          let target_y = local_y_vp + scroll_delta;
-
-          let (_, vh) = paper_bounds.get_untracked();
-          autoscroll_speed.set(crate::editor_positioning::edge_autoscroll_speed(
-            e.page.y.0 - state.paper_origin_page.1,
-            vh,
-          ));
-
-          if state.rows.is_empty() {
-            return;
-          }
-          // Drop the `VisibleLayoutCache` read borrow BEFORE `set_selection`,
-          // because `set_selection` synchronously triggers reactive overlays
-          // and effects that read/update layout caches.
-          let focus_pos = {
-            let cache = lay_m.borrow();
-            resolve_doc_position_at_paper_point(
-              &state.rows,
-              &cache,
-              state.fixed,
-              local_x,
-              target_y,
-              &|f, t| mm(f, t),
-            )
-          };
-          if let Some(focus_pos) = focus_pos {
-            let next = DocSelection::from_positions(state.fixed, focus_pos);
-            if br_m.selection().as_ref() != Some(&next) {
-              br_m.set_selection(next);
-            }
-          }
-        })
-        .on_responder_release(move |_: &ResponderEvent| finish_r(&der))
-        .on_responder_terminate(move |_: &ResponderEvent| finish_t(&det))
-        .child(
-          view()
-            .w_full()
-            .h_full()
-            .pt(px(2.0))
-            .flex_row()
-            .justify_start()
-            .items_start()
-            .pointer_events(PointerEvents::None)
-            .child(if is_start {
-              view()
-                .w_full()
-                .flex_row()
-                .justify_end()
-                .child(knob)
+            let fixed = if is_start {
+              sel.end_pos()
             } else {
-              view()
-                .w_full()
-                .flex_row()
-                .justify_start()
-                .child(knob)
-            }),
-        )
-    })
+              sel.start_pos()
+            };
+            dragging_sig.set(true);
+
+            // Approximate grab offset from handle anchor to touch point so initial
+            // contact never jumps the selection edge onto the next line.
+            let anchor_local = pos_sig.get_untracked().unwrap_or((0.0, 0.0));
+            let scroll_start_y = scroll_offset_y.get_untracked();
+            let start_page = (e.page.x.0, e.page.y.0);
+            let handle_origin_local_x = if is_start {
+              anchor_local.0 - TOUCH_HANDLE_GRAB
+            } else {
+              anchor_local.0
+            };
+            let handle_origin_local_y = (anchor_local.1 - 2.0).max(0.0);
+            let approx_paper_origin = (
+              start_page.0 - (handle_origin_local_x + e.location.x.0),
+              start_page.1 - (handle_origin_local_y + e.location.y.0),
+            );
+            let grab_offset_x = (start_page.0 - approx_paper_origin.0) - anchor_local.0;
+            let grab_offset_y = HANDLE_GRAB_LIFT_Y;
+
+            *ds.borrow_mut() = Some(ActiveHandleDrag {
+              fixed,
+              paper_origin_page: approx_paper_origin,
+              scroll_start_y,
+              grab_offset_x,
+              grab_offset_y,
+              rows: Vec::new(),
+            });
+
+            // Snapshot mounted rows & text boxes asynchronously once at drag start.
+            let row_refs = lay_s.borrow().snapshot_row_refs();
+            let text_refs_map: std::collections::HashMap<String, ElementRef> =
+              lay_s.borrow().text_refs.clone();
+            let br_snap = br_s.clone();
+            let ds_snap = ds.clone();
+            spawn(async move {
+              let Some(pm) = pref_start.measure().await else {
+                return;
+              };
+              let mut measured = Vec::with_capacity(row_refs.len());
+              for (bid, idx, rref) in row_refs {
+                let Some(block) = br_snap.block_at(idx) else {
+                  continue;
+                };
+                let Some(rm) = rref.measure().await else {
+                  continue;
+                };
+                let row_top = rm.page.y.0 - pm.page.y.0;
+                let row_bottom = row_top + rm.frame.size.height.0;
+                if row_bottom <= row_top {
+                  continue;
+                }
+                let tm = if let Some(tref) = text_refs_map.get(&bid).copied() {
+                  tref.measure().await
+                } else {
+                  None
+                };
+                let (text_left, text_top, text_right) = if let Some(t) = tm {
+                  let tl = t.page.x.0 - pm.page.x.0;
+                  let tt = t.page.y.0 - pm.page.y.0;
+                  (tl, tt, tl + t.frame.size.width.0)
+                } else {
+                  let rl = rm.page.x.0 - pm.page.x.0;
+                  (
+                    rl + 24.0,
+                    row_top,
+                    rl + (rm.frame.size.width.0 - 24.0).max(24.0),
+                  )
+                };
+                measured.push(MeasuredBlockRow {
+                  block_idx: idx,
+                  block_id: bid,
+                  non_prose: is_atomic_selection_kind(effective_block_kind(&block)),
+                  row_top,
+                  row_bottom,
+                  text_left,
+                  text_top,
+                  text_right,
+                  text_u16_len: utf16_len(&block.text),
+                });
+              }
+              measured.sort_by_key(|r| r.block_idx);
+              if let Some(active) = ds_snap.borrow_mut().as_mut() {
+                active.paper_origin_page = (pm.page.x.0, pm.page.y.0);
+                active.rows = measured;
+              }
+            });
+          })
+          .on_responder_move(move |e: &ResponderEvent| {
+            let state_opt = dm.borrow().clone();
+            let Some(state) = state_opt else {
+              return;
+            };
+            let scroll_delta = scroll_offset_y.get_untracked() - state.scroll_start_y;
+            let local_x = e.page.x.0 - state.paper_origin_page.0 - state.grab_offset_x;
+            let local_y_vp = e.page.y.0 - state.paper_origin_page.1 - state.grab_offset_y;
+            let target_y = local_y_vp + scroll_delta;
+
+            let (_, vh) = paper_bounds.get_untracked();
+            autoscroll_speed.set(crate::editor_positioning::edge_autoscroll_speed(
+              e.page.y.0 - state.paper_origin_page.1,
+              vh,
+            ));
+
+            if state.rows.is_empty() {
+              return;
+            }
+            // Drop the `VisibleLayoutCache` read borrow BEFORE `set_selection`,
+            // because `set_selection` synchronously triggers reactive overlays
+            // and effects that read/update layout caches.
+            let focus_pos = {
+              let cache = lay_m.borrow();
+              resolve_doc_position_at_paper_point(
+                &state.rows,
+                &cache,
+                state.fixed,
+                local_x,
+                target_y,
+                &|f, t| mm(f, t),
+              )
+            };
+            if let Some(focus_pos) = focus_pos {
+              let next = DocSelection::from_positions(state.fixed, focus_pos);
+              if br_m.selection().as_ref() != Some(&next) {
+                br_m.set_selection(next);
+              }
+            }
+          })
+          .on_responder_release(move |_: &ResponderEvent| finish_r(&der))
+          .on_responder_terminate(move |_: &ResponderEvent| finish_t(&det))
+          .child(
+            view()
+              .w_full()
+              .h_full()
+              .pt(px(2.0))
+              .flex_row()
+              .justify_start()
+              .items_start()
+              .pointer_events(PointerEvents::None)
+              .child(if is_start {
+                view().w_full().flex_row().justify_end().child(knob)
+              } else {
+                view().w_full().flex_row().justify_start().child(knob)
+              }),
+          )
+      },
+    )
   };
 
   view()
@@ -891,18 +888,27 @@ mod tests {
 
     let anchor = DocPosition::new(0, 2);
     // Mid code block second line: character-level selection inside code block
-    let in_code = resolve_doc_position_at_paper_point(&rows, &layouts, anchor, 54.0 + 32.0, 54.0 + 30.0, &fixed_measure)
-      .expect("hits code block");
+    let in_code = resolve_doc_position_at_paper_point(
+      &rows,
+      &layouts,
+      anchor,
+      54.0 + 32.0,
+      54.0 + 30.0,
+      &fixed_measure,
+    )
+    .expect("hits code block");
     assert_eq!(in_code, DocPosition::new(1, 15));
 
     // Past right edge of tail paragraph: selects full line end (never drops trailing chars)
-    let tail_end = resolve_doc_position_at_paper_point(&rows, &layouts, anchor, 380.0, 128.0, &fixed_measure)
-      .expect("hits tail end");
+    let tail_end =
+      resolve_doc_position_at_paper_point(&rows, &layouts, anchor, 380.0, 128.0, &fixed_measure)
+        .expect("hits tail end");
     assert_eq!(tail_end, DocPosition::new(2, 9));
 
     // Below last block: clamps to end of last block
-    let below = resolve_doc_position_at_paper_point(&rows, &layouts, anchor, 100.0, 220.0, &fixed_measure)
-      .expect("below clamps to end");
+    let below =
+      resolve_doc_position_at_paper_point(&rows, &layouts, anchor, 100.0, 220.0, &fixed_measure)
+        .expect("below clamps to end");
     assert_eq!(below, DocPosition::new(2, 9));
   }
 
@@ -930,11 +936,23 @@ mod tests {
 
     // 1. Single-finger start + pan
     assert_eq!(
-      g.handle_touch(TouchPhase::Start, &[pt(1, 500.0, 350.0, true)], canvas, 1.0, (0.0, 0.0)),
+      g.handle_touch(
+        TouchPhase::Start,
+        &[pt(1, 500.0, 350.0, true)],
+        canvas,
+        1.0,
+        (0.0, 0.0)
+      ),
       None
     );
     let (z1, p1) = g
-      .handle_touch(TouchPhase::Move, &[pt(1, 540.0, 330.0, true)], canvas, 1.0, (0.0, 0.0))
+      .handle_touch(
+        TouchPhase::Move,
+        &[pt(1, 540.0, 330.0, true)],
+        canvas,
+        1.0,
+        (0.0, 0.0),
+      )
       .expect("single-finger move pans");
     assert_eq!(z1, 1.0);
     assert!((p1.0 - 40.0).abs() < 1e-4 && (p1.1 + 20.0).abs() < 1e-4);
@@ -985,8 +1003,18 @@ mod tests {
       g2.handle_touch(
         TouchPhase::Start,
         &[
-          LightboxTouchPt { id: 1, page: mid_stage_a, location: (350.0, 300.0), changed: false },
-          LightboxTouchPt { id: 2, page: mid_stage_b, location: (450.0, 300.0), changed: true },
+          LightboxTouchPt {
+            id: 1,
+            page: mid_stage_a,
+            location: (350.0, 300.0),
+            changed: false
+          },
+          LightboxTouchPt {
+            id: 2,
+            page: mid_stage_b,
+            location: (450.0, 300.0),
+            changed: true
+          },
         ],
         canvas,
         1.0,
@@ -999,8 +1027,18 @@ mod tests {
       .handle_touch(
         TouchPhase::Move,
         &[
-          LightboxTouchPt { id: 1, page: (400.0, 350.0), location: (300.0, 300.0), changed: true },
-          LightboxTouchPt { id: 2, page: (600.0, 350.0), location: (500.0, 300.0), changed: false },
+          LightboxTouchPt {
+            id: 1,
+            page: (400.0, 350.0),
+            location: (300.0, 300.0),
+            changed: true,
+          },
+          LightboxTouchPt {
+            id: 2,
+            page: (600.0, 350.0),
+            location: (500.0, 300.0),
+            changed: false,
+          },
         ],
         canvas,
         1.0,
@@ -1022,7 +1060,13 @@ mod tests {
       None
     );
     let (z4, p4) = g
-      .handle_touch(TouchPhase::Move, &[pt(1, 460.0, 345.0, true)], canvas, z3, p3)
+      .handle_touch(
+        TouchPhase::Move,
+        &[pt(1, 460.0, 345.0, true)],
+        canvas,
+        z3,
+        p3,
+      )
       .expect("single finger resumes panning cleanly from p3");
     assert!((z4 - z3).abs() < 1e-4);
     assert!((p4.0 - (p3.0 + 20.0)).abs() < 1e-4);
@@ -1034,8 +1078,18 @@ mod tests {
       .handle_touch(
         TouchPhase::Move,
         &[
-          LightboxTouchPt { id: 1, page: (0.0, 350.0), location: (-100.0, 300.0), changed: true },
-          LightboxTouchPt { id: 2, page: (2000.0, 350.0), location: (1900.0, 300.0), changed: false },
+          LightboxTouchPt {
+            id: 1,
+            page: (0.0, 350.0),
+            location: (-100.0, 300.0),
+            changed: true,
+          },
+          LightboxTouchPt {
+            id: 2,
+            page: (2000.0, 350.0),
+            location: (1900.0, 300.0),
+            changed: false,
+          },
         ],
         canvas,
         2.0,
@@ -1046,7 +1100,13 @@ mod tests {
 
     // 7. Lifting final finger returns Idle
     assert_eq!(
-      g.handle_touch(TouchPhase::End, &[pt(1, 460.0, 345.0, true)], canvas, z4, p4),
+      g.handle_touch(
+        TouchPhase::End,
+        &[pt(1, 460.0, 345.0, true)],
+        canvas,
+        z4,
+        p4
+      ),
       None
     );
   }

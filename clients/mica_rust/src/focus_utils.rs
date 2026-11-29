@@ -15,10 +15,7 @@ use nsh_core::{
 };
 
 /// Defer `el_ref.focus()` to the next runtime tick while `should_focus()` remains true.
-pub(crate) fn focus_on_next_tick(
-  el_ref: ElementRef,
-  should_focus: impl Fn() -> bool + 'static,
-) {
+pub(crate) fn focus_on_next_tick(el_ref: ElementRef, should_focus: impl Fn() -> bool + 'static) {
   spawn(async move {
     timer(Duration::from_millis(0)).await;
     if should_focus() {

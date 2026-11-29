@@ -21,8 +21,7 @@ use std::{
 };
 
 use mica_editor::{
-  DocPosition, DocSelection, EditorCommand, FindMatch, TableNavDirection, TableOp,
-  utf16::utf16_len,
+  DocPosition, DocSelection, EditorCommand, FindMatch, TableNavDirection, TableOp, utf16::utf16_len,
 };
 use nsh_base::{ScrollbarMode, input, scrollbar};
 use nsh_core::{
@@ -46,8 +45,8 @@ use crate::{
   editor_bridge::{MicaDocumentBridge, ScrollMode},
   editor_header::{EditorHeaderRuntime, editor_header_view},
   editor_positioning::{
-    compute_keep_visible_scroll_target, schedule_bubble_anchor_update, schedule_ime_sink_pos_update,
-    schedule_slash_anchor_update, schedule_touch_handles_update,
+    compute_keep_visible_scroll_target, schedule_bubble_anchor_update,
+    schedule_ime_sink_pos_update, schedule_slash_anchor_update, schedule_touch_handles_update,
   },
   mica_theme::palette,
   text_geometry::{VisibleLayoutCache, caret_rect_for_offset},
@@ -61,7 +60,12 @@ pub use crate::editor_header::EditorHeaderProps;
 pub(crate) const SLASH_MENU_WIDTH: f32 = 248.0;
 pub(crate) const SLASH_MENU_MAX_H: f32 = 288.0;
 pub(crate) const SINK_LIMIT: usize = 64;
-const TRANSPARENT_RGBA: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+const TRANSPARENT_RGBA: Rgba = Rgba {
+  r: 0.0,
+  g: 0.0,
+  b: 0.0,
+  a: 0.0,
+};
 
 /// Ambient trigger incremented whenever a brand-new blank page is created so
 /// `editor_view` immediately focuses the page title input (`page-title-input`).
@@ -329,13 +333,8 @@ pub fn editor_view(
           move |_| {
             if let Some((bid, a, f)) = table_selection.get_untracked()
               && let Some(idx) = b_copy.index_of_block_id(&bid)
-              && let Some(payload) = b_copy.copy_table_area(
-                idx,
-                a.0.min(f.0),
-                a.1.min(f.1),
-                a.0.max(f.0),
-                a.1.max(f.1),
-              )
+              && let Some(payload) =
+                b_copy.copy_table_area(idx, a.0.min(f.0), a.1.min(f.1), a.0.max(f.0), a.1.max(f.1))
             {
               write_rich_clipboard(payload);
             }
@@ -613,7 +612,11 @@ pub fn editor_view(
                 let is_code = blk
                   .as_ref()
                   .is_some_and(|b| crate::editor_bridge::effective_block_kind(b) == "code_block");
-                let default_font = if is_code { "14px monospace" } else { "16px sans-serif" };
+                let default_font = if is_code {
+                  "14px monospace"
+                } else {
+                  "16px sans-serif"
+                };
                 let default_lh = if is_code { 22.0_f32 } else { 26.0_f32 };
                 let eff_pw = pw_scroll.get_untracked();
                 let fallback_w = if crate::page_width::is_full_width(eff_pw) {
@@ -642,14 +645,8 @@ pub fn editor_view(
                       )
                     })
                     .unwrap_or_else(|| (default_font.to_owned(), default_lh));
-                  let lines = cache.resolve_lines_cached(
-                    bid,
-                    blk_text,
-                    fallback_w,
-                    &font,
-                    lh,
-                    &measure,
-                  );
+                  let lines =
+                    cache.resolve_lines_cached(bid, blk_text, fallback_w, &font, lh, &measure);
                   caret_rect_for_offset(&lines, sel.focus_pos().offset, &font, lh, &measure)
                 };
                 let rel_top = (tm.page.y.0 - pm.page.y.0) + cy;
@@ -718,18 +715,78 @@ pub fn editor_view(
         ("delete", true, EditorKeyAction::Delete),
         ("tab", false, EditorKeyAction::Indent(1)),
         ("shift+tab", false, EditorKeyAction::Indent(-1)),
-        ("left", true, EditorKeyAction::ArrowLeft { shift: false, word: false }),
-        ("shift+left", true, EditorKeyAction::ArrowLeft { shift: true, word: false }),
-        ("mod+left", true, EditorKeyAction::ArrowLeft { shift: false, word: true }),
-        ("mod+shift+left", true, EditorKeyAction::ArrowLeft { shift: true, word: true }),
-        ("right", true, EditorKeyAction::ArrowRight { shift: false, word: false }),
-        ("shift+right", true, EditorKeyAction::ArrowRight { shift: true, word: false }),
-        ("mod+right", true, EditorKeyAction::ArrowRight { shift: false, word: true }),
-        ("mod+shift+right", true, EditorKeyAction::ArrowRight { shift: true, word: true }),
+        (
+          "left",
+          true,
+          EditorKeyAction::ArrowLeft {
+            shift: false,
+            word: false,
+          },
+        ),
+        (
+          "shift+left",
+          true,
+          EditorKeyAction::ArrowLeft {
+            shift: true,
+            word: false,
+          },
+        ),
+        (
+          "mod+left",
+          true,
+          EditorKeyAction::ArrowLeft {
+            shift: false,
+            word: true,
+          },
+        ),
+        (
+          "mod+shift+left",
+          true,
+          EditorKeyAction::ArrowLeft {
+            shift: true,
+            word: true,
+          },
+        ),
+        (
+          "right",
+          true,
+          EditorKeyAction::ArrowRight {
+            shift: false,
+            word: false,
+          },
+        ),
+        (
+          "shift+right",
+          true,
+          EditorKeyAction::ArrowRight {
+            shift: true,
+            word: false,
+          },
+        ),
+        (
+          "mod+right",
+          true,
+          EditorKeyAction::ArrowRight {
+            shift: false,
+            word: true,
+          },
+        ),
+        (
+          "mod+shift+right",
+          true,
+          EditorKeyAction::ArrowRight {
+            shift: true,
+            word: true,
+          },
+        ),
         ("up", true, EditorKeyAction::ArrowUp { shift: false }),
         ("shift+up", true, EditorKeyAction::ArrowUp { shift: true }),
         ("down", true, EditorKeyAction::ArrowDown { shift: false }),
-        ("shift+down", true, EditorKeyAction::ArrowDown { shift: true }),
+        (
+          "shift+down",
+          true,
+          EditorKeyAction::ArrowDown { shift: true },
+        ),
         ("home", false, EditorKeyAction::Home { shift: false }),
         ("shift+home", false, EditorKeyAction::Home { shift: true }),
         ("end", false, EditorKeyAction::End { shift: false }),
@@ -745,7 +802,11 @@ pub fn editor_view(
         ("mod+i", false, EditorKeyAction::ToggleMark("italic")),
         ("mod+e", false, EditorKeyAction::ToggleMark("code")),
         ("mod+shift+s", false, EditorKeyAction::ToggleMark("strike")),
-        ("mod+shift+h", false, EditorKeyAction::ToggleMark("highlight")),
+        (
+          "mod+shift+h",
+          false,
+          EditorKeyAction::ToggleMark("highlight"),
+        ),
         ("mod+k", false, EditorKeyAction::OpenLink),
         ("escape", false, EditorKeyAction::Escape),
       ];
@@ -871,7 +932,9 @@ pub fn editor_view(
         }
         let cur_y = scroll_offset_y.get_untracked();
         let ch = scroll_content_h.get_untracked();
-        let vh = scroll_viewport_h.get_untracked().max(paper_bounds.get_untracked().1);
+        let vh = scroll_viewport_h
+          .get_untracked()
+          .max(paper_bounds.get_untracked().1);
         let next_y = if ch > 0.0 {
           (cur_y + speed).clamp(0.0, (ch - vh).max(0.0))
         } else {
@@ -945,9 +1008,13 @@ pub fn editor_view(
               let target_off = if speed < 0.0 {
                 0
               } else {
-                br_m.block_at(target_idx).map(|b| utf16_len(&b.text)).unwrap_or(0)
+                br_m
+                  .block_at(target_idx)
+                  .map(|b| utf16_len(&b.text))
+                  .unwrap_or(0)
               };
-              let next = DocSelection::from_positions(cur_anchor, DocPosition::new(target_idx, target_off));
+              let next =
+                DocSelection::from_positions(cur_anchor, DocPosition::new(target_idx, target_off));
               if br_m.selection().as_ref() != Some(&next) {
                 br_m.set_selection(next);
               }
@@ -1167,9 +1234,7 @@ pub fn editor_view(
           bubble_recalc_rev.update(|v| *v = v.wrapping_add(1));
         }
       }
-      if marquee_origin.get_untracked().is_some()
-        || marquee_origin_page.get_untracked().is_some()
-      {
+      if marquee_origin.get_untracked().is_some() || marquee_origin_page.get_untracked().is_some() {
         marquee_origin.set(None);
         marquee_origin_page.set(None);
         m_root_up.end_drag();
@@ -1201,22 +1266,36 @@ pub fn editor_view(
         slash,
       },
     ))
-    .child(when(move || page_menu_open.get(), move || {
-      page_more_menu_view(
-        h_menu.clone(),
-        b_copy_md.clone(),
-        page_menu_open,
-        header_compact,
-        &page_more_btn_ref,
-        dark_mode,
-      )
-    }))
-    .child(when(move || link_prompt_open.get(), move || {
-      link_editor_popover(b_link_pop.clone(), link_draft, link_prompt_open, dark_mode)
-    }))
-    .child(when(move || find_open.get(), move || {
-      find_bar_view(b_find.clone(), find_open, find_query, find_matches, find_index, dark_mode)
-    }))
+    .child(when(
+      move || page_menu_open.get(),
+      move || {
+        page_more_menu_view(
+          h_menu.clone(),
+          b_copy_md.clone(),
+          page_menu_open,
+          header_compact,
+          &page_more_btn_ref,
+          dark_mode,
+        )
+      },
+    ))
+    .child(when(
+      move || link_prompt_open.get(),
+      move || link_editor_popover(b_link_pop.clone(), link_draft, link_prompt_open, dark_mode),
+    ))
+    .child(when(
+      move || find_open.get(),
+      move || {
+        find_bar_view(
+          b_find.clone(),
+          find_open,
+          find_query,
+          find_matches,
+          find_index,
+          dark_mode,
+        )
+      },
+    ))
     .child({
       // 2. Full-width `virtual_list` editor canvas (scrollbar sits cleanly on the
       //    RIGHT EDGE of the window!) + hidden native IME proxy sink + centered
@@ -1407,7 +1486,12 @@ pub fn editor_view(
         //    when the cursor leaves the browser viewport (`nsh.js` listens to
         //    `pointermove`/`pointerup` on `window` for `onTouch`!).
         .on_touch(move |e: &TouchEvent| {
-          let Some(pt) = e.points.iter().find(|p| p.changed).or_else(|| e.points.first()) else {
+          let Some(pt) = e
+            .points
+            .iter()
+            .find(|p| p.changed)
+            .or_else(|| e.points.first())
+          else {
             return;
           };
           let is_touch_ptr = matches!(pt.pointer_type, PointerType::Touch | PointerType::Pen);
@@ -1473,9 +1557,7 @@ pub fn editor_view(
               )
             })
           });
-          if allow_marquee
-            && let Some((ox, oy)) = origin_local
-          {
+          if allow_marquee && let Some((ox, oy)) = origin_local {
             let cx = e.position.x.0;
             let cy = e.position.y.0;
             autoscroll_last_xy.set((cx, cy));
@@ -1509,7 +1591,11 @@ pub fn editor_view(
               drag_anchor.get_untracked().is_some() || m_leave.is_active_untracked();
             if e.pressed_button == Some(MouseButton::Left) && active_drag {
               let (_, vh) = paper_bounds.get_untracked();
-              let speed = if e.position.y.0 <= vh * 0.5 { -24.0 } else { 24.0 };
+              let speed = if e.position.y.0 <= vh * 0.5 {
+                -24.0
+              } else {
+                24.0
+              };
               autoscroll_speed.set(speed);
             } else {
               autoscroll_speed.set(0.0);
@@ -1579,14 +1665,7 @@ pub fn editor_view(
                 sink_value.set(text.to_owned());
                 return;
               }
-              apply_sink_text_diff(
-                text,
-                &st_chg,
-                sink_value,
-                &br_chg,
-                slash,
-                ai_enabled,
-              );
+              apply_sink_text_diff(text, &st_chg, sink_value, &br_chg, slash, ai_enabled);
             })
             .on_composition_change(move |c: &Composition| {
               let held = {
@@ -1604,12 +1683,7 @@ pub fn editor_view(
               }
               if let Some(committed) = held {
                 apply_sink_text_diff(
-                  &committed,
-                  &st_comp,
-                  sink_value,
-                  &br_comp,
-                  slash,
-                  ai_enabled,
+                  &committed, &st_comp, sink_value, &br_comp, slash, ai_enabled,
                 );
               }
             })
@@ -1722,57 +1796,60 @@ pub fn editor_view(
                   .px_6()
                   .pt_6()
                   .pb_1()
-                  .child(when(move || show_page_title.get(), move || {
-                    let h_val = h_title_v.clone();
-                    let h_chg = h_title_c.clone();
-                    let h_foc = h_title_v.on_title_focus_change.clone();
-                    let h_blur = h_title_v.on_title_focus_change.clone();
-                    let h_sub = h_title_v.on_title_focus_change.clone();
-                    let b_enter = b_title_e.clone();
-                    let b_tf = br_title_focus.clone();
-                    let m_tc = m_title_clear.clone();
-                    input()
-                      .element_ref(&title_ref)
-                      .test_id("page-title-input")
-                      .placeholder("新页面")
-                      .submit_behavior(SubmitBehavior::Submit)
-                      .w_full()
-                      .pb_1()
-                      .text_size(px(30.0))
-                      .font_weight(FontWeight::SEMIBOLD)
-                      .text_color(move || palette(dark_mode.get()).text_primary)
-                      .bg(move || palette(dark_mode.get()).surface_base)
-                      .value(move || page_title_input_value(&h_val.page_title.get()))
-                      .on_focus(move || {
-                        if let Some(cb) = &h_foc {
-                          cb(true);
-                        }
-                        b_tf.clear_selection();
-                        m_tc.clear();
-                        touch_selection_active.set(false);
-                        table_selection.set(None);
-                        focused_code_block.set(None);
-                        focused_table_cell.set(None);
-                        editor_focused.set(false);
-                      })
-                      .on_blur(move || {
-                        if let Some(cb) = &h_blur {
-                          cb(false);
-                        }
-                      })
-                      .on_change(move |v: &str| (h_chg.on_rename_title)(v.to_owned()))
-                      .on_submit(move |_: &str| {
-                        if let Some(cb) = &h_sub {
-                          cb(false);
-                        }
-                        suppress_next_enter.set(true);
-                        b_enter.prepend_empty_paragraph_and_focus();
-                        spawn(async move {
-                          timer(Duration::from_millis(0)).await;
-                          suppress_next_enter.set(false);
-                        });
-                      })
-                  }))
+                  .child(when(
+                    move || show_page_title.get(),
+                    move || {
+                      let h_val = h_title_v.clone();
+                      let h_chg = h_title_c.clone();
+                      let h_foc = h_title_v.on_title_focus_change.clone();
+                      let h_blur = h_title_v.on_title_focus_change.clone();
+                      let h_sub = h_title_v.on_title_focus_change.clone();
+                      let b_enter = b_title_e.clone();
+                      let b_tf = br_title_focus.clone();
+                      let m_tc = m_title_clear.clone();
+                      input()
+                        .element_ref(&title_ref)
+                        .test_id("page-title-input")
+                        .placeholder("新页面")
+                        .submit_behavior(SubmitBehavior::Submit)
+                        .w_full()
+                        .pb_1()
+                        .text_size(px(30.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || palette(dark_mode.get()).text_primary)
+                        .bg(move || palette(dark_mode.get()).surface_base)
+                        .value(move || page_title_input_value(&h_val.page_title.get()))
+                        .on_focus(move || {
+                          if let Some(cb) = &h_foc {
+                            cb(true);
+                          }
+                          b_tf.clear_selection();
+                          m_tc.clear();
+                          touch_selection_active.set(false);
+                          table_selection.set(None);
+                          focused_code_block.set(None);
+                          focused_table_cell.set(None);
+                          editor_focused.set(false);
+                        })
+                        .on_blur(move || {
+                          if let Some(cb) = &h_blur {
+                            cb(false);
+                          }
+                        })
+                        .on_change(move |v: &str| (h_chg.on_rename_title)(v.to_owned()))
+                        .on_submit(move |_: &str| {
+                          if let Some(cb) = &h_sub {
+                            cb(false);
+                          }
+                          suppress_next_enter.set(true);
+                          b_enter.prepend_empty_paragraph_and_focus();
+                          spawn(async move {
+                            timer(Duration::from_millis(0)).await;
+                            suppress_next_enter.set(false);
+                          });
+                        })
+                    },
+                  ))
                   .child(when(move || show_properties.get(), {
                     let slot = prop_slot_hdr.clone();
                     move || match &slot {
@@ -1803,7 +1880,8 @@ pub fn editor_view(
                       .block_at(last)
                       .map(|b| utf16_len(&b.text))
                       .unwrap_or(0);
-                    let next = DocSelection::from_positions(anchor, DocPosition::new(last, end_off));
+                    let next =
+                      DocSelection::from_positions(anchor, DocPosition::new(last, end_off));
                     if br_ftr_drag.selection().as_ref() != Some(&next) {
                       br_ftr_drag.set_selection(next);
                     }
@@ -1864,9 +1942,19 @@ pub fn editor_view(
             .thumb_style(move |s| {
               let dark = dark_mode.get();
               let color = if dark {
-                Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.28 }
+                Rgba {
+                  r: 1.0,
+                  g: 1.0,
+                  b: 1.0,
+                  a: 0.28,
+                }
               } else {
-                Rgba { r: 0.09, g: 0.11, b: 0.15, a: 0.28 }
+                Rgba {
+                  r: 0.09,
+                  g: 0.11,
+                  b: 0.15,
+                  a: 0.28,
+                }
               };
               s.bg(color).rounded(px(4.0))
             })
@@ -1896,57 +1984,51 @@ pub fn editor_view(
         }))
         .child(when(
           move || {
-            has_text_selection.get()
-              && drag_anchor.get().is_none()
-              && !touch_handle_dragging.get()
+            has_text_selection.get() && drag_anchor.get().is_none() && !touch_handle_dragging.get()
           },
           {
-          let br_b = br_bubble.clone();
-          let h_b = h_bub.clone();
-          move || {
-            let br_c = br_b.clone();
-            let h_c = h_b.clone();
-            let narrow_sel = {
-              let pw = paper_bounds.get().0;
-              (pw > 0.0 && pw < 640.0) || touch_selection_active.get()
-            };
-            view()
-              .absolute()
-              .left(move || px(bubble_anchor.get().0))
-              .top(move || px(bubble_anchor.get().1))
-              .z_index(34)
-              .child(if narrow_sel {
-                crate::touch_selection::touch_selection_bar_view(br_c, dark_mode).into_element()
-              } else {
-                bubble_menu_view(
-                  br_c,
-                  h_c,
-                  has_text_selection,
-                  link_prompt_open,
-                  link_draft,
-                  dark_mode,
-                )
-                .into_element()
-              })
-          }
-        }))
+            let br_b = br_bubble.clone();
+            let h_b = h_bub.clone();
+            move || {
+              let br_c = br_b.clone();
+              let h_c = h_b.clone();
+              let narrow_sel = {
+                let pw = paper_bounds.get().0;
+                (pw > 0.0 && pw < 640.0) || touch_selection_active.get()
+              };
+              view()
+                .absolute()
+                .left(move || px(bubble_anchor.get().0))
+                .top(move || px(bubble_anchor.get().1))
+                .z_index(34)
+                .child(if narrow_sel {
+                  crate::touch_selection::touch_selection_bar_view(br_c, dark_mode).into_element()
+                } else {
+                  bubble_menu_view(
+                    br_c,
+                    h_c,
+                    has_text_selection,
+                    link_prompt_open,
+                    link_draft,
+                    dark_mode,
+                  )
+                  .into_element()
+                })
+            }
+          },
+        ))
         .child(crate::editor_positioning::inline_math_popover_view(
           inline_math_edit,
           ime_sink_pos,
           br_bubble.clone(),
           dark_mode,
         ))
-        .child(when(move || slash.open.get(), move || {
-          caret_slash_menu_view(
-            b_slash_menu.clone(),
-            h_slash.clone(),
-            slash,
-            dark_mode,
-          )
-        }))
+        .child(when(
+          move || slash.open.get(),
+          move || caret_slash_menu_view(b_slash_menu.clone(), h_slash.clone(), slash, dark_mode),
+        ))
         .child(crate::block_marquee::marquee_overlay_layer(
-          m_overlay,
-          dark_mode,
+          m_overlay, dark_mode,
         ))
         .child(when(
           move || !word_count.get().starts_with("0 词 · 0 字"),
@@ -1972,7 +2054,11 @@ pub fn editor_view(
           },
         ))
     })
-    .child(render_lightbox_modal(lightbox, b_lightbox.clone(), dark_mode))
+    .child(render_lightbox_modal(
+      lightbox,
+      b_lightbox.clone(),
+      dark_mode,
+    ))
     .child(editor_context_menu_overlay(
       body_ctx_menu,
       b_lightbox.clone(),
@@ -2041,15 +2127,35 @@ mod tests {
 
     // Plain paragraph at (0, 0) steps to title end (and `try_backspace_to_title`
     // drops an empty line 0 first when a following block exists).
-    assert!(should_backspace_to_title(true, Some(&sel0), Some(&empty_para)));
-    assert!(should_backspace_to_title(true, Some(&sel0), Some(&non_empty_para)));
+    assert!(should_backspace_to_title(
+      true,
+      Some(&sel0),
+      Some(&empty_para)
+    ));
+    assert!(should_backspace_to_title(
+      true,
+      Some(&sel0),
+      Some(&non_empty_para)
+    ));
 
     // Caret after offset 0 or hidden page title never jumps to title.
-    assert!(!should_backspace_to_title(true, Some(&sel1), Some(&non_empty_para)));
-    assert!(!should_backspace_to_title(false, Some(&sel0), Some(&empty_para)));
+    assert!(!should_backspace_to_title(
+      true,
+      Some(&sel1),
+      Some(&non_empty_para)
+    ));
+    assert!(!should_backspace_to_title(
+      false,
+      Some(&sel0),
+      Some(&empty_para)
+    ));
 
     // Styled block (heading/list) sheds style first instead of jumping to title.
-    assert!(!should_backspace_to_title(true, Some(&sel0), Some(&heading)));
+    assert!(!should_backspace_to_title(
+      true,
+      Some(&sel0),
+      Some(&heading)
+    ));
   }
 
   #[test]
@@ -2057,7 +2163,10 @@ mod tests {
     use super::{is_default_untitled_title, page_title_input_value};
 
     for sentinel in ["", "   ", "新页面", "未命名页面", "无标题", "Untitled"] {
-      assert!(is_default_untitled_title(sentinel), "expected sentinel for {sentinel:?}");
+      assert!(
+        is_default_untitled_title(sentinel),
+        "expected sentinel for {sentinel:?}"
+      );
       assert_eq!(page_title_input_value(sentinel), "");
     }
     assert!(!is_default_untitled_title("纯Rust架构设计"));

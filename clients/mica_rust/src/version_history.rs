@@ -104,7 +104,11 @@ fn canonical_value(value: &Value) -> String {
     Value::Number(n) => n.to_string(),
     Value::String(s) => format!("{s:?}"),
     Value::Array(arr) => {
-      let inner = arr.iter().map(canonical_value).collect::<Vec<_>>().join(",");
+      let inner = arr
+        .iter()
+        .map(canonical_value)
+        .collect::<Vec<_>>()
+        .join(",");
       format!("[{inner}]")
     }
     Value::Object(map) => {
@@ -306,7 +310,10 @@ fn parse_local_timestamp(created_at: &str) -> Option<DateTime<Local>> {
 /// - Yesterday → `(Earlier, "昨天 HH:mm")`
 /// - Older → `(Earlier, "{month} 月 {day} 日")`
 /// - Unparseable → `(Earlier, raw)`
-pub fn format_version_stamp(created_at: &str, now_local: DateTime<Local>) -> (VersionGroup, String) {
+pub fn format_version_stamp(
+  created_at: &str,
+  now_local: DateTime<Local>,
+) -> (VersionGroup, String) {
   let Some(when) = parse_local_timestamp(created_at) else {
     return (VersionGroup::Earlier, created_at.to_string());
   };
@@ -1164,7 +1171,11 @@ fn timeline_pane(
                 .px_4()
                 .py(px(6.0))
                 .rounded(px(6.0))
-                .bg(if can_restore { p.accent } else { p.surface_sunken })
+                .bg(if can_restore {
+                  p.accent
+                } else {
+                  p.surface_sunken
+                })
                 .hover(move |s| {
                   let pal = palette(dark_mode.get_untracked());
                   s.bg(if can_restore {

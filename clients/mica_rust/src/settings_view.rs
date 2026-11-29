@@ -47,11 +47,31 @@ pub const EDITOR_FONT_PX_MAX: u32 = 22;
 
 const AI_PRESETS: &[(&str, &str, &str, &str)] = &[
   ("deepseek", "DeepSeek", "openai", "https://api.deepseek.com"),
-  ("zhipu", "智谱 GLM", "openai", "https://open.bigmodel.cn/api/coding/paas/v4"),
-  ("kimi", "月之暗面 Kimi", "openai", "https://api.moonshot.cn/v1"),
+  (
+    "zhipu",
+    "智谱 GLM",
+    "openai",
+    "https://open.bigmodel.cn/api/coding/paas/v4",
+  ),
+  (
+    "kimi",
+    "月之暗面 Kimi",
+    "openai",
+    "https://api.moonshot.cn/v1",
+  ),
   ("openai", "OpenAI", "openai", "https://api.openai.com/v1"),
-  ("anthropic", "Anthropic (Claude)", "anthropic", "https://api.anthropic.com"),
-  ("custom", "Local / Custom", "openai", "http://localhost:11434/v1"),
+  (
+    "anthropic",
+    "Anthropic (Claude)",
+    "anthropic",
+    "https://api.anthropic.com",
+  ),
+  (
+    "custom",
+    "Local / Custom",
+    "openai",
+    "http://localhost:11434/v1",
+  ),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -425,9 +445,16 @@ pub fn build_trash_root_entries(
   }
   let mut roots: Vec<&MicaView> = deleted
     .iter()
-    .filter(|v| v.parent_view_id.is_none_or(|pid| !deleted_ids.contains(&pid)))
+    .filter(|v| {
+      v.parent_view_id
+        .is_none_or(|pid| !deleted_ids.contains(&pid))
+    })
     .collect();
-  roots.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.name.cmp(&b.name)));
+  roots.sort_by(|a, b| {
+    b.updated_at
+      .cmp(&a.updated_at)
+      .then_with(|| a.name.cmp(&b.name))
+  });
 
   roots
     .into_iter()
@@ -626,7 +653,9 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(dynamic(move || mica_icons::settings_gear(palette(dm.get()).text_muted_hex)))
+                .child(dynamic(move || {
+                  mica_icons::settings_gear(palette(dm.get()).text_muted_hex)
+                }))
                 .child(
                   text(move || crate::mica_theme::tr("设置", "Settings"))
                     .text_size(move || px((16.0 * crate::mica_theme::ui_scale_factor()).round()))
@@ -645,7 +674,9 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
                 .rounded(px(6.0))
                 .hover(move |s| s.bg(palette(dm.get_untracked()).surface_hover))
                 .on_press(move || close_btn())
-                .child(dynamic(move || mica_icons::close_sm(palette(dm.get()).text_faint_hex))),
+                .child(dynamic(move || {
+                  mica_icons::close_sm(palette(dm.get()).text_faint_hex)
+                })),
             ),
         )
         .child(dynamic({
@@ -655,13 +686,31 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
             let is_compact = compact.get();
             let stats_ref = p_body.usage_stats.as_ref().map(|u| u.on_refresh.clone());
             let mut body = view().flex_1().w_full().min_h(px(0.0)).overflow_hidden();
-            body = if is_compact { body.flex_col() } else { body.flex_row() };
-            body = body.child(if is_compact {
-              mobile_nav_tabs(active_tab, about_open, dm, allow_local, on_about.clone(), stats_ref)
-                .into_element()
+            body = if is_compact {
+              body.flex_col()
             } else {
-              left_nav_rail(active_tab, about_open, dm, allow_local, on_about.clone(), stats_ref)
-                .into_element()
+              body.flex_row()
+            };
+            body = body.child(if is_compact {
+              mobile_nav_tabs(
+                active_tab,
+                about_open,
+                dm,
+                allow_local,
+                on_about.clone(),
+                stats_ref,
+              )
+              .into_element()
+            } else {
+              left_nav_rail(
+                active_tab,
+                about_open,
+                dm,
+                allow_local,
+                on_about.clone(),
+                stats_ref,
+              )
+              .into_element()
             });
             let pad = if is_compact { 16.0 } else { 28.0 };
             body.child(
@@ -683,22 +732,27 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
                         .text_color(move || palette(dm.get()).text_primary),
                     )
                     .child(
-                      view().pt_2().pb(px(if is_compact { 18.0 } else { 28.0 })).child(
-                        text(move || tab_description(active_tab.get()))
-                          .text_size(px(13.0))
-                          .text_color(move || palette(dm.get()).text_muted),
-                      ),
+                      view()
+                        .pt_2()
+                        .pb(px(if is_compact { 18.0 } else { 28.0 }))
+                        .child(
+                          text(move || tab_description(active_tab.get()))
+                            .text_size(px(13.0))
+                            .text_color(move || palette(dm.get()).text_muted),
+                        ),
                     )
-                    .child(when(move || about_open.get(), move || {
-                      about_inline_card(dm, about_open)
-                    }))
+                    .child(when(
+                      move || about_open.get(),
+                      move || about_inline_card(dm, about_open),
+                    ))
                     .child(when(move || active_tab.get() == TAB_APPEARANCE, {
                       let p = p_body.clone();
                       move || appearance_tab(p.clone(), theme_choice, lang_choice)
                     }))
-                    .child(when(move || active_tab.get() == TAB_SHORTCUTS, move || {
-                      shortcuts_tab(dm, allow_local)
-                    }))
+                    .child(when(
+                      move || active_tab.get() == TAB_SHORTCUTS,
+                      move || shortcuts_tab(dm, allow_local),
+                    ))
                     .child(when(move || active_tab.get() == TAB_ACCOUNT, {
                       let p = p_body.clone();
                       move || {
@@ -737,7 +791,12 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
                     .child(when(move || active_tab.get() == TAB_TRASH, {
                       let p = p_body.clone();
                       move || {
-                        trash_tab(p.clone(), confirm_purge_id, confirm_empty_trash, trash_notice)
+                        trash_tab(
+                          p.clone(),
+                          confirm_purge_id,
+                          confirm_empty_trash,
+                          trash_notice,
+                        )
                       }
                     }))
                     .child(when(move || active_tab.get() == TAB_AI, {
@@ -758,17 +817,19 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
                         )
                       }
                     }))
-                    .child(when(move || allow_local && active_tab.get() == TAB_DIAGNOSTICS, {
-                      let p = p_body.clone();
-                      move || diagnostics_tab(p.clone())
-                    }))
+                    .child(when(
+                      move || allow_local && active_tab.get() == TAB_DIAGNOSTICS,
+                      {
+                        let p = p_body.clone();
+                        move || diagnostics_tab(p.clone())
+                      },
+                    ))
                     .child(when(move || active_tab.get() == TAB_USAGE_STATS, {
                       let p = p_body.clone();
                       move || {
-                        let stats_props = p
-                          .usage_stats
-                          .clone()
-                          .unwrap_or_else(|| crate::usage_stats_view::UsageStatsProps::empty(p.dark_mode));
+                        let stats_props = p.usage_stats.clone().unwrap_or_else(|| {
+                          crate::usage_stats_view::UsageStatsProps::empty(p.dark_mode)
+                        });
                         crate::usage_stats_view::usage_stats_panel(stats_props)
                       }
                     })),
@@ -789,24 +850,49 @@ fn mobile_nav_tabs(
 ) -> impl IntoElement {
   let tabs: &[(&'static str, &'static str, &'static str, u8)] = if allow_local {
     &[
-      ("settings-tab-appearance", "外观", "Appearance", TAB_APPEARANCE),
+      (
+        "settings-tab-appearance",
+        "外观",
+        "Appearance",
+        TAB_APPEARANCE,
+      ),
       ("settings-tab-about", "快捷键", "Shortcuts", TAB_SHORTCUTS),
       ("settings-tab-account", "账户", "Account", TAB_ACCOUNT),
       ("settings-tab-tokens", "API 令牌", "Tokens", TAB_TOKENS),
       ("settings-tab-data", "数据", "Data", TAB_DATA),
-      ("settings-tab-usage-stats", "使用统计", "Stats", TAB_USAGE_STATS),
+      (
+        "settings-tab-usage-stats",
+        "使用统计",
+        "Stats",
+        TAB_USAGE_STATS,
+      ),
       ("settings-tab-trash", "回收站", "Trash", TAB_TRASH),
       ("settings-tab-ai", "AI 服务商", "AI", TAB_AI),
-      ("settings-tab-diagnostics", "诊断", "Diagnostics", TAB_DIAGNOSTICS),
+      (
+        "settings-tab-diagnostics",
+        "诊断",
+        "Diagnostics",
+        TAB_DIAGNOSTICS,
+      ),
     ]
   } else {
     &[
-      ("settings-tab-appearance", "外观", "Appearance", TAB_APPEARANCE),
+      (
+        "settings-tab-appearance",
+        "外观",
+        "Appearance",
+        TAB_APPEARANCE,
+      ),
       ("settings-tab-about", "快捷键", "Shortcuts", TAB_SHORTCUTS),
       ("settings-tab-account", "账户", "Account", TAB_ACCOUNT),
       ("settings-tab-tokens", "API 令牌", "Tokens", TAB_TOKENS),
       ("settings-tab-data", "数据", "Data", TAB_DATA),
-      ("settings-tab-usage-stats", "使用统计", "Stats", TAB_USAGE_STATS),
+      (
+        "settings-tab-usage-stats",
+        "使用统计",
+        "Stats",
+        TAB_USAGE_STATS,
+      ),
       ("settings-tab-trash", "回收站", "Trash", TAB_TRASH),
       ("settings-tab-ai", "AI 服务商", "AI", TAB_AI),
     ]
@@ -908,13 +994,53 @@ fn left_nav_rail(
           .w_full()
           .gap_1()
           .child(nav_group("通用", "General", true, dm))
-          .child(nav_item("settings-tab-appearance", "外观", "Appearance", TAB_APPEARANCE, active_tab, dm, mica_icons::sun_icon))
-          .child(nav_item("settings-tab-about", "快捷键", "Shortcuts", TAB_SHORTCUTS, active_tab, dm, mica_icons::keyboard_icon))
+          .child(nav_item(
+            "settings-tab-appearance",
+            "外观",
+            "Appearance",
+            TAB_APPEARANCE,
+            active_tab,
+            dm,
+            mica_icons::sun_icon,
+          ))
+          .child(nav_item(
+            "settings-tab-about",
+            "快捷键",
+            "Shortcuts",
+            TAB_SHORTCUTS,
+            active_tab,
+            dm,
+            mica_icons::keyboard_icon,
+          ))
           .child(nav_group("账户", "Account", false, dm))
-          .child(nav_item("settings-tab-account", "账户", "Account", TAB_ACCOUNT, active_tab, dm, mica_icons::cloud))
-          .child(nav_item("settings-tab-tokens", "API 令牌", "API Tokens", TAB_TOKENS, active_tab, dm, mica_icons::link_icon))
+          .child(nav_item(
+            "settings-tab-account",
+            "账户",
+            "Account",
+            TAB_ACCOUNT,
+            active_tab,
+            dm,
+            mica_icons::cloud,
+          ))
+          .child(nav_item(
+            "settings-tab-tokens",
+            "API 令牌",
+            "API Tokens",
+            TAB_TOKENS,
+            active_tab,
+            dm,
+            mica_icons::link_icon,
+          ))
           .child(nav_group("工作区", "Workspace", false, dm))
-          .child(nav_item("settings-tab-data", "数据", "Data", TAB_DATA, active_tab, dm, mica_icons::database_icon))
+          .child(nav_item(
+            "settings-tab-data",
+            "数据",
+            "Data",
+            TAB_DATA,
+            active_tab,
+            dm,
+            mica_icons::database_icon,
+          ))
           .child({
             let on_ref = on_refresh_stats.clone();
             button()
@@ -962,12 +1088,39 @@ fn left_nav_rail(
                   }),
               )
           })
-          .child(nav_item("settings-tab-trash", "回收站", "Recycle Bin", TAB_TRASH, active_tab, dm, mica_icons::trash_icon))
+          .child(nav_item(
+            "settings-tab-trash",
+            "回收站",
+            "Recycle Bin",
+            TAB_TRASH,
+            active_tab,
+            dm,
+            mica_icons::trash_icon,
+          ))
           .child(nav_group("其他", "Other", false, dm))
-          .child(nav_item("settings-tab-ai", "AI 服务商", "AI Providers", TAB_AI, active_tab, dm, mica_icons::sparkles_icon))
-          .child(when(move || allow_local, move || {
-            nav_item("settings-tab-diagnostics", "诊断", "Diagnostics", TAB_DIAGNOSTICS, active_tab, dm, mica_icons::outline_icon)
-          })),
+          .child(nav_item(
+            "settings-tab-ai",
+            "AI 服务商",
+            "AI Providers",
+            TAB_AI,
+            active_tab,
+            dm,
+            mica_icons::sparkles_icon,
+          ))
+          .child(when(
+            move || allow_local,
+            move || {
+              nav_item(
+                "settings-tab-diagnostics",
+                "诊断",
+                "Diagnostics",
+                TAB_DIAGNOSTICS,
+                active_tab,
+                dm,
+                mica_icons::outline_icon,
+              )
+            },
+          )),
       ),
     )
     .child(
@@ -1001,7 +1154,9 @@ fn left_nav_rail(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(dynamic(move || mica_icons::info_icon(palette(dm.get()).text_faint_hex)))
+                .child(dynamic(move || {
+                  mica_icons::info_icon(palette(dm.get()).text_faint_hex)
+                }))
                 .child(
                   text(move || crate::mica_theme::tr("关于", "About"))
                     .text_size(move || px((13.0 * crate::mica_theme::ui_scale_factor()).round()))
@@ -1047,7 +1202,9 @@ fn tab_description(tab: u8) -> &'static str {
   let zh = crate::mica_theme::is_locale_zh();
   match (tab, zh) {
     (TAB_APPEARANCE, true) => "调整外观与语言、界面与正文阅读体验，修改会立即生效。",
-    (TAB_APPEARANCE, false) => "Customize theme, language, UI scale, and editor typography. Changes apply immediately.",
+    (TAB_APPEARANCE, false) => {
+      "Customize theme, language, UI scale, and editor typography. Changes apply immediately."
+    }
     (TAB_SHORTCUTS, true) => "查看编辑、导航和格式操作的快捷键。",
     (TAB_SHORTCUTS, false) => "Keyboard shortcuts for editing, navigation, and formatting.",
     (TAB_ACCOUNT, true) => "管理你的云端账户、头像与登录信息。",
@@ -1063,12 +1220,19 @@ fn tab_description(tab: u8) -> &'static str {
     (TAB_DIAGNOSTICS, true) => "本机诊断选项，用于定位问题与收集排查信息。",
     (TAB_DIAGNOSTICS, false) => "Local diagnostics and log directory tools.",
     (TAB_USAGE_STATS, true) => "查看工作区、页面、字数、存储与写作活跃趋势，支持本地与云端统计。",
-    (TAB_USAGE_STATS, false) => "Workspace scale, word counts, storage, knowledge health, and writing trends.",
+    (TAB_USAGE_STATS, false) => {
+      "Workspace scale, word counts, storage, knowledge health, and writing trends."
+    }
     _ => "",
   }
 }
 
-fn nav_group(zh: &'static str, en: &'static str, first: bool, dm: Signal<bool>) -> impl IntoElement {
+fn nav_group(
+  zh: &'static str,
+  en: &'static str,
+  first: bool,
+  dm: Signal<bool>,
+) -> impl IntoElement {
   view()
     .pt(px(if first { 2.0 } else { 14.0 }))
     .pb_1()
@@ -1106,13 +1270,21 @@ where
     .rounded(px(6.0))
     .bg(move || {
       let p = palette(dm.get());
-      if active_tab.get() == tab { p.surface_hover } else { p.surface_raised }
+      if active_tab.get() == tab {
+        p.surface_hover
+      } else {
+        p.surface_raised
+      }
     })
     .hover(move |s| s.bg(palette(dm.get_untracked()).surface_hover))
     .on_press(move || active_tab.set(tab))
     .child(dynamic(move || {
       let p = palette(dm.get());
-      icon_fn(if active_tab.get() == tab { p.text_primary_hex } else { p.text_faint_hex })
+      icon_fn(if active_tab.get() == tab {
+        p.text_primary_hex
+      } else {
+        p.text_faint_hex
+      })
     }))
     .child(
       text(move || crate::mica_theme::tr(zh, en))
@@ -1120,7 +1292,11 @@ where
         .font_weight(FontWeight::MEDIUM)
         .text_color(move || {
           let p = palette(dm.get());
-          if active_tab.get() == tab { p.text_primary } else { p.text_muted }
+          if active_tab.get() == tab {
+            p.text_primary
+          } else {
+            p.text_muted
+          }
         }),
     )
 }
@@ -1154,7 +1330,9 @@ fn about_inline_card(dm: Signal<bool>, open: Signal<bool>) -> impl IntoElement {
             ),
         ),
     )
-    .child(action_pill("about-inline-close", "收起", dm, move || open.set(false)))
+    .child(action_pill("about-inline-close", "收起", dm, move || {
+      open.set(false)
+    }))
 }
 
 // ── Tab 0: 外观 ──────────────────────────────────────────────────────────────
@@ -1198,18 +1376,36 @@ fn appearance_tab(
         .gap_2()
         .child(
           segment_group(dm)
-            .child(segment_btn("lang-system", "跟随系统", move || lang_choice.get() == LanguageChoice::System, dm, move || {
-              lang_choice.set(LanguageChoice::System);
-              set_zh_s(true);
-            }))
-            .child(segment_btn("lang-zh", "中文", move || lang_choice.get() == LanguageChoice::Chinese && locale_zh.get(), dm, move || {
-              lang_choice.set(LanguageChoice::Chinese);
-              set_zh_c(true);
-            }))
-            .child(segment_btn("lang-en", "English", move || lang_choice.get() == LanguageChoice::English || !locale_zh.get(), dm, move || {
-              lang_choice.set(LanguageChoice::English);
-              set_zh_e(false);
-            })),
+            .child(segment_btn(
+              "lang-system",
+              "跟随系统",
+              move || lang_choice.get() == LanguageChoice::System,
+              dm,
+              move || {
+                lang_choice.set(LanguageChoice::System);
+                set_zh_s(true);
+              },
+            ))
+            .child(segment_btn(
+              "lang-zh",
+              "中文",
+              move || lang_choice.get() == LanguageChoice::Chinese && locale_zh.get(),
+              dm,
+              move || {
+                lang_choice.set(LanguageChoice::Chinese);
+                set_zh_c(true);
+              },
+            ))
+            .child(segment_btn(
+              "lang-en",
+              "English",
+              move || lang_choice.get() == LanguageChoice::English || !locale_zh.get(),
+              dm,
+              move || {
+                lang_choice.set(LanguageChoice::English);
+                set_zh_e(false);
+              },
+            )),
         )
         .child(
           button()
@@ -1231,9 +1427,15 @@ fn appearance_tab(
               });
             })
             .child(
-              text(move || if locale_zh.get() { "语言：简体中文" } else { "Language: English" })
-                .text_size(px(12.0))
-                .text_color(move || palette(dm.get()).text_primary),
+              text(move || {
+                if locale_zh.get() {
+                  "语言：简体中文"
+                } else {
+                  "Language: English"
+                }
+              })
+              .text_size(px(12.0))
+              .text_color(move || palette(dm.get()).text_primary),
             ),
         ),
     ))
@@ -1247,18 +1449,36 @@ fn appearance_tab(
         .gap_2()
         .child(
           segment_group(dm)
-            .child(segment_btn("theme-system", "跟随系统", move || theme_choice.get() == ThemeChoice::System, dm, move || {
-              theme_choice.set(ThemeChoice::System);
-              set_dark_s(false);
-            }))
-            .child(segment_btn("theme-light", "浅色", move || theme_choice.get() == ThemeChoice::Light && !dm.get(), dm, move || {
-              theme_choice.set(ThemeChoice::Light);
-              set_dark_l(false);
-            }))
-            .child(segment_btn("theme-dark", "深色", move || theme_choice.get() == ThemeChoice::Dark || dm.get(), dm, move || {
-              theme_choice.set(ThemeChoice::Dark);
-              set_dark_d(true);
-            })),
+            .child(segment_btn(
+              "theme-system",
+              "跟随系统",
+              move || theme_choice.get() == ThemeChoice::System,
+              dm,
+              move || {
+                theme_choice.set(ThemeChoice::System);
+                set_dark_s(false);
+              },
+            ))
+            .child(segment_btn(
+              "theme-light",
+              "浅色",
+              move || theme_choice.get() == ThemeChoice::Light && !dm.get(),
+              dm,
+              move || {
+                theme_choice.set(ThemeChoice::Light);
+                set_dark_l(false);
+              },
+            ))
+            .child(segment_btn(
+              "theme-dark",
+              "深色",
+              move || theme_choice.get() == ThemeChoice::Dark || dm.get(),
+              dm,
+              move || {
+                theme_choice.set(ThemeChoice::Dark);
+                set_dark_d(true);
+              },
+            )),
         )
         .child(
           button()
@@ -1280,9 +1500,15 @@ fn appearance_tab(
               });
             })
             .child(
-              text(move || if dm.get() { "当前：深色模式" } else { "当前：浅色模式" })
-                .text_size(px(12.0))
-                .text_color(move || palette(dm.get()).text_primary),
+              text(move || {
+                if dm.get() {
+                  "当前：深色模式"
+                } else {
+                  "当前：浅色模式"
+                }
+              })
+              .text_size(px(12.0))
+              .text_color(move || palette(dm.get()).text_primary),
             ),
         ),
     ))
@@ -1290,9 +1516,27 @@ fn appearance_tab(
       "界面字号",
       dm,
       segment_group(dm)
-        .child(segment_btn("ui-font-small", "小", move || ui_scale.get() == UiFontScale::Small, dm, move || ui_scale.set(UiFontScale::Small)))
-        .child(segment_btn("ui-font-standard", "标准", move || ui_scale.get() == UiFontScale::Standard, dm, move || ui_scale.set(UiFontScale::Standard)))
-        .child(segment_btn("ui-font-large", "大", move || ui_scale.get() == UiFontScale::Large, dm, move || ui_scale.set(UiFontScale::Large))),
+        .child(segment_btn(
+          "ui-font-small",
+          "小",
+          move || ui_scale.get() == UiFontScale::Small,
+          dm,
+          move || ui_scale.set(UiFontScale::Small),
+        ))
+        .child(segment_btn(
+          "ui-font-standard",
+          "标准",
+          move || ui_scale.get() == UiFontScale::Standard,
+          dm,
+          move || ui_scale.set(UiFontScale::Standard),
+        ))
+        .child(segment_btn(
+          "ui-font-large",
+          "大",
+          move || ui_scale.get() == UiFontScale::Large,
+          dm,
+          move || ui_scale.set(UiFontScale::Large),
+        )),
     ))
     .child(pref_group_heading("正文编辑", dm))
     .child(page_width_control_row(page_width, dm))
@@ -1301,27 +1545,80 @@ fn appearance_tab(
       "字体",
       dm,
       segment_group(dm)
-        .child(segment_btn("font-family-system", "系统", move || font_family.get() == EditorFontFamily::System, dm, move || font_family.set(EditorFontFamily::System)))
-        .child(segment_btn("font-family-serif", "Serif", move || font_family.get() == EditorFontFamily::Serif, dm, move || font_family.set(EditorFontFamily::Serif)))
-        .child(segment_btn("font-family-mono", "Mono", move || font_family.get() == EditorFontFamily::Mono, dm, move || font_family.set(EditorFontFamily::Mono))),
+        .child(segment_btn(
+          "font-family-system",
+          "系统",
+          move || font_family.get() == EditorFontFamily::System,
+          dm,
+          move || font_family.set(EditorFontFamily::System),
+        ))
+        .child(segment_btn(
+          "font-family-serif",
+          "Serif",
+          move || font_family.get() == EditorFontFamily::Serif,
+          dm,
+          move || font_family.set(EditorFontFamily::Serif),
+        ))
+        .child(segment_btn(
+          "font-family-mono",
+          "Mono",
+          move || font_family.get() == EditorFontFamily::Mono,
+          dm,
+          move || font_family.set(EditorFontFamily::Mono),
+        )),
     ))
-    .child(switch_row("settings-switch-format-bar", "格式工具栏", "在页面上方显示常用 Markdown 操作的工具栏。", props.show_format_bar, dm))
-    .child(switch_row("settings-switch-page-title", "页面标题", "在页面顶部显示页面标题。隐藏后，页面直接从第一行开始。", props.show_page_title, dm))
-    .child(appearance_preview_card(page_width, font_px, font_family, dm))
+    .child(switch_row(
+      "settings-switch-format-bar",
+      "格式工具栏",
+      "在页面上方显示常用 Markdown 操作的工具栏。",
+      props.show_format_bar,
+      dm,
+    ))
+    .child(switch_row(
+      "settings-switch-page-title",
+      "页面标题",
+      "在页面顶部显示页面标题。隐藏后，页面直接从第一行开始。",
+      props.show_page_title,
+      dm,
+    ))
+    .child(appearance_preview_card(
+      page_width,
+      font_px,
+      font_family,
+      dm,
+    ))
     .child(pref_group_heading("粘贴与图片", dm))
-    .child(switch_row("settings-switch-rehost-images", "转存网络图片", "粘贴的图片链接会被保存到 Mica 存储中。关闭时：保留为标准的外部 Markdown 链接。", props.rehost_images, dm));
+    .child(switch_row(
+      "settings-switch-rehost-images",
+      "转存网络图片",
+      "粘贴的图片链接会被保存到 Mica 存储中。关闭时：保留为标准的外部 Markdown 链接。",
+      props.rehost_images,
+      dm,
+    ));
 
   if props.allow_local {
     let cb = props.close_behavior;
-    col = col
-      .child(pref_group_heading("关闭窗口时", dm))
-      .child(
-        view()
-          .w_full()
-          .gap_2()
-          .child(radio_row("close-behavior-quit", "退出 Mica", "关闭主窗口时直接退出应用", move || cb.get() == WindowCloseBehavior::Quit, dm, move || cb.set(WindowCloseBehavior::Quit)))
-          .child(radio_row("close-behavior-tray", "最小化到系统托盘", "关闭主窗口时隐藏到系统托盘，保持后台同步", move || cb.get() == WindowCloseBehavior::MinimizeToTray, dm, move || cb.set(WindowCloseBehavior::MinimizeToTray))),
-      );
+    col = col.child(pref_group_heading("关闭窗口时", dm)).child(
+      view()
+        .w_full()
+        .gap_2()
+        .child(radio_row(
+          "close-behavior-quit",
+          "退出 Mica",
+          "关闭主窗口时直接退出应用",
+          move || cb.get() == WindowCloseBehavior::Quit,
+          dm,
+          move || cb.set(WindowCloseBehavior::Quit),
+        ))
+        .child(radio_row(
+          "close-behavior-tray",
+          "最小化到系统托盘",
+          "关闭主窗口时隐藏到系统托盘，保持后台同步",
+          move || cb.get() == WindowCloseBehavior::MinimizeToTray,
+          dm,
+          move || cb.set(WindowCloseBehavior::MinimizeToTray),
+        )),
+    );
   }
   col
 }
@@ -1340,7 +1637,11 @@ fn page_width_control_row(page_width: Signal<u32>, dm: Signal<bool>) -> impl Int
         .on_press(move || page_width.set(stop))
         .child(view().w_full().h(px(6.0)).rounded(px(3.0)).bg(move || {
           let p = palette(dm.get());
-          if page_width.get() >= stop { p.accent } else { p.border_normal }
+          if page_width.get() >= stop {
+            p.accent
+          } else {
+            p.border_normal
+          }
         })),
     );
   }
@@ -1352,19 +1653,31 @@ fn page_width_control_row(page_width: Signal<u32>, dm: Signal<bool>) -> impl Int
       .flex_row()
       .items_center()
       .gap_2()
-      .child(step_btn("settings-page-width-dec", "−", "减小页面宽度", dm, move || {
-        let cur = page_width.get_untracked();
-        if let Some(&prev) = PAGE_WIDTH_STOPS.iter().rev().find(|&&s| s < cur) {
-          page_width.set(prev);
-        }
-      }))
+      .child(step_btn(
+        "settings-page-width-dec",
+        "−",
+        "减小页面宽度",
+        dm,
+        move || {
+          let cur = page_width.get_untracked();
+          if let Some(&prev) = PAGE_WIDTH_STOPS.iter().rev().find(|&&s| s < cur) {
+            page_width.set(prev);
+          }
+        },
+      ))
       .child(stops)
-      .child(step_btn("settings-page-width-inc", "+", "增大页面宽度", dm, move || {
-        let cur = page_width.get_untracked();
-        if let Some(&next) = PAGE_WIDTH_STOPS.iter().find(|&&s| s > cur) {
-          page_width.set(next);
-        }
-      }))
+      .child(step_btn(
+        "settings-page-width-inc",
+        "+",
+        "增大页面宽度",
+        dm,
+        move || {
+          let cur = page_width.get_untracked();
+          if let Some(&next) = PAGE_WIDTH_STOPS.iter().find(|&&s| s > cur) {
+            page_width.set(next);
+          }
+        },
+      ))
       .child(
         view().w(px(58.0)).items_end().child(
           text(move || format_page_width_label(page_width.get()))
@@ -1373,9 +1686,14 @@ fn page_width_control_row(page_width: Signal<u32>, dm: Signal<bool>) -> impl Int
             .text_color(move || palette(dm.get()).text_muted),
         ),
       )
-      .child(action_pill("settings-page-width-reset", "重置", dm, move || {
-        page_width.set(PAGE_WIDTH_DEFAULT);
-      })),
+      .child(action_pill(
+        "settings-page-width-reset",
+        "重置",
+        dm,
+        move || {
+          page_width.set(PAGE_WIDTH_DEFAULT);
+        },
+      )),
   )
 }
 
@@ -1393,7 +1711,11 @@ fn editor_font_size_row(font_px: Signal<u32>, dm: Signal<bool>) -> impl IntoElem
         .on_press(move || font_px.set(sz))
         .child(view().w_full().h(px(6.0)).rounded(px(3.0)).bg(move || {
           let p = palette(dm.get());
-          if font_px.get() >= sz { p.accent } else { p.border_normal }
+          if font_px.get() >= sz {
+            p.accent
+          } else {
+            p.border_normal
+          }
         })),
     );
   }
@@ -1405,19 +1727,31 @@ fn editor_font_size_row(font_px: Signal<u32>, dm: Signal<bool>) -> impl IntoElem
       .flex_row()
       .items_center()
       .gap_2()
-      .child(step_btn("settings-font-px-dec", "−", "减小正文字号", dm, move || {
-        let cur = font_px.get_untracked();
-        if cur > EDITOR_FONT_PX_MIN {
-          font_px.set(cur - 1);
-        }
-      }))
+      .child(step_btn(
+        "settings-font-px-dec",
+        "−",
+        "减小正文字号",
+        dm,
+        move || {
+          let cur = font_px.get_untracked();
+          if cur > EDITOR_FONT_PX_MIN {
+            font_px.set(cur - 1);
+          }
+        },
+      ))
       .child(track)
-      .child(step_btn("settings-font-px-inc", "+", "增大正文字号", dm, move || {
-        let cur = font_px.get_untracked();
-        if cur < EDITOR_FONT_PX_MAX {
-          font_px.set(cur + 1);
-        }
-      }))
+      .child(step_btn(
+        "settings-font-px-inc",
+        "+",
+        "增大正文字号",
+        dm,
+        move || {
+          let cur = font_px.get_untracked();
+          if cur < EDITOR_FONT_PX_MAX {
+            font_px.set(cur + 1);
+          }
+        },
+      ))
       .child(
         view().w(px(58.0)).items_end().child(
           text(move || format!("{} px", font_px.get()))
@@ -1535,7 +1869,11 @@ fn shortcuts_tab(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
     ("/", "斜杠命令菜单"),
   ];
 
-  let app_rows = if allow_local { APP_ROWS_DESKTOP } else { APP_ROWS_WEB };
+  let app_rows = if allow_local {
+    APP_ROWS_DESKTOP
+  } else {
+    APP_ROWS_WEB
+  };
   let footer_note = if allow_local {
     "在 macOS 上用 ⌘ 代替 Ctrl。标题快捷键遵循 Notion/Word 约定（Ctrl+Alt+N）。\n注意：Ctrl+, 可能被中文输入法吞掉（标点切换）；若无响应，请切换到英文输入。"
   } else {
@@ -1554,7 +1892,11 @@ fn shortcuts_tab(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
     .child(shortcut_group("应用", app_rows, dm))
     .child(shortcut_group("编辑器 —— 格式", FMT_ROWS, dm))
     .child(shortcut_group("编辑器 —— 编辑", EDIT_ROWS, dm))
-    .child(text(footer_note).text_size(px(12.0)).text_color(move || palette(dm.get()).text_faint))
+    .child(
+      text(footer_note)
+        .text_size(px(12.0))
+        .text_color(move || palette(dm.get()).text_faint),
+    )
 }
 
 fn shortcut_group(
@@ -1591,7 +1933,12 @@ fn shortcut_group(
                 .text_color(move || palette(dm.get()).text_primary),
             ),
         )
-        .child(text(desc).flex_1().text_size(px(13.0)).text_color(move || palette(dm.get()).text_primary)),
+        .child(
+          text(desc)
+            .flex_1()
+            .text_size(px(13.0))
+            .text_color(move || palette(dm.get()).text_primary),
+        ),
     );
   }
   col
@@ -1617,22 +1964,26 @@ fn account_tab(
   view()
     .w_full()
     .gap_4()
-    .child(when(move || !signed.get(), move || {
-      cloud_login_card(p1.clone(), email_draft, password_draft)
-    }))
-    .child(when(move || signed.get(), move || {
-      cloud_signed_in_section(
-        p2.clone(),
-        password_draft,
-        display_name_draft,
-        cur_pass_draft,
-        new_pass_draft,
-        account_msg,
-        account_msg_err,
-        delete_confirm_open,
-        delete_pass_draft,
-      )
-    }))
+    .child(when(
+      move || !signed.get(),
+      move || cloud_login_card(p1.clone(), email_draft, password_draft),
+    ))
+    .child(when(
+      move || signed.get(),
+      move || {
+        cloud_signed_in_section(
+          p2.clone(),
+          password_draft,
+          display_name_draft,
+          cur_pass_draft,
+          new_pass_draft,
+          account_msg,
+          account_msg_err,
+          delete_confirm_open,
+          delete_pass_draft,
+        )
+      },
+    ))
 }
 
 fn cloud_login_card(
@@ -1652,8 +2003,17 @@ fn cloud_login_card(
     .child(
       view()
         .gap_1()
-        .child(text("登录 Mica 云端账号").text_size(px(14.0)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).text_primary))
-        .child(text("连接自托管或官方 Mica 同步服务，在多设备间实时同步 CRDT 文档").text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted)),
+        .child(
+          text("登录 Mica 云端账号")
+            .text_size(px(14.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || palette(dm.get()).text_primary),
+        )
+        .child(
+          text("连接自托管或官方 Mica 同步服务，在多设备间实时同步 CRDT 文档")
+            .text_size(px(12.0))
+            .text_color(move || palette(dm.get()).text_muted),
+        ),
     )
     .child(labeled_box(
       "服务器地址",
@@ -1688,9 +2048,14 @@ fn cloud_login_card(
             )
             .into_element()
         })
-        .child(action_pill("settings-check-server", "检测连接", dm, move || {
-          on_check(server_url.get_untracked());
-        })),
+        .child(action_pill(
+          "settings-check-server",
+          "检测连接",
+          dm,
+          move || {
+            on_check(server_url.get_untracked());
+          },
+        )),
     ))
     .child(labeled_box(
       "账号邮箱",
@@ -1714,7 +2079,11 @@ fn cloud_login_card(
         .value(move || password_draft.get())
         .on_change(move |v: &str| password_draft.set(v.to_owned()))
         .on_submit(move |_: &str| {
-          on_login_sub(server_url.get_untracked(), email_draft.get_untracked(), password_draft.get_untracked());
+          on_login_sub(
+            server_url.get_untracked(),
+            email_draft.get_untracked(),
+            password_draft.get_untracked(),
+          );
         }),
     ))
     .child(
@@ -1723,10 +2092,25 @@ fn cloud_login_card(
         .items_center()
         .justify_between()
         .gap_3()
-        .child(primary_btn("settings-login-btn", "登录并启用同步", dm, move || {
-          on_login_btn(server_url.get_untracked(), email_draft.get_untracked(), password_draft.get_untracked());
-        }))
-        .child(text(move || cloud_status.get()).flex_1().text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted).truncate()),
+        .child(primary_btn(
+          "settings-login-btn",
+          "登录并启用同步",
+          dm,
+          move || {
+            on_login_btn(
+              server_url.get_untracked(),
+              email_draft.get_untracked(),
+              password_draft.get_untracked(),
+            );
+          },
+        ))
+        .child(
+          text(move || cloud_status.get())
+            .flex_1()
+            .text_size(px(12.0))
+            .text_color(move || palette(dm.get()).text_muted)
+            .truncate(),
+        ),
     )
 }
 
@@ -1790,19 +2174,35 @@ fn cloud_signed_in_section(
                     .child(
                       text(move || {
                         let e = email.get();
-                        if e.trim().is_empty() { "已登录云端账号".into() } else { e }
+                        if e.trim().is_empty() {
+                          "已登录云端账号".into()
+                        } else {
+                          e
+                        }
                       })
                       .text_size(px(14.0))
                       .font_weight(FontWeight::SEMIBOLD)
                       .text_color(move || palette(dm.get()).text_primary),
                     )
-                    .child(text(move || format!("服务器：{}", server_url.get())).text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted)),
+                    .child(
+                      text(move || format!("服务器：{}", server_url.get()))
+                        .text_size(px(12.0))
+                        .text_color(move || palette(dm.get()).text_muted),
+                    ),
                 ),
             )
             .child(
-              view().px_2().py_1().rounded(px(6.0)).bg(move || palette(dm.get()).success_wash).child(
-                text("云端已连接").text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).success),
-              ),
+              view()
+                .px_2()
+                .py_1()
+                .rounded(px(6.0))
+                .bg(move || palette(dm.get()).success_wash)
+                .child(
+                  text("云端已连接")
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || palette(dm.get()).success),
+                ),
             ),
         )
         .child(
@@ -1811,68 +2211,102 @@ fn cloud_signed_in_section(
             .flex_wrap()
             .items_center()
             .gap_2()
-            .child(action_pill("settings-change-avatar-btn", "更换头像", dm, move || {
-              if avatar_busy.get_untracked() {
-                return;
-              }
-              if let Some(cb) = &on_up_av {
-                cb(Rc::new(move |res| match res {
-                  Ok(()) => {
-                    account_msg.set("头像已更新".into());
-                    account_msg_err.set(false);
-                  }
-                  Err(e) => {
-                    account_msg.set(e);
-                    account_msg_err.set(true);
-                  }
-                }));
-              } else {
-                account_msg.set("当前环境不支持修改头像".into());
-                account_msg_err.set(true);
-              }
-            }))
+            .child(action_pill(
+              "settings-change-avatar-btn",
+              "更换头像",
+              dm,
+              move || {
+                if avatar_busy.get_untracked() {
+                  return;
+                }
+                if let Some(cb) = &on_up_av {
+                  cb(Rc::new(move |res| match res {
+                    Ok(()) => {
+                      account_msg.set("头像已更新".into());
+                      account_msg_err.set(false);
+                    }
+                    Err(e) => {
+                      account_msg.set(e);
+                      account_msg_err.set(true);
+                    }
+                  }));
+                } else {
+                  account_msg.set("当前环境不支持修改头像".into());
+                  account_msg_err.set(true);
+                }
+              },
+            ))
             .child(when(move || avatar_url.get().is_some(), {
               let del_cb = on_del_av.clone();
               move || {
                 let dcb = del_cb.clone();
-                danger_outline_btn("settings-remove-avatar-btn", "移除头像", dm, move || {
-                  if avatar_busy.get_untracked() {
-                    return;
-                  }
-                  if let Some(cb) = &dcb {
-                    cb(Rc::new(move |res| match res {
-                      Ok(()) => {
-                        account_msg.set("头像已移除".into());
-                        account_msg_err.set(false);
-                      }
-                      Err(e) => {
-                        account_msg.set(e);
-                        account_msg_err.set(true);
-                      }
-                    }));
-                  }
-                })
+                danger_outline_btn(
+                  "settings-remove-avatar-btn",
+                  "移除头像",
+                  dm,
+                  move || {
+                    if avatar_busy.get_untracked() {
+                      return;
+                    }
+                    if let Some(cb) = &dcb {
+                      cb(Rc::new(move |res| match res {
+                        Ok(()) => {
+                          account_msg.set("头像已移除".into());
+                          account_msg_err.set(false);
+                        }
+                        Err(e) => {
+                          account_msg.set(e);
+                          account_msg_err.set(true);
+                        }
+                      }));
+                    }
+                  },
+                )
               }
             }))
-            .child(when(move || avatar_busy.get(), move || {
-              text("正在上传头像…").text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted)
-            })),
+            .child(when(
+              move || avatar_busy.get(),
+              move || {
+                text("正在上传头像…")
+                  .text_size(px(12.0))
+                  .text_color(move || palette(dm.get()).text_muted)
+              },
+            )),
         )
         .child(
-          view().px_3().py_2().rounded(px(6.0)).bg(move || palette(dm.get()).surface_base).border_1().border_color(move || palette(dm.get()).border_subtle).child(
-            text(move || cloud_status.get()).text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted),
-          ),
+          view()
+            .px_3()
+            .py_2()
+            .rounded(px(6.0))
+            .bg(move || palette(dm.get()).surface_base)
+            .border_1()
+            .border_color(move || palette(dm.get()).border_subtle)
+            .child(
+              text(move || cloud_status.get())
+                .text_size(px(12.0))
+                .text_color(move || palette(dm.get()).text_muted),
+            ),
         )
         .child(
           view()
             .flex_row()
             .items_center()
             .gap_2()
-            .child(primary_btn("settings-sync-now-btn", "立即同步", dm, move || on_sync()))
-            .child(danger_outline_btn("settings-logout-btn", "退出登录", dm, move || {
-              password_draft.set(String::new());
-              on_logout();
-            })),
+            .child(primary_btn(
+              "settings-sync-now-btn",
+              "立即同步",
+              dm,
+              move || on_sync(),
+            ))
+            .child(danger_outline_btn(
+              "settings-logout-btn",
+              "退出登录",
+              dm,
+              move || {
+                password_draft.set(String::new());
+                on_logout();
+              },
+            )),
         ),
     )
     .child(
@@ -1893,23 +2327,37 @@ fn cloud_signed_in_section(
                 .value(move || display_name_draft.get())
                 .on_change(move |v: &str| display_name_draft.set(v.to_owned())),
             )
-            .child(action_pill("settings-save-profile-btn", "保存名称", dm, move || {
-              let next = display_name_draft.get_untracked().trim().to_string();
-              if next.is_empty() {
-                account_msg.set("显示名称不能为空".into());
-                account_msg_err.set(true);
-                return;
-              }
-              if let Some(cb) = &on_prof {
-                cb(next, Rc::new(move |res| match res {
-                  Ok(()) => { account_msg.set("已保存".into()); account_msg_err.set(false); }
-                  Err(e) => { account_msg.set(e); account_msg_err.set(true); }
-                }));
-              } else {
-                account_msg.set("需要连接云端账号后才能修改个人资料".into());
-                account_msg_err.set(true);
-              }
-            })),
+            .child(action_pill(
+              "settings-save-profile-btn",
+              "保存名称",
+              dm,
+              move || {
+                let next = display_name_draft.get_untracked().trim().to_string();
+                if next.is_empty() {
+                  account_msg.set("显示名称不能为空".into());
+                  account_msg_err.set(true);
+                  return;
+                }
+                if let Some(cb) = &on_prof {
+                  cb(
+                    next,
+                    Rc::new(move |res| match res {
+                      Ok(()) => {
+                        account_msg.set("已保存".into());
+                        account_msg_err.set(false);
+                      }
+                      Err(e) => {
+                        account_msg.set(e);
+                        account_msg_err.set(true);
+                      }
+                    }),
+                  );
+                } else {
+                  account_msg.set("需要连接云端账号后才能修改个人资料".into());
+                  account_msg_err.set(true);
+                }
+              },
+            )),
         ))
         .child(
           view()
@@ -1917,33 +2365,80 @@ fn cloud_signed_in_section(
             .pt_2()
             .border_t_1()
             .border_color(move || palette(dm.get()).border_subtle)
-            .child(text("修改密码").text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).text_primary))
-            .child(styled_input(dm).test_id("settings-cur-password-input").placeholder("当前密码").masked(true).w_full().value(move || cur_pass_draft.get()).on_change(move |v: &str| cur_pass_draft.set(v.to_owned())))
-            .child(styled_input(dm).test_id("settings-new-password-input").placeholder("新密码（至少 8 位）").masked(true).w_full().value(move || new_pass_draft.get()).on_change(move |v: &str| new_pass_draft.set(v.to_owned())))
-            .child(action_pill("settings-change-password-btn", "修改密码", dm, move || {
-              let np = new_pass_draft.get_untracked();
-              if np.len() < 8 {
-                account_msg.set("新密码至少需要 8 个字符".into());
-                account_msg_err.set(true);
-                return;
-              }
-              if let Some(cb) = &on_pass {
-                cb(cur_pass_draft.get_untracked(), np, Rc::new(move |res| match res {
-                  Ok(()) => { cur_pass_draft.set(String::new()); new_pass_draft.set(String::new()); account_msg.set("密码已修改，请重新登录所有设备".into()); account_msg_err.set(false); }
-                  Err(e) => { account_msg.set(e); account_msg_err.set(true); }
-                }));
-              } else {
-                account_msg.set("需要连接云端账号后才能修改密码".into());
-                account_msg_err.set(true);
-              }
-            })),
+            .child(
+              text("修改密码")
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || palette(dm.get()).text_primary),
+            )
+            .child(
+              styled_input(dm)
+                .test_id("settings-cur-password-input")
+                .placeholder("当前密码")
+                .masked(true)
+                .w_full()
+                .value(move || cur_pass_draft.get())
+                .on_change(move |v: &str| cur_pass_draft.set(v.to_owned())),
+            )
+            .child(
+              styled_input(dm)
+                .test_id("settings-new-password-input")
+                .placeholder("新密码（至少 8 位）")
+                .masked(true)
+                .w_full()
+                .value(move || new_pass_draft.get())
+                .on_change(move |v: &str| new_pass_draft.set(v.to_owned())),
+            )
+            .child(action_pill(
+              "settings-change-password-btn",
+              "修改密码",
+              dm,
+              move || {
+                let np = new_pass_draft.get_untracked();
+                if np.len() < 8 {
+                  account_msg.set("新密码至少需要 8 个字符".into());
+                  account_msg_err.set(true);
+                  return;
+                }
+                if let Some(cb) = &on_pass {
+                  cb(
+                    cur_pass_draft.get_untracked(),
+                    np,
+                    Rc::new(move |res| match res {
+                      Ok(()) => {
+                        cur_pass_draft.set(String::new());
+                        new_pass_draft.set(String::new());
+                        account_msg.set("密码已修改，请重新登录所有设备".into());
+                        account_msg_err.set(false);
+                      }
+                      Err(e) => {
+                        account_msg.set(e);
+                        account_msg_err.set(true);
+                      }
+                    }),
+                  );
+                } else {
+                  account_msg.set("需要连接云端账号后才能修改密码".into());
+                  account_msg_err.set(true);
+                }
+              },
+            )),
         )
-        .child(when(move || !account_msg.get().is_empty(), move || {
-          text(move || account_msg.get()).text_size(px(12.0)).text_color(move || {
-            let p = palette(dm.get());
-            if account_msg_err.get() { p.danger } else { p.success }
-          })
-        })),
+        .child(when(
+          move || !account_msg.get().is_empty(),
+          move || {
+            text(move || account_msg.get())
+              .text_size(px(12.0))
+              .text_color(move || {
+                let p = palette(dm.get());
+                if account_msg_err.get() {
+                  p.danger
+                } else {
+                  p.success
+                }
+              })
+          },
+        )),
     )
     .child(
       setting_card(dm)
@@ -1953,38 +2448,77 @@ fn cloud_signed_in_section(
             .flex_row()
             .items_center()
             .justify_between()
-            .child(text("危险操作").text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).danger))
-            .child(danger_outline_btn("settings-delete-account-btn", "注销账号", dm, move || {
-              delete_confirm_open.set(!delete_confirm_open.get_untracked());
-            })),
-        )
-        .child(when(move || delete_confirm_open.get(), move || {
-          let del_cb = on_del.clone();
-          view()
-            .p_3()
-            .rounded(px(6.0))
-            .bg(move || palette(dm.get()).danger_wash)
-            .gap_2()
-            .child(text("此操作不可撤销，请输入当前密码确认永久注销账号：").text_size(px(12.0)).text_color(move || palette(dm.get()).danger))
             .child(
-              view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(styled_input(dm).test_id("settings-delete-account-pass").placeholder("输入当前密码确认").masked(true).flex_1().value(move || delete_pass_draft.get()).on_change(move |v: &str| delete_pass_draft.set(v.to_owned())))
-                .child(danger_solid_btn("settings-delete-account-confirm", "确认注销", dm, move || {
-                  if let Some(cb) = &del_cb {
-                    cb(delete_pass_draft.get_untracked(), Rc::new(move |res| match res {
-                      Ok(()) => { delete_pass_draft.set(String::new()); delete_confirm_open.set(false); }
-                      Err(e) => { account_msg.set(e); account_msg_err.set(true); }
-                    }));
-                  } else {
-                    account_msg.set("需要连接云端账号后才能执行注销操作".into());
-                    account_msg_err.set(true);
-                  }
-                })),
+              text("危险操作")
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || palette(dm.get()).danger),
             )
-        })),
+            .child(danger_outline_btn(
+              "settings-delete-account-btn",
+              "注销账号",
+              dm,
+              move || {
+                delete_confirm_open.set(!delete_confirm_open.get_untracked());
+              },
+            )),
+        )
+        .child(when(
+          move || delete_confirm_open.get(),
+          move || {
+            let del_cb = on_del.clone();
+            view()
+              .p_3()
+              .rounded(px(6.0))
+              .bg(move || palette(dm.get()).danger_wash)
+              .gap_2()
+              .child(
+                text("此操作不可撤销，请输入当前密码确认永久注销账号：")
+                  .text_size(px(12.0))
+                  .text_color(move || palette(dm.get()).danger),
+              )
+              .child(
+                view()
+                  .flex_row()
+                  .items_center()
+                  .gap_2()
+                  .child(
+                    styled_input(dm)
+                      .test_id("settings-delete-account-pass")
+                      .placeholder("输入当前密码确认")
+                      .masked(true)
+                      .flex_1()
+                      .value(move || delete_pass_draft.get())
+                      .on_change(move |v: &str| delete_pass_draft.set(v.to_owned())),
+                  )
+                  .child(danger_solid_btn(
+                    "settings-delete-account-confirm",
+                    "确认注销",
+                    dm,
+                    move || {
+                      if let Some(cb) = &del_cb {
+                        cb(
+                          delete_pass_draft.get_untracked(),
+                          Rc::new(move |res| match res {
+                            Ok(()) => {
+                              delete_pass_draft.set(String::new());
+                              delete_confirm_open.set(false);
+                            }
+                            Err(e) => {
+                              account_msg.set(e);
+                              account_msg_err.set(true);
+                            }
+                          }),
+                        );
+                      } else {
+                        account_msg.set("需要连接云端账号后才能执行注销操作".into());
+                        account_msg_err.set(true);
+                      }
+                    },
+                  )),
+              )
+          },
+        )),
     )
 }
 
@@ -2007,7 +2541,11 @@ fn tokens_tab(
   view()
     .w_full()
     .gap_4()
-    .child(text("用于 API、CLI 和定时备份的长期令牌。密钥只显示一次 —— 请当场复制。默认只读。").text_size(px(12.5)).text_color(move || palette(dm.get()).text_muted))
+    .child(
+      text("用于 API、CLI 和定时备份的长期令牌。密钥只显示一次 —— 请当场复制。默认只读。")
+        .text_size(px(12.5))
+        .text_color(move || palette(dm.get()).text_muted),
+    )
     .child(
       setting_card(dm)
         .gap_3()
@@ -2029,79 +2567,193 @@ fn tokens_tab(
             .justify_between()
             .gap_3()
             .child(
-              view().flex_row().items_center().gap_2()
-                .child(text("权限").text_size(px(12.5)).text_color(move || palette(dm.get()).text_muted))
+              view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                  text("权限")
+                    .text_size(px(12.5))
+                    .text_color(move || palette(dm.get()).text_muted),
+                )
                 .child(
                   segment_group(dm)
-                    .child(segment_btn("token-scope-read", "只读", move || !write_draft.get(), dm, move || write_draft.set(false)))
-                    .child(segment_btn("token-scope-write", "读写", move || write_draft.get(), dm, move || write_draft.set(true))),
+                    .child(segment_btn(
+                      "token-scope-read",
+                      "只读",
+                      move || !write_draft.get(),
+                      dm,
+                      move || write_draft.set(false),
+                    ))
+                    .child(segment_btn(
+                      "token-scope-write",
+                      "读写",
+                      move || write_draft.get(),
+                      dm,
+                      move || write_draft.set(true),
+                    )),
                 ),
             )
             .child(
-              view().flex_row().items_center().gap_2()
-                .child(text("有效期").text_size(px(12.5)).text_color(move || palette(dm.get()).text_muted))
+              view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                  text("有效期")
+                    .text_size(px(12.5))
+                    .text_color(move || palette(dm.get()).text_muted),
+                )
                 .child(
                   segment_group(dm)
-                    .child(segment_btn("token-exp-never", "永不", move || expiry_days.get().is_none(), dm, move || expiry_days.set(None)))
-                    .child(segment_btn("token-exp-30", "30 天", move || expiry_days.get() == Some(30), dm, move || expiry_days.set(Some(30))))
-                    .child(segment_btn("token-exp-90", "90 天", move || expiry_days.get() == Some(90), dm, move || expiry_days.set(Some(90))))
-                    .child(segment_btn("token-exp-365", "365 天", move || expiry_days.get() == Some(365), dm, move || expiry_days.set(Some(365)))),
+                    .child(segment_btn(
+                      "token-exp-never",
+                      "永不",
+                      move || expiry_days.get().is_none(),
+                      dm,
+                      move || expiry_days.set(None),
+                    ))
+                    .child(segment_btn(
+                      "token-exp-30",
+                      "30 天",
+                      move || expiry_days.get() == Some(30),
+                      dm,
+                      move || expiry_days.set(Some(30)),
+                    ))
+                    .child(segment_btn(
+                      "token-exp-90",
+                      "90 天",
+                      move || expiry_days.get() == Some(90),
+                      dm,
+                      move || expiry_days.set(Some(90)),
+                    ))
+                    .child(segment_btn(
+                      "token-exp-365",
+                      "365 天",
+                      move || expiry_days.get() == Some(365),
+                      dm,
+                      move || expiry_days.set(Some(365)),
+                    )),
                 ),
             ),
         )
-        .child(primary_btn("settings-token-create-btn", "创建令牌", dm, move || {
-          let name = name_draft.get_untracked().trim().to_string();
-          if name.is_empty() {
-            token_err.set("名称不能为空".into());
-            return;
-          }
-          token_err.set(String::new());
-          let (w, exp) = (write_draft.get_untracked(), expiry_days.get_untracked());
-          if let Some(cb) = &on_create {
-            cb(name, w, exp, Rc::new(move |res| match res {
-              Ok(sec) => { name_draft.set(String::new()); write_draft.set(false); created_secret.set(Some(sec)); }
-              Err(e) => token_err.set(e),
-            }));
-          } else {
-            token_err.set("请先登录云端账号后创建 API 令牌".into());
-          }
-        }))
-        .child(when(move || !token_err.get().is_empty(), move || {
-          text(move || token_err.get()).text_size(px(12.0)).text_color(move || palette(dm.get()).danger)
-        })),
+        .child(primary_btn(
+          "settings-token-create-btn",
+          "创建令牌",
+          dm,
+          move || {
+            let name = name_draft.get_untracked().trim().to_string();
+            if name.is_empty() {
+              token_err.set("名称不能为空".into());
+              return;
+            }
+            token_err.set(String::new());
+            let (w, exp) = (write_draft.get_untracked(), expiry_days.get_untracked());
+            if let Some(cb) = &on_create {
+              cb(
+                name,
+                w,
+                exp,
+                Rc::new(move |res| match res {
+                  Ok(sec) => {
+                    name_draft.set(String::new());
+                    write_draft.set(false);
+                    created_secret.set(Some(sec));
+                  }
+                  Err(e) => token_err.set(e),
+                }),
+              );
+            } else {
+              token_err.set("请先登录云端账号后创建 API 令牌".into());
+            }
+          },
+        ))
+        .child(when(
+          move || !token_err.get().is_empty(),
+          move || {
+            text(move || token_err.get())
+              .text_size(px(12.0))
+              .text_color(move || palette(dm.get()).danger)
+          },
+        )),
     )
-    .child(when(move || created_secret.get().is_some(), move || {
-      view()
-        .test_id("settings-token-secret-box")
-        .w_full()
-        .p_4()
-        .rounded(px(8.0))
-        .bg(move || palette(dm.get()).success_wash)
-        .border_1()
-        .border_color(move || palette(dm.get()).success)
-        .gap_2()
-        .child(text("令牌已创建 · 立即复制 —— 密钥不会再次显示。").text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).success))
-        .child(
-          view().w_full().px_3().py_2().rounded(px(6.0)).bg(move || palette(dm.get()).surface_base).border_1().border_color(move || palette(dm.get()).border_normal).child(
-            text(move || created_secret.get().unwrap_or_default()).text_size(px(12.5)).font_family("Consolas").text_color(move || palette(dm.get()).text_primary),
-          ),
-        )
-        .child(
-          view().flex_row().gap_2()
-            .child(action_pill("settings-token-copy", "复制密钥", dm, move || {
-              if let Some(sec) = created_secret.get_untracked() { set_clipboard(sec); }
-            }))
-            .child(action_pill("settings-token-done", "完成", dm, move || created_secret.set(None))),
-        )
-    }))
+    .child(when(
+      move || created_secret.get().is_some(),
+      move || {
+        view()
+          .test_id("settings-token-secret-box")
+          .w_full()
+          .p_4()
+          .rounded(px(8.0))
+          .bg(move || palette(dm.get()).success_wash)
+          .border_1()
+          .border_color(move || palette(dm.get()).success)
+          .gap_2()
+          .child(
+            text("令牌已创建 · 立即复制 —— 密钥不会再次显示。")
+              .text_size(px(12.5))
+              .font_weight(FontWeight::MEDIUM)
+              .text_color(move || palette(dm.get()).success),
+          )
+          .child(
+            view()
+              .w_full()
+              .px_3()
+              .py_2()
+              .rounded(px(6.0))
+              .bg(move || palette(dm.get()).surface_base)
+              .border_1()
+              .border_color(move || palette(dm.get()).border_normal)
+              .child(
+                text(move || created_secret.get().unwrap_or_default())
+                  .text_size(px(12.5))
+                  .font_family("Consolas")
+                  .text_color(move || palette(dm.get()).text_primary),
+              ),
+          )
+          .child(
+            view()
+              .flex_row()
+              .gap_2()
+              .child(action_pill(
+                "settings-token-copy",
+                "复制密钥",
+                dm,
+                move || {
+                  if let Some(sec) = created_secret.get_untracked() {
+                    set_clipboard(sec);
+                  }
+                },
+              ))
+              .child(action_pill(
+                "settings-token-done",
+                "完成",
+                dm,
+                move || created_secret.set(None),
+              )),
+          )
+      },
+    ))
     .child(dynamic(move || {
       let list = tokens.get();
       let p = palette(dm.get());
       let confirming = confirm_revoke_id.get();
       if list.is_empty() {
-        return setting_card(dm).items_center().py_6().gap_1()
-          .child(text("还没有令牌。").text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(p.text_primary))
-          .child(text("创建一个只读令牌，就能用 CLI 定时备份这个云端工作区的全部内容。").text_size(px(12.0)).text_color(p.text_muted));
+        return setting_card(dm)
+          .items_center()
+          .py_6()
+          .gap_1()
+          .child(
+            text("还没有令牌。")
+              .text_size(px(13.5))
+              .font_weight(FontWeight::MEDIUM)
+              .text_color(p.text_primary),
+          )
+          .child(
+            text("创建一个只读令牌，就能用 CLI 定时备份这个云端工作区的全部内容。")
+              .text_size(px(12.0))
+              .text_color(p.text_muted),
+          );
       }
       let mut col = setting_card(dm).gap_2();
       for tok in list {
@@ -2109,49 +2761,110 @@ fn tokens_tab(
         let is_conf = confirming.as_deref() == Some(tid.as_str());
         let (tid_ask, tid_do, rcb) = (tid.clone(), tid.clone(), on_revoke.clone());
         col = col.child(
-          view().w_full().py_2().border_b_1().border_color(p.border_subtle).gap_2()
+          view()
+            .w_full()
+            .py_2()
+            .border_b_1()
+            .border_color(p.border_subtle)
+            .gap_2()
             .child(
-              view().w_full().flex_row().items_center().justify_between().gap_2()
+              view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
                 .child(
-                  view().flex_1().gap_1()
+                  view()
+                    .flex_1()
+                    .gap_1()
                     .child(
-                      view().flex_row().items_center().gap_2()
-                        .child(text(if tok.name.is_empty() { "(未命名)".into() } else { tok.name.clone() }).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).text_color(if tok.expired { p.text_faint } else { p.text_primary }))
+                      view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
                         .child(
-                          view().px_2().py_1().rounded(px(6.0)).bg(if tok.can_write { p.warning_wash } else { p.surface_hover }).child(
-                            text(if tok.can_write { "读写" } else { "只读" }).text_size(px(11.0)).text_color(if tok.can_write { p.warning } else { p.text_muted }),
-                          ),
+                          text(if tok.name.is_empty() {
+                            "(未命名)".into()
+                          } else {
+                            tok.name.clone()
+                          })
+                          .text_size(px(13.0))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(if tok.expired {
+                            p.text_faint
+                          } else {
+                            p.text_primary
+                          }),
+                        )
+                        .child(
+                          view()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.0))
+                            .bg(if tok.can_write {
+                              p.warning_wash
+                            } else {
+                              p.surface_hover
+                            })
+                            .child(
+                              text(if tok.can_write { "读写" } else { "只读" })
+                                .text_size(px(11.0))
+                                .text_color(if tok.can_write {
+                                  p.warning
+                                } else {
+                                  p.text_muted
+                                }),
+                            ),
                         ),
                     )
-                    .child(text(format!("最近使用 {}  ·  过期 {}", tok.last_used_label, tok.expires_label)).text_size(px(11.5)).text_color(p.text_faint)),
+                    .child(
+                      text(format!(
+                        "最近使用 {}  ·  过期 {}",
+                        tok.last_used_label, tok.expires_label
+                      ))
+                      .text_size(px(11.5))
+                      .text_color(p.text_faint),
+                    ),
                 )
-                .child(danger_outline_btn("settings-token-revoke", "吊销", dm, move || {
-                  confirm_revoke_id.set(Some(tid_ask.clone()));
-                })),
+                .child(danger_outline_btn(
+                  "settings-token-revoke",
+                  "吊销",
+                  dm,
+                  move || {
+                    confirm_revoke_id.set(Some(tid_ask.clone()));
+                  },
+                )),
             )
-            .child(when(move || is_conf, move || {
-              let (rcb2, tdo2) = (rcb.clone(), tid_do.clone());
-              inline_danger_confirm(
-                "使用这个令牌的脚本会立刻开始失败（401），不可撤销。",
-                "确认吊销",
-                dm,
-                move || confirm_revoke_id.set(None),
-                move || {
-                  if let Some(cb) = &rcb2 {
-                    cb(tdo2.clone(), Rc::new(move |res| {
-                      if let Err(e) = res {
-                        token_err.set(e);
-                      }
-                    }));
-                  } else {
-                    let mut next = tokens.get_untracked();
-                    next.retain(|x| x.id != tdo2);
-                    tokens.set(next);
-                  }
-                  confirm_revoke_id.set(None);
-                },
-              )
-            })),
+            .child(when(
+              move || is_conf,
+              move || {
+                let (rcb2, tdo2) = (rcb.clone(), tid_do.clone());
+                inline_danger_confirm(
+                  "使用这个令牌的脚本会立刻开始失败（401），不可撤销。",
+                  "确认吊销",
+                  dm,
+                  move || confirm_revoke_id.set(None),
+                  move || {
+                    if let Some(cb) = &rcb2 {
+                      cb(
+                        tdo2.clone(),
+                        Rc::new(move |res| {
+                          if let Err(e) = res {
+                            token_err.set(e);
+                          }
+                        }),
+                      );
+                    } else {
+                      let mut next = tokens.get_untracked();
+                      next.retain(|x| x.id != tdo2);
+                      tokens.set(next);
+                    }
+                    confirm_revoke_id.set(None);
+                  },
+                )
+              },
+            )),
         );
       }
       col
@@ -2175,7 +2888,10 @@ fn data_tab(
     props.on_export_bundle.clone(),
     props.on_save_snapshot.clone(),
   );
-  let (on_mica_zip, on_md_zip) = (props.on_export_mica_zip.clone(), props.on_export_markdown_zip.clone());
+  let (on_mica_zip, on_md_zip) = (
+    props.on_export_mica_zip.clone(),
+    props.on_export_markdown_zip.clone(),
+  );
   let (on_imp_btn, on_imp_sub, on_imp_pick) = (
     props.on_import_markdown.clone(),
     props.on_import_markdown.clone(),
@@ -2282,10 +2998,23 @@ fn data_tab(
   col = col.child(if allow_local {
     setting_card(dm)
       .gap_2()
-      .child(text("导入本地 Markdown 文件").text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).text_primary))
-      .child(text("选择或输入本地 .md 文件路径，导入为当前工作区的新页面").text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted))
       .child(
-        view().flex_row().flex_wrap().items_center().gap_2()
+        text("导入本地 Markdown 文件")
+          .text_size(px(13.5))
+          .font_weight(FontWeight::MEDIUM)
+          .text_color(move || palette(dm.get()).text_primary),
+      )
+      .child(
+        text("选择或输入本地 .md 文件路径，导入为当前工作区的新页面")
+          .text_size(px(12.0))
+          .text_color(move || palette(dm.get()).text_muted),
+      )
+      .child(
+        view()
+          .flex_row()
+          .flex_wrap()
+          .items_center()
+          .gap_2()
           .child(
             styled_input(dm)
               .test_id("settings-import-path-input")
@@ -2297,62 +3026,107 @@ fn data_tab(
               .on_change(move |v: &str| import_path_draft.set(v.to_owned()))
               .on_submit(move |_: &str| on_imp_sub(import_path_draft.get_untracked())),
           )
-          .child(action_pill("settings-pick-md-btn", "选择文件…", dm, move || {
-            let imp = on_imp_pick.clone();
-            spawn(async move {
-              match transfer::pick_import_files("Markdown", &["md", "markdown"], false).await {
-                Ok(paths) if !paths.is_empty() => {
-                  let s = paths[0].display().to_string();
-                  import_path_draft.set(s.clone());
-                  imp(s);
+          .child(action_pill(
+            "settings-pick-md-btn",
+            "选择文件…",
+            dm,
+            move || {
+              let imp = on_imp_pick.clone();
+              spawn(async move {
+                match transfer::pick_import_files("Markdown", &["md", "markdown"], false).await {
+                  Ok(paths) if !paths.is_empty() => {
+                    let s = paths[0].display().to_string();
+                    import_path_draft.set(s.clone());
+                    imp(s);
+                  }
+                  Ok(_) => {}
+                  Err(e) => export_preview.set(e),
                 }
-                Ok(_) => {}
-                Err(e) => export_preview.set(e),
-              }
-            });
-          }))
-          .child(primary_btn("settings-import-md-btn", "导入 Markdown", dm, move || {
-            on_imp_btn(import_path_draft.get_untracked());
-          })),
+              });
+            },
+          ))
+          .child(primary_btn(
+            "settings-import-md-btn",
+            "导入 Markdown",
+            dm,
+            move || {
+              on_imp_btn(import_path_draft.get_untracked());
+            },
+          )),
       )
       .into_element()
   } else {
     setting_card(dm)
       .gap_2()
-      .child(text("导入 Markdown 文件").text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).text_primary))
-      .child(text("从浏览器选择本地 .md 文件上传并导入到当前云端工作区。").text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted))
       .child(
-        view().flex_row().items_center().child(
-          primary_btn("settings-upload-md-web-btn", "上传 Markdown 文件 (.md)", dm, move || {
-            if let Some(cb) = &on_imp_web {
-              cb();
-            } else {
-              export_preview.set("请从工作区左侧栏选择导入目标位置".into());
-            }
-          }),
-        ),
+        text("导入 Markdown 文件")
+          .text_size(px(13.5))
+          .font_weight(FontWeight::MEDIUM)
+          .text_color(move || palette(dm.get()).text_primary),
       )
+      .child(
+        text("从浏览器选择本地 .md 文件上传并导入到当前云端工作区。")
+          .text_size(px(12.0))
+          .text_color(move || palette(dm.get()).text_muted),
+      )
+      .child(view().flex_row().items_center().child(primary_btn(
+        "settings-upload-md-web-btn",
+        "上传 Markdown 文件 (.md)",
+        dm,
+        move || {
+          if let Some(cb) = &on_imp_web {
+            cb();
+          } else {
+            export_preview.set("请从工作区左侧栏选择导入目标位置".into());
+          }
+        },
+      )))
       .into_element()
   });
   if allow_local {
     col = col.child(
       setting_card(dm)
         .gap_2()
-        .child(text("本机存储与镜像缓存").text_size(px(13.0)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).text_primary))
+        .child(
+          text("本机存储与镜像缓存")
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || palette(dm.get()).text_primary),
+        )
         .child(dynamic(move || {
           let st = cache_stats.get();
           let p = palette(dm.get());
           let clear_cb = on_clear_cache.clone();
           let mut block = view().w_full().gap_2().child(
-            text(format!("本地独有：{} 篇页面 · {}", st.local_only_pages, format_bytes_human(st.local_only_bytes)))
-              .text_size(px(12.0))
-              .text_color(p.text_muted),
+            text(format!(
+              "本地独有：{} 篇页面 · {}",
+              st.local_only_pages,
+              format_bytes_human(st.local_only_bytes)
+            ))
+            .text_size(px(12.0))
+            .text_color(p.text_muted),
           );
           if st.mirrored_pages > 0 || st.mirrored_bytes > 0 || clear_cb.is_some() {
             block = block.child(
-              view().flex_row().items_center().justify_between()
-                .child(text(format!("云端离线镜像：{} 篇页面 · {}", st.mirrored_pages, format_bytes_human(st.mirrored_bytes))).text_size(px(12.0)).text_color(p.text_muted))
-                .child(action_pill("settings-clear-cache-btn", "清理镜像缓存", dm, move || confirm_clear_cache.set(true))),
+              view()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                  text(format!(
+                    "云端离线镜像：{} 篇页面 · {}",
+                    st.mirrored_pages,
+                    format_bytes_human(st.mirrored_bytes)
+                  ))
+                  .text_size(px(12.0))
+                  .text_color(p.text_muted),
+                )
+                .child(action_pill(
+                  "settings-clear-cache-btn",
+                  "清理镜像缓存",
+                  dm,
+                  move || confirm_clear_cache.set(true),
+                )),
             );
           }
           if confirm_clear_cache.get() {
@@ -2363,7 +3137,9 @@ fn data_tab(
               move || confirm_clear_cache.set(false),
               move || {
                 if let Some(cb) = &clear_cb {
-                  match cb() { Ok(m) | Err(m) => cache_msg.set(m) }
+                  match cb() {
+                    Ok(m) | Err(m) => cache_msg.set(m),
+                  }
                 } else {
                   cache_msg.set("已清理 0 B 镜像缓存".into());
                 }
@@ -2380,15 +3156,29 @@ fn data_tab(
     );
   }
   col.child(
-    view().flex_row().items_center().gap_2()
-      .child(dynamic(move || mica_icons::info_icon(palette(dm.get()).text_faint_hex)))
-      .child(text("提示：可从页面菜单（▾）导出单个页面，或从工作区的 ⋯ 菜单导出整个工作区。").flex_1().text_size(px(12.0)).text_color(move || palette(dm.get()).text_faint)),
+    view()
+      .flex_row()
+      .items_center()
+      .gap_2()
+      .child(dynamic(move || {
+        mica_icons::info_icon(palette(dm.get()).text_faint_hex)
+      }))
+      .child(
+        text("提示：可从页面菜单（▾）导出单个页面，或从工作区的 ⋯ 菜单导出整个工作区。")
+          .flex_1()
+          .text_size(px(12.0))
+          .text_color(move || palette(dm.get()).text_faint),
+      ),
   )
 }
 
 fn spawn_zip_import_preview(notion_mode: bool, preview: Signal<String>) {
   spawn(async move {
-    let label = if notion_mode { "Notion ZIP" } else { "Mica / Markdown ZIP" };
+    let label = if notion_mode {
+      "Notion ZIP"
+    } else {
+      "Mica / Markdown ZIP"
+    };
     match transfer::pick_import_file_bytes(label, &["zip"], false).await {
       Ok(files) if !files.is_empty() => {
         match transfer::parse_zip_archive_to_pages(&files[0].bytes, notion_mode) {
@@ -2570,82 +3360,184 @@ fn ai_tab(
   );
 
   let mut layout = view().w_full().items_start().gap_4();
-  layout = if is_compact { layout.flex_col().items_stretch() } else { layout.flex_row() };
+  layout = if is_compact {
+    layout.flex_col().items_stretch()
+  } else {
+    layout.flex_row()
+  };
   let left_list = {
     let mut box_v = view().gap_2();
-    box_v = if is_compact { box_v.w_full() } else { box_v.w(px(172.0)).flex_shrink_0() };
+    box_v = if is_compact {
+      box_v.w_full()
+    } else {
+      box_v.w(px(172.0)).flex_shrink_0()
+    };
     box_v
-      .child(text("服务商").text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).text_faint))
+      .child(
+        text("服务商")
+          .text_size(px(11.5))
+          .font_weight(FontWeight::MEDIUM)
+          .text_color(move || palette(dm.get()).text_faint),
+      )
       .child(dynamic(move || {
-              let list = providers.get();
-              let cur = selected_id.get();
-              let is_add = adding.get();
-              let p = palette(dm.get());
-              #[allow(unused_mut)]
-  let mut col = view().w_full().gap_1();
-              if list.is_empty() {
-                col = col.child(text("还没有配置任何一家。").text_size(px(12.0)).text_color(p.text_muted));
-              }
-              for row in list {
-                let rid = row.id.clone();
-                let is_sel = !is_add && cur == rid;
-                let host = row.base_url.strip_prefix("https://").or_else(|| row.base_url.strip_prefix("http://")).unwrap_or(&row.base_url).split('/').next().unwrap_or(&row.base_url).to_string();
-                let rid_c = rid.clone();
-                col = col.child(
-                  button()
-                    .test_id(&format!("ai-provider-row-{rid}"))
-                    .accessibility_label(ai_preset_label(&rid))
-                    .w_full()
-                    .px_2()
-                    .py_2()
-                    .rounded(px(6.0))
-                    .bg(if is_sel { p.surface_hover } else { p.surface_base })
-                    .hover(move |s| s.bg(palette(dm.get_untracked()).surface_hover))
-                    .on_press(move || {
-                      adding.set(false);
-                      selected_id.set(rid_c.clone());
-                      api_key_draft.set(String::new());
-                      fetched_models.set(Vec::new());
-                      status_msg.set(String::new());
-                      let mut next = providers.get_untracked();
-                      for it in &mut next { it.active = it.id == rid_c; }
-                      providers.set(next);
-                    })
-                    .child(
-                      view().w_full().gap_1()
-                        .child(
-                          view().w_full().flex_row().items_center().justify_between()
-                            .child(text(ai_preset_label(&rid)).flex_1().text_size(px(12.5)).font_weight(if is_sel { FontWeight::MEDIUM } else { FontWeight::NORMAL }).text_color(p.text_primary).truncate())
-                            .child(when(move || row.active, move || {
-                              view().px_1().rounded(px(4.0)).bg(p.success_wash).child(text("在用").text_size(px(10.5)).text_color(p.success))
-                            })),
-                        )
-                        .child(text(host).text_size(px(11.0)).text_color(p.text_faint).truncate()),
-                    ),
-                );
-              }
-              col
-            }))
-      .child(action_pill("ai-add-provider-open", "+ 添加供应商", dm, move || {
-        adding.set(true);
-        add_err.set(String::new());
+        let list = providers.get();
+        let cur = selected_id.get();
+        let is_add = adding.get();
+        let p = palette(dm.get());
+        #[allow(unused_mut)]
+        let mut col = view().w_full().gap_1();
+        if list.is_empty() {
+          col = col.child(
+            text("还没有配置任何一家。")
+              .text_size(px(12.0))
+              .text_color(p.text_muted),
+          );
+        }
+        for row in list {
+          let rid = row.id.clone();
+          let is_sel = !is_add && cur == rid;
+          let host = row
+            .base_url
+            .strip_prefix("https://")
+            .or_else(|| row.base_url.strip_prefix("http://"))
+            .unwrap_or(&row.base_url)
+            .split('/')
+            .next()
+            .unwrap_or(&row.base_url)
+            .to_string();
+          let rid_c = rid.clone();
+          col = col.child(
+            button()
+              .test_id(&format!("ai-provider-row-{rid}"))
+              .accessibility_label(ai_preset_label(&rid))
+              .w_full()
+              .px_2()
+              .py_2()
+              .rounded(px(6.0))
+              .bg(if is_sel {
+                p.surface_hover
+              } else {
+                p.surface_base
+              })
+              .hover(move |s| s.bg(palette(dm.get_untracked()).surface_hover))
+              .on_press(move || {
+                adding.set(false);
+                selected_id.set(rid_c.clone());
+                api_key_draft.set(String::new());
+                fetched_models.set(Vec::new());
+                status_msg.set(String::new());
+                let mut next = providers.get_untracked();
+                for it in &mut next {
+                  it.active = it.id == rid_c;
+                }
+                providers.set(next);
+              })
+              .child(
+                view()
+                  .w_full()
+                  .gap_1()
+                  .child(
+                    view()
+                      .w_full()
+                      .flex_row()
+                      .items_center()
+                      .justify_between()
+                      .child(
+                        text(ai_preset_label(&rid))
+                          .flex_1()
+                          .text_size(px(12.5))
+                          .font_weight(if is_sel {
+                            FontWeight::MEDIUM
+                          } else {
+                            FontWeight::NORMAL
+                          })
+                          .text_color(p.text_primary)
+                          .truncate(),
+                      )
+                      .child(when(
+                        move || row.active,
+                        move || {
+                          view()
+                            .px_1()
+                            .rounded(px(4.0))
+                            .bg(p.success_wash)
+                            .child(text("在用").text_size(px(10.5)).text_color(p.success))
+                        },
+                      )),
+                  )
+                  .child(
+                    text(host)
+                      .text_size(px(11.0))
+                      .text_color(p.text_faint)
+                      .truncate(),
+                  ),
+              ),
+          );
+        }
+        col
       }))
+      .child(action_pill(
+        "ai-add-provider-open",
+        "+ 添加供应商",
+        dm,
+        move || {
+          adding.set(true);
+          add_err.set(String::new());
+        },
+      ))
   };
 
   let mut right_pane = view().min_w(px(0.0));
-  right_pane = if is_compact { right_pane.w_full() } else { right_pane.flex_1() };
+  right_pane = if is_compact {
+    right_pane.w_full()
+  } else {
+    right_pane.flex_1()
+  };
   let right_pane = right_pane
-    .child(when(move || adding.get(), move || {
-      ai_add_provider_form(dm, providers, selected_id, adding, add_preset, add_custom_name, add_base_url, add_err)
-    }))
-    .child(when(move || !adding.get(), move || {
-      ai_provider_detail_form(dm, allow_local, providers, selected_id, api_key_draft, fetched_models, status_msg, status_err, on_save.clone(), on_del.clone(), on_fetch.clone())
-    }));
+    .child(when(
+      move || adding.get(),
+      move || {
+        ai_add_provider_form(
+          dm,
+          providers,
+          selected_id,
+          adding,
+          add_preset,
+          add_custom_name,
+          add_base_url,
+          add_err,
+        )
+      },
+    ))
+    .child(when(
+      move || !adding.get(),
+      move || {
+        ai_provider_detail_form(
+          dm,
+          allow_local,
+          providers,
+          selected_id,
+          api_key_draft,
+          fetched_models,
+          status_msg,
+          status_err,
+          on_save.clone(),
+          on_del.clone(),
+          on_fetch.clone(),
+        )
+      },
+    ));
 
   view()
     .w_full()
     .gap_4()
-    .child(switch_row("settings-ai-enable-switch", "启用 AI 功能", "显示「Ask AI」按钮和 /ai 命令。仅当开启此项且下方配置了服务商时才会出现。", props.ai_enabled, dm))
+    .child(switch_row(
+      "settings-ai-enable-switch",
+      "启用 AI 功能",
+      "显示「Ask AI」按钮和 /ai 命令。仅当开启此项且下方配置了服务商时才会出现。",
+      props.ai_enabled,
+      dm,
+    ))
     .child(layout.child(left_list).child(right_pane))
 }
 
@@ -2673,67 +3565,123 @@ fn ai_add_provider_form(
         .border_color(move || palette(dm.get()).border_normal)
         .bg(move || {
           let p = palette(dm.get());
-          if add_preset.get() == pid { p.surface_hover } else { p.surface_base }
+          if add_preset.get() == pid {
+            p.surface_hover
+          } else {
+            p.surface_base
+          }
         })
         .on_press(move || {
           add_preset.set(pid.to_string());
           add_base_url.set(url.to_string());
           add_err.set(String::new());
         })
-        .child(text(label).text_size(px(12.0)).text_color(move || palette(dm.get()).text_primary)),
+        .child(
+          text(label)
+            .text_size(px(12.0))
+            .text_color(move || palette(dm.get()).text_primary),
+        ),
     );
   }
   setting_card(dm)
     .gap_3()
-    .child(text("添加供应商").text_size(px(14.0)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).text_primary))
+    .child(
+      text("添加供应商")
+        .text_size(px(14.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(move || palette(dm.get()).text_primary),
+    )
     .child(chips)
-    .child(when(move || add_preset.get() == "custom", move || {
-      labeled_box(
-        "名称（小写字母、数字及 - _ .）",
-        dm,
-        styled_input(dm).test_id("ai-add-custom-name").placeholder("ollama").w_full().value(move || add_custom_name.get()).on_change(move |v: &str| add_custom_name.set(v.to_owned())),
-      )
-    }))
+    .child(when(
+      move || add_preset.get() == "custom",
+      move || {
+        labeled_box(
+          "名称（小写字母、数字及 - _ .）",
+          dm,
+          styled_input(dm)
+            .test_id("ai-add-custom-name")
+            .placeholder("ollama")
+            .w_full()
+            .value(move || add_custom_name.get())
+            .on_change(move |v: &str| add_custom_name.set(v.to_owned())),
+        )
+      },
+    ))
     .child(labeled_box(
       "API 基础 URL",
       dm,
-      styled_input(dm).test_id("ai-add-base-url").placeholder("https://api.example.com/v1").w_full().value(move || add_base_url.get()).on_change(move |v: &str| add_base_url.set(v.to_owned())),
+      styled_input(dm)
+        .test_id("ai-add-base-url")
+        .placeholder("https://api.example.com/v1")
+        .w_full()
+        .value(move || add_base_url.get())
+        .on_change(move |v: &str| add_base_url.set(v.to_owned())),
     ))
-    .child(when(move || !add_err.get().is_empty(), move || {
-      text(move || add_err.get()).text_size(px(12.0)).text_color(move || palette(dm.get()).danger)
-    }))
+    .child(when(
+      move || !add_err.get().is_empty(),
+      move || {
+        text(move || add_err.get())
+          .text_size(px(12.0))
+          .text_color(move || palette(dm.get()).danger)
+      },
+    ))
     .child(
-      view().flex_row().gap_2()
-        .child(primary_btn("ai-add-confirm-btn", "添加供应商", dm, move || {
-          let preset = add_preset.get_untracked();
-          let id = if preset == "custom" { add_custom_name.get_untracked().trim().to_lowercase() } else { preset.clone() };
-          if !is_valid_ai_provider_id(&id) {
-            add_err.set("请填名称：以小写字母或数字开头，其余可用字母、数字和 - _ .".into());
-            return;
-          }
-          let base = add_base_url.get_untracked().trim().to_string();
-          if base.is_empty() { add_err.set("必须填写 API 基础 URL。".into()); return; }
-          let mut list = providers.get_untracked();
-          if list.iter().any(|p| p.id == id) {
-            add_err.set(format!("{} 已经配置过了 —— 在左边列表里选中它即可修改。", ai_preset_label(&id)));
-            return;
-          }
-          for it in &mut list { it.active = false; }
-          list.push(AiProviderEntry {
-            id: id.clone(),
-            protocol: if preset == "anthropic" { "anthropic".into() } else { "openai".into() },
-            base_url: base,
-            model: String::new(),
-            has_key: false,
-            key_hint: String::new(),
-            active: true,
-          });
-          providers.set(list);
-          selected_id.set(id);
-          add_custom_name.set(String::new());
-          adding.set(false);
-        }))
-        .child(action_pill("ai-add-cancel-btn", "取消", dm, move || adding.set(false))),
+      view()
+        .flex_row()
+        .gap_2()
+        .child(primary_btn(
+          "ai-add-confirm-btn",
+          "添加供应商",
+          dm,
+          move || {
+            let preset = add_preset.get_untracked();
+            let id = if preset == "custom" {
+              add_custom_name.get_untracked().trim().to_lowercase()
+            } else {
+              preset.clone()
+            };
+            if !is_valid_ai_provider_id(&id) {
+              add_err.set("请填名称：以小写字母或数字开头，其余可用字母、数字和 - _ .".into());
+              return;
+            }
+            let base = add_base_url.get_untracked().trim().to_string();
+            if base.is_empty() {
+              add_err.set("必须填写 API 基础 URL。".into());
+              return;
+            }
+            let mut list = providers.get_untracked();
+            if list.iter().any(|p| p.id == id) {
+              add_err.set(format!(
+                "{} 已经配置过了 —— 在左边列表里选中它即可修改。",
+                ai_preset_label(&id)
+              ));
+              return;
+            }
+            for it in &mut list {
+              it.active = false;
+            }
+            list.push(AiProviderEntry {
+              id: id.clone(),
+              protocol: if preset == "anthropic" {
+                "anthropic".into()
+              } else {
+                "openai".into()
+              },
+              base_url: base,
+              model: String::new(),
+              has_key: false,
+              key_hint: String::new(),
+              active: true,
+            });
+            providers.set(list);
+            selected_id.set(id);
+            add_custom_name.set(String::new());
+            adding.set(false);
+          },
+        ))
+        .child(action_pill("ai-add-cancel-btn", "取消", dm, move || {
+          adding.set(false)
+        })),
     )
 }
 
@@ -2756,7 +3704,9 @@ fn ai_provider_detail_form(
     let p = palette(dm.get());
     let Some(entry) = providers.get().into_iter().find(|x| x.id == cur) else {
       return setting_card(dm).child(
-        text("本实例还没有配置 AI 服务商。点击左侧「添加供应商」后「问 AI」才会出现。").text_size(px(12.5)).text_color(p.text_muted),
+        text("本实例还没有配置 AI 服务商。点击左侧「添加供应商」后「问 AI」才会出现。")
+          .text_size(px(12.5))
+          .text_color(p.text_muted),
       );
     };
     let base_url = signal(entry.base_url.clone());
@@ -2769,31 +3719,74 @@ fn ai_provider_detail_form(
     setting_card(dm)
       .gap_3()
       .child(
-        view().gap_1()
-          .child(text(ai_preset_label(&entry.id)).text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.text_primary))
-          .child(text(entry.id.clone()).text_size(px(11.5)).font_family("Consolas").text_color(p.text_faint)),
+        view()
+          .gap_1()
+          .child(
+            text(ai_preset_label(&entry.id))
+              .text_size(px(16.0))
+              .font_weight(FontWeight::SEMIBOLD)
+              .text_color(p.text_primary),
+          )
+          .child(
+            text(entry.id.clone())
+              .text_size(px(11.5))
+              .font_family("Consolas")
+              .text_color(p.text_faint),
+          ),
       )
-      .child(labeled_box("API 基础 URL", dm, styled_input(dm).test_id("ai-base-url-input").placeholder("https://api.example.com/v1").w_full().value(move || base_url.get()).on_change(move |v: &str| base_url.set(v.to_owned()))))
+      .child(labeled_box(
+        "API 基础 URL",
+        dm,
+        styled_input(dm)
+          .test_id("ai-base-url-input")
+          .placeholder("https://api.example.com/v1")
+          .w_full()
+          .value(move || base_url.get())
+          .on_change(move |v: &str| base_url.set(v.to_owned())),
+      ))
       .child(labeled_box(
         "协议",
         dm,
         segment_group(dm)
-          .child(segment_btn("ai-proto-openai", "Chat Completions (OpenAI 兼容)", move || proto.get() != "anthropic", dm, move || proto.set("openai".into())))
-          .child(segment_btn("ai-proto-anthropic", "Anthropic Messages", move || proto.get() == "anthropic", dm, move || proto.set("anthropic".into()))),
+          .child(segment_btn(
+            "ai-proto-openai",
+            "Chat Completions (OpenAI 兼容)",
+            move || proto.get() != "anthropic",
+            dm,
+            move || proto.set("openai".into()),
+          ))
+          .child(segment_btn(
+            "ai-proto-anthropic",
+            "Anthropic Messages",
+            move || proto.get() == "anthropic",
+            dm,
+            move || proto.set("anthropic".into()),
+          )),
       ))
       .child(
-        view().gap_1()
+        view()
+          .gap_1()
           .child(
             text(if has_key {
-              if key_hint.is_empty() { "✓ 已配置 API 密钥".into() } else { format!("✓ 已配置 API 密钥（尾号 {key_hint}）") }
-            } else { "尚未配置 API 密钥".into() })
+              if key_hint.is_empty() {
+                "✓ 已配置 API 密钥".into()
+              } else {
+                format!("✓ 已配置 API 密钥（尾号 {key_hint}）")
+              }
+            } else {
+              "尚未配置 API 密钥".into()
+            })
             .text_size(px(12.0))
             .text_color(if has_key { p.success } else { p.text_muted }),
           )
           .child(
             styled_input(dm)
               .test_id("ai-api-key-input")
-              .placeholder(if has_key { "••••••••••••••••••••（留空保持不变）" } else { "sk-..." })
+              .placeholder(if has_key {
+                "••••••••••••••••••••（留空保持不变）"
+              } else {
+                "sk-..."
+              })
               .masked(true)
               .w_full()
               .value(move || api_key_draft.get())
@@ -2801,45 +3794,75 @@ fn ai_provider_detail_form(
           ),
       )
       .child(
-        view().gap_1()
+        view()
+          .gap_1()
           .child(text("模型").text_size(px(12.0)).text_color(p.text_muted))
           .child(
-            view().flex_row().items_center().gap_2()
-              .child(styled_input(dm).test_id("ai-model-input").placeholder("点右侧拉取列表，或直接填模型 id").flex_1().value(move || model.get()).on_change(move |v: &str| model.set(v.to_owned())))
-              .child(action_pill("ai-fetch-models-btn", "拉取模型", dm, move || {
-                if let Some(cb) = &ft {
-                  let k = api_key_draft.get_untracked().trim().to_string();
-                  status_msg.set("正在拉取模型列表…".into());
-                  status_err.set(false);
-                  cb(
-                    proto.get_untracked(),
-                    id_f.clone(),
-                    base_url.get_untracked().trim().into(),
-                    (!k.is_empty()).then_some(k),
-                    Rc::new(move |res| match res {
-                      Ok(ms) => {
-                        status_err.set(ms.is_empty());
-                        status_msg.set(if ms.is_empty() { "服务商没有返回任何模型。".into() } else { format!("已拉取 {} 个可用模型", ms.len()) });
-                        fetched_models.set(ms);
-                      }
-                      Err(e) => { status_msg.set(e); status_err.set(true); }
-                    }),
-                  );
-                } else {
-                  status_msg.set("请先连接云端服务或手动输入模型 ID".into());
-                  status_err.set(false);
-                }
-              })),
+            view()
+              .flex_row()
+              .items_center()
+              .gap_2()
+              .child(
+                styled_input(dm)
+                  .test_id("ai-model-input")
+                  .placeholder("点右侧拉取列表，或直接填模型 id")
+                  .flex_1()
+                  .value(move || model.get())
+                  .on_change(move |v: &str| model.set(v.to_owned())),
+              )
+              .child(action_pill(
+                "ai-fetch-models-btn",
+                "拉取模型",
+                dm,
+                move || {
+                  if let Some(cb) = &ft {
+                    let k = api_key_draft.get_untracked().trim().to_string();
+                    status_msg.set("正在拉取模型列表…".into());
+                    status_err.set(false);
+                    cb(
+                      proto.get_untracked(),
+                      id_f.clone(),
+                      base_url.get_untracked().trim().into(),
+                      (!k.is_empty()).then_some(k),
+                      Rc::new(move |res| match res {
+                        Ok(ms) => {
+                          status_err.set(ms.is_empty());
+                          status_msg.set(if ms.is_empty() {
+                            "服务商没有返回任何模型。".into()
+                          } else {
+                            format!("已拉取 {} 个可用模型", ms.len())
+                          });
+                          fetched_models.set(ms);
+                        }
+                        Err(e) => {
+                          status_msg.set(e);
+                          status_err.set(true);
+                        }
+                      }),
+                    );
+                  } else {
+                    status_msg.set("请先连接云端服务或手动输入模型 ID".into());
+                    status_err.set(false);
+                  }
+                },
+              )),
           )
           .child(dynamic(move || {
             let ms = fetched_models.get();
-            if ms.is_empty() { return view(); }
+            if ms.is_empty() {
+              return view();
+            }
             let mut chips = view().flex_row().flex_wrap().gap_1().pt_1();
             for m in ms {
               let mc = m.clone();
               let sel = model.get() == m;
               chips = chips.child(
-                button().accessibility_label(format!("选择模型 {m}")).px_2().py_1().rounded(px(6.0)).border_1()
+                button()
+                  .accessibility_label(format!("选择模型 {m}"))
+                  .px_2()
+                  .py_1()
+                  .rounded(px(6.0))
+                  .border_1()
                   .border_color(if sel { p.accent } else { p.border_normal })
                   .bg(if sel { p.accent_soft } else { p.surface_base })
                   .on_press(move || model.set(mc.clone()))
@@ -2850,10 +3873,18 @@ fn ai_provider_detail_form(
           })),
       )
       .child(
-        view().flex_row().items_center().gap_2().pt_1()
+        view()
+          .flex_row()
+          .items_center()
+          .gap_2()
+          .pt_1()
           .child(primary_btn("ai-save-btn", "保存配置", dm, move || {
             let k = api_key_draft.get_untracked().trim().to_string();
-            let tail = if k.len() >= 4 { k[k.len() - 4..].to_string() } else { key_hint.clone() };
+            let tail = if k.len() >= 4 {
+              k[k.len() - 4..].to_string()
+            } else {
+              key_hint.clone()
+            };
             let upd = AiProviderEntry {
               id: id_s.clone(),
               protocol: proto.get_untracked(),
@@ -2867,61 +3898,108 @@ fn ai_provider_detail_form(
               let upd_done = upd.clone();
               status_msg.set("正在保存配置…".into());
               status_err.set(false);
-              cb(upd, (!k.is_empty()).then_some(k), Rc::new(move |res| match res {
-                Ok(()) => {
-                  let mut list = providers.get_untracked();
-                  for it in &mut list { if it.id == upd_done.id { *it = upd_done.clone(); } else { it.active = false; } }
-                  providers.set(list);
-                  api_key_draft.set(String::new());
-                  status_msg.set(format!("已保存 {} 配置（{}）", upd_done.id, upd_done.base_url));
-                  status_err.set(false);
-                }
-                Err(e) => { status_msg.set(e); status_err.set(true); }
-              }));
+              cb(
+                upd,
+                (!k.is_empty()).then_some(k),
+                Rc::new(move |res| match res {
+                  Ok(()) => {
+                    let mut list = providers.get_untracked();
+                    for it in &mut list {
+                      if it.id == upd_done.id {
+                        *it = upd_done.clone();
+                      } else {
+                        it.active = false;
+                      }
+                    }
+                    providers.set(list);
+                    api_key_draft.set(String::new());
+                    status_msg.set(format!(
+                      "已保存 {} 配置（{}）",
+                      upd_done.id, upd_done.base_url
+                    ));
+                    status_err.set(false);
+                  }
+                  Err(e) => {
+                    status_msg.set(e);
+                    status_err.set(true);
+                  }
+                }),
+              );
             } else {
               let mut list = providers.get_untracked();
-              for it in &mut list { if it.id == upd.id { *it = upd.clone(); } else { it.active = false; } }
+              for it in &mut list {
+                if it.id == upd.id {
+                  *it = upd.clone();
+                } else {
+                  it.active = false;
+                }
+              }
               providers.set(list);
               api_key_draft.set(String::new());
               status_msg.set(format!("已保存 {} 配置（{}）", upd.id, upd.base_url));
               status_err.set(false);
             }
           }))
-          .child(danger_outline_btn("ai-delete-provider-btn", "删除供应商", dm, move || {
-            if let Some(cb) = &dl {
-              let id_done = id_d.clone();
-              cb(id_d.clone(), Rc::new(move |res| match res {
-                Ok(()) => {
-                  let mut list = providers.get_untracked();
-                  list.retain(|x| x.id != id_done);
-                  selected_id.set(list.first().map(|x| x.id.clone()).unwrap_or_default());
-                  providers.set(list);
-                  status_msg.set("已删除供应商".into());
-                  status_err.set(false);
-                }
-                Err(e) => { status_msg.set(e); status_err.set(true); }
-              }));
-            } else {
-              let mut list = providers.get_untracked();
-              list.retain(|x| x.id != id_d);
-              selected_id.set(list.first().map(|x| x.id.clone()).unwrap_or_default());
-              providers.set(list);
-              status_msg.set("已删除供应商".into());
-              status_err.set(false);
-            }
-          })),
+          .child(danger_outline_btn(
+            "ai-delete-provider-btn",
+            "删除供应商",
+            dm,
+            move || {
+              if let Some(cb) = &dl {
+                let id_done = id_d.clone();
+                cb(
+                  id_d.clone(),
+                  Rc::new(move |res| match res {
+                    Ok(()) => {
+                      let mut list = providers.get_untracked();
+                      list.retain(|x| x.id != id_done);
+                      selected_id.set(list.first().map(|x| x.id.clone()).unwrap_or_default());
+                      providers.set(list);
+                      status_msg.set("已删除供应商".into());
+                      status_err.set(false);
+                    }
+                    Err(e) => {
+                      status_msg.set(e);
+                      status_err.set(true);
+                    }
+                  }),
+                );
+              } else {
+                let mut list = providers.get_untracked();
+                list.retain(|x| x.id != id_d);
+                selected_id.set(list.first().map(|x| x.id.clone()).unwrap_or_default());
+                providers.set(list);
+                status_msg.set("已删除供应商".into());
+                status_err.set(false);
+              }
+            },
+          )),
       )
-      .child(when(move || !status_msg.get().is_empty(), move || {
-        text(move || status_msg.get()).text_size(px(12.0)).text_color(move || {
-          let pal = palette(dm.get());
-          if status_err.get() { pal.danger } else { pal.text_muted }
-        })
-      }))
-      .child(when(move || allow_local, move || {
-        text("本地模型（Ollama、LM Studio）通常无需密钥。每家服务商各自保存自己的地址、密钥和模型。")
+      .child(when(
+        move || !status_msg.get().is_empty(),
+        move || {
+          text(move || status_msg.get())
+            .text_size(px(12.0))
+            .text_color(move || {
+              let pal = palette(dm.get());
+              if status_err.get() {
+                pal.danger
+              } else {
+                pal.text_muted
+              }
+            })
+        },
+      ))
+      .child(when(
+        move || allow_local,
+        move || {
+          text(
+            "本地模型（Ollama、LM Studio）通常无需密钥。每家服务商各自保存自己的地址、密钥和模型。",
+          )
           .text_size(px(11.5))
           .text_color(palette(dm.get()).text_faint)
-      }))
+        },
+      ))
   })
 }
 
@@ -2959,11 +4037,19 @@ fn diagnostics_tab(props: Rc<SettingsViewProps>) -> impl IntoElement {
         .child(text(dir).flex_1().text_size(px(12.0)).font_family("Consolas").text_color(move || palette(dm.get()).text_muted).truncate()),
     );
   if let Some(dropped) = props.diagnostics_dropped.clone() {
-    col = col.child(setting_card(dm).child(
-      text(format!("本次运行被有意丢弃的错误：{dropped}")).text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted),
-    ));
+    col = col.child(
+      setting_card(dm).child(
+        text(format!("本次运行被有意丢弃的错误：{dropped}"))
+          .text_size(px(12.0))
+          .text_color(move || palette(dm.get()).text_muted),
+      ),
+    );
   }
-  col.child(text("记录内容包含你粘贴或打开的正文。只保留最近 20 条，可随时删除该文件夹。").text_size(px(12.0)).text_color(move || palette(dm.get()).text_faint))
+  col.child(
+    text("记录内容包含你粘贴或打开的正文。只保留最近 20 条，可随时删除该文件夹。")
+      .text_size(px(12.0))
+      .text_color(move || palette(dm.get()).text_faint),
+  )
 }
 
 // ── Shared Controls & Primitives ─────────────────────────────────────────────
@@ -3037,7 +4123,9 @@ fn pref_row(label: &'static str, dm: Signal<bool>, control: impl IntoElement) ->
 }
 
 fn labeled_box(label: &'static str, dm: Signal<bool>, child: impl IntoElement) -> impl IntoElement {
-  view().w_full().gap_1()
+  view()
+    .w_full()
+    .gap_1()
     .child(
       text(move || tr_setting(label))
         .text_size(move || px((12.0 * crate::mica_theme::ui_scale_factor()).round()))
@@ -3047,7 +4135,13 @@ fn labeled_box(label: &'static str, dm: Signal<bool>, child: impl IntoElement) -
 }
 
 fn segment_group(dm: Signal<bool>) -> View {
-  view().flex_row().items_center().gap_1().p_1().rounded(px(8.0)).bg(move || palette(dm.get()).surface_sunken)
+  view()
+    .flex_row()
+    .items_center()
+    .gap_1()
+    .p_1()
+    .rounded(px(8.0))
+    .bg(move || palette(dm.get()).surface_sunken)
 }
 
 fn segment_btn(
@@ -3063,13 +4157,27 @@ fn segment_btn(
     .px_3()
     .py_1()
     .rounded(px(6.0))
-    .bg(move || { let p = palette(dm.get()); if selected() { p.surface_base } else { p.surface_sunken } })
+    .bg(move || {
+      let p = palette(dm.get());
+      if selected() {
+        p.surface_base
+      } else {
+        p.surface_sunken
+      }
+    })
     .on_press(on_press)
     .child(
       text(move || tr_setting(label))
         .text_size(move || px((12.5 * crate::mica_theme::ui_scale_factor()).round()))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(move || { let p = palette(dm.get()); if selected() { p.text_primary } else { p.text_muted } }),
+        .text_color(move || {
+          let p = palette(dm.get());
+          if selected() {
+            p.text_primary
+          } else {
+            p.text_muted
+          }
+        }),
     )
 }
 
@@ -3092,7 +4200,11 @@ fn step_btn(
     .border_color(move || palette(dm.get()).border_normal)
     .bg(move || palette(dm.get()).surface_base)
     .on_press(on_press)
-    .child(text(glyph).text_size(px(13.0)).text_color(move || palette(dm.get()).text_primary))
+    .child(
+      text(glyph)
+        .text_size(px(13.0))
+        .text_color(move || palette(dm.get()).text_primary),
+    )
 }
 
 fn switch_row(
@@ -3113,7 +4225,9 @@ fn switch_row(
     .gap_4()
     .on_press(move || value.set(!value.get_untracked()))
     .child(
-      view().flex_1().gap_1()
+      view()
+        .flex_1()
+        .gap_1()
         .child(
           text(move || tr_setting(title))
             .text_size(move || px((13.5 * crate::mica_theme::ui_scale_factor()).round()))
@@ -3127,10 +4241,30 @@ fn switch_row(
         ),
     )
     .child(
-      view().w(px(40.0)).h(px(22.0)).p(px(2.0)).rounded(px(11.0)).flex_row().items_center().justify_between()
-        .bg(move || { let p = palette(dm.get()); if value.get() { p.accent } else { p.border_strong } })
+      view()
+        .w(px(40.0))
+        .h(px(22.0))
+        .p(px(2.0))
+        .rounded(px(11.0))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .bg(move || {
+          let p = palette(dm.get());
+          if value.get() {
+            p.accent
+          } else {
+            p.border_strong
+          }
+        })
         .child(when(move || value.get(), move || view().w(px(18.0))))
-        .child(view().w(px(18.0)).h(px(18.0)).rounded(px(9.0)).bg(nsh_core::color::white()))
+        .child(
+          view()
+            .w(px(18.0))
+            .h(px(18.0))
+            .rounded(px(9.0))
+            .bg(nsh_core::color::white()),
+        )
         .child(when(move || !value.get(), move || view().w(px(18.0)))),
     )
 }
@@ -3150,23 +4284,58 @@ fn radio_row(
     .p_3()
     .rounded(px(8.0))
     .border_1()
-    .border_color(move || { let p = palette(dm.get()); if selected() { p.accent } else { p.border_normal } })
+    .border_color(move || {
+      let p = palette(dm.get());
+      if selected() {
+        p.accent
+      } else {
+        p.border_normal
+      }
+    })
     .bg(move || palette(dm.get()).surface_raised)
     .flex_row()
     .items_center()
     .gap_3()
     .on_press(on_select)
     .child(
-      view().w(px(16.0)).h(px(16.0)).rounded(px(8.0)).border_2()
-        .border_color(move || { let p = palette(dm.get()); if selected() { p.accent } else { p.border_strong } })
+      view()
+        .w(px(16.0))
+        .h(px(16.0))
+        .rounded(px(8.0))
+        .border_2()
+        .border_color(move || {
+          let p = palette(dm.get());
+          if selected() {
+            p.accent
+          } else {
+            p.border_strong
+          }
+        })
         .items_center()
         .justify_center()
-        .child(when(selected, move || view().w(px(8.0)).h(px(8.0)).rounded(px(4.0)).bg(move || palette(dm.get()).accent))),
+        .child(when(selected, move || {
+          view()
+            .w(px(8.0))
+            .h(px(8.0))
+            .rounded(px(4.0))
+            .bg(move || palette(dm.get()).accent)
+        })),
     )
     .child(
-      view().flex_1().gap_1()
-        .child(text(title).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).text_color(move || palette(dm.get()).text_primary))
-        .child(text(subtitle).text_size(px(12.0)).text_color(move || palette(dm.get()).text_muted)),
+      view()
+        .flex_1()
+        .gap_1()
+        .child(
+          text(title)
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || palette(dm.get()).text_primary),
+        )
+        .child(
+          text(subtitle)
+            .text_size(px(12.0))
+            .text_color(move || palette(dm.get()).text_muted),
+        ),
     )
 }
 
@@ -3188,11 +4357,23 @@ fn inline_danger_confirm(
     .items_center()
     .justify_between()
     .gap_2()
-    .child(text(msg).flex_1().text_size(px(11.5)).text_color(move || palette(dm.get()).danger))
     .child(
-      view().flex_row().gap_1()
+      text(msg)
+        .flex_1()
+        .text_size(px(11.5))
+        .text_color(move || palette(dm.get()).danger),
+    )
+    .child(
+      view()
+        .flex_row()
+        .gap_1()
         .child(action_pill("confirm-cancel", "取消", dm, on_cancel))
-        .child(danger_solid_btn("confirm-ok", confirm_label, dm, on_confirm)),
+        .child(danger_solid_btn(
+          "confirm-ok",
+          confirm_label,
+          dm,
+          on_confirm,
+        )),
     )
 }
 
@@ -3218,7 +4399,12 @@ fn setting_card(dm: Signal<bool>) -> View {
     .bg(move || palette(dm.get()).surface_raised)
 }
 
-fn action_pill(tid: &'static str, label: &'static str, dm: Signal<bool>, on_click: impl Fn() + 'static) -> impl IntoElement {
+fn action_pill(
+  tid: &'static str,
+  label: &'static str,
+  dm: Signal<bool>,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
     .test_id(tid)
     .accessibility_label(label)
@@ -3230,10 +4416,19 @@ fn action_pill(tid: &'static str, label: &'static str, dm: Signal<bool>, on_clic
     .bg(move || palette(dm.get()).surface_base)
     .hover(move |s| s.bg(palette(dm.get_untracked()).surface_hover))
     .on_press(on_click)
-    .child(text(label).text_size(px(12.5)).text_color(move || palette(dm.get()).text_primary))
+    .child(
+      text(label)
+        .text_size(px(12.5))
+        .text_color(move || palette(dm.get()).text_primary),
+    )
 }
 
-fn primary_btn(tid: &'static str, label: &'static str, dm: Signal<bool>, on_click: impl Fn() + 'static) -> impl IntoElement {
+fn primary_btn(
+  tid: &'static str,
+  label: &'static str,
+  dm: Signal<bool>,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
     .test_id(tid)
     .accessibility_label(label)
@@ -3242,10 +4437,20 @@ fn primary_btn(tid: &'static str, label: &'static str, dm: Signal<bool>, on_clic
     .rounded(px(6.0))
     .bg(move || palette(dm.get()).accent)
     .on_press(on_click)
-    .child(text(label).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(nsh_core::color::white()))
+    .child(
+      text(label)
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(nsh_core::color::white()),
+    )
 }
 
-fn danger_outline_btn(tid: &'static str, label: &'static str, dm: Signal<bool>, on_click: impl Fn() + 'static) -> impl IntoElement {
+fn danger_outline_btn(
+  tid: &'static str,
+  label: &'static str,
+  dm: Signal<bool>,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
     .test_id(tid)
     .accessibility_label(label)
@@ -3256,10 +4461,19 @@ fn danger_outline_btn(tid: &'static str, label: &'static str, dm: Signal<bool>, 
     .border_color(move || palette(dm.get()).danger)
     .hover(move |s| s.bg(palette(dm.get_untracked()).danger_wash))
     .on_press(on_click)
-    .child(text(label).text_size(px(12.0)).text_color(move || palette(dm.get()).danger))
+    .child(
+      text(label)
+        .text_size(px(12.0))
+        .text_color(move || palette(dm.get()).danger),
+    )
 }
 
-fn danger_solid_btn(tid: &'static str, label: &'static str, dm: Signal<bool>, on_click: impl Fn() + 'static) -> impl IntoElement {
+fn danger_solid_btn(
+  tid: &'static str,
+  label: &'static str,
+  dm: Signal<bool>,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
     .test_id(tid)
     .accessibility_label(label)
@@ -3268,7 +4482,11 @@ fn danger_solid_btn(tid: &'static str, label: &'static str, dm: Signal<bool>, on
     .rounded(px(6.0))
     .bg(move || palette(dm.get()).danger)
     .on_press(on_click)
-    .child(text(label).text_size(px(12.0)).text_color(nsh_core::color::white()))
+    .child(
+      text(label)
+        .text_size(px(12.0))
+        .text_color(nsh_core::color::white()),
+    )
 }
 
 #[cfg(test)]
@@ -3333,9 +4551,18 @@ mod tests {
     assert_eq!(format_bytes_human(5 * 1024 * 1024), "5.0 MB");
 
     let now = Utc::now();
-    assert_eq!(format_relative_time(now - Duration::seconds(20), now), "刚刚");
-    assert_eq!(format_relative_time(now - Duration::minutes(12), now), "12 分钟前");
-    assert_eq!(format_relative_time(now - Duration::hours(3), now), "3 小时前");
+    assert_eq!(
+      format_relative_time(now - Duration::seconds(20), now),
+      "刚刚"
+    );
+    assert_eq!(
+      format_relative_time(now - Duration::minutes(12), now),
+      "12 分钟前"
+    );
+    assert_eq!(
+      format_relative_time(now - Duration::hours(3), now),
+      "3 小时前"
+    );
     assert_eq!(format_relative_time(now - Duration::days(2), now), "2 天前");
   }
 
@@ -3349,9 +4576,30 @@ mod tests {
 
     let live = vec![mk_view(live_root, None, "folder", "项目", false, now)];
     let deleted = vec![
-      mk_view(del_folder, Some(live_root), "folder", "归档", true, now - Duration::minutes(5)),
-      mk_view(del_sub, Some(del_folder), "folder", "子目录", true, now - Duration::minutes(5)),
-      mk_view(del_page, Some(del_sub), "page", "旧文档", true, now - Duration::minutes(5)),
+      mk_view(
+        del_folder,
+        Some(live_root),
+        "folder",
+        "归档",
+        true,
+        now - Duration::minutes(5),
+      ),
+      mk_view(
+        del_sub,
+        Some(del_folder),
+        "folder",
+        "子目录",
+        true,
+        now - Duration::minutes(5),
+      ),
+      mk_view(
+        del_page,
+        Some(del_sub),
+        "page",
+        "旧文档",
+        true,
+        now - Duration::minutes(5),
+      ),
     ];
 
     let entries = build_trash_root_entries(&deleted, &live, now);

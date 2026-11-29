@@ -96,19 +96,19 @@ fn regression_table_wysiwyg_chrome_handles_expand_bars_and_hscroll() {
     .unwrap();
 }
 
-
-
 #[nsh_core::prelude::component]
 fn TableCellMidCaretHarness() -> impl nsh_core::prelude::IntoElement {
-  use std::{cell::RefCell, rc::Rc};
   use nsh_core::prelude::*;
+  use std::{cell::RefCell, rc::Rc};
 
   let md = "\
 | DGX OS 大版本 | 底层 Ubuntu 版本 | 典型适配硬件与定位 |\n\
 | --- | --- | --- |\n\
 | **DGX OS 7** | **Ubuntu 24.04 LTS** (7.6.0 对应 24.04.5) | 当前 DGX B200 / B300 生产主力基线 |\n";
   let bridge = mica_rust::editor_bridge::MicaDocumentBridge::from_markdown(md);
-  let layouts = Rc::new(RefCell::new(mica_rust::text_geometry::VisibleLayoutCache::default()));
+  let layouts = Rc::new(RefCell::new(
+    mica_rust::text_geometry::VisibleLayoutCache::default(),
+  ));
   let dark_mode = signal(false);
   let page_width = signal(880.0_f32);
   let env = mica_rust::block_views::BlockRenderEnv {
@@ -134,7 +134,9 @@ fn TableCellMidCaretHarness() -> impl nsh_core::prelude::IntoElement {
     inner_drag_hit: Rc::new(std::cell::Cell::new(None)),
     last_pointer_is_touch: signal(false),
     touch_selection_active: signal(false),
-    touch_tap_tracker: Rc::new(RefCell::new(mica_rust::touch_selection::TouchTapTracker::default())),
+    touch_tap_tracker: Rc::new(RefCell::new(
+      mica_rust::touch_selection::TouchTapTracker::default(),
+    )),
   };
   let structure_rev = bridge.structure_rev_signal();
   let br_count = bridge.clone();
@@ -168,8 +170,7 @@ fn TableCellMidCaretHarness() -> impl nsh_core::prelude::IntoElement {
 #[test]
 fn regression_table_cell_mid_click_places_caret_in_middle_and_drag_selects_substring() {
   use nsh_core::{
-    EventKind, EventPayload, MouseButton, MouseEvent, PayloadValue, PressEvent,
-    geometry::point,
+    EventKind, EventPayload, MouseButton, MouseEvent, PayloadValue, PressEvent, geometry::point,
     keymap::Modifiers,
   };
 
@@ -437,5 +438,3 @@ fn regression_table_default_fits_page_live_column_drag_and_right_edge_resize() {
     title_box.size.width.0
   );
 }
-
-

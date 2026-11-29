@@ -214,7 +214,12 @@ pub(crate) fn editor_header_view(
           "ed-bold",
           "加粗 (Ctrl+B)",
           dark_mode,
-          computed(move || active_marks.get().iter().any(|m| m == "bold" || m == "strong")),
+          computed(move || {
+            active_marks
+              .get()
+              .iter()
+              .any(|m| m == "bold" || m == "strong")
+          }),
           move || b_bold.toggle_mark("bold"),
           mica_icons::bold_icon,
         ))
@@ -222,7 +227,12 @@ pub(crate) fn editor_header_view(
           "ed-italic",
           "斜体 (Ctrl+I)",
           dark_mode,
-          computed(move || active_marks.get().iter().any(|m| m == "italic" || m == "em")),
+          computed(move || {
+            active_marks
+              .get()
+              .iter()
+              .any(|m| m == "italic" || m == "em")
+          }),
           move || b_italic.toggle_mark("italic"),
           mica_icons::italic_icon,
         ))
@@ -425,7 +435,9 @@ pub(crate) fn editor_header_view(
                       .gap_1()
                       .child(
                         text(move || hb1.workspace_name.get())
-                          .text_size(move || px((13.5 * crate::mica_theme::ui_scale_factor()).round()))
+                          .text_size(move || {
+                            px((13.5 * crate::mica_theme::ui_scale_factor()).round())
+                          })
                           .text_color(move || palette(dark_mode.get()).text_muted)
                           .truncate(),
                       )
@@ -444,12 +456,16 @@ pub(crate) fn editor_header_view(
                               .gap_1()
                               .child(
                                 text(">")
-                                  .text_size(move || px((12.5 * crate::mica_theme::ui_scale_factor()).round()))
+                                  .text_size(move || {
+                                    px((12.5 * crate::mica_theme::ui_scale_factor()).round())
+                                  })
                                   .text_color(move || palette(dark_mode.get()).text_ghost),
                               )
                               .child(
                                 text(move || hb_f2.folder_name.get())
-                                  .text_size(move || px((13.5 * crate::mica_theme::ui_scale_factor()).round()))
+                                  .text_size(move || {
+                                    px((13.5 * crate::mica_theme::ui_scale_factor()).round())
+                                  })
                                   .text_color(move || palette(dark_mode.get()).text_muted)
                                   .truncate(),
                               )
@@ -458,7 +474,9 @@ pub(crate) fn editor_header_view(
                       ))
                       .child(
                         text(">")
-                          .text_size(move || px((12.5 * crate::mica_theme::ui_scale_factor()).round()))
+                          .text_size(move || {
+                            px((12.5 * crate::mica_theme::ui_scale_factor()).round())
+                          })
                           .text_color(move || palette(dark_mode.get()).text_ghost),
                       )
                   }
@@ -541,10 +559,13 @@ pub(crate) fn editor_header_view(
               }
             })),
         )
-        .child(when(move || show_format_bar.get() && header_single_row.get(), {
-          let fb = fmt_bar_inline.clone();
-          move || fb()
-        }))
+        .child(when(
+          move || show_format_bar.get() && header_single_row.get(),
+          {
+            let fb = fmt_bar_inline.clone();
+            move || fb()
+          },
+        ))
         .child(
           // Right cluster: fixed status icon + right-sidebar toggle + whiteboard + share (cloud) + copy link + favorite + more
           view()
@@ -552,47 +573,56 @@ pub(crate) fn editor_header_view(
             .flex_row()
             .items_center()
             .gap(px(2.0))
-            .child(when(move || !header_compact.get(), move || {
-              crate::tooltip::with_dynamic_tooltip(
-                view()
-                  .test_id("ed-sync-status")
-                  .w(px(28.0))
-                  .h(px(28.0))
-                  .flex_shrink_0()
-                  .items_center()
-                  .justify_center()
-                  .rounded(px(5.0))
-                  .child(dynamic(move || {
-                    let p = palette(dark_mode.get());
-                    let badge = sync_badge.get();
-                    let (state_tid, icon) = if !badge.trim().is_empty() {
-                      match sync_phase.get() {
-                        mica_sync::SyncPhase::Syncing => {
-                          ("ed-sync-status-syncing", mica_icons::refresh_icon(p.accent_hex))
+            .child(when(
+              move || !header_compact.get(),
+              move || {
+                crate::tooltip::with_dynamic_tooltip(
+                  view()
+                    .test_id("ed-sync-status")
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .child(dynamic(move || {
+                      let p = palette(dark_mode.get());
+                      let badge = sync_badge.get();
+                      let (state_tid, icon) = if !badge.trim().is_empty() {
+                        match sync_phase.get() {
+                          mica_sync::SyncPhase::Syncing => (
+                            "ed-sync-status-syncing",
+                            mica_icons::refresh_icon(p.accent_hex),
+                          ),
+                          mica_sync::SyncPhase::Offline => (
+                            "ed-sync-status-offline",
+                            mica_icons::cloud_off(p.warning_hex),
+                          ),
+                          mica_sync::SyncPhase::Synced => (
+                            "ed-sync-status-synced",
+                            mica_icons::cloud_check(p.text_muted_hex),
+                          ),
                         }
-                        mica_sync::SyncPhase::Offline => {
-                          ("ed-sync-status-offline", mica_icons::cloud_off(p.warning_hex))
-                        }
-                        mica_sync::SyncPhase::Synced => {
-                          ("ed-sync-status-synced", mica_icons::cloud_check(p.text_muted_hex))
-                        }
-                      }
-                    } else {
-                      ("ed-sync-status-local", mica_icons::check_icon(p.text_faint_hex))
-                    };
-                    let a11y_label = format_sync_status_tooltip(&badge, &last_edited.get());
-                    view()
-                      .test_id(state_tid)
-                      .label(a11y_label)
-                      .w_full()
-                      .h_full()
-                      .items_center()
-                      .justify_center()
-                      .child(icon)
-                  })),
-                move || format_sync_status_tooltip(&sync_badge.get(), &last_edited.get()),
-              )
-            }))
+                      } else {
+                        (
+                          "ed-sync-status-local",
+                          mica_icons::check_icon(p.text_faint_hex),
+                        )
+                      };
+                      let a11y_label = format_sync_status_tooltip(&badge, &last_edited.get());
+                      view()
+                        .test_id(state_tid)
+                        .label(a11y_label)
+                        .w_full()
+                        .h_full()
+                        .items_center()
+                        .justify_center()
+                        .child(icon)
+                    })),
+                  move || format_sync_status_tooltip(&sync_badge.get(), &last_edited.get()),
+                )
+              },
+            ))
             .child(toolbar_btn(
               "toggle-right-panel-btn",
               "页面大纲与信息",
@@ -637,11 +667,14 @@ pub(crate) fn editor_header_view(
                     .child(dynamic(move || {
                       lock_icon(palette(dark_mode.get()).text_muted_hex)
                     }))
-                    .child(when(move || !header_compact.get(), move || {
-                      text("共享")
-                        .text_size(px(12.0))
-                        .text_color(move || palette(dark_mode.get()).text_primary)
-                    })),
+                    .child(when(
+                      move || !header_compact.get(),
+                      move || {
+                        text("共享")
+                          .text_size(px(12.0))
+                          .text_color(move || palette(dark_mode.get()).text_primary)
+                      },
+                    )),
                   "共享页面",
                 )
               }
@@ -703,7 +736,13 @@ pub(crate) fn editor_header_view(
                     mica_icons::star_icon(p.text_muted_hex)
                   }
                 })),
-              move || if is_fav.get_untracked() { "取消收藏" } else { "收藏" },
+              move || {
+                if is_fav.get_untracked() {
+                  "取消收藏"
+                } else {
+                  "收藏"
+                }
+              },
             ))
             .child(toolbar_btn_with_ref(
               "ed-more",
@@ -716,37 +755,40 @@ pub(crate) fn editor_header_view(
             )),
         ),
     )
-    .child(when(move || show_format_bar.get() && !header_single_row.get(), {
-      let fb = fmt_bar_second.clone();
-      move || {
-        let fb = fb.clone();
-        dynamic(move || {
-          let scrollable = format_bar_scroll.get();
-          let row = view()
-            .w_full()
-            .h(px(36.0))
-            .px_3()
-            .flex_row()
-            .items_center()
-            .border_t_1()
-            .border_color(move || palette(dark_mode.get()).border_subtle);
-          if scrollable {
-            row.child(
-              scroll()
-                .test_id("ed-format-bar-scroll")
-                .horizontal()
-                .scrollbar(false)
-                .flex_1()
-                .min_w(px(0.0))
-                .h_full()
-                .child(view().h_full().flex_row().items_center().child(fb())),
-            )
-          } else {
-            row.justify_center().child(fb())
-          }
-        })
-      }
-    }))
+    .child(when(
+      move || show_format_bar.get() && !header_single_row.get(),
+      {
+        let fb = fmt_bar_second.clone();
+        move || {
+          let fb = fb.clone();
+          dynamic(move || {
+            let scrollable = format_bar_scroll.get();
+            let row = view()
+              .w_full()
+              .h(px(36.0))
+              .px_3()
+              .flex_row()
+              .items_center()
+              .border_t_1()
+              .border_color(move || palette(dark_mode.get()).border_subtle);
+            if scrollable {
+              row.child(
+                scroll()
+                  .test_id("ed-format-bar-scroll")
+                  .horizontal()
+                  .scrollbar(false)
+                  .flex_1()
+                  .min_w(px(0.0))
+                  .h_full()
+                  .child(view().h_full().flex_row().items_center().child(fb())),
+              )
+            } else {
+              row.justify_center().child(fb())
+            }
+          })
+        }
+      },
+    ))
 }
 
 #[cfg(test)]

@@ -46,7 +46,6 @@ fn regression_recycle_bin_hidden_copy_path_appearance_and_board_click_edit() {
   app.press("id:board-done-btn").unwrap();
 }
 
-
 #[test]
 fn regression_narrow_viewport_drawers_and_touch_bar() {
   let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
@@ -62,7 +61,10 @@ fn regression_narrow_viewport_drawers_and_touch_bar() {
   app.wait_for("id:narrow-tab-popover").unwrap();
   app.press("id:narrow-tab-switcher").unwrap();
   app
-    .wait_for_gone("id:narrow-tab-popover", std::time::Duration::from_millis(600))
+    .wait_for_gone(
+      "id:narrow-tab-popover",
+      std::time::Duration::from_millis(600),
+    )
     .unwrap();
 
   // 2. Opening sidebar on narrow viewport mounts overlay drawer + dismissible backdrop (CAP-16-05).
@@ -70,7 +72,10 @@ fn regression_narrow_viewport_drawers_and_touch_bar() {
   app.wait_for("id:mobile-left-drawer").unwrap();
   app.press("id:mobile-left-drawer-backdrop").unwrap();
   app
-    .wait_for_gone("id:mobile-left-drawer", std::time::Duration::from_millis(600))
+    .wait_for_gone(
+      "id:mobile-left-drawer",
+      std::time::Duration::from_millis(600),
+    )
     .unwrap();
 
   // 3. Selecting text on narrow viewport mounts compact touch selection action bar
@@ -85,13 +90,18 @@ fn regression_narrow_viewport_drawers_and_touch_bar() {
   // 4. Pressing `touch-sel-copy` copies selection, clears it, and dismisses bar + handles.
   app.press("id:touch-sel-copy").unwrap();
   app
-    .wait_for_gone("id:touch-selection-bar", std::time::Duration::from_millis(600))
+    .wait_for_gone(
+      "id:touch-selection-bar",
+      std::time::Duration::from_millis(600),
+    )
     .unwrap();
   app
-    .wait_for_gone("id:touch-handle-start", std::time::Duration::from_millis(600))
+    .wait_for_gone(
+      "id:touch-handle-start",
+      std::time::Duration::from_millis(600),
+    )
     .unwrap();
 }
-
 
 #[test]
 fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports() {
@@ -135,7 +145,10 @@ fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports
   );
   app.press("id:emoji-picker-dismiss").unwrap();
   app
-    .wait_for_gone("id:emoji-picker-modal", std::time::Duration::from_millis(800))
+    .wait_for_gone(
+      "id:emoji-picker-modal",
+      std::time::Duration::from_millis(800),
+    )
     .unwrap();
 
   // 3. "移动到工作区" dialog MUST NOT be blank/collapsed (body renders visible copy with real height).
@@ -143,7 +156,9 @@ fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports
   app.wait_for("id:ctx-transfer-move").unwrap();
   app.press("id:ctx-transfer-move").unwrap();
   app.wait_for("id:transfer-dialog-panel").unwrap();
-  app.wait_for("当前没有其他目标工作区，请先在左上角工作区切换器中新建一个工作区。").unwrap();
+  app
+    .wait_for("当前没有其他目标工作区，请先在左上角工作区切换器中新建一个工作区。")
+    .unwrap();
   let t_nodes = app.screen().layout_nodes();
   let t_panel = t_nodes
     .iter()
@@ -157,7 +172,10 @@ fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports
   );
   app.press("id:transfer-close-btn").unwrap();
   app
-    .wait_for_gone("id:transfer-dialog-panel", std::time::Duration::from_millis(800))
+    .wait_for_gone(
+      "id:transfer-dialog-panel",
+      std::time::Duration::from_millis(800),
+    )
     .unwrap();
 
   // 4. Folder backup (`ctx-export-backup`) & page Markdown export (`ctx-export-page-md`)
@@ -172,7 +190,6 @@ fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports
   app.press("id:ctx-export-page-md").unwrap();
   app.wait_for("已导出 Markdown").unwrap();
 }
-
 
 #[test]
 fn regression_sidebar_folders_collapse_on_workspace_open_and_table_spacing_is_compact() {
@@ -275,14 +292,9 @@ fn regression_sidebar_folders_collapse_on_workspace_open_and_table_spacing_is_co
   );
 }
 
-
 #[test]
 fn regression_sidebar_multi_select_preserves_blue_bg_on_hover() {
-  use nsh_core::{
-    EventKind, EventPayload, PressEvent,
-    geometry::point,
-    keymap::Modifiers,
-  };
+  use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
 
   let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
@@ -305,7 +317,10 @@ fn regression_sidebar_multi_select_preserves_blue_bg_on_hover() {
       .into_iter()
       .find(|n| n.test_id.as_deref() == Some(test_id))
       .unwrap_or_else(|| panic!("{test_id} must be laid out"));
-    let center_local = point(px(node.bounds.size.width.0 * 0.5), px(node.bounds.size.height.0 * 0.5));
+    let center_local = point(
+      px(node.bounds.size.width.0 * 0.5),
+      px(node.bounds.size.height.0 * 0.5),
+    );
     let center_page = point(
       node.bounds.origin.x + center_local.x,
       node.bounds.origin.y + center_local.y,
@@ -316,7 +331,10 @@ fn regression_sidebar_multi_select_preserves_blue_bg_on_hover() {
       EventPayload::Press(PressEvent {
         position: center_local,
         page_position: center_page,
-        modifiers: Modifiers { shift: true, ..Modifiers::default() },
+        modifiers: Modifiers {
+          shift: true,
+          ..Modifiers::default()
+        },
         clicks: 1,
       }),
     );
@@ -393,7 +411,6 @@ fn regression_sidebar_multi_select_preserves_blue_bg_on_hover() {
     "hovering an unselected sidebar row must use surface_hover"
   );
 }
-
 
 #[test]
 fn regression_sidebar_located_creation_placement() {
@@ -575,11 +592,7 @@ fn regression_sidebar_located_creation_placement() {
 
 #[test]
 fn regression_untitled_placeholder_folder_rename_and_batch_delete() {
-  use nsh_core::{
-    EventKind, EventPayload, PressEvent,
-    geometry::point,
-    keymap::Modifiers,
-  };
+  use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
 
   let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
@@ -595,7 +608,10 @@ fn regression_untitled_placeholder_folder_rename_and_batch_delete() {
       .into_iter()
       .find(|n| n.test_id.as_deref() == Some(test_id))
       .unwrap_or_else(|| panic!("{test_id} must be laid out"));
-    let center_local = point(px(node.bounds.size.width.0 * 0.5), px(node.bounds.size.height.0 * 0.5));
+    let center_local = point(
+      px(node.bounds.size.width.0 * 0.5),
+      px(node.bounds.size.height.0 * 0.5),
+    );
     let center_page = point(
       node.bounds.origin.x + center_local.x,
       node.bounds.origin.y + center_local.y,
@@ -625,14 +641,20 @@ fn regression_untitled_placeholder_folder_rename_and_batch_delete() {
   app.wait_for("新页面").unwrap();
   app.wait_for("id:sidebar-row-2").unwrap();
   assert!(
-    !app.screen().texts().iter().any(|t| t.starts_with("新页面 ")),
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.starts_with("新页面 ")),
     "new page must not carry a numeric suffix: {:?}",
     app.screen().texts()
   );
 
   // Page title input starts empty (gray placeholder `"新页面"`); typing directly yields exact title.
   app.wait_for("新页面").unwrap();
-  app.type_text("id:page-title-input", "直接输入标题").unwrap();
+  app
+    .type_text("id:page-title-input", "直接输入标题")
+    .unwrap();
   app.wait_for("直接输入标题").unwrap();
   assert!(
     !app.shows("新页面直接输入标题"),
@@ -664,7 +686,10 @@ fn regression_untitled_placeholder_folder_rename_and_batch_delete() {
   click_row_with_mods(
     &mut app,
     "sidebar-row-2",
-    Modifiers { shift: true, ..Modifiers::default() },
+    Modifiers {
+      shift: true,
+      ..Modifiers::default()
+    },
   );
 
   app.hover("id:sidebar-row-1").unwrap();
@@ -695,7 +720,6 @@ fn regression_untitled_placeholder_folder_rename_and_batch_delete() {
     "deleted page and folder must remain deleted so only 知识库 (row 0) and 新文件夹 (row 1) exist"
   );
 }
-
 
 #[test]
 fn regression_page_more_menu_dismisses_on_outside_click_anchor_and_escape() {
@@ -740,7 +764,6 @@ fn regression_page_more_menu_dismisses_on_outside_click_anchor_and_escape() {
     .unwrap();
 }
 
-
 #[test]
 fn regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_more_menu() {
   let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
@@ -779,7 +802,6 @@ fn regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_mor
   app.wait_for("id:page-menu-copy-path").unwrap();
 }
 
-
 #[test]
 fn regression_workspace_row_menu_floats_in_overlay_without_pushing_rows() {
   let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
@@ -796,7 +818,10 @@ fn regression_workspace_row_menu_floats_in_overlay_without_pushing_rows() {
   app.type_text("id:ws-create-input", "第二工作区").unwrap();
   app.press("id:ws-create-confirm").unwrap();
   app
-    .wait_for_gone("id:workspace-switcher-popover", std::time::Duration::from_millis(600))
+    .wait_for_gone(
+      "id:workspace-switcher-popover",
+      std::time::Duration::from_millis(600),
+    )
     .unwrap();
 
   app.press("id:workspace-switcher-btn").unwrap();
@@ -834,7 +859,6 @@ fn regression_workspace_row_menu_floats_in_overlay_without_pushing_rows() {
   );
 }
 
-
 #[test]
 fn regression_ctrl_wheel_and_shortcuts_zoom_within_bounds() {
   use nsh_core::geometry::point;
@@ -866,7 +890,6 @@ fn regression_ctrl_wheel_and_shortcuts_zoom_within_bounds() {
   app.wait_for("100%").unwrap();
 }
 
-
 #[test]
 fn regression_escape_closes_settings_and_layered_about_modal() {
   let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
@@ -890,7 +913,9 @@ fn regression_escape_closes_settings_and_layered_about_modal() {
   app.wait_for("id:settings-panel").unwrap();
   app.press("id:settings-tab-data").unwrap();
   app.wait_for("id:settings-import-path-input").unwrap();
-  app.type_text("id:settings-import-path-input", "test").unwrap();
+  app
+    .type_text("id:settings-import-path-input", "test")
+    .unwrap();
 
   app.press_key("escape").unwrap();
   app
@@ -908,7 +933,6 @@ fn regression_escape_closes_settings_and_layered_about_modal() {
     .wait_for_gone("id:about-modal", std::time::Duration::from_millis(800))
     .unwrap();
 }
-
 
 mod sidebar_update_tests {
   use std::{cell::RefCell, rc::Rc};
@@ -1016,10 +1040,12 @@ fn regression_sidebar_update_button_shows_when_update_available_and_triggers_act
 
   app.press("id:test-clear-update").unwrap();
   app
-    .wait_for_gone("id:sidebar-update-btn", std::time::Duration::from_millis(800))
+    .wait_for_gone(
+      "id:sidebar-update-btn",
+      std::time::Duration::from_millis(800),
+    )
     .unwrap();
 }
-
 
 #[test]
 fn regression_new_page_focuses_title_and_new_folder_starts_inline_rename() {
@@ -1036,14 +1062,9 @@ fn regression_new_page_focuses_title_and_new_folder_starts_inline_rename() {
   app.press_keys(&["n", "e", "w"]).unwrap();
   app.wait_for("new").unwrap();
   assert!(
-    app
-      .screen()
-      .layout_nodes()
-      .iter()
-      .any(|n| {
-        n.text.as_ref().is_some_and(|t| t.text.text == "new")
-          && n.bounds.origin.x < px(280.0)
-      }),
+    app.screen().layout_nodes().iter().any(|n| {
+      n.text.as_ref().is_some_and(|t| t.text.text == "new") && n.bounds.origin.x < px(280.0)
+    }),
     "typing after creating a new page must update the page title (reflected in sidebar), not body"
   );
 
@@ -1080,7 +1101,9 @@ fn regression_new_page_focuses_title_and_new_folder_starts_inline_rename() {
   //    outside the sidebar) releases inline rename mode and commits the typed name cleanly.
   app.press("id:new-folder-btn").unwrap();
   app.wait_for("id:sidebar-inline-rename-input").unwrap();
-  app.press_keys(&["b", "l", "u", "r", "-", "o", "k"]).unwrap();
+  app
+    .press_keys(&["b", "l", "u", "r", "-", "o", "k"])
+    .unwrap();
   app.press("id:editor-bottom-append-zone").unwrap();
   app
     .wait_for_gone(
@@ -1126,5 +1149,3 @@ fn regression_new_page_focuses_title_and_new_folder_starts_inline_rename() {
     .unwrap();
   app.wait_for("margin").unwrap();
 }
-
-

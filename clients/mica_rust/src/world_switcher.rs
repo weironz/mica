@@ -153,10 +153,7 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
   let suffix = &rest[authority_end..];
 
   // Reject userinfo or query/fragment in base server origins.
-  if authority.is_empty()
-    || authority.contains('@')
-    || suffix.contains('?')
-    || suffix.contains('#')
+  if authority.is_empty() || authority.contains('@') || suffix.contains('?') || suffix.contains('#')
   {
     return Err(INVALID_ERR.to_string());
   }
@@ -367,13 +364,10 @@ fn web_sign_in_page(
                     ),
                 ),
             )
-            .child(when(
-              move || can_close.get(),
-              {
-                let on_close = on_close.clone();
-                move || close_icon_button(dark_mode, on_close.clone())
-              },
-            )),
+            .child(when(move || can_close.get(), {
+              let on_close = on_close.clone();
+              move || close_icon_button(dark_mode, on_close.clone())
+            })),
         )
         .child(server_status_chip(state.clone()))
         .child(auth_form(
@@ -547,13 +541,10 @@ fn desktop_env_list_view(
                 .text_color(move || palette(dark_mode.get()).text_primary),
             ),
         )
-        .child(when(
-          move || can_close.get(),
-          {
-            let on_close = on_close.clone();
-            move || close_icon_button(dark_mode, on_close.clone())
-          },
-        )),
+        .child(when(move || can_close.get(), {
+          let on_close = on_close.clone();
+          move || close_icon_button(dark_mode, on_close.clone())
+        })),
     )
     .child(
       // Body list
@@ -899,17 +890,16 @@ fn desktop_env_list_view(
                                         }),
                                     )
                                     .child(
-                                      text(subtitle)
-                                        .truncate()
-                                        .text_size(px(11.5))
-                                        .text_color(move || {
+                                      text(subtitle).truncate().text_size(px(11.5)).text_color(
+                                        move || {
                                           let p = palette(dark_mode.get());
                                           if is_active && !is_signed_in {
                                             p.warning
                                           } else {
                                             p.text_muted
                                           }
-                                        }),
+                                        },
+                                      ),
                                     ),
                                 ),
                             ),
@@ -1239,13 +1229,10 @@ fn desktop_auth_view(
               .text_color(move || palette(dark_mode.get()).text_primary),
             ),
         )
-        .child(when(
-          move || can_close.get(),
-          {
-            let on_close = on_close.clone();
-            move || close_icon_button(dark_mode, on_close.clone())
-          },
-        )),
+        .child(when(move || can_close.get(), {
+          let on_close = on_close.clone();
+          move || close_icon_button(dark_mode, on_close.clone())
+        })),
     )
     .child(
       view()
@@ -1486,38 +1473,35 @@ fn auth_form(
           .text_color(move || palette(dark_mode.get()).text_primary),
       ),
     )
-    .child(when(
-      move || auth_mode.get() == AUTH_MODE_REGISTER,
-      {
-        let submit = submit_form.clone();
-        move || {
-          form_field(
-            "显示名称（可选）",
-            dark_mode,
-            input()
-              .test_id("world-auth-display-name")
-              .value(move || display_name_draft.get())
-              .placeholder("怎么称呼你")
-              .readonly(move || busy.get())
-              .submit_behavior(SubmitBehavior::Submit)
-              .on_change(move |v: &str| display_name_draft.set(v.to_owned()))
-              .on_submit({
-                let submit = submit.clone();
-                move |_: &str| submit()
-              })
-              .w_full()
-              .h(px(38.0))
-              .px(px(11.0))
-              .rounded(px(8.0))
-              .border_1()
-              .border_color(move || palette(dark_mode.get()).border_normal)
-              .bg(move || palette(dark_mode.get()).surface_base)
-              .text_size(px(13.5))
-              .text_color(move || palette(dark_mode.get()).text_primary),
-          )
-        }
-      },
-    ))
+    .child(when(move || auth_mode.get() == AUTH_MODE_REGISTER, {
+      let submit = submit_form.clone();
+      move || {
+        form_field(
+          "显示名称（可选）",
+          dark_mode,
+          input()
+            .test_id("world-auth-display-name")
+            .value(move || display_name_draft.get())
+            .placeholder("怎么称呼你")
+            .readonly(move || busy.get())
+            .submit_behavior(SubmitBehavior::Submit)
+            .on_change(move |v: &str| display_name_draft.set(v.to_owned()))
+            .on_submit({
+              let submit = submit.clone();
+              move |_: &str| submit()
+            })
+            .w_full()
+            .h(px(38.0))
+            .px(px(11.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(move || palette(dark_mode.get()).border_normal)
+            .bg(move || palette(dark_mode.get()).surface_base)
+            .text_size(px(13.5))
+            .text_color(move || palette(dark_mode.get()).text_primary),
+        )
+      }
+    }))
     .child(
       // Password field
       form_field(
@@ -1810,7 +1794,11 @@ fn error_circle_icon(color: &str) -> Svg {
 }
 
 fn arrow_back_icon(color: &str) -> Svg {
-  stroked_icon(16.0, color, r##"<path d="M15 10H5M9.5 5.5L5 10L9.5 14.5"/>"##)
+  stroked_icon(
+    16.0,
+    color,
+    r##"<path d="M15 10H5M9.5 5.5L5 10L9.5 14.5"/>"##,
+  )
 }
 
 #[cfg(test)]

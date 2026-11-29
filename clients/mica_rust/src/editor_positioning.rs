@@ -56,7 +56,10 @@ pub fn schedule_ime_sink_pos_update(
     let tref = cache.text_refs.get(&bid).copied();
     let rref = cache.row_refs.get(&bid).map(|(_, r)| *r);
     let measure = text_measurer();
-    let block_text = bridge.block_at(pos.node).map(|b| b.text).unwrap_or_default();
+    let block_text = bridge
+      .block_at(pos.node)
+      .map(|b| b.text)
+      .unwrap_or_default();
     let caret = cache.blocks.get(&bid).map(|info| {
       let lines = cache.resolve_lines_cached(
         &bid,
@@ -133,7 +136,10 @@ pub fn schedule_slash_anchor_update(
     let tref = cache.text_refs.get(&bid).copied();
     let rref = cache.row_refs.get(&bid).map(|(_, r)| *r);
     let measure = text_measurer();
-    let block_text = bridge.block_at(pos.node).map(|b| b.text).unwrap_or_default();
+    let block_text = bridge
+      .block_at(pos.node)
+      .map(|b| b.text)
+      .unwrap_or_default();
     let caret = cache.blocks.get(&bid).map(|info| {
       let lines = resolve_lines_for_block(
         Some(info),
@@ -216,8 +222,16 @@ pub fn schedule_bubble_anchor_update(
       .map(|b| b.text)
       .unwrap_or_default();
     let b_len = utf16_len(&block_text);
-    let s_u16 = if target_idx == start_p.node { start_p.offset } else { 0 };
-    let e_u16 = if target_idx == end_p.node { end_p.offset } else { b_len.max(1) };
+    let s_u16 = if target_idx == start_p.node {
+      start_p.offset
+    } else {
+      0
+    };
+    let e_u16 = if target_idx == end_p.node {
+      end_p.offset
+    } else {
+      b_len.max(1)
+    };
     let cache = layouts.borrow();
     let measure = text_measurer();
     cache.blocks.get(&bid).and_then(|info| {
@@ -234,14 +248,8 @@ pub fn schedule_bubble_anchor_update(
         info.line_height.max(24.0),
         &measure,
       );
-      let rects = selection_rects_for_range(
-        &lines,
-        s_u16,
-        e_u16,
-        &info.font,
-        info.line_height,
-        &measure,
-      );
+      let rects =
+        selection_rects_for_range(&lines, s_u16, e_u16, &info.font, info.line_height, &measure);
       rects.first().copied()
     })
   };
@@ -321,7 +329,10 @@ pub fn schedule_touch_handles_update(
     let cache = layouts.borrow();
     let row_ref = cache.row_refs.get(&bid).map(|(_, r)| *r);
     let text_ref = cache.text_refs.get(&bid).copied();
-    let block_text = bridge.block_at(pos.node).map(|b| b.text).unwrap_or_default();
+    let block_text = bridge
+      .block_at(pos.node)
+      .map(|b| b.text)
+      .unwrap_or_default();
     let b_len = utf16_len(&block_text);
     let local_pt = cache.blocks.get(&bid).and_then(|info| {
       let (s_u16, e_u16) = if start_p.node == end_p.node {
@@ -339,14 +350,8 @@ pub fn schedule_touch_handles_update(
         info.line_height.max(24.0),
         &measure,
       );
-      let rects = selection_rects_for_range(
-        &lines,
-        s_u16,
-        e_u16,
-        &info.font,
-        info.line_height,
-        &measure,
-      );
+      let rects =
+        selection_rects_for_range(&lines, s_u16, e_u16, &info.font, info.line_height, &measure);
       if is_start {
         rects.first().map(|&(rx, ry, _, rh)| (rx, ry + rh))
       } else {
@@ -394,7 +399,10 @@ pub fn schedule_touch_handles_update(
         if is_start {
           (bx + 24.0, by + rm.frame.size.height.0)
         } else {
-          (bx + (rm.frame.size.width.0 - 24.0).max(24.0), by + rm.frame.size.height.0)
+          (
+            bx + (rm.frame.size.width.0 - 24.0).max(24.0),
+            by + rm.frame.size.height.0,
+          )
         }
       } else {
         return None;
@@ -520,175 +528,179 @@ pub fn inline_math_popover_view(
   bridge: Rc<MicaDocumentBridge>,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
-  when(move || edit_sig.get().is_some(), move || {
-    let br_save = bridge.clone();
-    let br_enter = bridge.clone();
-    let br_del = bridge.clone();
-    let br_cancel = bridge.clone();
-    let (ax, ay) = anchor.get();
-    let left = ax.clamp(12.0, 420.0);
-    let top = (ay + 28.0).max(16.0);
+  when(
+    move || edit_sig.get().is_some(),
+    move || {
+      let br_save = bridge.clone();
+      let br_enter = bridge.clone();
+      let br_del = bridge.clone();
+      let br_cancel = bridge.clone();
+      let (ax, ay) = anchor.get();
+      let left = ax.clamp(12.0, 420.0);
+      let top = (ay + 28.0).max(16.0);
 
-    view()
-      .test_id("inline-math-popover")
-      .absolute()
-      .left(px(left))
-      .top(px(top))
-      .w(px(320.0))
-      .p(px(10.0))
-      .gap(px(8.0))
-      .rounded(px(10.0))
-      .border_1()
-      .border_color(move || palette(dark_mode.get()).border_normal)
-      .bg(move || palette(dark_mode.get()).surface_overlay)
-      .z_index(40)
-      .child(
-        // Live RaTeX inline SVG preview
-        view()
-          .w_full()
-          .min_h(px(34.0))
-          .px_2()
-          .py_1()
-          .rounded(px(6.0))
-          .bg(move || palette(dark_mode.get()).surface_sunken)
-          .items_center()
-          .justify_center()
-          .child(dynamic(move || {
-            let _ = crate::preview_render::preview_rev().get();
-            let src = edit_sig.get().map(|e| e.draft).unwrap_or_default();
-            let p = palette(dark_mode.get());
-            if src.trim().is_empty() {
-              text("输入 LaTeX 行内公式")
-                .text_size(px(12.0))
-                .text_color(p.text_faint)
-                .into_element()
-            } else if let Some(m) = crate::preview_render::render_math_cached(
-              src.trim(),
-              false,
-              p.text_primary_hex,
-            ) {
-              let w = (m.width * 18.0).clamp(16.0, 290.0) as f32;
-              let h = (m.height * 18.0).clamp(18.0, 84.0) as f32;
-              svg(ImageSrc::svg_markup(&m.svg)).w(px(w)).h(px(h)).into_element()
-            } else {
-              text(src)
-                .text_size(px(13.0))
-                .text_color(p.accent)
-                .into_element()
-            }
-          })),
-      )
-      .child(
-        input()
-          .test_id("inline-math-input")
-          .placeholder("例如: E = mc^2")
-          .submit_behavior(SubmitBehavior::Submit)
-          .w_full()
-          .h(px(30.0))
-          .px_2()
-          .rounded(px(6.0))
-          .border_1()
-          .border_color(move || palette(dark_mode.get()).border_normal)
-          .bg(move || palette(dark_mode.get()).surface_base)
-          .text_size(px(12.5))
-          .text_color(move || palette(dark_mode.get()).text_primary)
-          .value(move || edit_sig.get().map(|e| e.draft).unwrap_or_default())
-          .on_change(move |v: &str| {
-            if let Some(mut cur) = edit_sig.get_untracked() {
-              cur.draft = v.to_owned();
-              edit_sig.set(Some(cur));
-            }
-          })
-          .on_submit(move |v: &str| {
-            if let Some(cur) = edit_sig.get_untracked() {
-              br_enter.dispatch(EditorCommand::SetInlineMath {
-                block_index: cur.block_index,
-                start: cur.start,
-                end: cur.end,
-                source: v.trim().to_owned(),
-              });
-              edit_sig.set(None);
-              br_enter.request_focus();
-            }
-          }),
-      )
-      .child(
-        view()
-          .w_full()
-          .flex_row()
-          .items_center()
-          .justify_between()
-          .child(
-            button()
-              .test_id("inline-math-delete")
-              .h(px(26.0))
-              .px_2()
-              .rounded(px(5.0))
-              .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-              .on_press(move || {
-                if let Some(cur) = edit_sig.get_untracked() {
-                  br_del.dispatch(EditorCommand::SetInlineMath {
-                    block_index: cur.block_index,
-                    start: cur.start,
-                    end: cur.end,
-                    source: String::new(),
-                  });
-                  edit_sig.set(None);
-                  br_del.request_focus();
-                }
-              })
-              .child(
-                text("删除")
+      view()
+        .test_id("inline-math-popover")
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px(320.0))
+        .p(px(10.0))
+        .gap(px(8.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(move || palette(dark_mode.get()).border_normal)
+        .bg(move || palette(dark_mode.get()).surface_overlay)
+        .z_index(40)
+        .child(
+          // Live RaTeX inline SVG preview
+          view()
+            .w_full()
+            .min_h(px(34.0))
+            .px_2()
+            .py_1()
+            .rounded(px(6.0))
+            .bg(move || palette(dark_mode.get()).surface_sunken)
+            .items_center()
+            .justify_center()
+            .child(dynamic(move || {
+              let _ = crate::preview_render::preview_rev().get();
+              let src = edit_sig.get().map(|e| e.draft).unwrap_or_default();
+              let p = palette(dark_mode.get());
+              if src.trim().is_empty() {
+                text("输入 LaTeX 行内公式")
                   .text_size(px(12.0))
-                  .text_color(move || palette(dark_mode.get()).danger),
-              ),
-          )
-          .child(
-            view()
-              .flex_row()
-              .items_center()
-              .gap(px(6.0))
-              .child(
-                button()
-                  .test_id("inline-math-cancel")
-                  .h(px(26.0))
-                  .px_2()
-                  .rounded(px(5.0))
-                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                  .on_press(move || {
+                  .text_color(p.text_faint)
+                  .into_element()
+              } else if let Some(m) =
+                crate::preview_render::render_math_cached(src.trim(), false, p.text_primary_hex)
+              {
+                let w = (m.width * 18.0).clamp(16.0, 290.0) as f32;
+                let h = (m.height * 18.0).clamp(18.0, 84.0) as f32;
+                svg(ImageSrc::svg_markup(&m.svg))
+                  .w(px(w))
+                  .h(px(h))
+                  .into_element()
+              } else {
+                text(src)
+                  .text_size(px(13.0))
+                  .text_color(p.accent)
+                  .into_element()
+              }
+            })),
+        )
+        .child(
+          input()
+            .test_id("inline-math-input")
+            .placeholder("例如: E = mc^2")
+            .submit_behavior(SubmitBehavior::Submit)
+            .w_full()
+            .h(px(30.0))
+            .px_2()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(move || palette(dark_mode.get()).border_normal)
+            .bg(move || palette(dark_mode.get()).surface_base)
+            .text_size(px(12.5))
+            .text_color(move || palette(dark_mode.get()).text_primary)
+            .value(move || edit_sig.get().map(|e| e.draft).unwrap_or_default())
+            .on_change(move |v: &str| {
+              if let Some(mut cur) = edit_sig.get_untracked() {
+                cur.draft = v.to_owned();
+                edit_sig.set(Some(cur));
+              }
+            })
+            .on_submit(move |v: &str| {
+              if let Some(cur) = edit_sig.get_untracked() {
+                br_enter.dispatch(EditorCommand::SetInlineMath {
+                  block_index: cur.block_index,
+                  start: cur.start,
+                  end: cur.end,
+                  source: v.trim().to_owned(),
+                });
+                edit_sig.set(None);
+                br_enter.request_focus();
+              }
+            }),
+        )
+        .child(
+          view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+              button()
+                .test_id("inline-math-delete")
+                .h(px(26.0))
+                .px_2()
+                .rounded(px(5.0))
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || {
+                  if let Some(cur) = edit_sig.get_untracked() {
+                    br_del.dispatch(EditorCommand::SetInlineMath {
+                      block_index: cur.block_index,
+                      start: cur.start,
+                      end: cur.end,
+                      source: String::new(),
+                    });
                     edit_sig.set(None);
-                    br_cancel.request_focus();
-                  })
-                  .child(
-                    text("取消")
-                      .text_size(px(12.0))
-                      .text_color(move || palette(dark_mode.get()).text_muted),
-                  ),
-              )
-              .child(
-                button()
-                  .test_id("inline-math-save")
-                  .h(px(26.0))
-                  .px_3()
-                  .rounded(px(5.0))
-                  .bg(move || palette(dark_mode.get()).accent)
-                  .on_press(move || {
-                    if let Some(cur) = edit_sig.get_untracked() {
-                      br_save.dispatch(EditorCommand::SetInlineMath {
-                        block_index: cur.block_index,
-                        start: cur.start,
-                        end: cur.end,
-                        source: cur.draft.trim().to_owned(),
-                      });
+                    br_del.request_focus();
+                  }
+                })
+                .child(
+                  text("删除")
+                    .text_size(px(12.0))
+                    .text_color(move || palette(dark_mode.get()).danger),
+                ),
+            )
+            .child(
+              view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                  button()
+                    .test_id("inline-math-cancel")
+                    .h(px(26.0))
+                    .px_2()
+                    .rounded(px(5.0))
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || {
                       edit_sig.set(None);
-                      br_save.request_focus();
-                    }
-                  })
-                  .child(text("保存").text_size(px(12.0)).text_color(rgb(0xFFFFFF))),
-              ),
-          ),
-      )
-  })
+                      br_cancel.request_focus();
+                    })
+                    .child(
+                      text("取消")
+                        .text_size(px(12.0))
+                        .text_color(move || palette(dark_mode.get()).text_muted),
+                    ),
+                )
+                .child(
+                  button()
+                    .test_id("inline-math-save")
+                    .h(px(26.0))
+                    .px_3()
+                    .rounded(px(5.0))
+                    .bg(move || palette(dark_mode.get()).accent)
+                    .on_press(move || {
+                      if let Some(cur) = edit_sig.get_untracked() {
+                        br_save.dispatch(EditorCommand::SetInlineMath {
+                          block_index: cur.block_index,
+                          start: cur.start,
+                          end: cur.end,
+                          source: cur.draft.trim().to_owned(),
+                        });
+                        edit_sig.set(None);
+                        br_save.request_focus();
+                      }
+                    })
+                    .child(text("保存").text_size(px(12.0)).text_color(rgb(0xFFFFFF))),
+                ),
+            ),
+        )
+    },
+  )
 }
 
 /// Computes the minimal new `scroll_offset_y` needed to keep a vertical target
@@ -756,7 +768,10 @@ mod tests {
     // Tall code block top is scrolled 300px above viewport (`rel_top = -300`),
     // while active caret at bottom of code block sits at `[360, 382]` inside a
     // 700px viewport -> ZERO scroll!
-    assert_eq!(compute_keep_visible_scroll_target(500.0, 700.0, 360.0, 382.0), None);
+    assert_eq!(
+      compute_keep_visible_scroll_target(500.0, 700.0, 360.0, 382.0),
+      None
+    );
 
     // Pressing Enter pushes caret just past the bottom edge (`[690, 712]`):
     // scroll DOWN minimally by ~36px, NEVER upward!
@@ -776,6 +791,9 @@ mod tests {
     );
 
     // Fallback atomic block taller than viewport spanning `[-250, 820]`: ZERO jump!
-    assert_eq!(compute_keep_visible_scroll_target(500.0, 700.0, -250.0, 820.0), None);
+    assert_eq!(
+      compute_keep_visible_scroll_target(500.0, 700.0, -250.0, 820.0),
+      None
+    );
   }
 }

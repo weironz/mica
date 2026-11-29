@@ -128,7 +128,8 @@ fn sqlite_vault_persists_views_markdown_boards_versions_and_identity_across_rest
     md_lines.push(format!("Paragraph block number {i:02}."));
   }
   let markdown = md_lines.join("\n\n");
-  let board_json = r#"{"schema":1,"nodes":[{"id":"n1","text":"架构设计 Architecture"}],"edges":[]}"#;
+  let board_json =
+    r#"{"schema":1,"nodes":[{"id":"n1","text":"架构设计 Architecture"}],"edges":[]}"#;
 
   let first_client_id;
   let expected_version_count;
@@ -140,7 +141,9 @@ fn sqlite_vault_persists_views_markdown_boards_versions_and_identity_across_rest
 
     vault.save_view(DEFAULT_ORIGIN, &folder).unwrap();
     vault.save_view(DEFAULT_ORIGIN, &page).unwrap();
-    vault.save_markdown(DEFAULT_ORIGIN, doc_id, &markdown).unwrap();
+    vault
+      .save_markdown(DEFAULT_ORIGIN, doc_id, &markdown)
+      .unwrap();
     vault
       .save_board_json(DEFAULT_ORIGIN, "board-alpha", board_json)
       .unwrap();
@@ -218,7 +221,11 @@ fn vault_isolates_origins_and_validates_inputs() {
 
   assert!(vault.save_board_json(DEFAULT_ORIGIN, "  ", "{}").is_err());
   assert!(vault.load_board_json(DEFAULT_ORIGIN, "missing").is_none());
-  assert!(vault.load_markdown(DEFAULT_ORIGIN, Uuid::new_v4()).is_none());
+  assert!(
+    vault
+      .load_markdown(DEFAULT_ORIGIN, Uuid::new_v4())
+      .is_none()
+  );
   assert!(VaultStore::open_at("   ").is_err());
 
   let default_vault = VaultStore::open_default();
@@ -295,112 +302,113 @@ fn block_on<F: std::future::Future>(fut: F) -> F::Output {
 #[test]
 fn cloud_connector_health_and_login_against_local_http_server() {
   block_on(async {
-  // 1. Health check success
-  let (health_url, health_handle) = spawn_one_shot_http_server(
-    "200 OK",
-    r#"{"status":"ok","service":"mica-api-server","version":"0.14.11"}"#.to_string(),
-  );
-  let connector = CloudConnector::new(CloudConfig {
-    server_url: format!("{health_url}/"),
-    access_token: None,
-    email: None,
-  });
-  assert_eq!(connector.server_url(), health_url);
-  assert_eq!(
-    connector.endpoints().health(),
-    format!("{health_url}/api/health")
-  );
-  let summary = connector.check_health().await.expect("health check should succeed");
-  assert_eq!(summary, "ok (v0.14.11)");
-  let req = health_handle.join().unwrap();
-  assert!(req.starts_with("GET /api/health "));
+    // 1. Health check success
+    let (health_url, health_handle) = spawn_one_shot_http_server(
+      "200 OK",
+      r#"{"status":"ok","service":"mica-api-server","version":"0.14.11"}"#.to_string(),
+    );
+    let connector = CloudConnector::new(CloudConfig {
+      server_url: format!("{health_url}/"),
+      access_token: None,
+      email: None,
+    });
+    assert_eq!(connector.server_url(), health_url);
+    assert_eq!(
+      connector.endpoints().health(),
+      format!("{health_url}/api/health")
+    );
+    let summary = connector
+      .check_health()
+      .await
+      .expect("health check should succeed");
+    assert_eq!(summary, "ok (v0.14.11)");
+    let req = health_handle.join().unwrap();
+    assert!(req.starts_with("GET /api/health "));
 
-  // 2. Login success + ClaimTracker transition + Logout reset
-  let auth_payload = AuthResponse {
-    access_token: "jwt-secret-token".to_string(),
-    token_type: "Bearer".to_string(),
-    expires_at: Utc::now(),
-    refresh_token: "ref-token".to_string(),
-    user: User {
-      id: Uuid::new_v4(),
-      email: "alice@mica.dev".to_string(),
-      display_name: "Alice".to_string(),
-      created_at: Utc::now(),
-      avatar_version: None,
-    },
-  };
-  let (login_url, login_handle) = spawn_one_shot_http_server(
-    "200 OK",
-    serde_json::to_string(&auth_payload).unwrap(),
-  );
-  let mut auth_conn = CloudConnector::new(CloudConfig {
-    server_url: login_url.clone(),
-    access_token: None,
-    email: None,
-  });
-  let before_claim = auth_conn.claims().capture();
-  assert_eq!(before_claim.origin, WorldOrigin::Local);
-  assert!(!auth_conn.is_authenticated());
-  assert_eq!(auth_conn.account_label(), "Local Vault");
-  assert_eq!(auth_conn.sync_phase_label(), "Local Only");
-
-  let signed_in_email = auth_conn
-    .login("alice@mica.dev", "super-secret")
-    .await
-    .expect("login should succeed");
-  assert_eq!(signed_in_email, "alice@mica.dev");
-  assert!(auth_conn.is_authenticated());
-  assert_eq!(auth_conn.account_label(), "alice@mica.dev");
-  assert_eq!(auth_conn.sync_phase(), SyncPhase::Offline);
-  assert_eq!(auth_conn.sync_phase_label(), "Offline");
-  assert_eq!(
-    auth_conn.config().access_token.as_deref(),
-    Some("jwt-secret-token")
-  );
-  assert!(!auth_conn.claims().matches_account(&before_claim));
-  assert_eq!(
-    auth_conn.claims().capture().origin,
-    WorldOrigin::Cloud {
+    // 2. Login success + ClaimTracker transition + Logout reset
+    let auth_payload = AuthResponse {
+      access_token: "jwt-secret-token".to_string(),
+      token_type: "Bearer".to_string(),
+      expires_at: Utc::now(),
+      refresh_token: "ref-token".to_string(),
+      user: User {
+        id: Uuid::new_v4(),
+        email: "alice@mica.dev".to_string(),
+        display_name: "Alice".to_string(),
+        created_at: Utc::now(),
+        avatar_version: None,
+      },
+    };
+    let (login_url, login_handle) =
+      spawn_one_shot_http_server("200 OK", serde_json::to_string(&auth_payload).unwrap());
+    let mut auth_conn = CloudConnector::new(CloudConfig {
       server_url: login_url.clone(),
-    }
-  );
+      access_token: None,
+      email: None,
+    });
+    let before_claim = auth_conn.claims().capture();
+    assert_eq!(before_claim.origin, WorldOrigin::Local);
+    assert!(!auth_conn.is_authenticated());
+    assert_eq!(auth_conn.account_label(), "Local Vault");
+    assert_eq!(auth_conn.sync_phase_label(), "Local Only");
 
-  let login_req = login_handle.join().unwrap();
-  assert!(login_req.starts_with("POST /api/auth/login "));
-  assert!(login_req.contains("alice@mica.dev"));
+    let signed_in_email = auth_conn
+      .login("alice@mica.dev", "super-secret")
+      .await
+      .expect("login should succeed");
+    assert_eq!(signed_in_email, "alice@mica.dev");
+    assert!(auth_conn.is_authenticated());
+    assert_eq!(auth_conn.account_label(), "alice@mica.dev");
+    assert_eq!(auth_conn.sync_phase(), SyncPhase::Offline);
+    assert_eq!(auth_conn.sync_phase_label(), "Offline");
+    assert_eq!(
+      auth_conn.config().access_token.as_deref(),
+      Some("jwt-secret-token")
+    );
+    assert!(!auth_conn.claims().matches_account(&before_claim));
+    assert_eq!(
+      auth_conn.claims().capture().origin,
+      WorldOrigin::Cloud {
+        server_url: login_url.clone(),
+      }
+    );
 
-  // Changing server URL clears auth so token never leaks to another server.
-  auth_conn.set_server_url("https://other.mica.dev/");
-  assert_eq!(auth_conn.server_url(), "https://other.mica.dev");
-  assert!(!auth_conn.is_authenticated());
-  assert_eq!(auth_conn.claims().capture().origin, WorldOrigin::Local);
+    let login_req = login_handle.join().unwrap();
+    assert!(login_req.starts_with("POST /api/auth/login "));
+    assert!(login_req.contains("alice@mica.dev"));
+
+    // Changing server URL clears auth so token never leaks to another server.
+    auth_conn.set_server_url("https://other.mica.dev/");
+    assert_eq!(auth_conn.server_url(), "https://other.mica.dev");
+    assert!(!auth_conn.is_authenticated());
+    assert_eq!(auth_conn.claims().capture().origin, WorldOrigin::Local);
   });
 }
 
 #[test]
 fn cloud_connector_validation_serde_and_memory_sync_engine() {
   block_on(async {
-  let cfg = CloudConfig {
-    server_url: "https://mica.example".to_string(),
-    access_token: Some("tok".to_string()),
-    email: Some("bob@mica.example".to_string()),
-  };
-  let round_trip: CloudConfig =
-    serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
-  assert_eq!(round_trip, cfg);
+    let cfg = CloudConfig {
+      server_url: "https://mica.example".to_string(),
+      access_token: Some("tok".to_string()),
+      email: Some("bob@mica.example".to_string()),
+    };
+    let round_trip: CloudConfig =
+      serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(round_trip, cfg);
 
-  let mut empty_conn = CloudConnector::new(CloudConfig::default());
-  assert!(empty_conn.check_health().await.is_err());
-  assert!(empty_conn.login("a@b.c", "pw").await.is_err());
+    let mut empty_conn = CloudConnector::new(CloudConfig::default());
+    assert!(empty_conn.check_health().await.is_err());
+    assert!(empty_conn.login("a@b.c", "pw").await.is_err());
 
-  empty_conn.set_server_url("http://127.0.0.1:1");
-  assert!(empty_conn.login("", "pw").await.is_err());
-  assert!(empty_conn.login("a@b.c", "").await.is_err());
+    empty_conn.set_server_url("http://127.0.0.1:1");
+    assert!(empty_conn.login("", "pw").await.is_err());
+    assert!(empty_conn.login("a@b.c", "").await.is_err());
 
-  let mut engine = empty_conn.create_doc_sync("doc-mem", 77, "Bob");
-  let effects = CloudConnector::push_local_update(&mut engine, sample_update("Memory diff"));
-  assert!(!effects.is_empty());
-  assert!(!engine.outbox_empty());
+    let mut engine = empty_conn.create_doc_sync("doc-mem", 77, "Bob");
+    let effects = CloudConnector::push_local_update(&mut engine, sample_update("Memory diff"));
+    assert!(!effects.is_empty());
+    assert!(!engine.outbox_empty());
   });
 }
 
@@ -565,7 +573,8 @@ fn cloud_workspaces_views_documents_and_vault_mirror_end_to_end() {
       }
     ]
   });
-  let doc_md_resp = serde_json::json!({ "markdown": "# 架构总览\n\n来自 mica.cloudcele.com 的正文" });
+  let doc_md_resp =
+    serde_json::json!({ "markdown": "# 架构总览\n\n来自 mica.cloudcele.com 的正文" });
   let patch_ok = serde_json::json!({ "ok": true });
   let refresh_resp = serde_json::json!({
     "access_token": "jwt-access-2",
@@ -596,7 +605,10 @@ fn cloud_workspaces_views_documents_and_vault_mirror_end_to_end() {
     email: None,
   });
   block_on(async {
-    assert_eq!(conn.login("will@cloudcele.com", "pw").await.unwrap(), "will@cloudcele.com");
+    assert_eq!(
+      conn.login("will@cloudcele.com", "pw").await.unwrap(),
+      "will@cloudcele.com"
+    );
     assert_eq!(conn.access_token(), Some("jwt-access-1"));
     assert_eq!(conn.refresh_token(), Some("jwt-refresh-1"));
 
@@ -639,11 +651,17 @@ fn cloud_workspaces_views_documents_and_vault_mirror_end_to_end() {
     assert_eq!(saved_rt, "jwt-refresh-2");
 
     let ws_pairs: Vec<(Uuid, String)> = workspaces.iter().map(|w| (w.id, w.name.clone())).collect();
-    vault.replace_origin_workspaces(&base_url, &ws_pairs).unwrap();
+    vault
+      .replace_origin_workspaces(&base_url, &ws_pairs)
+      .unwrap();
     assert_eq!(vault.list_workspaces(&base_url).len(), 2);
 
-    vault.replace_workspace_views(&base_url, ws1_id, &ws1_views).unwrap();
-    vault.replace_workspace_views(&base_url, ws2_id, &ws2_views).unwrap();
+    vault
+      .replace_workspace_views(&base_url, ws1_id, &ws1_views)
+      .unwrap();
+    vault
+      .replace_workspace_views(&base_url, ws2_id, &ws2_views)
+      .unwrap();
 
     // Multi-workspace isolation: ws1 and ws2 under the same cloud origin never mix.
     let stored_ws1 = vault.list_workspace_views(&base_url, ws1_id);
@@ -656,9 +674,17 @@ fn cloud_workspaces_views_documents_and_vault_mirror_end_to_end() {
 
   let reqs = handle.join().unwrap();
   assert!(reqs[1].starts_with("GET /api/workspaces "));
-  assert!(reqs[1].to_ascii_lowercase().contains("authorization: bearer jwt-access-1"));
-  assert!(reqs[4].starts_with(&format!("GET /api/workspaces/{ws1_id}/documents/{doc_id}/markdown ")));
-  assert!(reqs[5].starts_with(&format!("PATCH /api/workspaces/{ws1_id}/documents/{doc_id}/markdown ")));
+  assert!(
+    reqs[1]
+      .to_ascii_lowercase()
+      .contains("authorization: bearer jwt-access-1")
+  );
+  assert!(reqs[4].starts_with(&format!(
+    "GET /api/workspaces/{ws1_id}/documents/{doc_id}/markdown "
+  )));
+  assert!(reqs[5].starts_with(&format!(
+    "PATCH /api/workspaces/{ws1_id}/documents/{doc_id}/markdown "
+  )));
   assert!(
     reqs[5].contains("\"replace_all\""),
     "unexpected PATCH request: {}",
@@ -669,9 +695,15 @@ fn cloud_workspaces_views_documents_and_vault_mirror_end_to_end() {
 
 #[test]
 fn cloud_crud_mutations_and_unauthorized_detection() {
-  assert!(CloudConnector::is_unauthorized_error("GET /api/workspaces failed: http status: 401"));
-  assert!(CloudConnector::is_unauthorized_error("authentication required"));
-  assert!(!CloudConnector::is_unauthorized_error("GET /api/workspaces failed: http status: 500"));
+  assert!(CloudConnector::is_unauthorized_error(
+    "GET /api/workspaces failed: http status: 401"
+  ));
+  assert!(CloudConnector::is_unauthorized_error(
+    "authentication required"
+  ));
+  assert!(!CloudConnector::is_unauthorized_error(
+    "GET /api/workspaces failed: http status: 500"
+  ));
 
   let now = Utc::now();
   let owner_id = Uuid::new_v4();
@@ -770,11 +802,17 @@ fn cloud_crud_mutations_and_unauthorized_detection() {
   block_on(async {
     let created_ws = conn.create_workspace("新云端工作区").await.unwrap();
     assert_eq!(created_ws.id, ws_id);
-    conn.update_workspace(ws_id, "改名后的工作区").await.unwrap();
+    conn
+      .update_workspace(ws_id, "改名后的工作区")
+      .await
+      .unwrap();
 
     let created_folder = conn.create_folder(ws_id, "目录 A", None).await.unwrap();
     assert_eq!(created_folder.id, folder_id);
-    let created_doc = conn.create_document(ws_id, "页面 1", Some(folder_id)).await.unwrap();
+    let created_doc = conn
+      .create_document(ws_id, "页面 1", Some(folder_id))
+      .await
+      .unwrap();
     assert_eq!(created_doc.object_id, doc_id);
 
     let renamed = conn
@@ -783,14 +821,20 @@ fn cloud_crud_mutations_and_unauthorized_detection() {
       .unwrap();
     assert_eq!(renamed.name, "页面 1（改名）");
 
-    conn.reorder_views(ws_id, Some(folder_id), &[page_view_id]).await.unwrap();
+    conn
+      .reorder_views(ws_id, Some(folder_id), &[page_view_id])
+      .await
+      .unwrap();
     conn.delete_view(ws_id, page_view_id).await.unwrap();
     assert!(conn.list_trash(ws_id).await.unwrap().is_empty());
     conn.restore_view(ws_id, page_view_id).await.unwrap();
     conn.purge_view(ws_id, page_view_id).await.unwrap();
     assert_eq!(conn.workspace_usage(ws_id).await.unwrap(), (2048, 1048576));
     conn.revoke_invitation(ws_id, "inv-1").await.unwrap();
-    conn.update_member_role(ws_id, "usr-1", "admin").await.unwrap();
+    conn
+      .update_member_role(ws_id, "usr-1", "admin")
+      .await
+      .unwrap();
     conn.remove_member(ws_id, "usr-1").await.unwrap();
     conn.delete_workspace(ws_id).await.unwrap();
   });
@@ -800,15 +844,25 @@ fn cloud_crud_mutations_and_unauthorized_detection() {
   assert!(reqs[1].starts_with(&format!("PATCH /api/workspaces/{ws_id} ")));
   assert!(reqs[2].starts_with(&format!("POST /api/workspaces/{ws_id}/folders ")));
   assert!(reqs[3].starts_with(&format!("POST /api/workspaces/{ws_id}/documents ")));
-  assert!(reqs[4].starts_with(&format!("PATCH /api/workspaces/{ws_id}/views/{page_view_id} ")));
+  assert!(reqs[4].starts_with(&format!(
+    "PATCH /api/workspaces/{ws_id}/views/{page_view_id} "
+  )));
   assert!(reqs[5].starts_with(&format!("POST /api/workspaces/{ws_id}/views/reorder ")));
   assert!(reqs[5].contains("\"ordered_view_ids\""));
-  assert!(reqs[6].starts_with(&format!("DELETE /api/workspaces/{ws_id}/views/{page_view_id} ")));
+  assert!(reqs[6].starts_with(&format!(
+    "DELETE /api/workspaces/{ws_id}/views/{page_view_id} "
+  )));
   assert!(reqs[7].starts_with(&format!("GET /api/workspaces/{ws_id}/trash ")));
-  assert!(reqs[8].starts_with(&format!("POST /api/workspaces/{ws_id}/views/{page_view_id}/restore ")));
-  assert!(reqs[9].starts_with(&format!("DELETE /api/workspaces/{ws_id}/trash/{page_view_id} ")));
+  assert!(reqs[8].starts_with(&format!(
+    "POST /api/workspaces/{ws_id}/views/{page_view_id}/restore "
+  )));
+  assert!(reqs[9].starts_with(&format!(
+    "DELETE /api/workspaces/{ws_id}/trash/{page_view_id} "
+  )));
   assert!(reqs[10].starts_with(&format!("GET /api/workspaces/{ws_id}/usage ")));
-  assert!(reqs[11].starts_with(&format!("DELETE /api/workspaces/{ws_id}/invitations/inv-1 ")));
+  assert!(reqs[11].starts_with(&format!(
+    "DELETE /api/workspaces/{ws_id}/invitations/inv-1 "
+  )));
   assert!(reqs[12].starts_with(&format!("PATCH /api/workspaces/{ws_id}/members/usr-1 ")));
   assert!(reqs[13].starts_with(&format!("DELETE /api/workspaces/{ws_id}/members/usr-1 ")));
   assert!(reqs[14].starts_with(&format!("DELETE /api/workspaces/{ws_id} ")));
@@ -873,10 +927,7 @@ fn usage_stats_vault_and_cloud_connector_endpoints() {
   // 2. CloudConnector GET /api/stats/overview + GET /api/stats/activity.
   let ov_json = serde_json::to_string(&overview).unwrap();
   let act_json = serde_json::to_string(&act).unwrap();
-  let (url, handle) = spawn_multi_step_http_server(vec![
-    ("200 OK", ov_json),
-    ("200 OK", act_json),
-  ]);
+  let (url, handle) = spawn_multi_step_http_server(vec![("200 OK", ov_json), ("200 OK", act_json)]);
   let conn = CloudConnector::new(CloudConfig {
     server_url: url,
     access_token: Some("tok-stats".to_string()),
@@ -909,8 +960,16 @@ fn test_b64_encode(input: &[u8]) -> String {
     let triple = (b0 << 16) | (b1 << 8) | b2;
     out.push(TBL[((triple >> 18) & 0x3F) as usize] as char);
     out.push(TBL[((triple >> 12) & 0x3F) as usize] as char);
-    out.push(if chunk.len() > 1 { TBL[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
-    out.push(if chunk.len() > 2 { TBL[(triple & 0x3F) as usize] as char } else { '=' });
+    out.push(if chunk.len() > 1 {
+      TBL[((triple >> 6) & 0x3F) as usize] as char
+    } else {
+      '='
+    });
+    out.push(if chunk.len() > 2 {
+      TBL[(triple & 0x3F) as usize] as char
+    } else {
+      '='
+    });
   }
   out
 }
@@ -931,8 +990,16 @@ fn test_b64_decode(input: &str) -> Vec<u8> {
   for chunk in bytes.as_chunks::<4>().0 {
     let a = val(chunk[0]).unwrap();
     let b = val(chunk[1]).unwrap();
-    let c = if chunk[2] == b'=' { 0 } else { val(chunk[2]).unwrap() };
-    let d = if chunk[3] == b'=' { 0 } else { val(chunk[3]).unwrap() };
+    let c = if chunk[2] == b'=' {
+      0
+    } else {
+      val(chunk[2]).unwrap()
+    };
+    let d = if chunk[3] == b'=' {
+      0
+    } else {
+      val(chunk[3]).unwrap()
+    };
     let t = (a << 18) | (b << 12) | (c << 6) | d;
     out.push(((t >> 16) & 0xFF) as u8);
     if chunk[2] != b'=' {
@@ -973,7 +1040,8 @@ fn cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence() {
       access_token: Some("tok-1".to_string()),
       email: Some("a@mica.test".to_string()),
     });
-    let mut engine = conn.create_doc_sync_with_storage(&doc_id, vault.client_id(), "Alice", storage);
+    let mut engine =
+      conn.create_doc_sync_with_storage(&doc_id, vault.client_id(), "Alice", storage);
 
     let e1 = engine.handle_event(SyncEvent::Connect);
     let epoch1 = e1
@@ -993,7 +1061,11 @@ fn cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence() {
       })
       .to_string(),
     });
-    assert!(base_effects.iter().any(|ef| matches!(ef, SyncEffect::Ready { .. })));
+    assert!(
+      base_effects
+        .iter()
+        .any(|ef| matches!(ef, SyncEffect::Ready { .. }))
+    );
     let _ = engine.handle_event(SyncEvent::SocketFrame {
       epoch: epoch1,
       json: serde_json::json!({ "type": "sync.updates", "updates": [] }).to_string(),
@@ -1005,7 +1077,11 @@ fn cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence() {
     let diff1 = {
       let doc = engine.doc_mut().unwrap();
       let sv = doc.state_vector();
-      doc.insert_block("root", 1, &Block::new("a1", "paragraph").with_text("Online edit A1"));
+      doc.insert_block(
+        "root",
+        1,
+        &Block::new("a1", "paragraph").with_text("Online edit A1"),
+      );
       doc.encode_diff(&sv).unwrap()
     };
     let push1 = engine.handle_event(SyncEvent::ApplyLocalDiff(diff1));
@@ -1126,12 +1202,8 @@ fn cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence() {
       access_token: Some("tok-1".to_string()),
       email: Some("a@mica.test".to_string()),
     });
-    let mut engine = conn.create_doc_sync_with_storage(
-      &doc_id,
-      vault_reopened.client_id(),
-      "Alice",
-      storage,
-    );
+    let mut engine =
+      conn.create_doc_sync_with_storage(&doc_id, vault_reopened.client_id(), "Alice", storage);
 
     let c_fx = engine.handle_event(SyncEvent::Connect);
     assert!(
@@ -1168,7 +1240,11 @@ fn cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence() {
       })
       .to_string(),
     });
-    assert!(updates_fx.iter().any(|ef| matches!(ef, SyncEffect::RemoteBlocksChanged { .. })));
+    assert!(
+      updates_fx
+        .iter()
+        .any(|ef| matches!(ef, SyncEffect::RemoteBlocksChanged { .. }))
+    );
 
     // Empty tail completes catch-up and drains any remaining queued outbox pushes.
     let tail_fx = engine.handle_event(SyncEvent::SocketFrame {
@@ -1183,7 +1259,13 @@ fn cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence() {
       {
         pushed.push((
           v.get("id").unwrap().as_str().unwrap().to_string(),
-          v.get("payload").unwrap().get("update").unwrap().as_str().unwrap().to_string(),
+          v.get("payload")
+            .unwrap()
+            .get("update")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string(),
         ));
       }
     }

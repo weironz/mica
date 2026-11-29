@@ -88,113 +88,133 @@ pub fn narrow_tab_popover_view(
   on_close_tab: Rc<dyn Fn(usize)>,
   on_new_page: Rc<dyn Fn()>,
 ) -> impl IntoElement {
-  when(move || open.get(), move || {
-    let entries = tabs.get();
-    let can_close = entries.len() > 1;
-    let p = palette(dark_mode.get());
-    let mut list = view()
-      .test_id("narrow-tab-popover")
-      .absolute()
-      .top(px(36.0))
-      .left(px(12.0))
-      .w(px(260.0))
-      .p(px(6.0))
-      .gap(px(2.0))
-      .rounded(px(10.0))
-      .border_1()
-      .border_color(p.border_normal)
-      .bg(p.surface_overlay)
-      .z_index(48);
+  when(
+    move || open.get(),
+    move || {
+      let entries = tabs.get();
+      let can_close = entries.len() > 1;
+      let p = palette(dark_mode.get());
+      let mut list = view()
+        .test_id("narrow-tab-popover")
+        .absolute()
+        .top(px(36.0))
+        .left(px(12.0))
+        .w(px(260.0))
+        .p(px(6.0))
+        .gap(px(2.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(p.border_normal)
+        .bg(p.surface_overlay)
+        .z_index(48);
 
-    for item in entries {
-      let sel_cb = on_select.clone();
-      let close_cb = on_close_tab.clone();
-      let idx = item.idx;
-      let doc_id = item.doc_id;
-      let title = if item.title.trim().is_empty() {
-        "新页面".to_string()
-      } else {
-        item.title.clone()
-      };
-      let title_sel = title.clone();
-      let is_active = item.active;
-      let mut row = view()
-        .w_full()
-        .h(px(32.0))
-        .px_2()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .rounded(px(6.0))
-        .bg(if is_active { p.accent_soft } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } })
-        .child(
-          button()
-            .test_id(&format!("narrow-tab-item-{idx}"))
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .flex_row()
-            .items_center()
-            .on_press(move || {
-              open.set(false);
-              sel_cb(idx, doc_id, title_sel.clone());
-            })
-            .child(
-              text(title)
-                .text_size(px(13.0))
-                .font_weight(if is_active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                .text_color(if is_active { p.accent } else { p.text_primary })
-                .truncate(),
-            ),
-        );
-      if can_close {
-        row = row.child(
-          button()
-            .test_id(&format!("narrow-tab-close-{idx}"))
-            .accessibility_label("关闭标签页")
-            .w(px(22.0))
-            .h(px(22.0))
-            .items_center()
-            .justify_center()
-            .rounded(px(4.0))
-            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-            .on_press(move || close_cb(idx))
-            .child(mica_icons::close_sm(p.text_faint_hex)),
-        );
+      for item in entries {
+        let sel_cb = on_select.clone();
+        let close_cb = on_close_tab.clone();
+        let idx = item.idx;
+        let doc_id = item.doc_id;
+        let title = if item.title.trim().is_empty() {
+          "新页面".to_string()
+        } else {
+          item.title.clone()
+        };
+        let title_sel = title.clone();
+        let is_active = item.active;
+        let mut row = view()
+          .w_full()
+          .h(px(32.0))
+          .px_2()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .gap_2()
+          .rounded(px(6.0))
+          .bg(if is_active {
+            p.accent_soft
+          } else {
+            Rgba {
+              r: 0.0,
+              g: 0.0,
+              b: 0.0,
+              a: 0.0,
+            }
+          })
+          .child(
+            button()
+              .test_id(&format!("narrow-tab-item-{idx}"))
+              .flex_1()
+              .min_w(px(0.0))
+              .h_full()
+              .flex_row()
+              .items_center()
+              .on_press(move || {
+                open.set(false);
+                sel_cb(idx, doc_id, title_sel.clone());
+              })
+              .child(
+                text(title)
+                  .text_size(px(13.0))
+                  .font_weight(if is_active {
+                    FontWeight::SEMIBOLD
+                  } else {
+                    FontWeight::NORMAL
+                  })
+                  .text_color(if is_active { p.accent } else { p.text_primary })
+                  .truncate(),
+              ),
+          );
+        if can_close {
+          row = row.child(
+            button()
+              .test_id(&format!("narrow-tab-close-{idx}"))
+              .accessibility_label("关闭标签页")
+              .w(px(22.0))
+              .h(px(22.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(4.0))
+              .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+              .on_press(move || close_cb(idx))
+              .child(mica_icons::close_sm(p.text_faint_hex)),
+          );
+        }
+        list = list.child(row);
       }
-      list = list.child(row);
-    }
 
-    let np = on_new_page.clone();
-    list = list.child(
-      view()
-        .w_full()
-        .mt_1()
-        .pt_1()
-        .border_t_1()
-        .border_color(p.border_subtle)
-        .child(
-          button()
-            .test_id("narrow-tab-new-page")
-            .w_full()
-            .h(px(30.0))
-            .px_2()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .rounded(px(6.0))
-            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-            .on_press(move || {
-              open.set(false);
-              np();
-            })
-            .child(mica_icons::plus(p.text_muted_hex))
-            .child(text("新建页面").text_size(px(12.5)).text_color(p.text_primary)),
-        ),
-    );
-    list
-  })
+      let np = on_new_page.clone();
+      list = list.child(
+        view()
+          .w_full()
+          .mt_1()
+          .pt_1()
+          .border_t_1()
+          .border_color(p.border_subtle)
+          .child(
+            button()
+              .test_id("narrow-tab-new-page")
+              .w_full()
+              .h(px(30.0))
+              .px_2()
+              .flex_row()
+              .items_center()
+              .gap_2()
+              .rounded(px(6.0))
+              .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+              .on_press(move || {
+                open.set(false);
+                np();
+              })
+              .child(mica_icons::plus(p.text_muted_hex))
+              .child(
+                text("新建页面")
+                  .text_size(px(12.5))
+                  .text_color(p.text_primary),
+              ),
+          ),
+      );
+      list
+    },
+  )
 }
 
 /// Overlay drawer container with semi-transparent dismissible backdrop for
@@ -211,7 +231,12 @@ pub fn mobile_drawer_overlay<C: IntoElement + 'static>(
     .accessibility_label("关闭抽屉")
     .flex_1()
     .h_full()
-    .bg(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.36 })
+    .bg(Rgba {
+      r: 0.0,
+      g: 0.0,
+      b: 0.0,
+      a: 0.36,
+    })
     .on_press(move || open.set(false));
 
   let drawer = view()

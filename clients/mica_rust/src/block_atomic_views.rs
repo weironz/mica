@@ -26,15 +26,29 @@ use crate::{
 
 // ── 3. Embedded Board (Single-Layer, Snug Auto-Fit, Draggable Resize Handles) ─
 
-pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block: EditorBlock) -> impl IntoElement {
+pub(crate) fn render_board_block_view(
+  env: &BlockRenderEnv,
+  at: Position,
+  block: EditorBlock,
+) -> impl IntoElement {
   let dark_mode = env.dark_mode;
   let bridge = env.bridge.clone();
   let open_board = use_context::<OpenBoardCallback>();
   let open_board_block = use_context::<OpenBoardWithBlockCallback>();
 
   let source = block.text.clone();
-  let persisted_w = block.data.get("width").and_then(Value::as_f64).filter(|&v| v > 0.0).map(|v| v as f32);
-  let persisted_h = block.data.get("height").and_then(Value::as_f64).filter(|&v| v > 0.0).map(|v| v as f32);
+  let persisted_w = block
+    .data
+    .get("width")
+    .and_then(Value::as_f64)
+    .filter(|&v| v > 0.0)
+    .map(|v| v as f32);
+  let persisted_h = block
+    .data
+    .get("height")
+    .and_then(Value::as_f64)
+    .filter(|&v| v > 0.0)
+    .map(|v| v as f32);
   let natural_aspect = crate::board_view::board_natural_aspect(&source);
 
   let hovered = signal(false);
@@ -84,12 +98,16 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
       br.update_block_data_attr_at(
         cur_idx,
         "width",
-        w_opt.map(|v| Value::from(v.round() as i64)).unwrap_or(Value::Null),
+        w_opt
+          .map(|v| Value::from(v.round() as i64))
+          .unwrap_or(Value::Null),
       );
       br.update_block_data_attr_at(
         cur_idx,
         "height",
-        h_opt.map(|v| Value::from(v.round() as i64)).unwrap_or(Value::Null),
+        h_opt
+          .map(|v| Value::from(v.round() as i64))
+          .unwrap_or(Value::Null),
       );
     })
   };
@@ -128,7 +146,11 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
         .border_1()
         .border_color(move || {
           let p = palette(dark_mode.get());
-          if resizing_size.get().is_some() { p.accent } else { p.border_normal }
+          if resizing_size.get().is_some() {
+            p.accent
+          } else {
+            p.border_normal
+          }
         })
         .bg(move || palette(dark_mode.get()).surface_base)
         .overflow_hidden()
@@ -151,58 +173,67 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
             ),
         )
         // Hover-only top-right floating chip (zero gray header strip!)
-        .child(when(move || hovered.get(), move || {
-          let ob = open_btn.clone();
-          let cr = cb_reset.clone();
-          view()
-            .absolute()
-            .top(px(8.0))
-            .right(px(8.0))
-            .z_index(20)
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .child(when(move || has_custom_size, {
-              let cr2 = cr.clone();
-              move || {
-                let cr3 = cr2.clone();
+        .child(when(
+          move || hovered.get(),
+          move || {
+            let ob = open_btn.clone();
+            let cr = cb_reset.clone();
+            view()
+              .absolute()
+              .top(px(8.0))
+              .right(px(8.0))
+              .z_index(20)
+              .flex_row()
+              .items_center()
+              .gap(px(6.0))
+              .child(when(move || has_custom_size, {
+                let cr2 = cr.clone();
+                move || {
+                  let cr3 = cr2.clone();
+                  button()
+                    .test_id("board-reset-size-btn")
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.0))
+                    .bg(move || palette(dark_mode.get()).surface_overlay)
+                    .border_1()
+                    .border_color(move || palette(dark_mode.get()).border_normal)
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || cr3(None, None))
+                    .child(
+                      text("自适应")
+                        .text_size(px(12.0))
+                        .text_color(move || palette(dark_mode.get()).text_muted),
+                    )
+                }
+              }))
+              .child(
                 button()
-                  .test_id("board-reset-size-btn")
+                  .test_id("board-open-full-btn")
+                  .accessibility_label("编辑内嵌白板")
                   .px_2()
                   .py_1()
                   .rounded(px(6.0))
+                  .flex_row()
+                  .items_center()
+                  .gap(px(5.0))
                   .bg(move || palette(dark_mode.get()).surface_overlay)
                   .border_1()
                   .border_color(move || palette(dark_mode.get()).border_normal)
                   .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                  .on_press(move || cr3(None, None))
-                  .child(text("自适应").text_size(px(12.0)).text_color(move || palette(dark_mode.get()).text_muted))
-              }
-            }))
-            .child(
-              button()
-                .test_id("board-open-full-btn")
-                .accessibility_label("编辑内嵌白板")
-                .px_2()
-                .py_1()
-                .rounded(px(6.0))
-                .flex_row()
-                .items_center()
-                .gap(px(5.0))
-                .bg(move || palette(dark_mode.get()).surface_overlay)
-                .border_1()
-                .border_color(move || palette(dark_mode.get()).border_normal)
-                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                .on_press(move || ob())
-                .child(dynamic(move || mica_icons::whiteboard(palette(dark_mode.get()).text_muted_hex)))
-                .child(
-                  text("编辑白板")
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || palette(dark_mode.get()).text_primary),
-                ),
-            )
-        }))
+                  .on_press(move || ob())
+                  .child(dynamic(move || {
+                    mica_icons::whiteboard(palette(dark_mode.get()).text_muted_hex)
+                  }))
+                  .child(
+                    text("编辑白板")
+                      .text_size(px(12.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(move || palette(dark_mode.get()).text_primary),
+                  ),
+              )
+          },
+        ))
         // Bottom resize handle
         .child(
           view()
@@ -219,13 +250,19 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
             .claim_touches(TouchClaim::on_start())
             .keep_touches(true)
             .on_responder_grant(move |e: &ResponderEvent| {
-              let (w, h) = (effective_width.get_untracked(), effective_height.get_untracked());
+              let (w, h) = (
+                effective_width.get_untracked(),
+                effective_height.get_untracked(),
+              );
               drag_start.set((f32::from(e.page.x), f32::from(e.page.y), w, h));
               resizing_size.set(Some((w, h)));
             })
             .on_responder_move(move |e: &ResponderEvent| {
               let (_, sy, sw, sh) = drag_start.get_untracked();
-              resizing_size.set(Some((sw, (sh + (f32::from(e.page.y) - sy)).clamp(180.0, 960.0))));
+              resizing_size.set(Some((
+                sw,
+                (sh + (f32::from(e.page.y) - sy)).clamp(180.0, 960.0),
+              )));
             })
             .on_responder_release(move |e: &ResponderEvent| {
               let (_, sy, _, sh) = drag_start.get_untracked();
@@ -243,14 +280,22 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
                 }
                 return;
               }
-              if let Some((_, nh)) = fin && (nh - sh).abs() > 1.0 {
+              if let Some((_, nh)) = fin
+                && (nh - sh).abs() > 1.0
+              {
                 cb_bottom(persisted_w, Some(nh));
               }
             })
             .on_responder_terminate(move |_: &ResponderEvent| resizing_size.set(None))
             .child(view().w(px(40.0)).h(px(4.0)).rounded(px(2.0)).bg(move || {
               let p = palette(dark_mode.get());
-              if resizing_size.get().is_some() { p.accent } else if hovered.get() { p.border_strong } else { TRANSPARENT_RGBA }
+              if resizing_size.get().is_some() {
+                p.accent
+              } else if hovered.get() {
+                p.border_strong
+              } else {
+                TRANSPARENT_RGBA
+              }
             })),
         )
         // Right resize handle
@@ -269,7 +314,10 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
             .claim_touches(TouchClaim::on_start())
             .keep_touches(true)
             .on_responder_grant(move |e: &ResponderEvent| {
-              let (w, h) = (effective_width.get_untracked(), effective_height.get_untracked());
+              let (w, h) = (
+                effective_width.get_untracked(),
+                effective_height.get_untracked(),
+              );
               drag_start.set((f32::from(e.page.x), f32::from(e.page.y), w, h));
               resizing_size.set(Some((w, h)));
             })
@@ -296,16 +344,28 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
                 }
                 return;
               }
-              if let Some((nw, nh)) = fin && (nw - sw).abs() > 1.0 {
+              if let Some((nw, nh)) = fin
+                && (nw - sw).abs() > 1.0
+              {
                 let max_w = container_w.get_untracked().max(240.0);
-                let pw = if (max_w - nw).abs() <= 4.0 { None } else { Some(nw) };
+                let pw = if (max_w - nw).abs() <= 4.0 {
+                  None
+                } else {
+                  Some(nw)
+                };
                 cb_right(pw, Some(nh));
               }
             })
             .on_responder_terminate(move |_: &ResponderEvent| resizing_size.set(None))
             .child(view().w(px(4.0)).h(px(36.0)).rounded(px(2.0)).bg(move || {
               let p = palette(dark_mode.get());
-              if resizing_size.get().is_some() { p.accent } else if hovered.get() { p.border_strong } else { TRANSPARENT_RGBA }
+              if resizing_size.get().is_some() {
+                p.accent
+              } else if hovered.get() {
+                p.border_strong
+              } else {
+                TRANSPARENT_RGBA
+              }
             })),
         )
         // Bottom-right corner resize handle
@@ -324,7 +384,10 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
             .claim_touches(TouchClaim::on_start())
             .keep_touches(true)
             .on_responder_grant(move |e: &ResponderEvent| {
-              let (w, h) = (effective_width.get_untracked(), effective_height.get_untracked());
+              let (w, h) = (
+                effective_width.get_untracked(),
+                effective_height.get_untracked(),
+              );
               drag_start.set((f32::from(e.page.x), f32::from(e.page.y), w, h));
               resizing_size.set(Some((w, h)));
             })
@@ -353,7 +416,11 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
               }
               if let Some((nw, nh)) = fin {
                 let max_w = container_w.get_untracked().max(240.0);
-                let pw = if (max_w - nw).abs() <= 4.0 { None } else { Some(nw) };
+                let pw = if (max_w - nw).abs() <= 4.0 {
+                  None
+                } else {
+                  Some(nw)
+                };
                 cb_corner(pw, Some(nh));
               }
             })
@@ -366,42 +433,59 @@ pub(crate) fn render_board_block_view(env: &BlockRenderEnv, at: Position, block:
                 .border_1()
                 .border_color(move || {
                   let p = palette(dark_mode.get());
-                  if hovered.get() || resizing_size.get().is_some() { p.accent } else { TRANSPARENT_RGBA }
+                  if hovered.get() || resizing_size.get().is_some() {
+                    p.accent
+                  } else {
+                    TRANSPARENT_RGBA
+                  }
                 })
                 .bg(move || {
                   let p = palette(dark_mode.get());
-                  if resizing_size.get().is_some() { p.accent } else if hovered.get() { p.surface_base } else { TRANSPARENT_RGBA }
+                  if resizing_size.get().is_some() {
+                    p.accent
+                  } else if hovered.get() {
+                    p.surface_base
+                  } else {
+                    TRANSPARENT_RGBA
+                  }
                 }),
             ),
         )
-        .child(when(move || resizing_size.get().is_some(), move || {
-          view()
-            .test_id("board-resize-readout")
-            .absolute()
-            .right(px(16.0))
-            .bottom(px(16.0))
-            .z_index(30)
-            .px_2()
-            .py_1()
-            .rounded(px(5.0))
-            .bg(move || palette(dark_mode.get()).text_primary)
-            .pointer_events(PointerEvents::None)
-            .child(
-              text(move || {
-                let (w, h) = resizing_size.get().unwrap_or((0.0, 0.0));
-                format!("{} × {}", w.round() as i32, h.round() as i32)
-              })
-              .text_size(px(11.5))
-              .font_weight(FontWeight::MEDIUM)
-              .text_color(move || palette(dark_mode.get()).surface_base),
-            )
-        })),
+        .child(when(
+          move || resizing_size.get().is_some(),
+          move || {
+            view()
+              .test_id("board-resize-readout")
+              .absolute()
+              .right(px(16.0))
+              .bottom(px(16.0))
+              .z_index(30)
+              .px_2()
+              .py_1()
+              .rounded(px(5.0))
+              .bg(move || palette(dark_mode.get()).text_primary)
+              .pointer_events(PointerEvents::None)
+              .child(
+                text(move || {
+                  let (w, h) = resizing_size.get().unwrap_or((0.0, 0.0));
+                  format!("{} × {}", w.round() as i32, h.round() as i32)
+                })
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || palette(dark_mode.get()).surface_base),
+              )
+          },
+        )),
     )
 }
 
 // ── 4. Mermaid Block (Click-to-Zoom Fullscreen Lightbox + Source Toggle) ─────
 
-pub(crate) fn render_mermaid_block_view(env: &BlockRenderEnv, at: Position, block: EditorBlock) -> impl IntoElement {
+pub(crate) fn render_mermaid_block_view(
+  env: &BlockRenderEnv,
+  at: Position,
+  block: EditorBlock,
+) -> impl IntoElement {
   let dark_mode = env.dark_mode;
   let bridge = env.bridge.clone();
   let lightbox = env.lightbox;
@@ -495,7 +579,11 @@ pub(crate) fn render_mermaid_block_view(env: &BlockRenderEnv, at: Position, bloc
                   source: sz2.clone(),
                 }));
               })
-              .child(text("放大").text_size(px(11.5)).text_color(move || palette(dark_mode.get()).text_primary)),
+              .child(
+                text("放大")
+                  .text_size(px(11.5))
+                  .text_color(move || palette(dark_mode.get()).text_primary),
+              ),
           )
           .child(
             button()
@@ -544,9 +632,15 @@ pub(crate) fn render_mermaid_block_view(env: &BlockRenderEnv, at: Position, bloc
                 }
               })
               .child(
-                text(move || if editing.get() { "收起源码" } else { "源码" })
-                  .text_size(px(11.5))
-                  .text_color(move || palette(dark_mode.get()).text_primary),
+                text(move || {
+                  if editing.get() {
+                    "收起源码"
+                  } else {
+                    "源码"
+                  }
+                })
+                .text_size(px(11.5))
+                .text_color(move || palette(dark_mode.get()).text_primary),
               ),
           )
       },
@@ -612,7 +706,11 @@ pub fn parse_svg_aspect_size(svg_markup: &str, max_w: f32, max_h: f32) -> (f32, 
 
 // ── 5. Math Block (RaTeX SVG + Click-to-Edit LaTeX) ──────────────────────────
 
-pub(crate) fn render_math_block_view(env: &BlockRenderEnv, at: Position, block: EditorBlock) -> impl IntoElement {
+pub(crate) fn render_math_block_view(
+  env: &BlockRenderEnv,
+  at: Position,
+  block: EditorBlock,
+) -> impl IntoElement {
   let dark_mode = env.dark_mode;
   let bridge = env.bridge.clone();
   let source = block.text.clone();
@@ -624,7 +722,13 @@ pub(crate) fn render_math_block_view(env: &BlockRenderEnv, at: Position, block: 
     .w_full()
     .my_2()
     .rounded(px(8.0))
-    .bg(move || if dark_mode.get() { palette(true).surface_raised } else { MATH_LIGHT_BG })
+    .bg(move || {
+      if dark_mode.get() {
+        palette(true).surface_raised
+      } else {
+        MATH_LIGHT_BG
+      }
+    })
     .p_3()
     .child(
       button()
@@ -635,12 +739,23 @@ pub(crate) fn render_math_block_view(env: &BlockRenderEnv, at: Position, block: 
         .on_press(move || editing.set(!editing.get_untracked()))
         .child(dynamic(move || {
           let _ = crate::preview_render::preview_rev().get();
-          let latex = if source.trim().is_empty() { r"E = mc^2" } else { source.trim() };
-          let fg = if dark_mode.get() { "#f4f4f5" } else { "#18181b" };
+          let latex = if source.trim().is_empty() {
+            r"E = mc^2"
+          } else {
+            source.trim()
+          };
+          let fg = if dark_mode.get() {
+            "#f4f4f5"
+          } else {
+            "#18181b"
+          };
           if let Some(m) = crate::preview_render::render_math_cached(latex, true, fg) {
             let w = (m.width * 22.0).clamp(60.0, 560.0) as f32;
             let h = (m.height * 22.0).clamp(28.0, 160.0) as f32;
-            svg(ImageSrc::svg_markup(&m.svg)).w(px(w)).h(px(h)).into_element()
+            svg(ImageSrc::svg_markup(&m.svg))
+              .w(px(w))
+              .h(px(h))
+              .into_element()
           } else {
             text(latex.to_string())
               .text_size(px(14.0))
@@ -653,30 +768,27 @@ pub(crate) fn render_math_block_view(env: &BlockRenderEnv, at: Position, block: 
       let br_m = bridge.clone();
       move || {
         let br_m2 = br_m.clone();
-        view()
-          .w_full()
-          .pt_2()
-          .child(
-            input()
-              .test_id("math-latex-input")
-              .placeholder(r"输入 LaTeX 公式，例如 \sum_{i=1}^n i^2")
-              .submit_behavior(SubmitBehavior::Submit)
-              .w_full()
-              .h(px(32.0))
-              .px_2()
-              .rounded(px(6.0))
-              .border_1()
-              .border_color(move || palette(dark_mode.get()).border_normal)
-              .bg(move || palette(dark_mode.get()).surface_base)
-              .text_size(px(13.0))
-              .text_color(move || palette(dark_mode.get()).text_primary)
-              .value(move || draft.get())
-              .on_change(move |v: &str| {
-                draft.set(v.to_owned());
-                br_m2.update_block_source_at(live_index(at), v);
-              })
-              .on_submit(move |_: &str| editing.set(false)),
-          )
+        view().w_full().pt_2().child(
+          input()
+            .test_id("math-latex-input")
+            .placeholder(r"输入 LaTeX 公式，例如 \sum_{i=1}^n i^2")
+            .submit_behavior(SubmitBehavior::Submit)
+            .w_full()
+            .h(px(32.0))
+            .px_2()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(move || palette(dark_mode.get()).border_normal)
+            .bg(move || palette(dark_mode.get()).surface_base)
+            .text_size(px(13.0))
+            .text_color(move || palette(dark_mode.get()).text_primary)
+            .value(move || draft.get())
+            .on_change(move |v: &str| {
+              draft.set(v.to_owned());
+              br_m2.update_block_source_at(live_index(at), v);
+            })
+            .on_submit(move |_: &str| editing.set(false)),
+        )
       }
     }))
 }

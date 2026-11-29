@@ -83,14 +83,11 @@ pub fn board_svg_theme(dark_mode: bool) -> mica_board::BoardSvgTheme {
 }
 
 fn render_divider() -> impl IntoElement {
-  view()
-    .w_full()
-    .py_2()
-    .child(
-      text("────────────────────────")
-        .text_xs()
-        .text_color(move || theme().muted_foreground),
-    )
+  view().w_full().py_2().child(
+    text("────────────────────────")
+      .text_xs()
+      .text_color(move || theme().muted_foreground),
+  )
 }
 
 fn render_code_block(input: &AtomicBlockInput, dark_mode: bool) -> AnyElement {
@@ -128,11 +125,7 @@ fn render_code_block(input: &AtomicBlockInput, dark_mode: bool) -> AnyElement {
         .text_xs()
         .text_color(move || theme().muted_foreground),
     )
-    .child(
-      text(body)
-        .text_sm()
-        .text_color(move || theme().foreground),
-    )
+    .child(text(body).text_sm().text_color(move || theme().foreground))
     .into_element()
 }
 
@@ -202,11 +195,7 @@ fn render_mermaid_card(source: &str, dark_mode: bool) -> impl IntoElement {
         .py_2()
         .items_center()
         .justify_center()
-        .child(
-          image(ImageSrc::svg_markup(&svg_markup))
-            .w(px(w))
-            .h(px(h)),
-        )
+        .child(image(ImageSrc::svg_markup(&svg_markup)).w(px(w)).h(px(h)))
         .into_element();
     }
 
@@ -315,7 +304,11 @@ mod tests {
       &remote.to_compact_json(),
     );
     let merged = mica_board::BoardSnapshot::parse_json(&merged_json).expect("merged json");
-    let n0 = merged.nodes.iter().find(|n| n.id == base.nodes[0].id).unwrap();
+    let n0 = merged
+      .nodes
+      .iter()
+      .find(|n| n.id == base.nodes[0].id)
+      .unwrap();
     assert!((n0.x - 320.0).abs() < 1e-6);
     assert_eq!(n0.text, "远端标题");
   }

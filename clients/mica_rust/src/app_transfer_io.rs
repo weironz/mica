@@ -253,7 +253,12 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
       let pages: Vec<(String, String)> = live
         .into_iter()
         .filter(cloud_sync::is_page_view)
-        .map(|v| (v.name, docs_snap.get(&v.object_id).cloned().unwrap_or_default()))
+        .map(|v| {
+          (
+            v.name,
+            docs_snap.get(&v.object_id).cloned().unwrap_or_default(),
+          )
+        })
         .collect();
       match transfer::serialize_workspace_bundle(&ws_name, &pages) {
         Ok(json) => {
@@ -294,7 +299,10 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
         let (live, _) = collect_all_views(&tree_ref.borrow());
         (workspace_name.get_untracked(), live, docs.borrow().clone())
       } else {
-        let ws_info = workspaces.get_untracked().into_iter().find(|w| w.id == want_ws);
+        let ws_info = workspaces
+          .get_untracked()
+          .into_iter()
+          .find(|w| w.id == want_ws);
         let (name, orig) = ws_info
           .map(|w| (w.name, w.origin))
           .unwrap_or_else(|| ("workspace".to_string(), DEFAULT_ORIGIN.to_string()));
@@ -320,7 +328,10 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
           } else {
             "zip"
           };
-          let suggested = format!("{}.{ext}", transfer::sanitize_filename(&ws_name, "workspace"));
+          let suggested = format!(
+            "{}.{ext}",
+            transfer::sanitize_filename(&ws_name, "workspace")
+          );
           spawn_save_dialog(suggested, "ZIP Archive", &["zip"], bytes, "ZIP", br.clone());
         }
         Err(e) => {
@@ -354,7 +365,10 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
           } else {
             "zip"
           };
-          let suggested = format!("{}.{ext}", transfer::sanitize_filename(&folder_name, "export"));
+          let suggested = format!(
+            "{}.{ext}",
+            transfer::sanitize_filename(&folder_name, "export")
+          );
           spawn_save_dialog(suggested, "ZIP Archive", &["zip"], bytes, "ZIP", br.clone());
         }
         Err(e) => {
@@ -367,13 +381,15 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
 
   let on_import_markdown: Rc<dyn Fn(String)> = {
     let create_page = create_page_with_content.clone();
-    Rc::new(move |path: String| match transfer::import_markdown_from_path(&path) {
-      Ok((title, md)) => {
-        export_preview.set(format!("已导入页面「{}」（{} 字节）", title, md.len()));
-        create_page(title, md);
-      }
-      Err(err) => export_preview.set(format!("导入失败：{err}")),
-    })
+    Rc::new(
+      move |path: String| match transfer::import_markdown_from_path(&path) {
+        Ok((title, md)) => {
+          export_preview.set(format!("已导入页面「{}」（{} 字节）", title, md.len()));
+          create_page(title, md);
+        }
+        Err(err) => export_preview.set(format!("导入失败：{err}")),
+      },
+    )
   };
 
   let on_import_zip_picker: Rc<dyn Fn(Option<Uuid>, bool)> = {
@@ -563,8 +579,8 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
 
   let vt_load = vault.clone();
   let cc_load = cloud_connector.clone();
-  let on_load_tree: TransferLoadTreeFn =
-    Rc::new(move |dest_ws: Uuid, dest_tree: Signal<Vec<TransferDestinationNode>>| {
+  let on_load_tree: TransferLoadTreeFn = Rc::new(
+    move |dest_ws: Uuid, dest_tree: Signal<Vec<TransferDestinationNode>>| {
       let epoch = load_gen.get_untracked().wrapping_add(1);
       load_gen.set(epoch);
       let orig = workspaces
@@ -592,10 +608,12 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
         app_owner.run(move || {
           spawn(async move {
             let mut conn = cc.borrow().clone();
-            let res = cloud_sync::with_auto_refresh(&mut conn, |c| async move {
-              c.list_views(dest_ws).await
-            })
-            .await;
+            let res =
+              cloud_sync::with_auto_refresh(
+                &mut conn,
+                |c| async move { c.list_views(dest_ws).await },
+              )
+              .await;
             if load_gen.get_untracked() != epoch
               || active_origin.get_untracked() != expected_orig
               || !transfer_modal_open.get_untracked()
@@ -619,7 +637,8 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
           });
         });
       }
-    });
+    },
+  );
 
   let vt_prev = vault.clone();
   let cc_prev = cloud_connector.clone();
@@ -707,126 +726,125 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
   let docs_conf = docs_store;
   let cc_conf = cloud_connector;
   let cs_conf = cloud_session;
-  let on_confirm: TransferConfirmFn =
-    Rc::new(
-      move |dest_ws: Uuid,
-            pick: DestinationPick,
-            busy_sig: Signal<bool>,
-            error_sig: Signal<Option<String>>| {
-        br_conf.flush_pending_persist();
-        let src_orig = active_origin.get_untracked();
-        let src_ws = active_workspace_id.get_untracked();
-        let view_ids = transfer_source_ids.get_untracked();
+  let on_confirm: TransferConfirmFn = Rc::new(
+    move |dest_ws: Uuid,
+          pick: DestinationPick,
+          busy_sig: Signal<bool>,
+          error_sig: Signal<Option<String>>| {
+      br_conf.flush_pending_persist();
+      let src_orig = active_origin.get_untracked();
+      let src_ws = active_workspace_id.get_untracked();
+      let view_ids = transfer_source_ids.get_untracked();
 
-        if cloud_sync::is_cloud_origin(&src_orig) {
-          if !is_cloud_signed_in.get_untracked() {
-            error_sig.set(Some("云端登录已过期，请重新登录后再转移页面。".to_string()));
-            return;
-          }
-          let epoch = confirm_gen.get_untracked().wrapping_add(1);
-          confirm_gen.set(epoch);
-          busy_sig.set(true);
-          error_sig.set(None);
-
-          let req = TransferViewsRequest {
-            dest_workspace_id: dest_ws,
-            parent_view_id: pick.parent_view_id,
-            before_view_id: pick.before_view_id,
-            after_view_id: pick.after_view_id,
-            remove_source: !copy_mode,
-            dry_run: false,
-            view_ids: view_ids.clone(),
-          };
-          let cc = cc_conf.clone();
-          let vt = vt_conf.clone();
-          let docs = docs_conf.clone();
-          let cs = cs_conf.clone();
-          let br = br_conf.clone();
-          let srv_req = server_url.get_untracked();
-          let email_req = account_email.get_untracked();
-          app_owner.run(move || {
-            spawn(async move {
-              let mut conn = cc.borrow().clone();
-              let res = cloud_sync::with_auto_refresh(&mut conn, |c| {
-                let req = req.clone();
-                async move { c.batch_transfer_views(src_ws, &req).await }
-              })
-              .await;
-              if confirm_gen.get_untracked() != epoch
-                || active_origin.get_untracked() != src_orig
-                || active_workspace_id.get_untracked() != src_ws
-              {
-                busy_sig.set(false);
-                return;
-              }
-              busy_sig.set(false);
-              match res {
-                Ok((rep, rot)) => {
-                  if rot.is_some() {
-                    *cc.borrow_mut() = conn;
-                    if allow_local {
-                      cloud_sync::persist_refreshed_tokens(&vt, &srv_req, &email_req, rot);
-                    }
-                  }
-                  if !copy_mode {
-                    let mut ds = docs.borrow_mut();
-                    for sid in &view_ids {
-                      ds.remove(sid);
-                    }
-                  }
-                  transfer_modal_open.set(false);
-                  cs.refresh_views_only(srv_req, src_orig, src_ws);
-                  let verb = if copy_mode { "已复制" } else { "已移动" };
-                  let img_note = if rep.images > 0 {
-                    format!("（含 {} 张图片）", rep.images)
-                  } else {
-                    String::new()
-                  };
-                  br.set_status_flash(format!("{verb}到目标工作区{img_note}"));
-                }
-                Err(err) => {
-                  error_sig.set(Some(format!("转移失败：{err}")));
-                }
-              }
-            });
-          });
+      if cloud_sync::is_cloud_origin(&src_orig) {
+        if !is_cloud_signed_in.get_untracked() {
+          error_sig.set(Some("云端登录已过期，请重新登录后再转移页面。".to_string()));
           return;
         }
+        let epoch = confirm_gen.get_untracked().wrapping_add(1);
+        confirm_gen.set(epoch);
+        busy_sig.set(true);
+        error_sig.set(None);
 
-        // Local offline workspace transfer (atomic local SQLite copy + optional trash).
-        let Some(dest_orig) = workspaces
-          .get_untracked()
-          .into_iter()
-          .find(|w| w.id == dest_ws)
-          .map(|w| w.origin)
-        else {
-          error_sig.set(Some("转移失败：未找到目标工作区".to_string()));
-          return;
+        let req = TransferViewsRequest {
+          dest_workspace_id: dest_ws,
+          parent_view_id: pick.parent_view_id,
+          before_view_id: pick.before_view_id,
+          after_view_id: pick.after_view_id,
+          remove_source: !copy_mode,
+          dry_run: false,
+          view_ids: view_ids.clone(),
         };
-        let src_views = vt_conf.list_workspace_views(&src_orig, src_ws);
-        for sid in view_ids {
-          if let Some(vrow) = src_views
-            .iter()
-            .find(|r| !r.is_deleted && (r.id == sid || r.object_id == sid))
-          {
-            clone_subtree_to_dest(
-              &vt_conf,
-              &src_orig,
-              &dest_orig,
-              dest_ws,
-              &src_views,
-              vrow,
-              pick.parent_view_id,
-            );
-            if !copy_mode {
-              let _ = vt_conf.trash_view_subtree(&src_orig, vrow.id);
+        let cc = cc_conf.clone();
+        let vt = vt_conf.clone();
+        let docs = docs_conf.clone();
+        let cs = cs_conf.clone();
+        let br = br_conf.clone();
+        let srv_req = server_url.get_untracked();
+        let email_req = account_email.get_untracked();
+        app_owner.run(move || {
+          spawn(async move {
+            let mut conn = cc.borrow().clone();
+            let res = cloud_sync::with_auto_refresh(&mut conn, |c| {
+              let req = req.clone();
+              async move { c.batch_transfer_views(src_ws, &req).await }
+            })
+            .await;
+            if confirm_gen.get_untracked() != epoch
+              || active_origin.get_untracked() != src_orig
+              || active_workspace_id.get_untracked() != src_ws
+            {
+              busy_sig.set(false);
+              return;
             }
+            busy_sig.set(false);
+            match res {
+              Ok((rep, rot)) => {
+                if rot.is_some() {
+                  *cc.borrow_mut() = conn;
+                  if allow_local {
+                    cloud_sync::persist_refreshed_tokens(&vt, &srv_req, &email_req, rot);
+                  }
+                }
+                if !copy_mode {
+                  let mut ds = docs.borrow_mut();
+                  for sid in &view_ids {
+                    ds.remove(sid);
+                  }
+                }
+                transfer_modal_open.set(false);
+                cs.refresh_views_only(srv_req, src_orig, src_ws);
+                let verb = if copy_mode { "已复制" } else { "已移动" };
+                let img_note = if rep.images > 0 {
+                  format!("（含 {} 张图片）", rep.images)
+                } else {
+                  String::new()
+                };
+                br.set_status_flash(format!("{verb}到目标工作区{img_note}"));
+              }
+              Err(err) => {
+                error_sig.set(Some(format!("转移失败：{err}")));
+              }
+            }
+          });
+        });
+        return;
+      }
+
+      // Local offline workspace transfer (atomic local SQLite copy + optional trash).
+      let Some(dest_orig) = workspaces
+        .get_untracked()
+        .into_iter()
+        .find(|w| w.id == dest_ws)
+        .map(|w| w.origin)
+      else {
+        error_sig.set(Some("转移失败：未找到目标工作区".to_string()));
+        return;
+      };
+      let src_views = vt_conf.list_workspace_views(&src_orig, src_ws);
+      for sid in view_ids {
+        if let Some(vrow) = src_views
+          .iter()
+          .find(|r| !r.is_deleted && (r.id == sid || r.object_id == sid))
+        {
+          clone_subtree_to_dest(
+            &vt_conf,
+            &src_orig,
+            &dest_orig,
+            dest_ws,
+            &src_views,
+            vrow,
+            pick.parent_view_id,
+          );
+          if !copy_mode {
+            let _ = vt_conf.trash_view_subtree(&src_orig, vrow.id);
           }
         }
-        reload_tree();
-        transfer_modal_open.set(false);
-      },
-    );
+      }
+      reload_tree();
+      transfer_modal_open.set(false);
+    },
+  );
 
   TransferDialogState {
     copy: copy_mode,
@@ -892,7 +910,9 @@ fn clone_subtree_to_dest(
   cloned.parent_view_id = parent_id;
   if cloud_sync::is_page_view(&cloned) {
     let new_obj = Uuid::new_v4();
-    let md = vt.load_markdown(src_orig, vrow.object_id).unwrap_or_default();
+    let md = vt
+      .load_markdown(src_orig, vrow.object_id)
+      .unwrap_or_default();
     cloned.object_id = new_obj;
     let _ = vt.save_markdown(dest_orig, new_obj, &md);
     vt.record_doc_created(

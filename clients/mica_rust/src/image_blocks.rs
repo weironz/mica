@@ -425,7 +425,10 @@ pub fn build_document_image_urls(
       && Uuid::parse_str(&fid).is_ok()
       && let Some(orig) = origin.as_deref()
     {
-      out.insert(fid.clone(), build_file_blob_url(orig, ws_id, &fid, name.as_deref()));
+      out.insert(
+        fid.clone(),
+        build_file_blob_url(orig, ws_id, &fid, name.as_deref()),
+      );
     } else if let Some(uri) = cas_blob_file_uri(&fid) {
       out.insert(fid, uri);
     }
@@ -447,7 +450,9 @@ fn sanitize_cas_key(key: &str) -> Option<&str> {
   let k = key.trim();
   if k.is_empty()
     || k.len() > 128
-    || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    || !k
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
   {
     return None;
   }
@@ -577,12 +582,7 @@ pub fn insert_image_from_bytes(
           if ctx_task.active_doc.get_untracked() == doc_id
             && ctx_task.active_workspace_id.get_untracked() == ws_id
           {
-            bridge.insert_image_block(
-              Some(uploaded.file_id),
-              None,
-              Some(uploaded.name),
-              &alt,
-            );
+            bridge.insert_image_block(Some(uploaded.file_id), None, Some(uploaded.name), &alt);
           }
         }
         Err(err) => {
@@ -629,11 +629,7 @@ pub fn pick_and_insert_image(bridge: Rc<MicaDocumentBridge>, ctx: ImageContext) 
 }
 
 /// Replace an existing image block's content by picking a new file from disk.
-pub fn pick_and_replace_image(
-  bridge: Rc<MicaDocumentBridge>,
-  ctx: ImageContext,
-  block_id: String,
-) {
+pub fn pick_and_replace_image(bridge: Rc<MicaDocumentBridge>, ctx: ImageContext, block_id: String) {
   let ctx_task = ctx.clone();
   ctx.spawn(async move {
     match crate::transfer::pick_import_file_bytes("Images", IMAGE_PICK_EXTS, false).await {
@@ -684,7 +680,12 @@ pub async fn replace_image_from_bytes(
         if ctx.active_doc.get_untracked() == doc_id
           && ctx.active_workspace_id.get_untracked() == ws_id
         {
-          bridge.set_image_source_by_id(&block_id, Some(uploaded.file_id), None, Some(uploaded.name));
+          bridge.set_image_source_by_id(
+            &block_id,
+            Some(uploaded.file_id),
+            None,
+            Some(uploaded.name),
+          );
           ctx.show_toast("已替换图片");
         }
       }
@@ -751,7 +752,11 @@ pub fn rehost_external_image_block(
         Ok((bytes, ct)) if !bytes.is_empty() => {
           let name = infer_filename_from_url(&external_url).unwrap_or_else(|| "image.png".into());
           let mime = if ct.starts_with("image/") {
-            ct.split(';').next().unwrap_or("image/png").trim().to_string()
+            ct.split(';')
+              .next()
+              .unwrap_or("image/png")
+              .trim()
+              .to_string()
           } else {
             mime_for_image(&bytes, &name).to_string()
           };
@@ -768,7 +773,11 @@ pub fn rehost_external_image_block(
       Ok((bytes, ct)) if !bytes.is_empty() => {
         let name = infer_filename_from_url(&external_url).unwrap_or_else(|| "image.png".into());
         let mime = if ct.starts_with("image/") {
-          ct.split(';').next().unwrap_or("image/png").trim().to_string()
+          ct.split(';')
+            .next()
+            .unwrap_or("image/png")
+            .trim()
+            .to_string()
         } else {
           mime_for_image(&bytes, &name).to_string()
         };
@@ -833,7 +842,11 @@ pub async fn load_resolved_image_bytes(
       cas_put_blob_as(fid, &bytes);
     }
     let mime = if ct.starts_with("image/") {
-      ct.split(';').next().unwrap_or("image/png").trim().to_string()
+      ct.split(';')
+        .next()
+        .unwrap_or("image/png")
+        .trim()
+        .to_string()
     } else {
       mime_for_image(&bytes, &resolved.file_name).to_string()
     };
@@ -886,7 +899,11 @@ pub async fn copy_resolved_image_bitmap(resolved: &ResolvedImage, ctx: &ImageCon
   match load_resolved_image_bytes(resolved).await {
     Ok((bytes, mime)) => {
       let ok = copy_image_bytes_to_clipboard(&bytes, &mime);
-      ctx.show_toast(if ok { "已复制图片" } else { "复制图片失败" });
+      ctx.show_toast(if ok {
+        "已复制图片"
+      } else {
+        "复制图片失败"
+      });
       ok
     }
     Err(err) => {
@@ -934,7 +951,8 @@ pub fn download_image_block(resolved: ResolvedImage, ctx: ImageContext) {
     match load_resolved_image_bytes(&resolved).await {
       Ok((bytes, mime)) => {
         let name = normalize_image_filename(&resolved.file_name, &mime);
-        match crate::transfer::save_bytes_with_dialog(&name, "Images", IMAGE_PICK_EXTS, &bytes).await
+        match crate::transfer::save_bytes_with_dialog(&name, "Images", IMAGE_PICK_EXTS, &bytes)
+          .await
         {
           Ok(Some(_)) => ctx_task.show_toast(format!("已保存 {name}")),
           Ok(None) => {}
@@ -975,8 +993,7 @@ pub fn paste_clipboard_image_over(
     // Also support images copied as files in Explorer / Finder (`CF_HDROP`).
     if loaded.is_none() {
       for uri in nsh_core::element::clipboard_files().await {
-        if let Some((file_uri, _)) =
-          crate::clipboard_platform::image_uri_from_pasted_file_uri(&uri)
+        if let Some((file_uri, _)) = crate::clipboard_platform::image_uri_from_pasted_file_uri(&uri)
           && let Some(path) = crate::clipboard_platform::file_uri_to_local_path(&file_uri)
           && let Ok(bytes) = std::fs::read(&path)
           && !bytes.is_empty()
@@ -1097,7 +1114,10 @@ fn compute_display_dimensions(
       return (cw, ch);
     }
     let scale = (cap_w / nw).min(max_h / nh).min(1.0);
-    return ((nw * scale).clamp(80.0, cap_w), (nh * scale).clamp(48.0, max_h));
+    return (
+      (nw * scale).clamp(80.0, cap_w),
+      (nh * scale).clamp(48.0, max_h),
+    );
   }
   let w = explicit_w.unwrap_or(360.0).clamp(80.0, cap_w);
   (w, 220.0)
@@ -1371,22 +1391,25 @@ pub fn render_image_block_view(
         }
       }))
       // External-link top-left badge (exact parity with v0.14.11).
-      .child(when(move || is_external, move || {
-        view()
-          .absolute()
-          .top(px(8.0))
-          .left(px(8.0))
-          .px(px(6.0))
-          .py(px(2.0))
-          .rounded(px(4.0))
-          .bg(move || palette(dark_mode.get()).backdrop)
-          .pointer_events(PointerEvents::None)
-          .child(
-            text("外链")
-              .text_size(px(11.0))
-              .text_color(nsh_core::color::white()),
-          )
-      }))
+      .child(when(
+        move || is_external,
+        move || {
+          view()
+            .absolute()
+            .top(px(8.0))
+            .left(px(8.0))
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(4.0))
+            .bg(move || palette(dark_mode.get()).backdrop)
+            .pointer_events(PointerEvents::None)
+            .child(
+              text("外链")
+                .text_size(px(11.0))
+                .text_color(nsh_core::color::white()),
+            )
+        },
+      ))
       .into_element()
   };
 
@@ -1410,7 +1433,11 @@ pub fn render_image_block_view(
     .border_2()
     .border_color(move || {
       let p = palette(dark_mode.get());
-      if is_selected() { p.accent } else { p.border_subtle }
+      if is_selected() {
+        p.accent
+      } else {
+        p.border_subtle
+      }
     })
     .bg(move || palette(dark_mode.get()).surface_raised)
     .on_context_menu(move |e: &ContextMenuEvent| {
@@ -1428,262 +1455,278 @@ pub fn render_image_block_view(
     })
     .child(body)
     // Compact dark-glass icon hover toolbar (放大 / 复制 / 对齐 / 图注 / ⋯).
-    .child(when({ let is_h = is_hovered.clone(); move || is_h() || resize_dragging.get() }, {
-      let align_cur = align.clone();
-      let has_caption = !cap_tb_init.trim().is_empty();
-      let has_zoom_url = !url_expand.is_empty();
-      move || {
-        let br_a = br_align.clone();
-        let br_m = br_tb_more.clone();
-        let res_cp = resolved_copy.clone();
-        let res_m = resolved_tb_more.clone();
-        let c_cp = ctx_copy.clone();
-        let bid_c = bid_tb_cap.clone();
-        let bid_m = bid_tb_more.clone();
-        let init_c = cap_tb_init.clone();
-        let a_cur = align_cur.clone();
-        let a_for_btn = align_cur.clone();
-        let a_for_tip = align_cur.clone();
-        let a_for_more = align_cur.clone();
-        let next_align = match a_cur.as_str() {
-          "left" => "center",
-          "right" => "left",
-          _ => "right",
-        };
-        let align_tip = match a_for_tip.as_str() {
-          "left" => "左对齐（点击居中）",
-          "right" => "右对齐（点击左对齐）",
-          _ => "居中对齐（点击右对齐）",
-        };
-        let more_anchor = signal((320.0_f32, 120.0_f32));
+    .child(when(
+      {
+        let is_h = is_hovered.clone();
+        move || is_h() || resize_dragging.get()
+      },
+      {
+        let align_cur = align.clone();
+        let has_caption = !cap_tb_init.trim().is_empty();
+        let has_zoom_url = !url_expand.is_empty();
+        move || {
+          let br_a = br_align.clone();
+          let br_m = br_tb_more.clone();
+          let res_cp = resolved_copy.clone();
+          let res_m = resolved_tb_more.clone();
+          let c_cp = ctx_copy.clone();
+          let bid_c = bid_tb_cap.clone();
+          let bid_m = bid_tb_more.clone();
+          let init_c = cap_tb_init.clone();
+          let a_cur = align_cur.clone();
+          let a_for_btn = align_cur.clone();
+          let a_for_tip = align_cur.clone();
+          let a_for_more = align_cur.clone();
+          let next_align = match a_cur.as_str() {
+            "left" => "center",
+            "right" => "left",
+            _ => "right",
+          };
+          let align_tip = match a_for_tip.as_str() {
+            "left" => "左对齐（点击居中）",
+            "right" => "右对齐（点击左对齐）",
+            _ => "居中对齐（点击右对齐）",
+          };
+          let more_anchor = signal((320.0_f32, 120.0_f32));
 
-        view()
-          .test_id("image-hover-toolbar")
-          .absolute()
-          .top(px(6.0))
-          .right(px(6.0))
-          .z_index(20)
-          .flex_row()
-          .items_center()
-          .gap(px(2.0))
-          .p(px(3.0))
-          .rounded(px(6.0))
-          .bg(move || {
-            if dark_mode.get() {
-              rgba(0x181A_1EE0)
-            } else {
-              rgba(0x1E20_24CC)
-            }
-          })
-          .border_1()
-          .border_color(rgba(0xFFFF_FF26))
-          .shadow_sm()
-          .child(when(move || has_zoom_url, {
-            let u2 = url_expand.clone();
-            let a2 = alt_expand.clone();
-            move || {
-              let u3 = u2.clone();
-              let a3 = a2.clone();
-              with_tooltip(
-                img_toolbar_icon_btn(
-                  "image-zoom-btn",
+          view()
+            .test_id("image-hover-toolbar")
+            .absolute()
+            .top(px(6.0))
+            .right(px(6.0))
+            .z_index(20)
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(3.0))
+            .rounded(px(6.0))
+            .bg(move || {
+              if dark_mode.get() {
+                rgba(0x181A_1EE0)
+              } else {
+                rgba(0x1E20_24CC)
+              }
+            })
+            .border_1()
+            .border_color(rgba(0xFFFF_FF26))
+            .shadow_sm()
+            .child(when(move || has_zoom_url, {
+              let u2 = url_expand.clone();
+              let a2 = alt_expand.clone();
+              move || {
+                let u3 = u2.clone();
+                let a3 = a2.clone();
+                with_tooltip(
+                  img_toolbar_icon_btn(
+                    "image-zoom-btn",
+                    "全屏查看",
+                    mica_icons::expand_fullscreen_icon("#F4F4F5"),
+                    false,
+                    move || {
+                      hide_tooltip();
+                      lightbox.set(Some(LightboxContent::Image {
+                        url: u3.clone(),
+                        alt: a3.clone(),
+                        natural_size: natural_size.get_untracked(),
+                      }));
+                    },
+                  ),
                   "全屏查看",
-                  mica_icons::expand_fullscreen_icon("#F4F4F5"),
-                  false,
-                  move || {
-                    hide_tooltip();
-                    lightbox.set(Some(LightboxContent::Image {
-                      url: u3.clone(),
-                      alt: a3.clone(),
-                      natural_size: natural_size.get_untracked(),
-                    }));
-                  },
-                ),
-                "全屏查看",
-              )
-            }
-          }))
-          .child(with_dynamic_tooltip(
-            button()
-              .test_id("image-copy-btn")
-              .accessibility_label("复制图片")
-              .w(px(24.0))
-              .h(px(24.0))
-              .rounded(px(4.0))
-              .items_center()
-              .justify_center()
-              .hover(|s| s.bg(rgba(0xFFFF_FF26)))
-              .on_press(move || {
-                hide_tooltip();
-                let r = res_cp.clone();
-                let c = c_cp.clone();
-                let next_gen = copied_gen.get_untracked().wrapping_add(1);
-                copied_gen.set(next_gen);
-                #[cfg(target_arch = "wasm32")]
-                if try_sync_web_clipboard_copy(&r, &c) {
-                  copied_flash.set(true);
+                )
+              }
+            }))
+            .child(with_dynamic_tooltip(
+              button()
+                .test_id("image-copy-btn")
+                .accessibility_label("复制图片")
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded(px(4.0))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(rgba(0xFFFF_FF26)))
+                .on_press(move || {
+                  hide_tooltip();
+                  let r = res_cp.clone();
+                  let c = c_cp.clone();
+                  let next_gen = copied_gen.get_untracked().wrapping_add(1);
+                  copied_gen.set(next_gen);
+                  #[cfg(target_arch = "wasm32")]
+                  if try_sync_web_clipboard_copy(&r, &c) {
+                    copied_flash.set(true);
+                    c.spawn(async move {
+                      timer(Duration::from_millis(1600)).await;
+                      if copied_gen.get_untracked() == next_gen {
+                        copied_flash.set(false);
+                      }
+                    });
+                    return;
+                  }
+                  let c_task = c.clone();
                   c.spawn(async move {
-                    timer(Duration::from_millis(1600)).await;
-                    if copied_gen.get_untracked() == next_gen {
-                      copied_flash.set(false);
+                    if copy_resolved_image_bitmap(&r, &c_task).await {
+                      copied_flash.set(true);
+                      timer(Duration::from_millis(1600)).await;
+                      if copied_gen.get_untracked() == next_gen {
+                        copied_flash.set(false);
+                      }
                     }
                   });
-                  return;
-                }
-                let c_task = c.clone();
-                c.spawn(async move {
-                  if copy_resolved_image_bitmap(&r, &c_task).await {
-                    copied_flash.set(true);
-                    timer(Duration::from_millis(1600)).await;
-                    if copied_gen.get_untracked() == next_gen {
-                      copied_flash.set(false);
-                    }
+                })
+                .child(dynamic(move || {
+                  if copied_flash.get() {
+                    mica_icons::check_icon("#4ADE80").into_element()
+                  } else {
+                    mica_icons::copy_icon("#F4F4F5").into_element()
                   }
-                });
-              })
-              .child(dynamic(move || {
+                })),
+              move || {
                 if copied_flash.get() {
-                  mica_icons::check_icon("#4ADE80").into_element()
+                  "已复制"
                 } else {
-                  mica_icons::copy_icon("#F4F4F5").into_element()
+                  "复制图片"
                 }
-              })),
-            move || if copied_flash.get() { "已复制" } else { "复制图片" },
-          ))
-          .child(with_tooltip(
-            img_toolbar_icon_btn(
-              "image-align-btn",
+              },
+            ))
+            .child(with_tooltip(
+              img_toolbar_icon_btn(
+                "image-align-btn",
+                align_tip,
+                match a_for_btn.as_str() {
+                  "left" => mica_icons::align_left_icon("#F4F4F5"),
+                  "right" => mica_icons::align_right_icon("#F4F4F5"),
+                  _ => mica_icons::align_center_icon("#F4F4F5"),
+                },
+                false,
+                move || {
+                  hide_tooltip();
+                  br_a.update_block_data_attr_at(
+                    live_idx(),
+                    "align",
+                    Value::String(next_align.into()),
+                  );
+                },
+              ),
               align_tip,
-              match a_for_btn.as_str() {
-                "left" => mica_icons::align_left_icon("#F4F4F5"),
-                "right" => mica_icons::align_right_icon("#F4F4F5"),
-                _ => mica_icons::align_center_icon("#F4F4F5"),
-              },
-              false,
-              move || {
-                hide_tooltip();
-                br_a.update_block_data_attr_at(
-                  live_idx(),
-                  "align",
-                  Value::String(next_align.into()),
-                );
-              },
-            ),
-            align_tip,
-          ))
-          .child(with_tooltip(
-            img_toolbar_icon_btn(
-              "image-caption-btn",
+            ))
+            .child(with_tooltip(
+              img_toolbar_icon_btn(
+                "image-caption-btn",
+                "编辑图注",
+                mica_icons::caption_icon(if has_caption { "#93C5FD" } else { "#F4F4F5" }),
+                has_caption,
+                move || {
+                  hide_tooltip();
+                  cap_edit_sig.set(Some(ImageCaptionEditState {
+                    block_id: bid_c.clone(),
+                    block_index: live_idx(),
+                    initial: init_c.clone(),
+                  }));
+                },
+              ),
               "编辑图注",
-              mica_icons::caption_icon(if has_caption { "#93C5FD" } else { "#F4F4F5" }),
-              has_caption,
-              move || {
-                hide_tooltip();
-                cap_edit_sig.set(Some(ImageCaptionEditState {
-                  block_id: bid_c.clone(),
-                  block_index: live_idx(),
-                  initial: init_c.clone(),
-                }));
-              },
-            ),
-            "编辑图注",
-          ))
-          .child(with_tooltip(
-            button()
-              .test_id("image-more-btn")
-              .accessibility_label("更多")
-              .w(px(24.0))
-              .h(px(24.0))
-              .rounded(px(4.0))
-              .items_center()
-              .justify_center()
-              .hover(|s| s.bg(rgba(0xFFFF_FF26)))
-              .on_mouse_enter(move |e: &MouseEvent| {
-                more_anchor.set((
-                  (e.page_position.x.0 - 186.0).max(8.0),
-                  (e.page_position.y.0 + 18.0).max(8.0),
-                ));
-              })
-              .on_mouse_move(move |e: &MouseEvent| {
-                more_anchor.set((
-                  (e.page_position.x.0 - 186.0).max(8.0),
-                  (e.page_position.y.0 + 18.0).max(8.0),
-                ));
-              })
-              .on_press(move || {
-                hide_tooltip();
-                let idx = live_idx();
-                editor_focused.set(true);
-                br_m.set_selection(DocSelection::caret(idx, 0));
-                let (ax, ay) = more_anchor.get_untracked();
-                ctx_menu_sig.set(Some(ImageContextMenuState {
-                  block_id: bid_m.clone(),
-                  block_index: idx,
-                  resolved: res_m.clone(),
-                  align: a_for_more.clone(),
-                  x: ax,
-                  y: ay,
-                }));
-              })
-              .child(mica_icons::more_dots("#F4F4F5")),
-            "更多",
-          ))
-      }
-    }))
+            ))
+            .child(with_tooltip(
+              button()
+                .test_id("image-more-btn")
+                .accessibility_label("更多")
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded(px(4.0))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(rgba(0xFFFF_FF26)))
+                .on_mouse_enter(move |e: &MouseEvent| {
+                  more_anchor.set((
+                    (e.page_position.x.0 - 186.0).max(8.0),
+                    (e.page_position.y.0 + 18.0).max(8.0),
+                  ));
+                })
+                .on_mouse_move(move |e: &MouseEvent| {
+                  more_anchor.set((
+                    (e.page_position.x.0 - 186.0).max(8.0),
+                    (e.page_position.y.0 + 18.0).max(8.0),
+                  ));
+                })
+                .on_press(move || {
+                  hide_tooltip();
+                  let idx = live_idx();
+                  editor_focused.set(true);
+                  br_m.set_selection(DocSelection::caret(idx, 0));
+                  let (ax, ay) = more_anchor.get_untracked();
+                  ctx_menu_sig.set(Some(ImageContextMenuState {
+                    block_id: bid_m.clone(),
+                    block_index: idx,
+                    resolved: res_m.clone(),
+                    align: a_for_more.clone(),
+                    x: ax,
+                    y: ay,
+                  }));
+                })
+                .child(mica_icons::more_dots("#F4F4F5")),
+              "更多",
+            ))
+        }
+      },
+    ))
     // Right-edge draggable resize handle (exact parity with v0.14.11).
-    .child(when({ let is_h = is_hovered.clone(); move || (is_h() || resize_dragging.get()) && !display_uri.is_empty() }, move || {
-      let br_r = br_resize.clone();
-      view()
-        .test_id("image-resize-handle")
-        .absolute()
-        .right(px(4.0))
-        .top(relative(0.5))
-        .mt(px(-20.0))
-        .w(px(8.0))
-        .h(px(40.0))
-        .rounded(px(4.0))
-        .bg(move || palette(dark_mode.get()).backdrop)
-        .border_1()
-        .border_color(nsh_core::color::white())
-        .cursor(Cursor::ColResize)
-        .z_index(21)
-        .claim_touches(TouchClaim::on_start())
-        .keep_touches(true)
-        .on_responder_grant(move |e: &ResponderEvent| {
-          let max_w = (page_width.get_untracked() - 48.0).clamp(240.0, 920.0);
-          let (cur_w, _) = compute_display_dimensions(
-            natural_size.get_untracked(),
-            resize_preview_w.get_untracked().or(stored_width),
-            max_w,
-          );
-          resize_dragging.set(true);
-          resize_start_x.set(f32::from(e.page.x));
-          resize_start_w.set(cur_w);
-          resize_preview_w.set(Some(cur_w));
-        })
-        .on_responder_move(move |e: &ResponderEvent| {
-          if !resize_dragging.get_untracked() {
-            return;
-          }
-          let max_w = (page_width.get_untracked() - 48.0).clamp(240.0, 920.0);
-          let dx = f32::from(e.page.x) - resize_start_x.get_untracked();
-          let next_w = (resize_start_w.get_untracked() + dx).clamp(80.0, max_w);
-          resize_preview_w.set(Some(next_w));
-        })
-        .on_responder_release(move |_: &ResponderEvent| {
-          resize_dragging.set(false);
-          if let Some(final_w) = resize_preview_w.get_untracked() {
-            let rounded = final_w.round() as f64;
-            br_r.update_block_data_attr_at(live_idx(), "width", Value::from(rounded));
-          }
-        })
-    }));
+    .child(when(
+      {
+        let is_h = is_hovered.clone();
+        move || (is_h() || resize_dragging.get()) && !display_uri.is_empty()
+      },
+      move || {
+        let br_r = br_resize.clone();
+        view()
+          .test_id("image-resize-handle")
+          .absolute()
+          .right(px(4.0))
+          .top(relative(0.5))
+          .mt(px(-20.0))
+          .w(px(8.0))
+          .h(px(40.0))
+          .rounded(px(4.0))
+          .bg(move || palette(dark_mode.get()).backdrop)
+          .border_1()
+          .border_color(nsh_core::color::white())
+          .cursor(Cursor::ColResize)
+          .z_index(21)
+          .claim_touches(TouchClaim::on_start())
+          .keep_touches(true)
+          .on_responder_grant(move |e: &ResponderEvent| {
+            let max_w = (page_width.get_untracked() - 48.0).clamp(240.0, 920.0);
+            let (cur_w, _) = compute_display_dimensions(
+              natural_size.get_untracked(),
+              resize_preview_w.get_untracked().or(stored_width),
+              max_w,
+            );
+            resize_dragging.set(true);
+            resize_start_x.set(f32::from(e.page.x));
+            resize_start_w.set(cur_w);
+            resize_preview_w.set(Some(cur_w));
+          })
+          .on_responder_move(move |e: &ResponderEvent| {
+            if !resize_dragging.get_untracked() {
+              return;
+            }
+            let max_w = (page_width.get_untracked() - 48.0).clamp(240.0, 920.0);
+            let dx = f32::from(e.page.x) - resize_start_x.get_untracked();
+            let next_w = (resize_start_w.get_untracked() + dx).clamp(80.0, max_w);
+            resize_preview_w.set(Some(next_w));
+          })
+          .on_responder_release(move |_: &ResponderEvent| {
+            resize_dragging.set(false);
+            if let Some(final_w) = resize_preview_w.get_untracked() {
+              let rounded = final_w.round() as f64;
+              br_r.update_block_data_attr_at(live_idx(), "width", Value::from(rounded));
+            }
+          })
+      },
+    ));
 
-  let card_with_caret = view()
-    .flex_row()
-    .items_end()
-    .child(card)
-    .child(when(move || is_caret_on_image.get(), move || {
+  let card_with_caret = view().flex_row().items_end().child(card).child(when(
+    move || is_caret_on_image.get(),
+    move || {
       view()
         .test_id("image-trailing-caret")
         .ml(px(4.0))
@@ -1699,7 +1742,8 @@ pub fn render_image_block_view(
             crate::block_views::TRANSPARENT_RGBA
           }
         })
-    }));
+    },
+  ));
 
   outer.child(card_with_caret).child(when(
     move || !caption_display.trim().is_empty(),
@@ -1740,7 +1784,11 @@ fn img_toolbar_icon_btn(
     .rounded(px(4.0))
     .items_center()
     .justify_center()
-    .bg(if active { rgba(0xFFFF_FF2E) } else { crate::block_views::TRANSPARENT_RGBA })
+    .bg(if active {
+      rgba(0xFFFF_FF2E)
+    } else {
+      crate::block_views::TRANSPARENT_RGBA
+    })
     .hover(|s| s.bg(rgba(0xFFFF_FF26)))
     .on_press(on_press)
     .child(icon)
@@ -1809,15 +1857,21 @@ pub fn render_image_context_menu_overlay(
         let u = display_uri.clone();
         let a = caption_cur.clone();
         let sizes = ctx_o.natural_sizes.clone();
-        menu = menu.child(ctx_menu_row("img-menu-fullscreen", "全屏查看", false, dark_mode, move || {
-          menu_sig.set(None);
-          let nat = sizes.borrow().get(&u).copied();
-          lightbox.set(Some(LightboxContent::Image {
-            url: u.clone(),
-            alt: a.clone(),
-            natural_size: nat,
-          }));
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-fullscreen",
+          "全屏查看",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            let nat = sizes.borrow().get(&u).copied();
+            lightbox.set(Some(LightboxContent::Image {
+              url: u.clone(),
+              alt: a.clone(),
+              natural_size: nat,
+            }));
+          },
+        ));
       }
 
       // 2. 编辑图注
@@ -1825,14 +1879,20 @@ pub fn render_image_context_menu_overlay(
         let cap_sig = ctx_o.caption_edit;
         let bid_c = bid.clone();
         let init_c = caption_cur.clone();
-        menu = menu.child(ctx_menu_row("img-menu-caption", "编辑图注", false, dark_mode, move || {
-          menu_sig.set(None);
-          cap_sig.set(Some(ImageCaptionEditState {
-            block_id: bid_c.clone(),
-            block_index: bidx,
-            initial: init_c.clone(),
-          }));
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-caption",
+          "编辑图注",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            cap_sig.set(Some(ImageCaptionEditState {
+              block_id: bid_c.clone(),
+              block_index: bidx,
+              initial: init_c.clone(),
+            }));
+          },
+        ));
       }
 
       // 2b. 对齐方式（左 / 中 / 右）
@@ -1862,7 +1922,11 @@ pub fn render_image_context_menu_overlay(
             .justify_center()
             .bg(move || {
               let p = palette(dark_mode.get());
-              if active { p.accent_soft } else { crate::block_views::TRANSPARENT_RGBA }
+              if active {
+                p.accent_soft
+              } else {
+                crate::block_views::TRANSPARENT_RGBA
+              }
             })
             .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
             .on_press(move || {
@@ -1902,10 +1966,16 @@ pub fn render_image_context_menu_overlay(
         let br_r = br_o.clone();
         let ctx_r = ctx_o.clone();
         let bid_r = bid.clone();
-        menu = menu.child(ctx_menu_row("img-menu-replace", "替换图片…", false, dark_mode, move || {
-          menu_sig.set(None);
-          pick_and_replace_image(br_r.clone(), ctx_r.clone(), bid_r.clone());
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-replace",
+          "替换图片…",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            pick_and_replace_image(br_r.clone(), ctx_r.clone(), bid_r.clone());
+          },
+        ));
       }
 
       // 4. 转存到 Mica (external only)
@@ -1913,10 +1983,16 @@ pub fn render_image_context_menu_overlay(
         let br_h = br_o.clone();
         let ctx_h = ctx_o.clone();
         let bid_h = bid.clone();
-        menu = menu.child(ctx_menu_row("img-menu-rehost", "转存到 Mica", false, dark_mode, move || {
-          menu_sig.set(None);
-          rehost_external_image_block(br_h.clone(), ctx_h.clone(), bid_h.clone(), eu.clone());
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-rehost",
+          "转存到 Mica",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            rehost_external_image_block(br_h.clone(), ctx_h.clone(), bid_h.clone(), eu.clone());
+          },
+        ));
       }
 
       menu = menu.child(ctx_menu_divider(dark_mode));
@@ -1925,10 +2001,16 @@ pub fn render_image_context_menu_overlay(
       {
         let res_cp = state.resolved.clone();
         let ctx_cp = ctx_o.clone();
-        menu = menu.child(ctx_menu_row("img-menu-copy", "复制图片", false, dark_mode, move || {
-          menu_sig.set(None);
-          copy_image_from_user_action(res_cp.clone(), ctx_cp.clone());
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-copy",
+          "复制图片",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            copy_image_from_user_action(res_cp.clone(), ctx_cp.clone());
+          },
+        ));
       }
 
       // 6. 剪切图片
@@ -1937,10 +2019,21 @@ pub fn render_image_context_menu_overlay(
         let ctx_ct = ctx_o.clone();
         let br_ct = br_o.clone();
         let bid_ct = bid.clone();
-        menu = menu.child(ctx_menu_row("img-menu-cut", "剪切图片", false, dark_mode, move || {
-          menu_sig.set(None);
-          cut_image_block(br_ct.clone(), bid_ct.clone(), res_ct.clone(), ctx_ct.clone());
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-cut",
+          "剪切图片",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            cut_image_block(
+              br_ct.clone(),
+              bid_ct.clone(),
+              res_ct.clone(),
+              ctx_ct.clone(),
+            );
+          },
+        ));
       }
 
       // 7. 粘贴替换 (Desktop only, matching v0.14.11)
@@ -1949,31 +2042,49 @@ pub fn render_image_context_menu_overlay(
         let br_pr = br_o.clone();
         let ctx_pr = ctx_o.clone();
         let bid_pr = bid.clone();
-        menu = menu.child(ctx_menu_row("img-menu-paste-replace", "粘贴替换", false, dark_mode, move || {
-          menu_sig.set(None);
-          paste_clipboard_image_over(br_pr.clone(), bid_pr.clone(), ctx_pr.clone());
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-paste-replace",
+          "粘贴替换",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            paste_clipboard_image_over(br_pr.clone(), bid_pr.clone(), ctx_pr.clone());
+          },
+        ));
       }
 
       // 8. 复制链接 / 在浏览器打开
       if let Some(link) = link_opt {
         let l1 = link.clone();
         let ctx_l = ctx_o.clone();
-        menu = menu.child(ctx_menu_row("img-menu-copy-link", "复制链接", false, dark_mode, move || {
-          menu_sig.set(None);
-          set_clipboard(l1.clone());
-          ctx_l.show_toast(if is_ext {
-            "已复制原图链接"
-          } else {
-            "已复制图片公开链接"
-          });
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-copy-link",
+          "复制链接",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            set_clipboard(l1.clone());
+            ctx_l.show_toast(if is_ext {
+              "已复制原图链接"
+            } else {
+              "已复制图片公开链接"
+            });
+          },
+        ));
         if is_http_url(&link) {
           let l2 = link;
-          menu = menu.child(ctx_menu_row("img-menu-open-browser", "在浏览器打开", false, dark_mode, move || {
-            menu_sig.set(None);
-            drop(open_url(&l2));
-          }));
+          menu = menu.child(ctx_menu_row(
+            "img-menu-open-browser",
+            "在浏览器打开",
+            false,
+            dark_mode,
+            move || {
+              menu_sig.set(None);
+              drop(open_url(&l2));
+            },
+          ));
         }
       }
 
@@ -1981,10 +2092,16 @@ pub fn render_image_context_menu_overlay(
       {
         let res_dl = state.resolved.clone();
         let ctx_dl = ctx_o.clone();
-        menu = menu.child(ctx_menu_row("img-menu-download", "下载图片", false, dark_mode, move || {
-          menu_sig.set(None);
-          download_image_block(res_dl.clone(), ctx_dl.clone());
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-download",
+          "下载图片",
+          false,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            download_image_block(res_dl.clone(), ctx_dl.clone());
+          },
+        ));
       }
 
       menu = menu.child(ctx_menu_divider(dark_mode));
@@ -1993,12 +2110,18 @@ pub fn render_image_context_menu_overlay(
       {
         let br_d = br_o.clone();
         let bid_d = bid;
-        menu = menu.child(ctx_menu_row("img-menu-delete", "删除", true, dark_mode, move || {
-          menu_sig.set(None);
-          if let Some(idx) = find_block_index_by_id(&br_d, &bid_d) {
-            br_d.delete_block_at(idx);
-          }
-        }));
+        menu = menu.child(ctx_menu_row(
+          "img-menu-delete",
+          "删除",
+          true,
+          dark_mode,
+          move || {
+            menu_sig.set(None);
+            if let Some(idx) = find_block_index_by_id(&br_d, &bid_d) {
+              br_d.delete_block_at(idx);
+            }
+          },
+        ));
       }
 
       overlay()
@@ -2069,7 +2192,11 @@ pub fn render_image_caption_modal(
       let commit = move || {
         let val = draft.get_untracked().trim().to_string();
         let target_idx = find_block_index_by_id(&br_save, &bid_save).unwrap_or(bidx_fallback);
-        let attr = if val.is_empty() { Value::Null } else { Value::String(val) };
+        let attr = if val.is_empty() {
+          Value::Null
+        } else {
+          Value::String(val)
+        };
         br_save.update_block_data_attr_at(target_idx, "caption", attr);
         cap_sig.set(None);
       };
@@ -2155,7 +2282,11 @@ pub fn render_image_caption_modal(
                         .rounded(px(6.0))
                         .bg(move || palette(dark_mode.get()).accent)
                         .on_press(commit)
-                        .child(text("保存").text_size(px(12.5)).text_color(nsh_core::color::white())),
+                        .child(
+                          text("保存")
+                            .text_size(px(12.5))
+                            .text_color(nsh_core::color::white()),
+                        ),
                     ),
                 ),
             ),
@@ -2199,7 +2330,9 @@ mod tests {
       assert_eq!(resolved.caption, "B300 标签");
       assert_eq!(
         resolved.link_url.as_deref(),
-        Some("https://mica.cloudcele.com/api/workspaces/11111111-2222-3333-4444-555555555555/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/cx8-label.png")
+        Some(
+          "https://mica.cloudcele.com/api/workspaces/11111111-2222-3333-4444-555555555555/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/cx8-label.png"
+        )
       );
       assert!(!resolved.display_uri.is_empty());
     });
@@ -2228,10 +2361,14 @@ mod tests {
       assert_eq!(resolved.file_id.as_deref(), Some(fid));
       assert_eq!(
         resolved.link_url.as_deref(),
-        Some("https://mica.cloudcele.com/api/workspaces/11111111-2222-3333-4444-555555555555/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/cx8.png")
+        Some(
+          "https://mica.cloudcele.com/api/workspaces/11111111-2222-3333-4444-555555555555/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/cx8.png"
+        )
       );
       assert!(
-        resolved.display_uri.starts_with("https://mica.cloudcele.com/")
+        resolved
+          .display_uri
+          .starts_with("https://mica.cloudcele.com/")
           || resolved.display_uri.starts_with("file:///")
       );
     });
@@ -2271,19 +2408,27 @@ mod tests {
       let urls = build_document_image_urls(&bridge, &ctx);
       assert_eq!(
         urls.get(fid).map(String::as_str),
-        Some("https://mica.cloudcele.com/api/workspaces/11111111-2222-3333-4444-555555555555/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/photo.png")
+        Some(
+          "https://mica.cloudcele.com/api/workspaces/11111111-2222-3333-4444-555555555555/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/photo.png"
+        )
       );
 
       // Selection copy with resolved image URLs must emit a working Markdown image link!
       bridge.select_all();
-      let payload = bridge.copy_selection_with_images(urls).expect("clipboard payload");
+      let payload = bridge
+        .copy_selection_with_images(urls)
+        .expect("clipboard payload");
       assert!(
-        payload.markdown.contains("/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/photo.png"),
+        payload
+          .markdown
+          .contains("/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/photo.png"),
         "markdown copy must resolve file_id to permanent blob URL, got: {}",
         payload.markdown
       );
       assert!(
-        payload.html.contains("/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/photo.png"),
+        payload
+          .html
+          .contains("/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/photo.png"),
         "html copy must resolve file_id to permanent blob URL, got: {}",
         payload.html
       );
@@ -2315,11 +2460,23 @@ mod tests {
         Some("rehosted.png".into()),
       ));
       let updated = bridge.block_at(img_idx).unwrap();
-      assert_eq!(updated.data.get("file_id").and_then(Value::as_str), Some("11111111-2222-3333-4444-555555555555"));
+      assert_eq!(
+        updated.data.get("file_id").and_then(Value::as_str),
+        Some("11111111-2222-3333-4444-555555555555")
+      );
       assert!(updated.data.get("url").is_none());
-      assert_eq!(updated.data.get("align").and_then(Value::as_str), Some("center"));
-      assert_eq!(updated.data.get("width").and_then(Value::as_f64), Some(420.0));
-      assert_eq!(updated.data.get("caption").and_then(Value::as_str), Some("保留图注"));
+      assert_eq!(
+        updated.data.get("align").and_then(Value::as_str),
+        Some("center")
+      );
+      assert_eq!(
+        updated.data.get("width").and_then(Value::as_f64),
+        Some(420.0)
+      );
+      assert_eq!(
+        updated.data.get("caption").and_then(Value::as_str),
+        Some("保留图注")
+      );
     });
   }
 
@@ -2342,7 +2499,10 @@ mod tests {
       });
 
       let resolved = resolve_image_block(&blk, &ctx);
-      assert!(!resolved.is_external(), "own Mica blob URL must not be flagged as external");
+      assert!(
+        !resolved.is_external(),
+        "own Mica blob URL must not be flagged as external"
+      );
       assert!(resolved.is_cloud_stored);
       assert_eq!(resolved.file_id.as_deref(), Some(fid));
       assert_eq!(resolved.file_name, "arch.png");
@@ -2353,7 +2513,9 @@ mod tests {
       let map = build_blocks_image_urls(&[blk_fid], ws, Some("https://mica.cloudcele.com"));
       assert_eq!(
         map.get(fid).map(String::as_str),
-        Some("https://mica.cloudcele.com/api/workspaces/11111111-2222-3333-4444-555555555555/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/arch.png")
+        Some(
+          "https://mica.cloudcele.com/api/workspaces/11111111-2222-3333-4444-555555555555/files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/blob/arch.png"
+        )
       );
     });
   }

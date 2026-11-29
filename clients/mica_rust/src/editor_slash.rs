@@ -298,14 +298,42 @@ mod tests {
 
   #[test]
   fn filter_matches_chinese_english_kind_alert_and_heading_shorthand() {
-    assert!(filter_slash_items("代码", true).iter().any(|i| i.id == "slash-code"));
-    assert!(filter_slash_items("code_block", true).iter().any(|i| i.id == "slash-code"));
-    assert!(filter_slash_items("warning", true).iter().any(|i| i.id == "slash-alert-warning"));
-    assert!(filter_slash_items("提示", true).iter().any(|i| i.id == "slash-alert-tip"));
-    assert!(filter_slash_items("h2", true).iter().any(|i| i.id == "slash-h2"));
-    assert!(filter_slash_items("mind", true).iter().any(|i| i.id == "slash-mindmap"));
+    assert!(
+      filter_slash_items("代码", true)
+        .iter()
+        .any(|i| i.id == "slash-code")
+    );
+    assert!(
+      filter_slash_items("code_block", true)
+        .iter()
+        .any(|i| i.id == "slash-code")
+    );
+    assert!(
+      filter_slash_items("warning", true)
+        .iter()
+        .any(|i| i.id == "slash-alert-warning")
+    );
+    assert!(
+      filter_slash_items("提示", true)
+        .iter()
+        .any(|i| i.id == "slash-alert-tip")
+    );
+    assert!(
+      filter_slash_items("h2", true)
+        .iter()
+        .any(|i| i.id == "slash-h2")
+    );
+    assert!(
+      filter_slash_items("mind", true)
+        .iter()
+        .any(|i| i.id == "slash-mindmap")
+    );
     assert!(filter_slash_items("ai", false).is_empty());
-    assert!(filter_slash_items("ai", true).iter().any(|i| i.id == "slash-ai"));
+    assert!(
+      filter_slash_items("ai", true)
+        .iter()
+        .any(|i| i.id == "slash-ai")
+    );
     assert!(filter_slash_items("zzz_no_match", true).is_empty());
   }
 

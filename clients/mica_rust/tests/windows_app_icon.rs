@@ -16,26 +16,50 @@ fn app_icon_ico_contains_expected_multi_size_frames() {
   let ico_path = manifest_dir().join("assets").join("app_icon.ico");
   let bytes = fs::read(&ico_path).expect("clients/mica_rust/assets/app_icon.ico must exist");
   assert!(bytes.len() >= 6, "ICO file too short");
-  assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]), 0, "ICONDIR.reserved must be 0");
-  assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 1, "ICONDIR.type must be 1 (ICO)");
+  assert_eq!(
+    u16::from_le_bytes([bytes[0], bytes[1]]),
+    0,
+    "ICONDIR.reserved must be 0"
+  );
+  assert_eq!(
+    u16::from_le_bytes([bytes[2], bytes[3]]),
+    1,
+    "ICONDIR.type must be 1 (ICO)"
+  );
   let count = u16::from_le_bytes([bytes[4], bytes[5]]);
   assert_eq!(count, 7, "app_icon.ico must carry 7 rasterized sizes");
 
   let mut sizes = Vec::with_capacity(usize::from(count));
   for i in 0..usize::from(count) {
     let off = 6 + i * 16;
-    let width = if bytes[off] == 0 { 256u16 } else { u16::from(bytes[off]) };
-    let height = if bytes[off + 1] == 0 { 256u16 } else { u16::from(bytes[off + 1]) };
+    let width = if bytes[off] == 0 {
+      256u16
+    } else {
+      u16::from(bytes[off])
+    };
+    let height = if bytes[off + 1] == 0 {
+      256u16
+    } else {
+      u16::from(bytes[off + 1])
+    };
     assert_eq!(width, height, "icon frame {} must be square", i + 1);
-    let len = u32::from_le_bytes([bytes[off + 8], bytes[off + 9], bytes[off + 10], bytes[off + 11]])
-      as usize;
+    let len = u32::from_le_bytes([
+      bytes[off + 8],
+      bytes[off + 9],
+      bytes[off + 10],
+      bytes[off + 11],
+    ]) as usize;
     let img_off = u32::from_le_bytes([
       bytes[off + 12],
       bytes[off + 13],
       bytes[off + 14],
       bytes[off + 15],
     ]) as usize;
-    assert!(len > 0 && img_off + len <= bytes.len(), "frame {} bounds invalid", i + 1);
+    assert!(
+      len > 0 && img_off + len <= bytes.len(),
+      "frame {} bounds invalid",
+      i + 1
+    );
     sizes.push(width);
   }
   sizes.sort_unstable();
@@ -85,9 +109,17 @@ fn mica_rust_exe_embeds_win32_icon_resource_id_1() {
   let wide_path: Vec<u16> = exe_path.encode_utf16().chain(core::iter::once(0)).collect();
 
   // SAFETY: `wide_path` is NUL-terminated; module is freed before returning.
-  let module =
-    unsafe { LoadLibraryExW(wide_path.as_ptr(), core::ptr::null_mut(), LOAD_LIBRARY_AS_DATAFILE) };
-  assert!(!module.is_null(), "failed to load {exe_path} as Win32 datafile");
+  let module = unsafe {
+    LoadLibraryExW(
+      wide_path.as_ptr(),
+      core::ptr::null_mut(),
+      LOAD_LIBRARY_AS_DATAFILE,
+    )
+  };
+  assert!(
+    !module.is_null(),
+    "failed to load {exe_path} as Win32 datafile"
+  );
 
   // Matches `nsh-platform-windows/src/window.rs`: `LoadIconW(Some(hinstance), PCWSTR(1 as _))`.
   let resource_id_1 = core::ptr::without_provenance::<u16>(1);
@@ -111,9 +143,18 @@ fn mica_rust_exe_embeds_win32_icon_resource_id_1() {
     !class_icon.is_null(),
     "{exe_path} must embed RT_GROUP_ICON with integer resource ID 1 for NSH WNDCLASSEXW.hIcon"
   );
-  assert!(!small_icon.is_null(), "{exe_path} must provide 16x16 small icon from resource ID 1");
-  assert!(!taskbar_icon.is_null(), "{exe_path} must provide 32x32 taskbar icon from resource ID 1");
-  assert!(!hidpi_icon.is_null(), "{exe_path} must provide 48x48 HiDPI icon from resource ID 1");
+  assert!(
+    !small_icon.is_null(),
+    "{exe_path} must provide 16x16 small icon from resource ID 1"
+  );
+  assert!(
+    !taskbar_icon.is_null(),
+    "{exe_path} must provide 32x32 taskbar icon from resource ID 1"
+  );
+  assert!(
+    !hidpi_icon.is_null(),
+    "{exe_path} must provide 48x48 HiDPI icon from resource ID 1"
+  );
 }
 
 #[cfg(target_os = "windows")]
@@ -142,7 +183,10 @@ fn mica_rust_exe_embeds_win32_product_version() {
   let wide_path: Vec<u16> = exe_path.encode_utf16().chain(core::iter::once(0)).collect();
   let mut handle = 0u32;
   let size = unsafe { GetFileVersionInfoSizeW(wide_path.as_ptr(), &mut handle) };
-  assert!(size > 0, "{exe_path} must embed Win32 VS_VERSION_INFO resource");
+  assert!(
+    size > 0,
+    "{exe_path} must embed Win32 VS_VERSION_INFO resource"
+  );
 
   let mut buf = vec![0u8; size as usize];
   let ok = unsafe {
@@ -169,11 +213,18 @@ fn mica_rust_exe_embeds_win32_product_version() {
       &mut len,
     )
   };
-  assert_ne!(queried, 0, "ProductVersion string missing from {exe_path} VS_VERSION_INFO");
+  assert_ne!(
+    queried, 0,
+    "ProductVersion string missing from {exe_path} VS_VERSION_INFO"
+  );
   assert!(len > 0 && !ptr.is_null());
 
   let slice = unsafe { core::slice::from_raw_parts(ptr.cast::<u16>(), len as usize) };
-  let trimmed = slice.iter().copied().take_while(|&u| u != 0).collect::<Vec<u16>>();
+  let trimmed = slice
+    .iter()
+    .copied()
+    .take_while(|&u| u != 0)
+    .collect::<Vec<u16>>();
   let product_version = String::from_utf16_lossy(&trimmed);
   assert_eq!(
     product_version,

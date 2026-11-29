@@ -221,7 +221,9 @@ impl DocSyncController {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-      let storage = self.vault.create_sync_storage(&cache_origin, &doc_id.to_string());
+      let storage = self
+        .vault
+        .create_sync_storage(&cache_origin, &doc_id.to_string());
       self.start_engine_with_storage(sgen, client_id, doc_id, self_name, storage);
     }
 
@@ -510,7 +512,11 @@ impl DocSyncController {
             let _ = ws.send_text(payload);
           }
         }
-        SyncEffect::ScheduleTimer { kind, delay_ms, epoch } => {
+        SyncEffect::ScheduleTimer {
+          kind,
+          delay_ms,
+          epoch,
+        } => {
           let tgen = {
             let mut inner = self.inner.borrow_mut();
             if inner.session_gen != sgen {
@@ -581,7 +587,10 @@ impl DocSyncController {
             {
               self.bridge.append_markdown_preserving_crdt(&pending_md);
             }
-            self.docs_store.borrow_mut().insert(did, self.bridge.export_markdown());
+            self
+              .docs_store
+              .borrow_mut()
+              .insert(did, self.bridge.export_markdown());
             self.update_badge(
               self.sync_phase.get_untracked(),
               self.presence_users.get_untracked().len(),
@@ -608,7 +617,10 @@ impl DocSyncController {
             && self.bridge.apply_remote_update(&diff).is_ok()
             && let Some(did) = doc_id
           {
-            self.docs_store.borrow_mut().insert(did, self.bridge.export_markdown());
+            self
+              .docs_store
+              .borrow_mut()
+              .insert(did, self.bridge.export_markdown());
           }
         }
         SyncEffect::SyncPhaseChanged(phase) => {
@@ -710,7 +722,8 @@ impl DocSyncController {
       return;
     };
 
-    let url = ws_transport::document_ws_url(&target.server_url, target.workspace_id, target.document_id);
+    let url =
+      ws_transport::document_ws_url(&target.server_url, target.workspace_id, target.document_id);
     let bearer = {
       let conn = self.cloud_connector.borrow();
       conn.access_token().map(str::to_string)
@@ -1042,7 +1055,11 @@ impl ViewsWsWatcher {
 fn is_views_changed_frame(raw: &str) -> bool {
   serde_json::from_str::<serde_json::Value>(raw)
     .ok()
-    .and_then(|v| v.get("type").and_then(serde_json::Value::as_str).map(str::to_string))
+    .and_then(|v| {
+      v.get("type")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+    })
     .is_some_and(|t| t == "views_changed")
 }
 
@@ -1099,7 +1116,9 @@ mod tests {
       bridge_a.dispatch(EditorCommand::SetSelection {
         selection: Some(DocSelection::from_positions(pos_a, pos_a)),
       });
-      bridge_a.dispatch(EditorCommand::InsertText { text: "Alice".into() });
+      bridge_a.dispatch(EditorCommand::InsertText {
+        text: "Alice".into(),
+      });
 
       // Peer B concurrently appends to block 1 ("World ") -> "World Bob"
       let pos_b = DocPosition::new(1, 6);
@@ -1117,8 +1136,16 @@ mod tests {
       bridge_b.apply_remote_update(&diff_from_a).unwrap();
       bridge_a.apply_remote_update(&diff_from_b).unwrap();
 
-      assert_eq!(diffs_a.borrow().len(), 1, "remote apply must not echo local CRDT diff");
-      assert_eq!(diffs_b.borrow().len(), 1, "remote apply must not echo local CRDT diff");
+      assert_eq!(
+        diffs_a.borrow().len(),
+        1,
+        "remote apply must not echo local CRDT diff"
+      );
+      assert_eq!(
+        diffs_b.borrow().len(),
+        1,
+        "remote apply must not echo local CRDT diff"
+      );
 
       let md_a = bridge_a.export_markdown();
       let md_b = bridge_b.export_markdown();

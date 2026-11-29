@@ -4,16 +4,14 @@ use nsh_testing::Headless;
 
 #[test]
 fn regression_image_context_menu_actions_survive_menu_close() {
+  use nsh_core::{
+    ContextMenuEvent, EventKind, EventPayload, PointerType, geometry::point, keymap::Modifiers,
+  };
   use std::io::{Read, Write};
   use std::net::TcpListener;
   use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
-  };
-  use nsh_core::{
-    ContextMenuEvent, EventKind, EventPayload, PointerType,
-    geometry::point,
-    keymap::Modifiers,
   };
 
   // Ephemeral local HTTP server returning 404 immediately so async menu actions
@@ -29,7 +27,8 @@ fn regression_image_context_menu_actions_survive_menu_close() {
       let mut buf = [0u8; 512];
       let _ = s.read(&mut buf);
       hits_srv.fetch_add(1, Ordering::SeqCst);
-      let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      let _ =
+        s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     }
   });
   let test_url = format!("http://{addr}/fortigate.png");
@@ -77,14 +76,19 @@ fn regression_image_context_menu_actions_survive_menu_close() {
   app.wait_for("id:mica-lightbox-modal").unwrap();
   app.press("id:lightbox-close-btn").unwrap();
   app
-    .wait_for_gone("id:mica-lightbox-modal", std::time::Duration::from_millis(800))
+    .wait_for_gone(
+      "id:mica-lightbox-modal",
+      std::time::Duration::from_millis(800),
+    )
     .unwrap();
 
   // 2. 编辑图注 saves and displays caption under the image.
   open_menu(&mut app);
   app.press("id:img-menu-caption").unwrap();
   app.wait_for("id:image-caption-input").unwrap();
-  app.type_text("id:image-caption-input", "主节点状态截图").unwrap();
+  app
+    .type_text("id:image-caption-input", "主节点状态截图")
+    .unwrap();
   app.press("id:image-caption-save").unwrap();
   app.wait_for("主节点状态截图").unwrap();
 
@@ -124,7 +128,10 @@ fn regression_image_context_menu_actions_survive_menu_close() {
   open_menu(&mut app);
   app.press("id:img-menu-copy").unwrap();
   app
-    .wait_for_gone("id:image-context-menu", std::time::Duration::from_millis(800))
+    .wait_for_gone(
+      "id:image-context-menu",
+      std::time::Duration::from_millis(800),
+    )
     .unwrap();
   wait_toast_contains(&mut app, "读取图片失败");
   assert!(
@@ -136,7 +143,10 @@ fn regression_image_context_menu_actions_survive_menu_close() {
   open_menu(&mut app);
   app.press("id:img-menu-download").unwrap();
   app
-    .wait_for_gone("id:image-context-menu", std::time::Duration::from_millis(800))
+    .wait_for_gone(
+      "id:image-context-menu",
+      std::time::Duration::from_millis(800),
+    )
     .unwrap();
   wait_toast_contains(&mut app, "下载图片失败");
   assert!(
@@ -174,7 +184,8 @@ fn regression_image_compact_hover_toolbar_and_frameless_lightbox() {
       let mut s = stream;
       let mut buf = [0u8; 512];
       let _ = s.read(&mut buf);
-      let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      let _ =
+        s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     }
   });
   let test_url = format!("http://{addr}/ocp-demo.png");
@@ -266,7 +277,10 @@ fn regression_image_compact_hover_toolbar_and_frameless_lightbox() {
   app.wait_for("id:img-menu-align-right").unwrap();
   app.press("id:img-menu-align-center").unwrap();
   app
-    .wait_for_gone("id:image-context-menu", std::time::Duration::from_millis(600))
+    .wait_for_gone(
+      "id:image-context-menu",
+      std::time::Duration::from_millis(600),
+    )
     .unwrap();
   let recentered_x = card_x(&mut app);
   assert!(
@@ -298,13 +312,14 @@ fn regression_image_compact_hover_toolbar_and_frameless_lightbox() {
     .find(|n| n.test_id.as_deref() == Some("mica-lightbox-modal"))
     .expect("mica-lightbox-modal must exist");
   assert_eq!(
-    modal.bounds.size,
-    backdrop.bounds.size,
+    modal.bounds.size, backdrop.bounds.size,
     "image lightbox must be frameless and fill backdrop cleanly without an enclosing card"
   );
   let lb_texts = app.screen().texts();
   assert!(
-    !lb_texts.iter().any(|&t| t == "图片预览" || t.contains("双指捏合")),
+    !lb_texts
+      .iter()
+      .any(|&t| t == "图片预览" || t.contains("双指捏合")),
     "frameless image lightbox must not render boxed modal header or hint banner: {lb_texts:?}"
   );
 
@@ -315,8 +330,9 @@ fn regression_image_compact_hover_toolbar_and_frameless_lightbox() {
 
   app.press("id:lightbox-close-btn").unwrap();
   app
-    .wait_for_gone("id:mica-lightbox-modal", std::time::Duration::from_millis(600))
+    .wait_for_gone(
+      "id:mica-lightbox-modal",
+      std::time::Duration::from_millis(600),
+    )
     .unwrap();
 }
-
-

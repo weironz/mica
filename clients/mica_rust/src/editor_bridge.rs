@@ -323,7 +323,9 @@ impl MicaDocumentBridge {
   }
 
   pub fn request_focus(&self) {
-    self.focus_sink_rev.set(self.focus_sink_rev.get_untracked().wrapping_add(1));
+    self
+      .focus_sink_rev
+      .set(self.focus_sink_rev.get_untracked().wrapping_add(1));
   }
 
   pub fn scroll_request_signal(&self) -> Signal<Option<(usize, ScrollMode, u64)>> {
@@ -336,7 +338,9 @@ impl MicaDocumentBridge {
       .get_untracked()
       .map(|(_, _, n)| n.wrapping_add(1))
       .unwrap_or(1);
-    self.scroll_request.set(Some((block_index, ScrollMode::Jump, seq)));
+    self
+      .scroll_request
+      .set(Some((block_index, ScrollMode::Jump, seq)));
   }
 
   pub fn request_keep_block_visible(&self, block_index: usize) {
@@ -345,7 +349,9 @@ impl MicaDocumentBridge {
       .get_untracked()
       .map(|(_, _, n)| n.wrapping_add(1))
       .unwrap_or(1);
-    self.scroll_request.set(Some((block_index, ScrollMode::KeepVisible, seq)));
+    self
+      .scroll_request
+      .set(Some((block_index, ScrollMode::KeepVisible, seq)));
   }
 
   pub fn ime_preedit_signal(&self) -> Signal<Option<(usize, u32, String)>> {
@@ -412,9 +418,7 @@ impl MicaDocumentBridge {
     let s = self.session.borrow();
     let blocks = s.blocks();
     blocks.is_empty()
-      || (blocks.len() == 1
-        && blocks[0].kind == "paragraph"
-        && blocks[0].text.trim().is_empty())
+      || (blocks.len() == 1 && blocks[0].kind == "paragraph" && blocks[0].text.trim().is_empty())
   }
 
   /// Append Markdown at the end of the document using live CRDT editor operations
@@ -478,8 +482,12 @@ impl MicaDocumentBridge {
     set_if_changed(self.active_level, al);
     set_if_changed(self.active_marks, am);
     self.last_edited.set(String::from(DEFAULT_STATUS_TEXT));
-    self.structure_rev.set(self.structure_rev.get_untracked().wrapping_add(1));
-    self.session_rev.set(self.session_rev.get_untracked().wrapping_add(1));
+    self
+      .structure_rev
+      .set(self.structure_rev.get_untracked().wrapping_add(1));
+    self
+      .session_rev
+      .set(self.session_rev.get_untracked().wrapping_add(1));
     if scroll_to_top {
       self.request_scroll_to_block(0);
     }
@@ -488,7 +496,9 @@ impl MicaDocumentBridge {
   /// Applies a remote peer's yrs CRDT update without echoing it back to `on_persist`.
   pub fn apply_remote_update(&self, update: &[u8]) -> Result<(), String> {
     let patch = self.dispatch_inner(
-      EditorCommand::ApplyRemoteUpdate { update: update.to_vec() },
+      EditorCommand::ApplyRemoteUpdate {
+        update: update.to_vec(),
+      },
       false,
       None,
     );
@@ -560,8 +570,8 @@ impl MicaDocumentBridge {
       let blocks = s.blocks();
       let structure_changed = {
         let mut cached = self.cached_ids.borrow_mut();
-        let same = blocks.len() == cached.len()
-          && blocks.iter().zip(cached.iter()).all(|(b, c)| b.id == *c);
+        let same =
+          blocks.len() == cached.len() && blocks.iter().zip(cached.iter()).all(|(b, c)| b.id == *c);
         if same {
           false
         } else {
@@ -666,9 +676,14 @@ impl MicaDocumentBridge {
       // Prune signals for deleted block IDs so the map stays O(live_blocks).
       {
         let idx_map = self.id_to_index.borrow();
-        self.block_revs.borrow_mut().retain(|id, _| idx_map.contains_key(id));
+        self
+          .block_revs
+          .borrow_mut()
+          .retain(|id, _| idx_map.contains_key(id));
       }
-      self.structure_rev.set(self.structure_rev.get_untracked().wrapping_add(1));
+      self
+        .structure_rev
+        .set(self.structure_rev.get_untracked().wrapping_add(1));
     }
 
     // 2. Bump ONLY the per-block signals for dirty blocks (never re-renders siblings!).
@@ -725,7 +740,9 @@ impl MicaDocumentBridge {
 
     if patch.content_changed {
       set_if_changed(self.last_edited, String::from(DEFAULT_STATUS_TEXT));
-      self.session_rev.set(self.session_rev.get_untracked().wrapping_add(1));
+      self
+        .session_rev
+        .set(self.session_rev.get_untracked().wrapping_add(1));
       if emit_persist {
         if self.crdt_synced.get() {
           if let Some(diff) = patch.crdt_update.clone().filter(|d| !d.is_empty()) {
@@ -852,7 +869,11 @@ impl MicaDocumentBridge {
         });
       }
       "math" | "math_block" => {
-        let src = if text.trim().is_empty() { r"E = mc^2" } else { text };
+        let src = if text.trim().is_empty() {
+          r"E = mc^2"
+        } else {
+          text
+        };
         self.insert_block_after_caret("math_block", src, Value::Null);
       }
       "mermaid" => {
@@ -959,7 +980,9 @@ impl MicaDocumentBridge {
     alert: Option<&str>,
     template: Option<&str>,
   ) {
-    let sel = self.selection().unwrap_or_else(|| DocSelection::caret(0, 0));
+    let sel = self
+      .selection()
+      .unwrap_or_else(|| DocSelection::caret(0, 0));
     let focus = sel.focus_pos();
     let bi = focus.node;
     let caret = focus.offset;
@@ -1082,7 +1105,11 @@ impl MicaDocumentBridge {
     } else {
       map.insert(key.to_owned(), value);
     }
-    let next_data = if map.is_empty() { Value::Null } else { Value::Object(map) };
+    let next_data = if map.is_empty() {
+      Value::Null
+    } else {
+      Value::Object(map)
+    };
     let prev_sel = self.selection();
     let _ = self.dispatch_inner(
       EditorCommand::SetSelection {
@@ -1101,7 +1128,9 @@ impl MicaDocumentBridge {
     );
     if let Some(sel) = prev_sel {
       let _ = self.dispatch_inner(
-        EditorCommand::SetSelection { selection: Some(sel) },
+        EditorCommand::SetSelection {
+          selection: Some(sel),
+        },
         false,
         None,
       );
@@ -1136,7 +1165,10 @@ impl MicaDocumentBridge {
   ) -> bool {
     let idx = {
       let sess = self.session.borrow();
-      sess.blocks().iter().position(|b| b.id == block_id && b.kind == "image")
+      sess
+        .blocks()
+        .iter()
+        .position(|b| b.id == block_id && b.kind == "image")
     };
     let Some(block_index) = idx else {
       return false;
@@ -1164,7 +1196,11 @@ impl MicaDocumentBridge {
     if let Some(n) = name.filter(|s| !s.trim().is_empty()) {
       map.insert("name".to_owned(), Value::String(n));
     }
-    let next_data = if map.is_empty() { Value::Null } else { Value::Object(map) };
+    let next_data = if map.is_empty() {
+      Value::Null
+    } else {
+      Value::Object(map)
+    };
     let prev_sel = self.selection();
     let _ = self.dispatch_inner(
       EditorCommand::SetSelection {
@@ -1183,7 +1219,9 @@ impl MicaDocumentBridge {
     );
     if let Some(sel) = prev_sel {
       let _ = self.dispatch_inner(
-        EditorCommand::SetSelection { selection: Some(sel) },
+        EditorCommand::SetSelection {
+          selection: Some(sel),
+        },
         false,
         None,
       );
@@ -1198,7 +1236,12 @@ impl MicaDocumentBridge {
     let mut out = Vec::new();
     for b in sess.blocks() {
       if b.kind == "image"
-        && let Some(fid) = b.data.get("file_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+        && let Some(fid) = b
+          .data
+          .get("file_id")
+          .and_then(Value::as_str)
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
       {
         let name = b
           .data
@@ -1262,12 +1305,7 @@ impl MicaDocumentBridge {
 
   /// Like [`Self::table_op`], but suppresses self-remounting while typing inside a focused cell.
   pub fn table_op_live(&self, block_index: usize, op: TableOp) -> EditorPatch {
-    self.dispatch_inner_opts(
-      EditorCommand::TableOp { block_index, op },
-      true,
-      None,
-      true,
-    )
+    self.dispatch_inner_opts(EditorCommand::TableOp { block_index, op }, true, None, true)
   }
 
   /// Copies a rectangular sub-grid `(r0..=r1, c0..=c1)` of table block `block_index`.
@@ -1330,7 +1368,9 @@ impl MicaDocumentBridge {
 
   pub fn set_selection(&self, sel: DocSelection) {
     self.dispatch_inner(
-      EditorCommand::SetSelection { selection: Some(sel) },
+      EditorCommand::SetSelection {
+        selection: Some(sel),
+      },
       false,
       None,
     );
@@ -1339,11 +1379,7 @@ impl MicaDocumentBridge {
   /// Clears any active document selection / caret (e.g. clicking outside prose).
   pub fn clear_selection(&self) {
     if self.selection().is_some() {
-      self.dispatch_inner(
-        EditorCommand::SetSelection { selection: None },
-        false,
-        None,
-      );
+      self.dispatch_inner(EditorCommand::SetSelection { selection: None }, false, None);
     }
   }
 
@@ -1373,7 +1409,9 @@ impl MicaDocumentBridge {
     }
     if plain_literal {
       let patch = self.dispatch(EditorCommand::Paste {
-        input: PasteInput::PlainLiteral { text: text.to_owned() },
+        input: PasteInput::PlainLiteral {
+          text: text.to_owned(),
+        },
       });
       return patch.content_changed;
     }
@@ -1384,8 +1422,7 @@ impl MicaDocumentBridge {
       let t = l.trim_start();
       t.starts_with("```") || t.starts_with("~~~")
     });
-    let html_frag = crate::clipboard_platform::extract_cf_html_fragment(html)
-      .unwrap_or_default();
+    let html_frag = crate::clipboard_platform::extract_cf_html_fragment(html).unwrap_or_default();
     let html_has_semantics = !html_frag.trim().is_empty() && has_semantic_html_tags(&html_frag);
     let html_has_pre = html_frag.to_ascii_lowercase().contains("<pre");
     let html_is_table = crate::clipboard_platform::clipboard_html_is_data_table(&html_frag);
@@ -1399,8 +1436,7 @@ impl MicaDocumentBridge {
     // plain text and throw away all HTML structure.
     // Only skip HTML when plain text itself carries explicit Markdown fences
     // (` ``` `) while HTML lacks `<pre>` and `<table>` (raw Markdown source).
-    let prefer_plain_fenced_md =
-      text_has_explicit_fence && !html_has_pre && !html_is_table;
+    let prefer_plain_fenced_md = text_has_explicit_fence && !html_has_pre && !html_is_table;
     if html_has_semantics && !prefer_plain_fenced_md {
       let body = parse_html_fragment_to_node(&html_frag);
       let md = html_to_markdown(&body);
@@ -1437,7 +1473,9 @@ impl MicaDocumentBridge {
     // 3. Plain-text fallback: preserve literal text cleanly without corrupting
     // shell `~` / `*` characters when no Markdown syntax was detected.
     let patch = self.dispatch(EditorCommand::Paste {
-      input: PasteInput::Plain { text: text.to_owned() },
+      input: PasteInput::Plain {
+        text: text.to_owned(),
+      },
     });
     patch.content_changed
   }
@@ -1450,11 +1488,7 @@ impl MicaDocumentBridge {
     &self,
     image_urls: BTreeMap<String, String>,
   ) -> Option<ClipboardPayload> {
-    let patch = self.dispatch_inner(
-      EditorCommand::CopySelection { image_urls },
-      false,
-      None,
-    );
+    let patch = self.dispatch_inner(EditorCommand::CopySelection { image_urls }, false, None);
     patch.clipboard_out
   }
 
@@ -1474,10 +1508,7 @@ impl MicaDocumentBridge {
       return;
     }
     let hi = hi.min(count - 1);
-    let end_off = self
-      .block_at(hi)
-      .map(|b| utf16_len(&b.text))
-      .unwrap_or(0);
+    let end_off = self.block_at(hi).map(|b| utf16_len(&b.text)).unwrap_or(0);
     self.dispatch_inner(
       EditorCommand::SetSelection {
         selection: Some(DocSelection::from_positions(
@@ -1497,10 +1528,7 @@ impl MicaDocumentBridge {
       return None;
     }
     let hi = hi.min(count - 1);
-    let end_off = self
-      .block_at(hi)
-      .map(|b| utf16_len(&b.text))
-      .unwrap_or(0);
+    let end_off = self.block_at(hi).map(|b| utf16_len(&b.text)).unwrap_or(0);
     let prev = self.selection();
     self.dispatch_inner(
       EditorCommand::SetSelection {
@@ -1653,7 +1681,9 @@ impl MicaDocumentBridge {
     if changed {
       self.front_matter.set(trimmed.to_owned());
       self.last_edited.set(String::from(DEFAULT_STATUS_TEXT));
-      self.session_rev.set(self.session_rev.get_untracked().wrapping_add(1));
+      self
+        .session_rev
+        .set(self.session_rev.get_untracked().wrapping_add(1));
       if self.crdt_synced.get() {
         if let Some(diff) = crdt_bytes.clone().filter(|d| !d.is_empty()) {
           let crdt_cb = self.on_crdt_diff.borrow().clone();
@@ -1745,7 +1775,11 @@ fn session_from_markdown(markdown: &str) -> EditorSession {
   if session.blocks().is_empty() {
     EditorSession::from_blocks(
       session.root_block_id().to_owned(),
-      vec![EditorBlock::new(uuid::Uuid::new_v4().to_string(), "paragraph", "")],
+      vec![EditorBlock::new(
+        uuid::Uuid::new_v4().to_string(),
+        "paragraph",
+        "",
+      )],
     )
   } else {
     session
@@ -1763,7 +1797,12 @@ fn read_root_front_matter(doc: &MicaDoc, root_id: &str) -> String {
     .to_blocks()
     .into_iter()
     .find(|b| b.id == root_id)
-    .and_then(|b| b.data.get("front_matter").and_then(Value::as_str).map(str::to_owned))
+    .and_then(|b| {
+      b.data
+        .get("front_matter")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    })
     .unwrap_or_default()
 }
 
@@ -1773,7 +1812,12 @@ fn compute_outline_with_ids(blocks: &[EditorBlock]) -> (Vec<OutlineItem>, HashSe
   for (idx, b) in blocks.iter().enumerate() {
     if b.kind == "heading" {
       ids.insert(b.id.clone());
-      let level = b.data.get("level").and_then(Value::as_u64).unwrap_or(1).clamp(1, 6);
+      let level = b
+        .data
+        .get("level")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .clamp(1, 6);
       let label = b.text.trim();
       if !label.is_empty() {
         items.push(OutlineItem {
@@ -1831,10 +1875,7 @@ fn format_word_count_label(total: mica_core::WordCount) -> String {
 
 fn compute_active_state(session: &EditorSession) -> (String, u64, Vec<String>) {
   let blocks = session.blocks();
-  let sel_idx = session
-    .selection()
-    .map(|s| s.focus_node())
-    .unwrap_or(0);
+  let sel_idx = session.selection().map(|s| s.focus_node()).unwrap_or(0);
   let (kind, level) = blocks
     .get(sel_idx)
     .map(|b| {
@@ -1899,9 +1940,31 @@ pub fn block_marks(block: &EditorBlock) -> Vec<EditorMark> {
 fn has_semantic_html_tags(html: &str) -> bool {
   let lower = html.to_ascii_lowercase();
   [
-    "<h1", "<h2", "<h3", "<h4", "<h5", "<h6", "<ul", "<ol", "<li", "<blockquote",
-    "<table", "<strong", "<b>", "<b ", "<em", "<i>", "<i ", "<pre", "<code",
-    "<img", "<a ", "<hr", "<del", "<s>", "<s ",
+    "<h1",
+    "<h2",
+    "<h3",
+    "<h4",
+    "<h5",
+    "<h6",
+    "<ul",
+    "<ol",
+    "<li",
+    "<blockquote",
+    "<table",
+    "<strong",
+    "<b>",
+    "<b ",
+    "<em",
+    "<i>",
+    "<i ",
+    "<pre",
+    "<code",
+    "<img",
+    "<a ",
+    "<hr",
+    "<del",
+    "<s>",
+    "<s ",
   ]
   .iter()
   .any(|t| lower.contains(t))
@@ -1919,9 +1982,11 @@ fn is_bare_image_url(line: &str) -> bool {
     .next()
     .unwrap_or(trimmed)
     .to_ascii_lowercase();
-  [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif"]
-    .iter()
-    .any(|ext| without_query.ends_with(ext))
+  [
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif",
+  ]
+  .iter()
+  .any(|ext| without_query.ends_with(ext))
 }
 
 fn normalize_pasted_text(raw: &str) -> String {
@@ -1990,7 +2055,9 @@ fn looks_like_mica_markdown(text: &str) -> bool {
     }
     if t.contains('|')
       && t.contains("---")
-      && t.bytes().all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'))
+      && t
+        .bytes()
+        .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'))
     {
       return true;
     }
@@ -2013,8 +2080,12 @@ fn looks_like_mica_markdown(text: &str) -> bool {
   if let Some(i) = text.find("](") {
     let before = &text[..i];
     let after = &text[i + 2..];
-    if before.rfind('[').is_some_and(|b| !before[b..].contains('\n'))
-      && after.find(')').is_some_and(|e| e > 0 && !after[..e].contains('\n'))
+    if before
+      .rfind('[')
+      .is_some_and(|b| !before[b..].contains('\n'))
+      && after
+        .find(')')
+        .is_some_and(|e| e > 0 && !after[..e].contains('\n'))
     {
       return true;
     }
@@ -2072,7 +2143,10 @@ fn parse_html_fragment_to_node(raw: &str) -> HtmlNode {
           continue;
         }
         // Skip script/style contents
-        if matches!(tag_name.as_str(), "script" | "style" | "head" | "meta" | "link") {
+        if matches!(
+          tag_name.as_str(),
+          "script" | "style" | "head" | "meta" | "link"
+        ) {
           if !self_closing && matches!(tag_name.as_str(), "script" | "style" | "head") {
             let needle = format!("</{tag_name}>");
             if let Some(end) = fragment[i..].to_ascii_lowercase().find(&needle) {
@@ -2082,7 +2156,10 @@ fn parse_html_fragment_to_node(raw: &str) -> HtmlNode {
           continue;
         }
         let is_void = self_closing
-          || matches!(tag_name.as_str(), "br" | "hr" | "img" | "input" | "col" | "source");
+          || matches!(
+            tag_name.as_str(),
+            "br" | "hr" | "img" | "input" | "col" | "source"
+          );
         if is_void {
           let el = HtmlNode::Element {
             e: tag_name,
@@ -2237,7 +2314,11 @@ mod tests {
         "typing inside a block must NEVER bump structure_rev"
       );
       assert!(rev1.get_untracked() > r1_0, "edited block rev must bump");
-      assert_eq!(rev2.get_untracked(), r2_0, "untouched sibling block rev must NOT bump");
+      assert_eq!(
+        rev2.get_untracked(),
+        r2_0,
+        "untouched sibling block rev must NOT bump"
+      );
       assert_eq!(bridge.block_at(1).unwrap().text, "Paragraph A!");
 
       // Splitting a block DOES bump structure_rev
@@ -2264,21 +2345,49 @@ mod tests {
       );
       assert!(bridge.paste_clipboard(md_paste, "", false));
       let kinds: Vec<String> = bridge.with_blocks(|bs| bs.iter().map(|b| b.kind.clone()).collect());
-      assert!(kinds.iter().any(|k| k == "heading"), "expected heading in {kinds:?}");
-      assert!(kinds.iter().any(|k| k == "quote"), "expected quote in {kinds:?}");
-      assert!(kinds.iter().any(|k| k == "table"), "expected table in {kinds:?}");
-      assert!(kinds.iter().any(|k| k == "divider"), "expected divider in {kinds:?}");
-      assert!(kinds.iter().any(|k| k == "bulleted_list"), "expected bulleted_list in {kinds:?}");
-      assert!(kinds.iter().any(|k| k == "image"), "expected image in {kinds:?}");
+      assert!(
+        kinds.iter().any(|k| k == "heading"),
+        "expected heading in {kinds:?}"
+      );
+      assert!(
+        kinds.iter().any(|k| k == "quote"),
+        "expected quote in {kinds:?}"
+      );
+      assert!(
+        kinds.iter().any(|k| k == "table"),
+        "expected table in {kinds:?}"
+      );
+      assert!(
+        kinds.iter().any(|k| k == "divider"),
+        "expected divider in {kinds:?}"
+      );
+      assert!(
+        kinds.iter().any(|k| k == "bulleted_list"),
+        "expected bulleted_list in {kinds:?}"
+      );
+      assert!(
+        kinds.iter().any(|k| k == "image"),
+        "expected image in {kinds:?}"
+      );
 
       // HTML paste (including Windows CF_HTML fragment markers)
       let bridge2 = MicaDocumentBridge::from_markdown("");
       let html = r#"<!--StartFragment--><ul><li><strong>日期：</strong>2026-11-04</li></ul><h2>现象</h2><img src="https://example.com/a.png" alt="图1"><!--EndFragment-->"#;
       assert!(bridge2.paste_clipboard("fallback", html, false));
-      let kinds2: Vec<String> = bridge2.with_blocks(|bs| bs.iter().map(|b| b.kind.clone()).collect());
-      assert!(kinds2.iter().any(|k| k == "bulleted_list"), "expected bulleted_list in {kinds2:?}");
-      assert!(kinds2.iter().any(|k| k == "heading"), "expected heading in {kinds2:?}");
-      assert!(kinds2.iter().any(|k| k == "image"), "expected image in {kinds2:?}");
+      let kinds2: Vec<String> =
+        bridge2.with_blocks(|bs| bs.iter().map(|b| b.kind.clone()).collect());
+      assert!(
+        kinds2.iter().any(|k| k == "bulleted_list"),
+        "expected bulleted_list in {kinds2:?}"
+      );
+      assert!(
+        kinds2.iter().any(|k| k == "heading"),
+        "expected heading in {kinds2:?}"
+      );
+      assert!(
+        kinds2.iter().any(|k| k == "image"),
+        "expected image in {kinds2:?}"
+      );
     });
   }
 
@@ -2287,7 +2396,9 @@ mod tests {
     with_runtime(|| {
       let mut big = String::new();
       for i in 0..300 {
-        big.push_str(&format!("## Section {i}\n\n- [ ] Task item {i} with **bold** and `code`\n\n"));
+        big.push_str(&format!(
+          "## Section {i}\n\n- [ ] Task item {i} with **bold** and `code`\n\n"
+        ));
       }
       let t0 = std::time::Instant::now();
       let bridge = MicaDocumentBridge::from_markdown(&big);
@@ -2309,7 +2420,9 @@ mod tests {
   #[test]
   fn rapid_enter_and_backspace_do_not_rebuild_siblings_or_sync_persist() {
     with_runtime(|| {
-      let mut md = String::from("# Runbook\n\nIntro line\n\n```mermaid\nflowchart LR\n  A[阶段0] --> B[阶段1]\n```\n\n");
+      let mut md = String::from(
+        "# Runbook\n\nIntro line\n\n```mermaid\nflowchart LR\n  A[阶段0] --> B[阶段1]\n```\n\n",
+      );
       for i in 0..40 {
         md.push_str(&format!("Paragraph {i} body content\n\n"));
       }
@@ -2367,7 +2480,11 @@ mod tests {
       );
 
       bridge.flush_pending_persist();
-      assert_eq!(persist_count.get(), 1, "flush_pending_persist must export once");
+      assert_eq!(
+        persist_count.get(),
+        1,
+        "flush_pending_persist must export once"
+      );
       assert!(
         elapsed < std::time::Duration::from_millis(500),
         "60 structural Enter/Backspace ops should stay snappy, took {elapsed:?}"
@@ -2410,7 +2527,9 @@ mod tests {
       assert!(bridge.paste_clipboard(plain, html, false));
       let blocks = bridge.with_blocks(|bs| bs.to_vec());
       assert!(
-        blocks.iter().any(|b| b.kind == "heading" && b.text == "查看网卡设备"),
+        blocks
+          .iter()
+          .any(|b| b.kind == "heading" && b.text == "查看网卡设备"),
         "expected heading '查看网卡设备', got {blocks:?}"
       );
       assert!(
@@ -2438,7 +2557,8 @@ mod tests {
   #[test]
   fn incremental_word_count_outline_and_offthread_export_match_full_recompute() {
     with_runtime(|| {
-      let bridge = MicaDocumentBridge::from_markdown("# 标题一\n\n第一段测试\n\n## 二级\n\nhello world");
+      let bridge =
+        MicaDocumentBridge::from_markdown("# 标题一\n\n第一段测试\n\n## 二级\n\nhello world");
       bridge.set_on_dirty(Rc::new(|| {}));
 
       let assert_synced = |b: &MicaDocumentBridge| {
@@ -2466,7 +2586,10 @@ mod tests {
         text: "修订".into(),
       });
       assert_synced(&bridge);
-      assert_eq!(bridge.outline_signal().get_untracked()[0].text, "标题一修订");
+      assert_eq!(
+        bridge.outline_signal().get_untracked()[0].text,
+        "标题一修订"
+      );
 
       // 3. Converting heading -> paragraph removes it from outline cleanly.
       bridge.set_selection(DocSelection::caret(2, 0));

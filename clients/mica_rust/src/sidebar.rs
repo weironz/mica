@@ -98,20 +98,37 @@ impl Default for SidebarCallbacks {
     let noop_us = || Rc::new(|_: Uuid, _: String| {}) as Rc<dyn Fn(Uuid, String)>;
     let noop_v = || Rc::new(|_: Vec<Uuid>| {}) as Rc<dyn Fn(Vec<Uuid>)>;
     Self {
-      on_select_doc: noop_us(), on_new_page: noop0(), on_new_folder: noop0(),
-      on_rename_view: noop_us(), on_trash_view: noop_u(),
-      on_move_view: Rc::new(|_, _| {}), on_open_board: noop0(), on_restore_view: noop_u(),
-      on_open_search: noop0(), on_open_settings: noop0(),
-      on_toggle_workspace_menu: noop0(), on_toggle_account_menu: noop0(),
-      on_open_graph: noop0(), on_open_workspace_settings: noop0(),
-      on_remove_favorite: noop_u(), on_open_in_new_tab: noop_us(),
-      on_new_child_page: noop_u(), on_new_child_folder: noop_u(),
-      on_set_icon: Rc::new(|_, _| {}), on_duplicate_view: noop_u(),
-      on_export_folder_backup: noop_u(), on_export_folder_markdown: noop_u(),
-      on_export_page_markdown: noop_u(), on_export_page_html: noop_u(),
-      on_import_files_into_folder: noop_u(), on_import_folder_into_folder: noop_u(),
-      on_open_rename_modal: None, on_open_emoji_modal: None,
-      on_transfer_move: noop_v(), on_transfer_copy: noop_v(), on_batch_trash: noop_v(),
+      on_select_doc: noop_us(),
+      on_new_page: noop0(),
+      on_new_folder: noop0(),
+      on_rename_view: noop_us(),
+      on_trash_view: noop_u(),
+      on_move_view: Rc::new(|_, _| {}),
+      on_open_board: noop0(),
+      on_restore_view: noop_u(),
+      on_open_search: noop0(),
+      on_open_settings: noop0(),
+      on_toggle_workspace_menu: noop0(),
+      on_toggle_account_menu: noop0(),
+      on_open_graph: noop0(),
+      on_open_workspace_settings: noop0(),
+      on_remove_favorite: noop_u(),
+      on_open_in_new_tab: noop_us(),
+      on_new_child_page: noop_u(),
+      on_new_child_folder: noop_u(),
+      on_set_icon: Rc::new(|_, _| {}),
+      on_duplicate_view: noop_u(),
+      on_export_folder_backup: noop_u(),
+      on_export_folder_markdown: noop_u(),
+      on_export_page_markdown: noop_u(),
+      on_export_page_html: noop_u(),
+      on_import_files_into_folder: noop_u(),
+      on_import_folder_into_folder: noop_u(),
+      on_open_rename_modal: None,
+      on_open_emoji_modal: None,
+      on_transfer_move: noop_v(),
+      on_transfer_copy: noop_v(),
+      on_batch_trash: noop_v(),
       on_reorder_views: Rc::new(|_, _| {}),
     }
   }
@@ -146,10 +163,17 @@ impl Default for WorkspaceSwitcherCallbacks {
     let noop0 = || Rc::new(|| {}) as Rc<dyn Fn()>;
     let noop_u = || Rc::new(|_: Uuid| {}) as Rc<dyn Fn(Uuid)>;
     Self {
-      on_select: noop_u(), on_create: Rc::new(|_| {}), on_rename: Rc::new(|_, _| {}),
-      on_export_backup: noop_u(), on_export_markdown: noop_u(),
-      on_import_files: noop_u(), on_import_folder: noop_u(), on_delete: noop_u(),
-      on_import_workspace_zip: noop0(), on_import_workspace_notion: noop0(), on_close: noop0(),
+      on_select: noop_u(),
+      on_create: Rc::new(|_| {}),
+      on_rename: Rc::new(|_, _| {}),
+      on_export_backup: noop_u(),
+      on_export_markdown: noop_u(),
+      on_import_files: noop_u(),
+      on_import_folder: noop_u(),
+      on_delete: noop_u(),
+      on_import_workspace_zip: noop0(),
+      on_import_workspace_notion: noop0(),
+      on_close: noop0(),
     }
   }
 }
@@ -166,8 +190,12 @@ enum ContextMenuTarget {
     is_folder: bool,
     expanded: bool,
   },
-  Batch { ids: Vec<Uuid> },
-  Favorite { doc_id: Uuid },
+  Batch {
+    ids: Vec<Uuid>,
+  },
+  Favorite {
+    doc_id: Uuid,
+  },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -337,10 +365,17 @@ pub fn sidebar_view(
       || context_menu.get().is_some()
       || drag_state.get().active.is_some()
       || !selection.get().is_empty();
-    if !active_any || rename_modal_open.get() || emoji_modal_open.get() { return; }
+    if !active_any || rename_modal_open.get() || emoji_modal_open.get() {
+      return;
+    }
     on_key_with(
       "escape",
-      KeyOptions { when: When::Always, repeat: false, pass_through: true, ..KeyOptions::default() },
+      KeyOptions {
+        when: When::Always,
+        repeat: false,
+        pass_through: true,
+        ..KeyOptions::default()
+      },
       move |_| {
         if inline_rename_view.get_untracked().is_some() {
           inline_rename_view.set(None);
@@ -351,7 +386,9 @@ pub fn sidebar_view(
           drag_state.set(DragState::default());
         } else {
           let mut s = selection.get_untracked();
-          if s.clear() { selection.set(s); }
+          if s.clear() {
+            selection.set(s);
+          }
         }
       },
     );
@@ -364,7 +401,9 @@ pub fn sidebar_view(
       let tree_borrow = tree_vis.borrow();
       let visible = tree_borrow.visible_rows();
       let mut s = selection.get_untracked();
-      if s.retain_visible(&visible) { selection.set(s); }
+      if s.retain_visible(&visible) {
+        selection.set(s);
+      }
       if let Some(fid) = focused_nav_id.get_untracked()
         && !tree_borrow.get(fid).is_some_and(|v| !v.is_deleted)
       {
@@ -374,11 +413,34 @@ pub fn sidebar_view(
   }
 
   let tree_ctx = Rc::new(TreeRowContext {
-    tree: tree.clone(), tree_rev, active_doc, focused_nav_id, root_focused, dark_mode, sidebar_hovered, selection,
-    context_menu, page_to_local, drag_state, drag_pointer, drag_page_pointer,
-    drag_autoscroll_speed, tree_list_ref, tree_scroll_y, tree_content_h, tree_viewport_h,
-    tree_page_origin, just_dragged, rename_modal_open, rename_modal_view, rename_modal_initial,
-    emoji_modal_open, emoji_modal_view, emoji_modal_current, inline_rename, cb: cb.clone(),
+    tree: tree.clone(),
+    tree_rev,
+    active_doc,
+    focused_nav_id,
+    root_focused,
+    dark_mode,
+    sidebar_hovered,
+    selection,
+    context_menu,
+    page_to_local,
+    drag_state,
+    drag_pointer,
+    drag_page_pointer,
+    drag_autoscroll_speed,
+    tree_list_ref,
+    tree_scroll_y,
+    tree_content_h,
+    tree_viewport_h,
+    tree_page_origin,
+    just_dragged,
+    rename_modal_open,
+    rename_modal_view,
+    rename_modal_initial,
+    emoji_modal_open,
+    emoji_modal_view,
+    emoji_modal_current,
+    inline_rename,
+    cb: cb.clone(),
   });
 
   // Smooth 60fps edge auto-scroll while dragging tree rows near/past top or bottom edge.
@@ -419,8 +481,16 @@ pub fn sidebar_view(
 
   view()
     .relative()
-    .w(move || px(sidebar_width.get().clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)))
-    .h_full().flex_shrink_0().border_r_1()
+    .w(move || {
+      px(
+        sidebar_width
+          .get()
+          .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH),
+      )
+    })
+    .h_full()
+    .flex_shrink_0()
+    .border_r_1()
     .border_color(move || palette(dark_mode.get()).border_subtle)
     .bg(move || palette(dark_mode.get()).surface_raised)
     .on_mouse_enter(move |_: &MouseEvent| sidebar_hovered.set(true))
@@ -429,9 +499,14 @@ pub fn sidebar_view(
       drag_autoscroll_speed.set(0.0);
     })
     .on_mouse_move(move |e: &MouseEvent| {
-      ctx_move.page_to_local.set((e.page_position.x.0 - e.position.x.0, e.page_position.y.0 - e.position.y.0));
+      ctx_move.page_to_local.set((
+        e.page_position.x.0 - e.position.x.0,
+        e.page_position.y.0 - e.position.y.0,
+      ));
       let st = ctx_move.drag_state.get_untracked();
-      if st.active.is_none() && st.pending.is_none() { return; }
+      if st.active.is_none() && st.pending.is_none() {
+        return;
+      }
       if e.pressed_button != Some(MouseButton::Left) {
         // Mouse was released outside the sidebar (so `on_mouse_up` here did not fire):
         // cancel any dangling drag cleanly rather than committing a stale drop.
@@ -460,7 +535,9 @@ pub fn sidebar_view(
     .on_mouse_up(move |_: &MouseEvent| {
       ctx_up.drag_autoscroll_speed.set(0.0);
       let mut st = ctx_up.drag_state.get_untracked();
-      if st.active.is_none() && st.pending.is_none() { return; }
+      if st.active.is_none() && st.pending.is_none() {
+        return;
+      }
       if let Some(active) = st.active.take() {
         ctx_up.drag_state.set(DragState::default());
         ctx_up.just_dragged.set(true);
@@ -471,32 +548,66 @@ pub fn sidebar_view(
     })
     .child(workspace_header(workspace_name, dark_mode, cb.clone()))
     .child(search_pill(dark_mode, cb.clone()))
-    .child(favorites_section(tree.clone(), tree_rev, favorite_pages, active_doc, show_favorites, dark_mode, context_menu, page_to_local, cb.clone()))
+    .child(favorites_section(
+      tree.clone(),
+      tree_rev,
+      favorite_pages,
+      active_doc,
+      show_favorites,
+      dark_mode,
+      context_menu,
+      page_to_local,
+      cb.clone(),
+    ))
     .child(pages_section_header(show_pages, dark_mode, cb.clone()))
-    .child(view().flex_1().min_h(px(0.0)).px_2().py_1().child(when(move || show_pages.get(), {
-      let ctx = tree_ctx.clone();
-      move || page_tree_area(ctx.clone())
-    })))
+    .child(
+      view()
+        .flex_1()
+        .min_h(px(0.0))
+        .px_2()
+        .py_1()
+        .child(when(move || show_pages.get(), {
+          let ctx = tree_ctx.clone();
+          move || page_tree_area(ctx.clone())
+        })),
+    )
     // Recycle Bin lives exclusively in `设置 → 回收站` (matching Flutter 1:1, hidden from sidebar footer).
     .child(account_footer(account_name, dark_mode, cb))
     .child(sidebar_resize_handle(sidebar_width, dark_mode))
     .child(context_menu_overlay(ctx_menu_overlay))
     .child(drag_ghost_overlay(drag_state, drag_pointer, dark_mode))
     .child(rename_dialog_modal(
-      rename_modal_open, rename_modal_initial, "重命名", dark_mode,
+      rename_modal_open,
+      rename_modal_initial,
+      "重命名",
+      dark_mode,
       Rc::new(move |new_name: String| {
-        if let Some(vid) = rename_modal_view.get_untracked() { (cb_rename_submit.on_rename_view)(vid, new_name); }
-        rename_modal_open.set(false); rename_modal_view.set(None);
+        if let Some(vid) = rename_modal_view.get_untracked() {
+          (cb_rename_submit.on_rename_view)(vid, new_name);
+        }
+        rename_modal_open.set(false);
+        rename_modal_view.set(None);
       }),
-      Rc::new(move || { rename_modal_open.set(false); rename_modal_view.set(None); }),
+      Rc::new(move || {
+        rename_modal_open.set(false);
+        rename_modal_view.set(None);
+      }),
     ))
     .child(emoji_picker_modal(
-      emoji_modal_open, emoji_modal_current, dark_mode,
+      emoji_modal_open,
+      emoji_modal_current,
+      dark_mode,
       Rc::new(move |picked: Option<String>| {
-        if let Some(vid) = emoji_modal_view.get_untracked() { (cb_emoji_pick.on_set_icon)(vid, picked); }
-        emoji_modal_open.set(false); emoji_modal_view.set(None);
+        if let Some(vid) = emoji_modal_view.get_untracked() {
+          (cb_emoji_pick.on_set_icon)(vid, picked);
+        }
+        emoji_modal_open.set(false);
+        emoji_modal_view.set(None);
       }),
-      Rc::new(move || { emoji_modal_open.set(false); emoji_modal_view.set(None); }),
+      Rc::new(move || {
+        emoji_modal_open.set(false);
+        emoji_modal_view.set(None);
+      }),
     ))
 }
 
@@ -512,25 +623,44 @@ fn workspace_header(
   let cb_ws_set = cb;
 
   view()
-    .h(px(40.0)).px_2().flex_row().items_center().justify_between().gap_1()
+    .h(px(40.0))
+    .px_2()
+    .flex_row()
+    .items_center()
+    .justify_between()
+    .gap_1()
     .child(
       button()
         .test_id("workspace-switcher-btn")
         .accessibility_label("切换或新建工作区")
-        .flex_1().min_w(px(0.0)).h(px(32.0)).px(px(6.0))
-        .flex_row().items_center().gap_2().rounded(px(6.0))
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(32.0))
+        .px(px(6.0))
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .rounded(px(6.0))
         .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
         .on_press(move || (cb_ws.on_toggle_workspace_menu)())
         .child(
           view()
-            .w(px(22.0)).h(px(22.0)).flex_shrink_0().rounded(px(6.0))
-            .items_center().justify_center()
+            .w(px(22.0))
+            .h(px(22.0))
+            .flex_shrink_0()
+            .rounded(px(6.0))
+            .items_center()
+            .justify_center()
             .bg(move || palette(dark_mode.get()).surface_hover)
-            .child(dynamic(move || mica_icons::cloud(palette(dark_mode.get()).text_primary_hex))),
+            .child(dynamic(move || {
+              mica_icons::cloud(palette(dark_mode.get()).text_primary_hex)
+            })),
         )
         .child(
           text(move || workspace_name.get())
-            .flex_1().text_size(px(14.0)).font_weight(FontWeight::MEDIUM)
+            .flex_1()
+            .text_size(px(14.0))
+            .font_weight(FontWeight::MEDIUM)
             .text_color(move || palette(dark_mode.get()).text_primary)
             .truncate(),
         )
@@ -539,11 +669,20 @@ fn workspace_header(
         })),
     )
     .child(
-      view().flex_row().items_center().gap_1().flex_shrink_0()
+      view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .flex_shrink_0()
         .child(crate::tooltip::with_tooltip(
           button()
-            .test_id("open-graph-btn").accessibility_label("关系图")
-            .w(px(28.0)).h(px(28.0)).items_center().justify_center().rounded(px(6.0))
+            .test_id("open-graph-btn")
+            .accessibility_label("关系图")
+            .w(px(28.0))
+            .h(px(28.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
             .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
             .on_press(move || {
               crate::tooltip::hide_tooltip();
@@ -556,8 +695,13 @@ fn workspace_header(
         ))
         .child(crate::tooltip::with_tooltip(
           button()
-            .test_id("open-ws-settings-btn").accessibility_label("工作区设置")
-            .w(px(28.0)).h(px(28.0)).items_center().justify_center().rounded(px(6.0))
+            .test_id("open-ws-settings-btn")
+            .accessibility_label("工作区设置")
+            .w(px(28.0))
+            .h(px(28.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
             .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
             .on_press(move || {
               crate::tooltip::hide_tooltip();
@@ -576,14 +720,26 @@ fn workspace_header(
 fn search_pill(dark_mode: Signal<bool>, cb: Rc<SidebarCallbacks>) -> impl IntoElement {
   view().px_3().pb_2().child(
     button()
-      .test_id("open-search-btn").accessibility_label("搜索工作区")
-      .w_full().h(px(30.0)).px_2().flex_row().items_center().justify_between().rounded(px(6.0))
+      .test_id("open-search-btn")
+      .accessibility_label("搜索工作区")
+      .w_full()
+      .h(px(30.0))
+      .px_2()
+      .flex_row()
+      .items_center()
+      .justify_between()
+      .rounded(px(6.0))
       .bg(move || palette(dark_mode.get()).surface_sunken)
       .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
       .on_press(move || (cb.on_open_search)())
       .child(
-        view().flex_row().items_center().gap_2()
-          .child(dynamic(move || mica_icons::search(palette(dark_mode.get()).text_ghost_hex)))
+        view()
+          .flex_row()
+          .items_center()
+          .gap_2()
+          .child(dynamic(move || {
+            mica_icons::search(palette(dark_mode.get()).text_ghost_hex)
+          }))
           .child(
             text(move || crate::mica_theme::tr("搜索...", "Search..."))
               .text_size(move || px((13.0 * crate::mica_theme::ui_scale_factor()).round()))
@@ -618,8 +774,17 @@ fn favorites_section(
     move || {
       let cb_list = cb_outer.clone();
       let tree_list = tree_outer.clone();
-      view().w_full().pt(px(6.0)).pb_1()
-        .child(section_toggle_header("收藏", "toggle-favorites-section", "展开或收起收藏列表", show_favorites, dark_mode))
+      view()
+        .w_full()
+        .pt(px(6.0))
+        .pb_1()
+        .child(section_toggle_header(
+          "收藏",
+          "toggle-favorites-section",
+          "展开或收起收藏列表",
+          show_favorites,
+          dark_mode,
+        ))
         .child(when(move || show_favorites.get(), {
           let cb_rows = cb_list.clone();
           let tree_rows = tree_list.clone();
@@ -636,7 +801,11 @@ fn favorites_section(
               for (idx, (doc_id, raw_name)) in items.into_iter().enumerate() {
                 let select_cb = cb_dyn.clone();
                 let is_active = curr == Some(doc_id);
-                let display_name = if raw_name.trim().is_empty() { "新页面".to_string() } else { raw_name.clone() };
+                let display_name = if raw_name.trim().is_empty() {
+                  "新页面".to_string()
+                } else {
+                  raw_name.clone()
+                };
                 let icon_emoji = tree_dyn
                   .borrow()
                   .get(doc_id)
@@ -654,9 +823,18 @@ fn favorites_section(
                     .test_id(&format!("favorite-page-{idx}"))
                     .role(AccessibilityRole::Button)
                     .label(SharedString::from(format!("打开收藏页面 {display_name}")))
-                    .w_full().h(px(TREE_ROW_HEIGHT)).pl(px(20.0)).pr(px(6.0))
-                    .flex_row().items_center().rounded(px(6.0))
-                    .bg(if is_active { p.surface_hover } else { p.surface_raised })
+                    .w_full()
+                    .h(px(TREE_ROW_HEIGHT))
+                    .pl(px(20.0))
+                    .pr(px(6.0))
+                    .flex_row()
+                    .items_center()
+                    .rounded(px(6.0))
+                    .bg(if is_active {
+                      p.surface_hover
+                    } else {
+                      p.surface_raised
+                    })
                     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                     .on_press(move |_: &PressEvent| {
                       context_menu.set(None);
@@ -671,16 +849,28 @@ fn favorites_section(
                       }));
                     })
                     .child(
-                      view().w(px(18.0)).h(px(18.0)).flex_shrink_0().items_center().justify_center()
+                      view()
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
                         .child(if let Some(emoji) = icon_emoji {
                           view().child(text(emoji).text_size(px(15.0)))
                         } else {
-                          view().child(mica_icons::file_doc(if is_active { p.text_primary_hex } else { p.text_muted_hex }))
+                          view().child(mica_icons::file_doc(if is_active {
+                            p.text_primary_hex
+                          } else {
+                            p.text_muted_hex
+                          }))
                         }),
                     )
                     .child(
                       view().flex_1().min_w(px(0.0)).pl(px(6.0)).child(
-                        text(display_name).text_size(px(14.0)).text_color(p.text_primary).truncate(),
+                        text(display_name)
+                          .text_size(px(14.0))
+                          .text_color(p.text_primary)
+                          .truncate(),
                       ),
                     ),
                 );
@@ -700,21 +890,39 @@ fn section_toggle_header(
   expanded: Signal<bool>,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
-  view().h(px(26.0)).px_3().flex_row().items_center().justify_between().child(
-    button()
-      .test_id(tid).accessibility_label(a11y)
-      .flex_row().items_center().gap_1().px_1().py_1().rounded(px(4.0))
-      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-      .on_press(move || expanded.set(!expanded.get_untracked()))
-      .child(
-        text(label).text_size(px(12.0)).font_weight(FontWeight::MEDIUM)
-          .text_color(move || palette(dark_mode.get()).text_faint),
-      )
-      .child(dynamic(move || {
-        let hex = palette(dark_mode.get()).text_faint_hex;
-        if expanded.get() { mica_icons::chevron_down(hex) } else { mica_icons::chevron_right(hex) }
-      })),
-  )
+  view()
+    .h(px(26.0))
+    .px_3()
+    .flex_row()
+    .items_center()
+    .justify_between()
+    .child(
+      button()
+        .test_id(tid)
+        .accessibility_label(a11y)
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .py_1()
+        .rounded(px(4.0))
+        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+        .on_press(move || expanded.set(!expanded.get_untracked()))
+        .child(
+          text(label)
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || palette(dark_mode.get()).text_faint),
+        )
+        .child(dynamic(move || {
+          let hex = palette(dark_mode.get()).text_faint_hex;
+          if expanded.get() {
+            mica_icons::chevron_down(hex)
+          } else {
+            mica_icons::chevron_right(hex)
+          }
+        })),
+    )
 }
 
 // ── Pages Section Header ──────────────────────────────────────────────────────
@@ -727,11 +935,21 @@ fn pages_section_header(
   let cb_p = cb.clone();
   let cb_f = cb;
   view()
-    .h(px(28.0)).px_3().flex_row().items_center().justify_between()
+    .h(px(28.0))
+    .px_3()
+    .flex_row()
+    .items_center()
+    .justify_between()
     .child(
       button()
-        .test_id("toggle-pages-section").accessibility_label("展开或收起页面列表")
-        .flex_row().items_center().gap_1().px_1().py_1().rounded(px(4.0))
+        .test_id("toggle-pages-section")
+        .accessibility_label("展开或收起页面列表")
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .py_1()
+        .rounded(px(4.0))
         .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
         .on_press(move || show_pages.set(!show_pages.get_untracked()))
         .child(
@@ -742,33 +960,54 @@ fn pages_section_header(
         )
         .child(dynamic(move || {
           let hex = palette(dark_mode.get()).text_faint_hex;
-          if show_pages.get() { mica_icons::chevron_down(hex) } else { mica_icons::chevron_right(hex) }
+          if show_pages.get() {
+            mica_icons::chevron_down(hex)
+          } else {
+            mica_icons::chevron_right(hex)
+          }
         })),
     )
     .child(
-      view().flex_row().items_center().gap_1()
+      view()
+        .flex_row()
+        .items_center()
+        .gap_1()
         .child(crate::tooltip::with_tooltip(
           button()
-            .test_id("new-page-btn").accessibility_label("新建页面")
-            .w(px(24.0)).h(px(24.0)).items_center().justify_center().rounded(px(6.0))
+            .test_id("new-page-btn")
+            .accessibility_label("新建页面")
+            .w(px(24.0))
+            .h(px(24.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
             .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
             .on_press(move || {
               crate::tooltip::hide_tooltip();
               (cb_p.on_new_page)();
             })
-            .child(dynamic(move || mica_icons::plus(palette(dark_mode.get()).text_faint_hex))),
+            .child(dynamic(move || {
+              mica_icons::plus(palette(dark_mode.get()).text_faint_hex)
+            })),
           "新建页面",
         ))
         .child(crate::tooltip::with_tooltip(
           button()
-            .test_id("new-folder-btn").accessibility_label("新建文件夹")
-            .w(px(24.0)).h(px(24.0)).items_center().justify_center().rounded(px(6.0))
+            .test_id("new-folder-btn")
+            .accessibility_label("新建文件夹")
+            .w(px(24.0))
+            .h(px(24.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
             .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
             .on_press(move || {
               crate::tooltip::hide_tooltip();
               (cb_f.on_new_folder)();
             })
-            .child(dynamic(move || mica_icons::folder_plus(palette(dark_mode.get()).text_faint_hex))),
+            .child(dynamic(move || {
+              mica_icons::folder_plus(palette(dark_mode.get()).text_faint_hex)
+            })),
           "新建文件夹",
         )),
     )
@@ -790,7 +1029,9 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
   let drag_state = ctx.drag_state;
 
   view()
-    .flex_1().w_full().min_h(px(0.0))
+    .flex_1()
+    .w_full()
+    .min_h(px(0.0))
     .on_press(move |_: &PressEvent| {
       if empty_click_ctx.just_dragged.get_untracked() {
         empty_click_ctx.just_dragged.set(false);
@@ -854,7 +1095,10 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
     .child(
       view()
         .test_id("sidebar-root-drop-zone")
-        .w_full().h(px(48.0)).flex_shrink_0().pt(px(6.0))
+        .w_full()
+        .h(px(48.0))
+        .flex_shrink_0()
+        .pt(px(6.0))
         .on_press(move |_: &PressEvent| {
           if root_click_ctx.just_dragged.get_untracked() {
             root_click_ctx.just_dragged.set(false);
@@ -883,8 +1127,17 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
           }
         })
         .child(dynamic(move || {
-          if drag_state.get().active.as_ref().is_some_and(|a| a.target == Some(DragTarget::Root)) {
-            view().child(drop_indicator(drop_indicator_inset(0), DropIndicatorState::Allowed, dark_mode))
+          if drag_state
+            .get()
+            .active
+            .as_ref()
+            .is_some_and(|a| a.target == Some(DragTarget::Root))
+          {
+            view().child(drop_indicator(
+              drop_indicator_inset(0),
+              DropIndicatorState::Allowed,
+              dark_mode,
+            ))
           } else {
             view()
           }
@@ -957,10 +1210,13 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
     })
   });
   let inline_rename_view = ctx.inline_rename.active_view;
-  let is_inline_renaming = computed(move || {
-    row_view_id.get().is_some() && row_view_id.get() == inline_rename_view.get()
+  let is_inline_renaming =
+    computed(move || row_view_id.get().is_some() && row_view_id.get() == inline_rename_view.get());
+  let is_multi_selected = computed(move || {
+    row_view_id
+      .get()
+      .is_some_and(|vid| selection.get().contains(vid))
   });
-  let is_multi_selected = computed(move || row_view_id.get().is_some_and(|vid| selection.get().contains(vid)));
   let is_menu_open = computed(move || {
     row_view_id.get().is_some_and(|vid| {
       matches!(
@@ -971,7 +1227,11 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
   });
   let is_dragged_source = computed(move || {
     row_view_id.get().is_some_and(|vid| {
-      drag_state.get().active.as_ref().is_some_and(|a| a.dragged_ids.contains(&vid))
+      drag_state
+        .get()
+        .active
+        .as_ref()
+        .is_some_and(|a| a.dragged_ids.contains(&vid))
     })
   });
   let drop_overlay = computed(move || -> Option<(DropMode, usize, DropIndicatorState)> {
@@ -979,19 +1239,42 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
     let st = drag_state.get();
     let active = st.active.as_ref()?;
     match active.target {
-      Some(DragTarget::Row { target_view_id, mode, level, allowed, .. }) if target_view_id == vid => {
-        Some((mode, level, if allowed { DropIndicatorState::Allowed } else { DropIndicatorState::Blocked }))
-      }
+      Some(DragTarget::Row {
+        target_view_id,
+        mode,
+        level,
+        allowed,
+        ..
+      }) if target_view_id == vid => Some((
+        mode,
+        level,
+        if allowed {
+          DropIndicatorState::Allowed
+        } else {
+          DropIndicatorState::Blocked
+        },
+      )),
       _ => None,
     }
   });
   let row_label = computed(move || {
     row_info
       .get()
-      .map(|r| if r.name.trim().is_empty() { "新页面".to_string() } else { r.name })
+      .map(|r| {
+        if r.name.trim().is_empty() {
+          "新页面".to_string()
+        } else {
+          r.name
+        }
+      })
       .unwrap_or_default()
   });
-  let indent_px = computed(move || row_info.get().map(|r| 2.0 + (r.depth as f32) * 16.0).unwrap_or(2.0));
+  let indent_px = computed(move || {
+    row_info
+      .get()
+      .map(|r| 2.0 + (r.depth as f32) * 16.0)
+      .unwrap_or(2.0)
+  });
 
   let ctx_press = ctx.clone();
   let ctx_down = ctx.clone();
@@ -1006,8 +1289,15 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
 
   view()
     .test_id(&row_test_id)
-    .relative().w_full()
-    .opacity(move || if is_dragged_source.get() { 0.4_f32 } else { 1.0_f32 })
+    .relative()
+    .w_full()
+    .opacity(move || {
+      if is_dragged_source.get() {
+        0.4_f32
+      } else {
+        1.0_f32
+      }
+    })
     .on_mouse_enter(move |_: &MouseEvent| row_hovered.set(true))
     .on_mouse_leave(move |_: &MouseEvent| row_hovered.set(false))
     .on_press_down(move |e: &PressEvent| {
@@ -1031,7 +1321,9 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
       if e.pressed_button != Some(MouseButton::Left) {
         return;
       }
-      let Some(row) = row_info.get_untracked() else { return; };
+      let Some(row) = row_info.get_untracked() else {
+        return;
+      };
       let st = ctx_move.drag_state.get_untracked();
       if st.active.is_none() {
         if let Some(pending) = st.pending.clone() {
@@ -1056,23 +1348,42 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
     })
     .on_context_menu(move |e: &ContextMenuEvent| {
       if let Some(row) = row_info.get_untracked() {
-        open_tree_context_menu(&ctx_context, row, e.page_position.x.0.max(8.0), e.page_position.y.0.max(8.0));
+        open_tree_context_menu(
+          &ctx_context,
+          row,
+          e.page_position.x.0.max(8.0),
+          e.page_position.y.0.max(8.0),
+        );
       }
     })
     // Before indicator
     .child(dynamic(move || match drop_overlay.get() {
       Some((DropMode::Before, level, state)) => view()
-        .absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).z_index(30)
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .right(px(0.0))
+        .z_index(30)
         .pointer_events(PointerEvents::None)
-        .child(drop_indicator(drop_indicator_inset(level), state, dark_mode)),
+        .child(drop_indicator(
+          drop_indicator_inset(level),
+          state,
+          dark_mode,
+        )),
       _ => view(),
     }))
     // Main row body
     .child(
       view()
         .test_id(&format!("sidebar-row-body-{row_idx}"))
-        .w_full().h(px(TREE_ROW_HEIGHT)).my(px(1.0)).pl(move || px(indent_px.get())).pr(px(4.0))
-        .flex_row().items_center().rounded(px(5.0))
+        .w_full()
+        .h(px(TREE_ROW_HEIGHT))
+        .my(px(1.0))
+        .pl(move || px(indent_px.get()))
+        .pr(px(4.0))
+        .flex_row()
+        .items_center()
+        .rounded(px(5.0))
         .bg(move || {
           let p = palette(dark_mode.get());
           tree_row_bg(
@@ -1085,7 +1396,12 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
         })
         // Fixed 18px chevron slot (clicking chevron preserves multi-select)
         .child(
-          view().w(px(18.0)).h(px(TREE_ROW_HEIGHT)).flex_shrink_0().items_center().justify_center()
+          view()
+            .w(px(18.0))
+            .h(px(TREE_ROW_HEIGHT))
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
             .child(dynamic(move || {
               let info = row_info.get();
               let has_children = info.as_ref().is_some_and(|r| r.has_children);
@@ -1100,7 +1416,10 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
               view().w(px(18.0)).h(px(TREE_ROW_HEIGHT)).child(
                 button()
                   .accessibility_label(if expanded { "收起" } else { "展开" })
-                  .w(px(18.0)).h(px(TREE_ROW_HEIGHT)).items_center().justify_center()
+                  .w(px(18.0))
+                  .h(px(TREE_ROW_HEIGHT))
+                  .items_center()
+                  .justify_center()
                   .opacity(if show { 1.0 } else { 0.0 })
                   .on_press(move || {
                     if let Some(id) = vid {
@@ -1108,7 +1427,11 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
                       ctx_ch.tree_rev.set(ctx_ch.tree_rev.get_untracked() + 1);
                     }
                   })
-                  .child(if expanded { mica_icons::chevron_down(p.text_faint_hex) } else { mica_icons::chevron_right(p.text_faint_hex) }),
+                  .child(if expanded {
+                    mica_icons::chevron_down(p.text_faint_hex)
+                  } else {
+                    mica_icons::chevron_right(p.text_faint_hex)
+                  }),
               )
             })),
         )
@@ -1125,7 +1448,11 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
                 Some(SharedString::from(format!("打开页面 {label}")))
               }
             })
-            .flex_1().min_w(px(0.0)).h_full().flex_row().items_center()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .flex_row()
+            .items_center()
             // `nsh` dispatches press events only to the innermost pressable view,
             // so `on_press_down` MUST live right beside `on_press`.
             // Note: do NOT cancel drag in `on_press_up` because `nsh` fires
@@ -1155,7 +1482,9 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
                 return;
               }
               ctx_press.context_menu.set(None);
-              let Some(row) = row_info.get_untracked() else { return; };
+              let Some(row) = row_info.get_untracked() else {
+                return;
+              };
               match tree_click_intent(e.modifiers.shift, e.modifiers.ctrl || e.modifiers.cmd) {
                 ClickIntent::Range => {
                   let visible = ctx_press.tree.borrow().visible_rows();
@@ -1187,7 +1516,9 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
                   }
                   if row.is_folder {
                     ctx_press.tree.borrow_mut().toggle_expanded(row.view_id);
-                    ctx_press.tree_rev.set(ctx_press.tree_rev.get_untracked() + 1);
+                    ctx_press
+                      .tree_rev
+                      .set(ctx_press.tree_rev.get_untracked() + 1);
                   } else {
                     (ctx_press.cb.on_select_doc)(row.object_id, row.name);
                   }
@@ -1196,12 +1527,25 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
             })
             // 18×18 Emoji or Folder/Page icon
             .child(
-              view().w(px(18.0)).h(px(18.0)).flex_shrink_0().items_center().justify_center()
+              view()
+                .w(px(18.0))
+                .h(px(18.0))
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
                 .child(dynamic(move || {
                   let p = palette(dark_mode.get());
                   let info = row_info.get();
-                  let icon_hex = if is_active.get() { p.text_primary_hex } else { p.text_muted_hex };
-                  if let Some(emoji) = info.as_ref().and_then(|r| r.icon.as_ref()).filter(|s| !s.trim().is_empty()) {
+                  let icon_hex = if is_active.get() {
+                    p.text_primary_hex
+                  } else {
+                    p.text_muted_hex
+                  };
+                  if let Some(emoji) = info
+                    .as_ref()
+                    .and_then(|r| r.icon.as_ref())
+                    .filter(|s| !s.trim().is_empty())
+                  {
                     view().child(text(emoji.clone()).text_size(px(15.0)))
                   } else if info.as_ref().is_some_and(|r| r.is_folder) {
                     view().child(mica_icons::folder(icon_hex))
@@ -1212,136 +1556,148 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
             )
             // 6px gap + 14px title (or inline rename input immediately after folder creation)
             .child(
-              view().flex_1().min_w(px(0.0)).pl(px(6.0)).child(dynamic(move || {
-                let p = palette(dark_mode.get());
-                if is_inline_renaming.get()
-                  && let Some(row) = row_info.get_untracked()
-                {
-                  let vid = row.view_id;
-                  let initial_name = if row.name.trim().is_empty() {
-                    "新文件夹".to_string()
-                  } else {
-                    row.name
-                  };
-                  let is_default = initial_name == "新文件夹";
-                  let initial_draft = if is_default { String::new() } else { initial_name.clone() };
-                  let draft_buf = Rc::new(RefCell::new(initial_draft.clone()));
-                  let draft_sig = signal(initial_draft);
-                  let committed = Rc::new(std::cell::Cell::new(false));
-                  let inline_sig = ctx_inline_title.inline_rename.active_view;
-                  let commit_rev_sig = ctx_inline_title.inline_rename.commit_rev;
-                  let hit_inside_up = ctx_inline_title.inline_rename.hit_inside.clone();
-                  let cb_submit = ctx_inline_title.cb.clone();
-                  let cb_blur = ctx_inline_title.cb.clone();
-                  let init_submit = initial_name.clone();
-                  let init_blur = initial_name.clone();
-                  let draft_chg = draft_buf.clone();
-                  let draft_blur = draft_buf;
-                  let committed_sub = committed.clone();
-                  let committed_blur = committed.clone();
-                  let committed_key = committed;
-                  let input_ref = element_ref();
-                  let did_focus = Rc::new(std::cell::Cell::new(false));
-                  let inline_focus = inline_sig;
-                  let commit_current: Rc<dyn Fn()> = Rc::new(move || {
-                    if committed_blur.get() || inline_sig.try_get() != Some(Some(vid)) {
-                      return;
-                    }
-                    committed_blur.set(true);
-                    let draft = draft_blur.borrow().clone();
-                    if let Some(next) = renamed_to(&draft, &init_blur) {
-                      (cb_blur.on_rename_view)(vid, next);
-                    }
-                    if inline_sig.try_get() == Some(Some(vid)) {
-                      let _ = inline_sig.try_set(None);
-                    }
-                  });
-                  let mount_commit_rev = commit_rev_sig.get_untracked();
+              view()
+                .flex_1()
+                .min_w(px(0.0))
+                .pl(px(6.0))
+                .child(dynamic(move || {
+                  let p = palette(dark_mode.get());
+                  if is_inline_renaming.get()
+                    && let Some(row) = row_info.get_untracked()
                   {
-                    let commit_outside = commit_current.clone();
-                    let iref_outside = input_ref;
-                    effect(move || {
-                      if commit_rev_sig.get() != mount_commit_rev {
-                        iref_outside.blur();
-                        commit_outside();
+                    let vid = row.view_id;
+                    let initial_name = if row.name.trim().is_empty() {
+                      "新文件夹".to_string()
+                    } else {
+                      row.name
+                    };
+                    let is_default = initial_name == "新文件夹";
+                    let initial_draft = if is_default {
+                      String::new()
+                    } else {
+                      initial_name.clone()
+                    };
+                    let draft_buf = Rc::new(RefCell::new(initial_draft.clone()));
+                    let draft_sig = signal(initial_draft);
+                    let committed = Rc::new(std::cell::Cell::new(false));
+                    let inline_sig = ctx_inline_title.inline_rename.active_view;
+                    let commit_rev_sig = ctx_inline_title.inline_rename.commit_rev;
+                    let hit_inside_up = ctx_inline_title.inline_rename.hit_inside.clone();
+                    let cb_submit = ctx_inline_title.cb.clone();
+                    let cb_blur = ctx_inline_title.cb.clone();
+                    let init_submit = initial_name.clone();
+                    let init_blur = initial_name.clone();
+                    let draft_chg = draft_buf.clone();
+                    let draft_blur = draft_buf;
+                    let committed_sub = committed.clone();
+                    let committed_blur = committed.clone();
+                    let committed_key = committed;
+                    let input_ref = element_ref();
+                    let did_focus = Rc::new(std::cell::Cell::new(false));
+                    let inline_focus = inline_sig;
+                    let commit_current: Rc<dyn Fn()> = Rc::new(move || {
+                      if committed_blur.get() || inline_sig.try_get() != Some(Some(vid)) {
+                        return;
+                      }
+                      committed_blur.set(true);
+                      let draft = draft_blur.borrow().clone();
+                      if let Some(next) = renamed_to(&draft, &init_blur) {
+                        (cb_blur.on_rename_view)(vid, next);
+                      }
+                      if inline_sig.try_get() == Some(Some(vid)) {
+                        let _ = inline_sig.try_set(None);
                       }
                     });
-                  }
-                  let commit_on_blur = commit_current;
-                  return view()
-                    .w_full()
-                    .on_mouse_up(move |_: &MouseEvent| {
-                      hit_inside_up.set(true);
-                    })
-                    .child(
-                      input()
-                        .element_ref(&input_ref)
-                        .test_id("sidebar-inline-rename-input")
-                        // Avoid `.auto_focus(true)` inside an already-attached `virtual_list` row:
-                        // on Windows (`nsh-platform-windows 0.6.1`), `text_input::config` invokes
-                        // `RichEdit::set_focus` synchronously before `Frame`/`InputContent`/`place()`
-                        // give the control a non-zero client rect, causing `msftedit.dll` to throw
-                        // `CxxThrowException` across WndProc (`0xc0000409`).
-                        .submit_behavior(SubmitBehavior::Submit)
-                        .placeholder(initial_name)
-                        .w_full()
-                        .h(px(24.0))
-                        .px(px(6.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(p.accent)
-                        .bg(p.surface_base)
-                        .text_size(px((13.5 * crate::mica_theme::ui_scale_factor()).round()))
-                        .text_color(p.text_primary)
-                        .value(move || draft_sig.try_get().unwrap_or_default())
-                        .on_layout(move |b: &Bounds<Points>| {
-                          crate::focus_utils::focus_once_after_layout(
-                            b,
-                            &did_focus,
-                            input_ref,
-                            move || inline_focus.try_get() == Some(Some(vid)),
-                          );
-                        })
-                        .on_change(move |v: &str| {
-                          *draft_chg.borrow_mut() = v.to_owned();
-                          let _ = draft_sig.try_set(v.to_owned());
-                        })
-                        .on_submit(move |submitted: &str| {
-                          if committed_sub.get() || inline_sig.try_get() != Some(Some(vid)) {
-                            return;
-                          }
-                          committed_sub.set(true);
-                          if let Some(next) = renamed_to(submitted, &init_submit) {
-                            (cb_submit.on_rename_view)(vid, next);
-                          }
-                          if inline_sig.try_get() == Some(Some(vid)) {
-                            let _ = inline_sig.try_set(None);
-                          }
-                        })
-                        .on_blur(move || {
-                          // Unmounting after Enter/Escape on Windows dispatches Blur; skip if already
-                          // handled or dismissed so stale dynamic owner teardown never panics.
-                          commit_on_blur();
-                        })
-                        .on_key_press(move |k: &str| {
-                          if k == "Escape" {
-                            committed_key.set(true);
+                    let mount_commit_rev = commit_rev_sig.get_untracked();
+                    {
+                      let commit_outside = commit_current.clone();
+                      let iref_outside = input_ref;
+                      effect(move || {
+                        if commit_rev_sig.get() != mount_commit_rev {
+                          iref_outside.blur();
+                          commit_outside();
+                        }
+                      });
+                    }
+                    let commit_on_blur = commit_current;
+                    return view()
+                      .w_full()
+                      .on_mouse_up(move |_: &MouseEvent| {
+                        hit_inside_up.set(true);
+                      })
+                      .child(
+                        input()
+                          .element_ref(&input_ref)
+                          .test_id("sidebar-inline-rename-input")
+                          // Avoid `.auto_focus(true)` inside an already-attached `virtual_list` row:
+                          // on Windows (`nsh-platform-windows 0.6.1`), `text_input::config` invokes
+                          // `RichEdit::set_focus` synchronously before `Frame`/`InputContent`/`place()`
+                          // give the control a non-zero client rect, causing `msftedit.dll` to throw
+                          // `CxxThrowException` across WndProc (`0xc0000409`).
+                          .submit_behavior(SubmitBehavior::Submit)
+                          .placeholder(initial_name)
+                          .w_full()
+                          .h(px(24.0))
+                          .px(px(6.0))
+                          .rounded(px(4.0))
+                          .border_1()
+                          .border_color(p.accent)
+                          .bg(p.surface_base)
+                          .text_size(px((13.5 * crate::mica_theme::ui_scale_factor()).round()))
+                          .text_color(p.text_primary)
+                          .value(move || draft_sig.try_get().unwrap_or_default())
+                          .on_layout(move |b: &Bounds<Points>| {
+                            crate::focus_utils::focus_once_after_layout(
+                              b,
+                              &did_focus,
+                              input_ref,
+                              move || inline_focus.try_get() == Some(Some(vid)),
+                            );
+                          })
+                          .on_change(move |v: &str| {
+                            *draft_chg.borrow_mut() = v.to_owned();
+                            let _ = draft_sig.try_set(v.to_owned());
+                          })
+                          .on_submit(move |submitted: &str| {
+                            if committed_sub.get() || inline_sig.try_get() != Some(Some(vid)) {
+                              return;
+                            }
+                            committed_sub.set(true);
+                            if let Some(next) = renamed_to(submitted, &init_submit) {
+                              (cb_submit.on_rename_view)(vid, next);
+                            }
                             if inline_sig.try_get() == Some(Some(vid)) {
                               let _ = inline_sig.try_set(None);
                             }
-                          }
-                        }),
-                    )
-                    .into_element();
-                }
-                let active = is_active.get();
-                text(row_label.get())
-                  .text_size(px((14.0 * crate::mica_theme::ui_scale_factor()).round()))
-                  .font_weight(if active { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                  .text_color(if active { p.text_primary } else { p.text_muted })
-                  .truncate()
-                  .into_element()
-              })),
+                          })
+                          .on_blur(move || {
+                            // Unmounting after Enter/Escape on Windows dispatches Blur; skip if already
+                            // handled or dismissed so stale dynamic owner teardown never panics.
+                            commit_on_blur();
+                          })
+                          .on_key_press(move |k: &str| {
+                            if k == "Escape" {
+                              committed_key.set(true);
+                              if inline_sig.try_get() == Some(Some(vid)) {
+                                let _ = inline_sig.try_set(None);
+                              }
+                            }
+                          }),
+                      )
+                      .into_element();
+                  }
+                  let active = is_active.get();
+                  text(row_label.get())
+                    .text_size(px((14.0 * crate::mica_theme::ui_scale_factor()).round()))
+                    .font_weight(if active {
+                      FontWeight::MEDIUM
+                    } else {
+                      FontWeight::NORMAL
+                    })
+                    .text_color(if active { p.text_primary } else { p.text_muted })
+                    .truncate()
+                    .into_element()
+                })),
             ),
         )
         // Hover actions: `⋯` + folder `+` / `folder+`
@@ -1353,13 +1709,20 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
             let ctx_m2 = ctx_m.clone();
             let ctx_p2 = ctx_p.clone();
             let ctx_f2 = ctx_f.clone();
-            view().flex_row().items_center().flex_shrink_0()
+            view()
+              .flex_row()
+              .items_center()
+              .flex_shrink_0()
               .child(
                 view()
                   .test_id(&format!("sidebar-row-menu-{row_idx}"))
                   .role(AccessibilityRole::Button)
                   .label("更多操作")
-                  .w(px(24.0)).h(px(24.0)).items_center().justify_center().rounded(px(4.0))
+                  .w(px(24.0))
+                  .h(px(24.0))
+                  .items_center()
+                  .justify_center()
+                  .rounded(px(4.0))
                   .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_sunken))
                   .on_press(move |e: &PressEvent| {
                     if let Some(row) = row_info.get_untracked() {
@@ -1371,7 +1734,9 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
                       );
                     }
                   })
-                  .child(dynamic(move || mica_icons::more_dots(palette(dark_mode.get()).text_muted_hex))),
+                  .child(dynamic(move || {
+                    mica_icons::more_dots(palette(dark_mode.get()).text_muted_hex)
+                  })),
               )
               .child(when(move || row_info.get().is_some_and(|r| r.is_folder), {
                 let cp = ctx_p2.clone();
@@ -1379,32 +1744,46 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
                 move || {
                   let cp2 = cp.clone();
                   let cf2 = cf.clone();
-                  view().flex_row().items_center()
+                  view()
+                    .flex_row()
+                    .items_center()
                     .child(
                       button()
                         .test_id(&format!("sidebar-row-new-page-{row_idx}"))
                         .accessibility_label("新建子页面")
-                        .w(px(22.0)).h(px(22.0)).items_center().justify_center().rounded(px(4.0))
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.0))
                         .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_sunken))
                         .on_press(move || {
                           if let Some(vid) = row_view_id.get_untracked() {
                             (cp2.cb.on_new_child_page)(vid);
                           }
                         })
-                        .child(dynamic(move || mica_icons::plus(palette(dark_mode.get()).text_faint_hex))),
+                        .child(dynamic(move || {
+                          mica_icons::plus(palette(dark_mode.get()).text_faint_hex)
+                        })),
                     )
                     .child(
                       button()
                         .test_id(&format!("sidebar-row-new-folder-{row_idx}"))
                         .accessibility_label("新建子文件夹")
-                        .w(px(22.0)).h(px(22.0)).items_center().justify_center().rounded(px(4.0))
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.0))
                         .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_sunken))
                         .on_press(move || {
                           if let Some(vid) = row_view_id.get_untracked() {
                             (cf2.cb.on_new_child_folder)(vid);
                           }
                         })
-                        .child(dynamic(move || mica_icons::folder_plus(palette(dark_mode.get()).text_faint_hex))),
+                        .child(dynamic(move || {
+                          mica_icons::folder_plus(palette(dark_mode.get()).text_faint_hex)
+                        })),
                     )
                 }
               }))
@@ -1418,20 +1797,39 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
         let color = match state {
           DropIndicatorState::Allowed => p.accent,
           DropIndicatorState::Blocked => p.warning,
-          DropIndicatorState::Idle => Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+          DropIndicatorState::Idle => Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+          },
         };
         view()
-          .absolute().inset_0().rounded(px(6.0)).border_2().border_color(color)
-          .bg(Rgba { a: 0.08, ..color }).z_index(28).pointer_events(PointerEvents::None)
+          .absolute()
+          .inset_0()
+          .rounded(px(6.0))
+          .border_2()
+          .border_color(color)
+          .bg(Rgba { a: 0.08, ..color })
+          .z_index(28)
+          .pointer_events(PointerEvents::None)
       }
       _ => view(),
     }))
     // After indicator
     .child(dynamic(move || match drop_overlay.get() {
       Some((DropMode::After, level, state)) => view()
-        .absolute().bottom(px(0.0)).left(px(0.0)).right(px(0.0)).z_index(30)
+        .absolute()
+        .bottom(px(0.0))
+        .left(px(0.0))
+        .right(px(0.0))
+        .z_index(30)
         .pointer_events(PointerEvents::None)
-        .child(drop_indicator(drop_indicator_inset(level), state, dark_mode)),
+        .child(drop_indicator(
+          drop_indicator_inset(level),
+          state,
+          dark_mode,
+        )),
       _ => view(),
     }))
 }
@@ -1502,7 +1900,10 @@ fn update_drag_target_for_row(
       let next_depth = visible.get(cur_idx + 1).map(|r| r.depth);
       let lvl = TreeDropPlanner::reparent_level_for(row_local_x, row.depth, next_depth);
       let resolved_id = TreeDropPlanner::resolve_after_target(cur_idx, lvl, &visible);
-      let resolved_row = visible.iter().find(|r| r.view_id == resolved_id).unwrap_or(row);
+      let resolved_row = visible
+        .iter()
+        .find(|r| r.view_id == resolved_id)
+        .unwrap_or(row);
       (
         lvl,
         TreeDropPlanner::can_drop(&active.dragged_ids, resolved_row, DropMode::After, &visible),
@@ -1575,7 +1976,13 @@ fn start_active_drag(
   let lead_id = dragged_ids.first().copied().unwrap_or(source_view_id);
   let lead = visible.iter().find(|r| r.view_id == lead_id);
   let lead_name = lead
-    .map(|r| if r.name.trim().is_empty() { "新页面".to_string() } else { r.name.clone() })
+    .map(|r| {
+      if r.name.trim().is_empty() {
+        "新页面".to_string()
+      } else {
+        r.name.clone()
+      }
+    })
     .unwrap_or_default();
 
   refresh_tree_list_geometry(ctx);
@@ -1596,7 +2003,9 @@ fn start_active_drag(
 }
 
 fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
-  let Some(target) = active.target else { return; };
+  let Some(target) = active.target else {
+    return;
+  };
   if active.dragged_ids.is_empty() {
     return;
   }
@@ -1604,10 +2013,23 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
 
   match target {
     DragTarget::Root => {
-      let roots: Vec<Uuid> = visible.iter().filter(|r| r.parent_view_id.is_none()).map(|r| r.view_id).collect();
-      (ctx.cb.on_reorder_views)(None, TreeDropPlanner::root_drop_order(&roots, &active.dragged_ids));
+      let roots: Vec<Uuid> = visible
+        .iter()
+        .filter(|r| r.parent_view_id.is_none())
+        .map(|r| r.view_id)
+        .collect();
+      (ctx.cb.on_reorder_views)(
+        None,
+        TreeDropPlanner::root_drop_order(&roots, &active.dragged_ids),
+      );
     }
-    DragTarget::Row { target_idx, target_view_id, mode, level, allowed } => {
+    DragTarget::Row {
+      target_idx,
+      target_view_id,
+      mode,
+      level,
+      allowed,
+    } => {
       if !allowed {
         return;
       }
@@ -1625,22 +2047,47 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
           (ctx.cb.on_reorder_views)(Some(target_view_id), ordered);
         }
         DropMode::Before => {
-          let Some(row) = visible.iter().find(|r| r.view_id == target_view_id) else { return; };
+          let Some(row) = visible.iter().find(|r| r.view_id == target_view_id) else {
+            return;
+          };
           let pid = row.parent_view_id;
-          let sibs: Vec<Uuid> = visible.iter().filter(|r| r.parent_view_id == pid).map(|r| r.view_id).collect();
-          let ordered = TreeDropPlanner::sibling_order_after_drop(&sibs, &active.dragged_ids, target_view_id, true);
+          let sibs: Vec<Uuid> = visible
+            .iter()
+            .filter(|r| r.parent_view_id == pid)
+            .map(|r| r.view_id)
+            .collect();
+          let ordered = TreeDropPlanner::sibling_order_after_drop(
+            &sibs,
+            &active.dragged_ids,
+            target_view_id,
+            true,
+          );
           (ctx.cb.on_reorder_views)(pid, ordered);
         }
         DropMode::After => {
-          let idx = visible.iter().position(|r| r.view_id == target_view_id).unwrap_or(target_idx);
+          let idx = visible
+            .iter()
+            .position(|r| r.view_id == target_view_id)
+            .unwrap_or(target_idx);
           if idx >= visible.len() {
             return;
           }
           let resolved_id = TreeDropPlanner::resolve_after_target(idx, level, &visible);
-          let Some(row) = visible.iter().find(|r| r.view_id == resolved_id) else { return; };
+          let Some(row) = visible.iter().find(|r| r.view_id == resolved_id) else {
+            return;
+          };
           let pid = row.parent_view_id;
-          let sibs: Vec<Uuid> = visible.iter().filter(|r| r.parent_view_id == pid).map(|r| r.view_id).collect();
-          let ordered = TreeDropPlanner::sibling_order_after_drop(&sibs, &active.dragged_ids, resolved_id, false);
+          let sibs: Vec<Uuid> = visible
+            .iter()
+            .filter(|r| r.parent_view_id == pid)
+            .map(|r| r.view_id)
+            .collect();
+          let ordered = TreeDropPlanner::sibling_order_after_drop(
+            &sibs,
+            &active.dragged_ids,
+            resolved_id,
+            false,
+          );
           (ctx.cb.on_reorder_views)(pid, ordered);
         }
       }
@@ -1654,15 +2101,27 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
 }
 
 /// 8px hollow circle + 2px horizontal line drop indicator.
-fn drop_indicator(inset: f32, state: DropIndicatorState, dark_mode: Signal<bool>) -> impl IntoElement {
+fn drop_indicator(
+  inset: f32,
+  state: DropIndicatorState,
+  dark_mode: Signal<bool>,
+) -> impl IntoElement {
   let p = palette(dark_mode.get());
   let color = match state {
-    DropIndicatorState::Idle => Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+    DropIndicatorState::Idle => Rgba {
+      r: 0.0,
+      g: 0.0,
+      b: 0.0,
+      a: 0.0,
+    },
     DropIndicatorState::Allowed => p.accent,
     DropIndicatorState::Blocked => p.warning,
   };
   view()
-    .w_full().h(px(2.0)).pl(px(inset)).pr(px(4.0))
+    .w_full()
+    .h(px(2.0))
+    .pl(px(inset))
+    .pr(px(4.0))
     .child(view().w_full().h(px(2.0)).rounded_full().bg(color))
 }
 
@@ -1672,67 +2131,122 @@ fn drag_ghost_overlay(
   drag_pointer: Signal<(f32, f32)>,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
-  when(move || drag_state.get().active.is_some(), move || {
-    view()
-      .absolute()
-      .inset_0()
-      .z_index(70)
-      .pointer_events(PointerEvents::None)
-      .child(
-        view()
-          .absolute()
-          .left(move || px((drag_pointer.get().0 + 12.0).max(4.0)))
-          .top(move || px((drag_pointer.get().1 + 10.0).max(4.0)))
-          .pointer_events(PointerEvents::None)
-          .child(dynamic(move || {
-            let Some(active) = drag_state.get().active else { return view(); };
-            let p = palette(dark_mode.get());
-            let count = active.dragged_ids.len();
+  when(
+    move || drag_state.get().active.is_some(),
+    move || {
+      view()
+        .absolute()
+        .inset_0()
+        .z_index(70)
+        .pointer_events(PointerEvents::None)
+        .child(
+          view()
+            .absolute()
+            .left(move || px((drag_pointer.get().0 + 12.0).max(4.0)))
+            .top(move || px((drag_pointer.get().1 + 10.0).max(4.0)))
+            .pointer_events(PointerEvents::None)
+            .child(dynamic(move || {
+              let Some(active) = drag_state.get().active else {
+                return view();
+              };
+              let p = palette(dark_mode.get());
+              let count = active.dragged_ids.len();
 
-            let lead_card = view()
-              .min_w(px(132.0)).max_w(px(240.0)).px_3().py_2().flex_row().items_center().gap_2()
-              .rounded(px(6.0)).border_1().border_color(p.border_normal).bg(p.surface_overlay)
-              .shadow_md()
-              .child(
-                view().w(px(18.0)).h(px(18.0)).flex_shrink_0().items_center().justify_center()
-                  .child(if let Some(emoji) = active.lead_icon.filter(|s| !s.trim().is_empty()) {
-                    view().child(text(emoji).text_size(px(15.0)))
-                  } else if active.lead_is_folder {
-                    view().child(mica_icons::folder(p.text_muted_hex))
-                  } else {
-                    view().child(mica_icons::file_doc(p.text_muted_hex))
-                  }),
-              )
-              .child(text(active.lead_name).flex_1().text_size(px(13.0)).text_color(p.text_primary).truncate());
+              let lead_card = view()
+                .min_w(px(132.0))
+                .max_w(px(240.0))
+                .px_3()
+                .py_2()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(p.border_normal)
+                .bg(p.surface_overlay)
+                .shadow_md()
+                .child(
+                  view()
+                    .w(px(18.0))
+                    .h(px(18.0))
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                      if let Some(emoji) = active.lead_icon.filter(|s| !s.trim().is_empty()) {
+                        view().child(text(emoji).text_size(px(15.0)))
+                      } else if active.lead_is_folder {
+                        view().child(mica_icons::folder(p.text_muted_hex))
+                      } else {
+                        view().child(mica_icons::file_doc(p.text_muted_hex))
+                      },
+                    ),
+                )
+                .child(
+                  text(active.lead_name)
+                    .flex_1()
+                    .text_size(px(13.0))
+                    .text_color(p.text_primary)
+                    .truncate(),
+                );
 
-            if count <= 1 {
-              return view().test_id("tree-drag-ghost").child(lead_card);
-            }
+              if count <= 1 {
+                return view().test_id("tree-drag-ghost").child(lead_card);
+              }
 
-            view()
-              .test_id("tree-drag-ghost-deck").gap_1()
-              .child(
-                view().relative()
-                  .child(
-                    view().absolute().top(px(0.0)).left(px(0.0)).w(px(180.0)).h(px(34.0))
-                      .rounded(px(6.0)).border_1().border_color(p.border_normal).bg(p.surface_overlay).opacity(0.65),
-                  )
-                  .child(
-                    view().absolute().top(px(4.0)).left(px(4.0)).w(px(180.0)).h(px(34.0))
-                      .rounded(px(6.0)).border_1().border_color(p.border_normal).bg(p.surface_overlay).opacity(0.82),
-                  )
-                  .child(view().pl(px(8.0)).pt(px(8.0)).child(lead_card)),
-              )
-              .child(
-                view().pl(px(8.0)).child(
-                  view().px_2().py(px(2.0)).rounded(px(10.0)).bg(p.text_primary).child(
-                    text(format!("{count} 项")).text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(p.on_primary),
+              view()
+                .test_id("tree-drag-ghost-deck")
+                .gap_1()
+                .child(
+                  view()
+                    .relative()
+                    .child(
+                      view()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .w(px(180.0))
+                        .h(px(34.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(p.border_normal)
+                        .bg(p.surface_overlay)
+                        .opacity(0.65),
+                    )
+                    .child(
+                      view()
+                        .absolute()
+                        .top(px(4.0))
+                        .left(px(4.0))
+                        .w(px(180.0))
+                        .h(px(34.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(p.border_normal)
+                        .bg(p.surface_overlay)
+                        .opacity(0.82),
+                    )
+                    .child(view().pl(px(8.0)).pt(px(8.0)).child(lead_card)),
+                )
+                .child(
+                  view().pl(px(8.0)).child(
+                    view()
+                      .px_2()
+                      .py(px(2.0))
+                      .rounded(px(10.0))
+                      .bg(p.text_primary)
+                      .child(
+                        text(format!("{count} 项"))
+                          .text_size(px(11.0))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(p.on_primary),
+                      ),
                   ),
-                ),
-              )
-          })),
-      )
-  })
+                )
+            })),
+        )
+    },
+  )
 }
 
 // ── Floating Context Menu Overlay ─────────────────────────────────────────────
@@ -1741,7 +2255,9 @@ fn open_tree_context_menu(ctx: &TreeRowContext, row: TreeRow, x: f32, y: f32) {
   let sel = ctx.selection.get_untracked();
   let target = if sel.acts_on_selection(row.view_id) {
     let visible = ctx.tree.borrow().visible_rows();
-    ContextMenuTarget::Batch { ids: independent_selection(&sel.ids, &visible) }
+    ContextMenuTarget::Batch {
+      ids: independent_selection(&sel.ids, &visible),
+    }
   } else {
     ContextMenuTarget::TreeRow {
       view_id: row.view_id,
@@ -1752,7 +2268,9 @@ fn open_tree_context_menu(ctx: &TreeRowContext, row: TreeRow, x: f32, y: f32) {
       expanded: row.expanded,
     }
   };
-  ctx.context_menu.set(Some(ContextMenuState { target, x, y }));
+  ctx
+    .context_menu
+    .set(Some(ContextMenuState { target, x, y }));
 }
 
 fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
@@ -1789,13 +2307,27 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
             .map(|r| r.name)
             .unwrap_or_else(|| "新页面".to_string());
           panel = panel
-            .child(menu_item_row("ctx-favorite-open-new-tab", "在新标签页打开", dark_mode, false, move || {
-              context_menu.set(None); (cb_tab.on_open_in_new_tab)(doc_id, fav_title.clone());
-            }))
+            .child(menu_item_row(
+              "ctx-favorite-open-new-tab",
+              "在新标签页打开",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_tab.on_open_in_new_tab)(doc_id, fav_title.clone());
+              },
+            ))
             .child(menu_divider(dark_mode))
-            .child(menu_item_row("ctx-favorite-remove", "取消收藏", dark_mode, false, move || {
-              context_menu.set(None); (cb_rm.on_remove_favorite)(doc_id);
-            }));
+            .child(menu_item_row(
+              "ctx-favorite-remove",
+              "取消收藏",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_rm.on_remove_favorite)(doc_id);
+              },
+            ));
         }
         ContextMenuTarget::Batch { ids } => {
           let n = ids.len();
@@ -1803,108 +2335,275 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
           let (ids_mv, ids_cp, ids_del) = (ids.clone(), ids.clone(), ids);
           let sel_sig = ctx_in.selection;
           panel = panel
-            .child(menu_item_row("ctx-batch-move", format!("移动 {n} 项到工作区…"), dark_mode, false, move || {
-              context_menu.set(None); (cb_mv.on_transfer_move)(ids_mv.clone());
-            }))
-            .child(menu_item_row("ctx-batch-copy", format!("复制 {n} 项到工作区…"), dark_mode, false, move || {
-              context_menu.set(None); (cb_cp.on_transfer_copy)(ids_cp.clone());
-            }))
+            .child(menu_item_row(
+              "ctx-batch-move",
+              format!("移动 {n} 项到工作区…"),
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_mv.on_transfer_move)(ids_mv.clone());
+              },
+            ))
+            .child(menu_item_row(
+              "ctx-batch-copy",
+              format!("复制 {n} 项到工作区…"),
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_cp.on_transfer_copy)(ids_cp.clone());
+              },
+            ))
             .child(menu_divider(dark_mode))
-            .child(menu_item_row("ctx-batch-delete", format!("删除 {n} 项"), dark_mode, true, move || {
-              context_menu.set(None); (cb_del.on_batch_trash)(ids_del.clone());
-              let mut s = sel_sig.get_untracked();
-              if s.clear() { sel_sig.set(s); }
-            }));
+            .child(menu_item_row(
+              "ctx-batch-delete",
+              format!("删除 {n} 项"),
+              dark_mode,
+              true,
+              move || {
+                context_menu.set(None);
+                (cb_del.on_batch_trash)(ids_del.clone());
+                let mut s = sel_sig.get_untracked();
+                if s.clear() {
+                  sel_sig.set(s);
+                }
+              },
+            ));
         }
-        ContextMenuTarget::TreeRow { view_id, object_id, name, icon, is_folder, expanded } => {
-          let (r_open, r_view, r_init) = (ctx_in.rename_modal_open, ctx_in.rename_modal_view, ctx_in.rename_modal_initial);
-          let (e_open, e_view, e_cur) = (ctx_in.emoji_modal_open, ctx_in.emoji_modal_view, ctx_in.emoji_modal_current);
+        ContextMenuTarget::TreeRow {
+          view_id,
+          object_id,
+          name,
+          icon,
+          is_folder,
+          expanded,
+        } => {
+          let (r_open, r_view, r_init) = (
+            ctx_in.rename_modal_open,
+            ctx_in.rename_modal_view,
+            ctx_in.rename_modal_initial,
+          );
+          let (e_open, e_view, e_cur) = (
+            ctx_in.emoji_modal_open,
+            ctx_in.emoji_modal_view,
+            ctx_in.emoji_modal_current,
+          );
           let rename_name = name.clone();
           let cb_rename_host = ctx_in.cb.on_open_rename_modal.clone();
           let cb_emoji_host = ctx_in.cb.on_open_emoji_modal.clone();
-          let (cb_dup, cb_mv, cb_cp, cb_del) = (ctx_in.cb.clone(), ctx_in.cb.clone(), ctx_in.cb.clone(), ctx_in.cb.clone());
+          let (cb_dup, cb_mv, cb_cp, cb_del) = (
+            ctx_in.cb.clone(),
+            ctx_in.cb.clone(),
+            ctx_in.cb.clone(),
+            ctx_in.cb.clone(),
+          );
 
           if !is_folder {
             let cb_tab = ctx_in.cb.clone();
-            panel = panel.child(menu_item_row("ctx-open-new-tab", "在新标签页打开", dark_mode, false, move || {
-              context_menu.set(None); (cb_tab.on_open_in_new_tab)(object_id, name.clone());
-            }));
+            panel = panel.child(menu_item_row(
+              "ctx-open-new-tab",
+              "在新标签页打开",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_tab.on_open_in_new_tab)(object_id, name.clone());
+              },
+            ));
           } else {
             let (cb_np, cb_nf) = (ctx_in.cb.clone(), ctx_in.cb.clone());
             panel = panel
-              .child(menu_item_row("ctx-new-child-page", "新建子页面", dark_mode, false, move || {
-                context_menu.set(None); (cb_np.on_new_child_page)(view_id);
-              }))
-              .child(menu_item_row("ctx-new-child-folder", "新建子文件夹", dark_mode, false, move || {
-                context_menu.set(None); (cb_nf.on_new_child_folder)(view_id);
-              }));
+              .child(menu_item_row(
+                "ctx-new-child-page",
+                "新建子页面",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_np.on_new_child_page)(view_id);
+                },
+              ))
+              .child(menu_item_row(
+                "ctx-new-child-folder",
+                "新建子文件夹",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_nf.on_new_child_folder)(view_id);
+                },
+              ));
           }
 
           panel = panel
-            .child(menu_item_row("ctx-rename", "重命名", dark_mode, false, move || {
-              context_menu.set(None);
-              if let Some(open_r) = &cb_rename_host {
-                open_r(view_id, rename_name.clone());
-              } else {
-                r_view.set(Some(view_id)); r_init.set(rename_name.clone()); r_open.set(true);
-              }
-            }))
-            .child(menu_item_row("ctx-set-icon", "设置图标", dark_mode, false, move || {
-              context_menu.set(None);
-              if let Some(open_e) = &cb_emoji_host {
-                open_e(view_id, icon.clone());
-              } else {
-                e_view.set(Some(view_id)); e_cur.set(icon.clone()); e_open.set(true);
-              }
-            }))
-            .child(menu_item_row("ctx-duplicate", "创建副本", dark_mode, false, move || {
-              context_menu.set(None); (cb_dup.on_duplicate_view)(view_id);
-            }));
+            .child(menu_item_row(
+              "ctx-rename",
+              "重命名",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                if let Some(open_r) = &cb_rename_host {
+                  open_r(view_id, rename_name.clone());
+                } else {
+                  r_view.set(Some(view_id));
+                  r_init.set(rename_name.clone());
+                  r_open.set(true);
+                }
+              },
+            ))
+            .child(menu_item_row(
+              "ctx-set-icon",
+              "设置图标",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                if let Some(open_e) = &cb_emoji_host {
+                  open_e(view_id, icon.clone());
+                } else {
+                  e_view.set(Some(view_id));
+                  e_cur.set(icon.clone());
+                  e_open.set(true);
+                }
+              },
+            ))
+            .child(menu_item_row(
+              "ctx-duplicate",
+              "创建副本",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_dup.on_duplicate_view)(view_id);
+              },
+            ));
 
           if is_folder {
             let (tree_tog, rev_tog) = (ctx_in.tree.clone(), ctx_in.tree_rev);
-            let (cb_bk, cb_md, cb_if, cb_id) = (ctx_in.cb.clone(), ctx_in.cb.clone(), ctx_in.cb.clone(), ctx_in.cb.clone());
+            let (cb_bk, cb_md, cb_if, cb_id) = (
+              ctx_in.cb.clone(),
+              ctx_in.cb.clone(),
+              ctx_in.cb.clone(),
+              ctx_in.cb.clone(),
+            );
             panel = panel
-              .child(menu_item_row("ctx-toggle-children", if expanded { "收起子项" } else { "展开子项" }, dark_mode, false, move || {
-                context_menu.set(None); tree_tog.borrow_mut().toggle_expanded(view_id); rev_tog.set(rev_tog.get_untracked() + 1);
-              }))
+              .child(menu_item_row(
+                "ctx-toggle-children",
+                if expanded {
+                  "收起子项"
+                } else {
+                  "展开子项"
+                },
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  tree_tog.borrow_mut().toggle_expanded(view_id);
+                  rev_tog.set(rev_tog.get_untracked() + 1);
+                },
+              ))
               .child(menu_divider(dark_mode))
-              .child(menu_item_row("ctx-export-backup", "备份(Mica 格式)", dark_mode, false, move || {
-                context_menu.set(None); (cb_bk.on_export_folder_backup)(view_id);
-              }))
-              .child(menu_item_row("ctx-export-markdown", "导出为 Markdown", dark_mode, false, move || {
-                context_menu.set(None); (cb_md.on_export_folder_markdown)(view_id);
-              }))
-              .child(menu_item_row("ctx-import-files", "导入文件(.md/.zip)", dark_mode, false, move || {
-                context_menu.set(None); (cb_if.on_import_files_into_folder)(view_id);
-              }))
-              .child(menu_item_row("ctx-import-folder", "导入文件夹", dark_mode, false, move || {
-                context_menu.set(None); (cb_id.on_import_folder_into_folder)(view_id);
-              }));
+              .child(menu_item_row(
+                "ctx-export-backup",
+                "备份(Mica 格式)",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_bk.on_export_folder_backup)(view_id);
+                },
+              ))
+              .child(menu_item_row(
+                "ctx-export-markdown",
+                "导出为 Markdown",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_md.on_export_folder_markdown)(view_id);
+                },
+              ))
+              .child(menu_item_row(
+                "ctx-import-files",
+                "导入文件(.md/.zip)",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_if.on_import_files_into_folder)(view_id);
+                },
+              ))
+              .child(menu_item_row(
+                "ctx-import-folder",
+                "导入文件夹",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_id.on_import_folder_into_folder)(view_id);
+                },
+              ));
           } else {
             let (cb_pmd, cb_phtml) = (ctx_in.cb.clone(), ctx_in.cb.clone());
             panel = panel
               .child(menu_divider(dark_mode))
-              .child(menu_item_row("ctx-export-page-md", "导出为 Markdown", dark_mode, false, move || {
-                context_menu.set(None); (cb_pmd.on_export_page_markdown)(object_id);
-              }))
-              .child(menu_item_row("ctx-export-page-html", "导出为 HTML", dark_mode, false, move || {
-                context_menu.set(None); (cb_phtml.on_export_page_html)(object_id);
-              }));
+              .child(menu_item_row(
+                "ctx-export-page-md",
+                "导出为 Markdown",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_pmd.on_export_page_markdown)(object_id);
+                },
+              ))
+              .child(menu_item_row(
+                "ctx-export-page-html",
+                "导出为 HTML",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_phtml.on_export_page_html)(object_id);
+                },
+              ));
           }
 
           panel = panel
             .child(menu_divider(dark_mode))
-            .child(menu_item_row("ctx-transfer-move", "移动到工作区", dark_mode, false, move || {
-              context_menu.set(None); (cb_mv.on_transfer_move)(vec![view_id]);
-            }))
-            .child(menu_item_row("ctx-transfer-copy", "复制到工作区", dark_mode, false, move || {
-              context_menu.set(None); (cb_cp.on_transfer_copy)(vec![view_id]);
-            }))
+            .child(menu_item_row(
+              "ctx-transfer-move",
+              "移动到工作区",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_mv.on_transfer_move)(vec![view_id]);
+              },
+            ))
+            .child(menu_item_row(
+              "ctx-transfer-copy",
+              "复制到工作区",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_cp.on_transfer_copy)(vec![view_id]);
+              },
+            ))
             .child(menu_divider(dark_mode))
-            .child(menu_item_row("ctx-delete", "删除", dark_mode, true, move || {
-              context_menu.set(None); (cb_del.on_trash_view)(view_id);
-            }));
+            .child(menu_item_row(
+              "ctx-delete",
+              "删除",
+              dark_mode,
+              true,
+              move || {
+                context_menu.set(None);
+                (cb_del.on_trash_view)(view_id);
+              },
+            ));
         }
       }
 
@@ -1931,12 +2630,18 @@ fn menu_item_row(
 ) -> impl IntoElement {
   let label_str = label.into();
   button()
-    .test_id(tid).accessibility_label(label_str.clone())
-    .w_full().h(px(TREE_ROW_HEIGHT)).px_3().flex_row().items_center()
+    .test_id(tid)
+    .accessibility_label(label_str.clone())
+    .w_full()
+    .h(px(TREE_ROW_HEIGHT))
+    .px_3()
+    .flex_row()
+    .items_center()
     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
     .on_press(on_press)
     .child(
-      text(label_str).text_size(px(13.0))
+      text(label_str)
+        .text_size(px(13.0))
         .text_color(move || {
           let p = palette(dark_mode.get());
           if danger { p.danger } else { p.text_primary }
@@ -1946,7 +2651,12 @@ fn menu_item_row(
 }
 
 fn menu_divider(dark_mode: Signal<bool>) -> impl IntoElement {
-  view().w_full().py_1().child(view().w_full().h(px(1.0)).bg(move || palette(dark_mode.get()).border_subtle))
+  view().w_full().py_1().child(
+    view()
+      .w_full()
+      .h(px(1.0))
+      .bg(move || palette(dark_mode.get()).border_subtle),
+  )
 }
 
 // ── Account Footer (`28×28` avatar `本` + `本地工作区` + gear button) ─────────
@@ -1982,7 +2692,11 @@ pub struct SidebarUpdateState {
   pub on_click_update: Rc<dyn Fn()>,
 }
 
-fn account_footer(account_name: Signal<String>, dark_mode: Signal<bool>, cb: Rc<SidebarCallbacks>) -> impl IntoElement {
+fn account_footer(
+  account_name: Signal<String>,
+  dark_mode: Signal<bool>,
+  cb: Rc<SidebarCallbacks>,
+) -> impl IntoElement {
   let cb_acct = cb.clone();
   let cb_set = cb;
   let avatar_ctx = use_context::<crate::user_avatar::AccountAvatarSignal>().unwrap_or_else(|| {
@@ -1993,12 +2707,26 @@ fn account_footer(account_name: Signal<String>, dark_mode: Signal<bool>, cb: Rc<
   });
   let update_ctx = use_context::<SidebarUpdateState>();
   view()
-    .h(px(44.0)).px_2().flex_row().items_center().justify_between().gap_1()
-    .border_t_1().border_color(move || palette(dark_mode.get()).border_subtle)
+    .h(px(44.0))
+    .px_2()
+    .flex_row()
+    .items_center()
+    .justify_between()
+    .gap_1()
+    .border_t_1()
+    .border_color(move || palette(dark_mode.get()).border_subtle)
     .child(
       button()
-        .test_id("account-menu-btn").accessibility_label("打开账号菜单")
-        .flex_1().min_w(px(0.0)).h(px(34.0)).px_1().flex_row().items_center().gap_2().rounded(px(6.0))
+        .test_id("account-menu-btn")
+        .accessibility_label("打开账号菜单")
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(34.0))
+        .px_1()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .rounded(px(6.0))
         .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
         .on_press(move || (cb_acct.on_toggle_account_menu)())
         .child(crate::user_avatar::user_avatar(
@@ -2012,9 +2740,10 @@ fn account_footer(account_name: Signal<String>, dark_mode: Signal<bool>, cb: Rc<
         ))
         .child(
           text(move || format_footer_account_label(&account_name.get()))
-          .text_size(px(14.0)).font_weight(FontWeight::MEDIUM)
-          .text_color(move || palette(dark_mode.get()).text_primary)
-          .truncate(),
+            .text_size(px(14.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || palette(dark_mode.get()).text_primary)
+            .truncate(),
         ),
     )
     .child(
@@ -2086,14 +2815,22 @@ fn account_footer(account_name: Signal<String>, dark_mode: Signal<bool>, cb: Rc<
         ))
         .child(crate::tooltip::with_tooltip(
           button()
-            .test_id("open-settings-btn").accessibility_label("打开设置")
-            .w(px(28.0)).h(px(28.0)).flex_shrink_0().items_center().justify_center().rounded(px(6.0))
+            .test_id("open-settings-btn")
+            .accessibility_label("打开设置")
+            .w(px(28.0))
+            .h(px(28.0))
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
             .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
             .on_press(move || {
               crate::tooltip::hide_tooltip();
               (cb_set.on_open_settings)();
             })
-            .child(dynamic(move || mica_icons::settings_gear(palette(dark_mode.get()).text_muted_hex))),
+            .child(dynamic(move || {
+              mica_icons::settings_gear(palette(dark_mode.get()).text_muted_hex)
+            })),
           "设置",
         )),
     )
@@ -2105,24 +2842,37 @@ fn sidebar_resize_handle(sidebar_width: Signal<f32>, dark_mode: Signal<bool>) ->
   let drag_start_w = signal(SIDEBAR_DEFAULT_WIDTH);
   let handle_state = signal(ResizeHandleState::Idle);
   resize_handle()
-    .axis(Axis::Horizontal).edge(HandleEdge::Trailing).accessibility_label("拖拽调整侧边栏宽度")
+    .axis(Axis::Horizontal)
+    .edge(HandleEdge::Trailing)
+    .accessibility_label("拖拽调整侧边栏宽度")
     .on_drag_start(move || drag_start_w.set(sidebar_width.get_untracked()))
     .on_drag_move(move |offset: &Points| {
-      sidebar_width.set((drag_start_w.get_untracked() + offset.0).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH));
+      sidebar_width
+        .set((drag_start_w.get_untracked() + offset.0).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH));
     })
     .on_drag_end(move |offset: &Points| {
-      sidebar_width.set((drag_start_w.get_untracked() + offset.0).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH));
+      sidebar_width
+        .set((drag_start_w.get_untracked() + offset.0).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH));
     })
     .on_state_change(move |st: &ResizeHandleState| handle_state.set(*st))
     .child(
-      view().test_id("sidebar-resize-handle").w(px(2.0)).h_full().bg(move || {
-        let p = palette(dark_mode.get());
-        match handle_state.get() {
-          ResizeHandleState::Pressed | ResizeHandleState::Dragging => p.accent,
-          ResizeHandleState::Hovered => p.border_strong,
-          ResizeHandleState::Idle => Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
-        }
-      }),
+      view()
+        .test_id("sidebar-resize-handle")
+        .w(px(2.0))
+        .h_full()
+        .bg(move || {
+          let p = palette(dark_mode.get());
+          match handle_state.get() {
+            ResizeHandleState::Pressed | ResizeHandleState::Dragging => p.accent,
+            ResizeHandleState::Hovered => p.border_strong,
+            ResizeHandleState::Idle => Rgba {
+              r: 0.0,
+              g: 0.0,
+              b: 0.0,
+              a: 0.0,
+            },
+          }
+        }),
     )
 }
 
@@ -2174,354 +2924,522 @@ pub fn workspace_switcher_popover(
       let cb_ren = cb_rename_outer.clone();
 
       view()
-        .absolute().inset_0().z_index(44)
-        .child(when(move || open.get(), move || {
-          let cb_dismiss = cb_dismiss.clone();
-          let cb_close_btn = cb_close_btn.clone();
-          let cb_filter_submit = cb_filter_submit.clone();
-          let cb_list = cb_list.clone();
-          let cb_create_submit = cb_create_submit.clone();
-          let cb_create_btn = cb_create_btn.clone();
-          let cb_imp_zip = cb_imp_zip.clone();
-          let cb_imp_notion = cb_imp_notion.clone();
-          let cb_row_inner = cb_row_outer.clone();
+        .absolute()
+        .inset_0()
+        .z_index(44)
+        .child(when(
+          move || open.get(),
+          move || {
+            let cb_dismiss = cb_dismiss.clone();
+            let cb_close_btn = cb_close_btn.clone();
+            let cb_filter_submit = cb_filter_submit.clone();
+            let cb_list = cb_list.clone();
+            let cb_create_submit = cb_create_submit.clone();
+            let cb_create_btn = cb_create_btn.clone();
+            let cb_imp_zip = cb_imp_zip.clone();
+            let cb_imp_notion = cb_imp_notion.clone();
+            let cb_row_inner = cb_row_outer.clone();
 
-          view()
-            .absolute().inset_0().z_index(44)
-            .child(
-              button()
-                .test_id("workspace-switcher-backdrop").accessibility_label("关闭工作区切换菜单")
-                .absolute().inset_0().on_press(move || (cb_dismiss.on_close)()),
-            )
-            .child(
-              view()
-                .test_id("workspace-switcher-popover")
-                .absolute().top(px(78.0)).left(px(10.0)).w(px(320.0)).py(px(6.0))
-                .rounded(px(8.0)).border_1()
-                .border_color(move || palette(dark_mode.get()).border_normal)
-                .bg(move || palette(dark_mode.get()).surface_overlay)
-                .z_index(45)
-                .child(
-                  view().px_3().pb(px(4.0)).flex_row().items_center().justify_between()
-                    .child(
-                      text("切换工作区").text_size(px(12.0)).font_weight(FontWeight::MEDIUM)
-                        .text_color(move || palette(dark_mode.get()).text_faint),
-                    )
-                    .child(
-                      button()
-                        .test_id("workspace-menu-close").accessibility_label("关闭工作区菜单")
-                        .w(px(22.0)).h(px(22.0)).items_center().justify_center().rounded(px(4.0))
-                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                        .on_press(move || (cb_close_btn.on_close)())
-                        .child(dynamic(move || mica_icons::close_sm(palette(dark_mode.get()).text_faint_hex))),
-                    ),
-                )
-                .child(when(move || items.get().len() > WS_FILTER_THRESHOLD, {
-                  let cb_sub = cb_filter_submit.clone();
-                  move || {
-                    let cb_s = cb_sub.clone();
-                    view().px_3().pb_2().child(
-                    view()
-                      .h(px(32.0)).px_2().flex_row().items_center().gap_2().rounded(px(6.0))
-                      .border_1().border_color(move || palette(dark_mode.get()).border_normal)
-                      .bg(move || palette(dark_mode.get()).surface_sunken)
-                      .child(dynamic(move || mica_icons::search(palette(dark_mode.get()).text_faint_hex)))
-                      .child(
-                        input()
-                          .test_id("workspace-filter-input").auto_focus(true)
-                          .submit_behavior(SubmitBehavior::Submit).placeholder("筛选工作区…")
-                          .flex_1().min_w(px(0.0)).text_size(px(13.0))
-                          .text_color(move || palette(dark_mode.get()).text_primary)
-                          .bg(move || palette(dark_mode.get()).surface_sunken)
-                          .value(move || filter_query.get())
-                          .on_change(move |v: &str| filter_query.set(v.to_owned()))
-                          .on_submit(move |q: &str| {
-                            let needle = q.trim().to_lowercase();
-                            let first = items.get_untracked().into_iter().find(|w| {
-                              needle.is_empty() || w.name.to_lowercase().contains(&needle)
-                            });
-                            if let Some(ws) = first {
-                              (cb_s.on_select)(ws.id);
-                              (cb_s.on_close)();
-                            }
-                          }),
-                      ),
-                  )
-                }
-              }))
-              .child(scroll().w_full().max_h(px(320.0)).child(dynamic(move || {
-                let all = items.get();
-                let q = filter_query.get().trim().to_lowercase();
-                let filtered: Vec<WorkspaceSwitcherItem> = if all.len() > WS_FILTER_THRESHOLD && !q.is_empty() {
-                  all.into_iter().filter(|w| w.name.to_lowercase().contains(&q)).collect()
-                } else {
-                  all
-                };
-                let cur_id = active_workspace_id.get();
-                let open_sub = expanded_ws_menu.get().map(|x| x.0);
-                let p = palette(dark_mode.get());
-                if filtered.is_empty() {
-                  return view().w_full().px_3().py_2().child(
-                    text("没有匹配的工作区").text_size(px(12.0)).text_color(p.text_faint),
-                  );
-                }
-                let mut col = view().w_full();
-                for (idx, ws) in filtered.into_iter().enumerate() {
-                  let ws_id = ws.id;
-                  let ws_name = ws.name.clone();
-                  let is_cur = ws_id == cur_id;
-                  let cb_sel = cb_list.clone();
-                  let cb_close_sel = cb_list.clone();
-                  let menu_btn_ref = element_ref();
-                  let wn_menu = ws_name.clone();
-                  let row_view = view().w_full().px_2().flex_row().items_center()
-                    .child(
-                      button()
-                        .test_id(&format!("workspace-item-{idx}"))
-                        .accessibility_label(format!("切换到工作区 {ws_name}"))
-                        .flex_1().min_w(px(0.0)).px_2().py_2().flex_row().items_center().gap_2().rounded(px(6.0))
-                        .bg(if is_cur { p.surface_hover } else { p.surface_overlay })
-                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                        .on_press(move || {
-                          expanded_ws_menu.set(None);
-                          (cb_sel.on_select)(ws_id);
-                          (cb_close_sel.on_close)();
-                        })
-                        .child(if is_cur { mica_icons::check_icon(p.text_primary_hex) } else { mica_icons::cloud(p.text_faint_hex) })
-                        .child(
-                          view().flex_1().min_w(px(0.0))
-                            .child(
-                              text(ws.name.clone()).text_size(px(14.0))
-                                .font_weight(if is_cur { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                                .text_color(p.text_primary).truncate(),
-                            )
-                            .child(if ws.page_count > 0 {
-                              view().pt(px(2.0)).child(
-                                text(format!("{} 个页面", ws.page_count)).text_size(px(12.0)).text_color(p.text_faint),
-                              )
-                            } else {
-                              view()
-                            }),
-                        ),
-                    )
-                    .child(
-                      button()
-                        .element_ref(&menu_btn_ref)
-                        .test_id(&format!("ws-row-menu-{idx}"))
-                        .accessibility_label(format!("工作区 {ws_name} 菜单"))
-                        .w(px(28.0)).h(px(28.0)).flex_shrink_0().items_center().justify_center().rounded(px(6.0))
-                        .bg(if open_sub == Some(ws_id) { p.surface_hover } else { p.surface_overlay })
-                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                        .on_press(move || {
-                          let cur_open = expanded_ws_menu.get_untracked().map(|x| x.0);
-                          if cur_open == Some(ws_id) {
-                            expanded_ws_menu.set(None);
-                          } else {
-                            expanded_ws_menu.set(Some((ws_id, wn_menu.clone(), menu_btn_ref)));
-                          }
-                        })
-                        .child(mica_icons::more_dots(p.text_muted_hex)),
-                    );
-                  col = col.child(row_view);
-                }
-                col
-              })))
-              .child(when(move || expanded_ws_menu.get().is_some(), {
-                let cb_row = cb_row_inner.clone();
-                move || {
-                  let Some((ws_id, rename_init, anchor_ref)) = expanded_ws_menu.get() else {
-                    return view().into_element();
-                  };
-                  let (cb_bk, cb_md, cb_if, cb_id, cb_del) = (
-                    cb_row.clone(),
-                    cb_row.clone(),
-                    cb_row.clone(),
-                    cb_row.clone(),
-                    cb_row.clone(),
-                  );
-                  let mut menu = view()
-                    .test_id("ws-row-action-menu")
-                    .w(px(210.0))
-                    .py_1()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(move || palette(dark_mode.get()).border_normal)
-                    .bg(move || palette(dark_mode.get()).surface_overlay)
-                    .shadow_md()
-                    .child(menu_item_row("ws-action-rename", "重命名", dark_mode, false, move || {
-                      expanded_ws_menu.set(None);
-                      rename_ws_id.set(Some(ws_id));
-                      rename_ws_initial.set(rename_init.clone());
-                      rename_ws_open.set(true);
-                    }))
-                    .child(menu_item_row("ws-action-export-backup", "导出：备份(Mica 格式)", dark_mode, false, move || {
-                      expanded_ws_menu.set(None);
-                      (cb_bk.on_close)();
-                      (cb_bk.on_export_backup)(ws_id);
-                    }))
-                    .child(menu_item_row("ws-action-export-md", "导出：Markdown", dark_mode, false, move || {
-                      expanded_ws_menu.set(None);
-                      (cb_md.on_close)();
-                      (cb_md.on_export_markdown)(ws_id);
-                    }))
-                    .child(menu_item_row("ws-action-import-files", "导入：文件(.md/.zip)", dark_mode, false, move || {
-                      expanded_ws_menu.set(None);
-                      (cb_if.on_close)();
-                      (cb_if.on_import_files)(ws_id);
-                    }));
-                  if !crate::web_runtime::is_web() {
-                    menu = menu.child(menu_item_row("ws-action-import-folder", "导入：文件夹", dark_mode, false, move || {
-                      expanded_ws_menu.set(None);
-                      (cb_id.on_close)();
-                      (cb_id.on_import_folder)(ws_id);
-                    }));
-                  }
-                  menu = menu
-                    .child(menu_divider(dark_mode))
-                    .child(menu_item_row("ws-action-delete", "删除", dark_mode, true, move || {
-                      expanded_ws_menu.set(None);
-                      (cb_del.on_close)();
-                      (cb_del.on_delete)(ws_id);
-                    }));
-
-                  overlay()
-                    .anchor(&anchor_ref)
-                    .placement(Placement::Bottom)
-                    .align(Align::End)
-                    .offset(px(4.0))
-                    .margin(px(8.0))
-                    .on_press_outside(move |_: &Point<Points>| expanded_ws_menu.set(None))
-                    .on_cancel(move || expanded_ws_menu.set(None))
-                    .child(menu)
-                    .into_element()
-                }
-              }))
-              .child(menu_divider(dark_mode))
-              .child(when(move || !creating_new.get(), move || {
+            view()
+              .absolute()
+              .inset_0()
+              .z_index(44)
+              .child(
                 button()
-                  .test_id("ws-create-trigger").accessibility_label("新建工作区")
-                  .w_full().h(px(36.0)).px_3().flex_row().items_center().gap_2()
-                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                  .on_press(move || {
-                    new_ws_name.set(String::new());
-                    creating_new.set(true);
-                  })
-                  .child(dynamic(move || mica_icons::plus(palette(dark_mode.get()).text_primary_hex)))
-                  .child(
-                    text("新建工作区").text_size(px(14.0)).font_weight(FontWeight::MEDIUM)
-                      .text_color(move || palette(dark_mode.get()).text_primary),
-                  )
-              }))
-              .child(when(move || creating_new.get(), {
-                let cb_sub = cb_create_submit.clone();
-                let cb_btn = cb_create_btn.clone();
-                move || {
-                  let cb_s = cb_sub.clone();
-                  let cb_b = cb_btn.clone();
-                  view().px_3().py_1().flex_row().items_center().gap_2()
-                    .child(
-                      input()
-                        .test_id("ws-create-input").auto_focus(true)
-                        .submit_behavior(SubmitBehavior::Submit).placeholder("新工作区名称…")
-                        .flex_1().min_w(px(0.0)).h(px(30.0)).px_2().rounded(px(6.0))
-                        .border_1().border_color(move || palette(dark_mode.get()).accent)
-                        .bg(move || palette(dark_mode.get()).surface_base)
-                        .text_size(px(13.0)).text_color(move || palette(dark_mode.get()).text_primary)
-                        .value(move || new_ws_name.get())
-                        .on_change(move |v: &str| new_ws_name.set(v.to_owned()))
-                        .on_submit(move |v: &str| {
-                          let name = v.trim();
-                          if !name.is_empty() {
-                            (cb_s.on_create)(name.to_string());
-                            creating_new.set(false);
-                            (cb_s.on_close)();
-                          }
-                        }),
-                    )
-                    .child(
-                      button()
-                        .test_id("ws-create-confirm").accessibility_label("确认新建工作区")
-                        .px_2().h(px(30.0)).items_center().justify_center().rounded(px(6.0))
-                        .bg(move || palette(dark_mode.get()).accent)
-                        .on_press(move || {
-                          let raw = new_ws_name.get_untracked();
-                          let name = raw.trim();
-                          if !name.is_empty() {
-                            (cb_b.on_create)(name.to_string());
-                            creating_new.set(false);
-                            (cb_b.on_close)();
-                          }
-                        })
-                        .child(
-                          text("创建").text_size(px(12.0)).font_weight(FontWeight::MEDIUM)
-                            .text_color(move || palette(dark_mode.get()).on_primary),
-                        ),
-                    )
-                }
-              }))
+                  .test_id("workspace-switcher-backdrop")
+                  .accessibility_label("关闭工作区切换菜单")
+                  .absolute()
+                  .inset_0()
+                  .on_press(move || (cb_dismiss.on_close)()),
+              )
               .child(
                 view()
-                  .w_full()
+                  .test_id("workspace-switcher-popover")
+                  .absolute()
+                  .top(px(78.0))
+                  .left(px(10.0))
+                  .w(px(320.0))
+                  .py(px(6.0))
+                  .rounded(px(8.0))
+                  .border_1()
+                  .border_color(move || palette(dark_mode.get()).border_normal)
+                  .bg(move || palette(dark_mode.get()).surface_overlay)
+                  .z_index(45)
                   .child(
-                    button()
-                      .test_id("ws-import-toggle").accessibility_label("导入工作区")
-                      .w_full().h(px(36.0)).px_3().flex_row().items_center().justify_between()
-                      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                      .on_press(move || import_expanded.set(!import_expanded.get_untracked()))
+                    view()
+                      .px_3()
+                      .pb(px(4.0))
+                      .flex_row()
+                      .items_center()
+                      .justify_between()
                       .child(
-                        view().flex_row().items_center().gap_2()
-                          .child(dynamic(move || mica_icons::import_icon(palette(dark_mode.get()).text_primary_hex)))
+                        text("切换工作区")
+                          .text_size(px(12.0))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(move || palette(dark_mode.get()).text_faint),
+                      )
+                      .child(
+                        button()
+                          .test_id("workspace-menu-close")
+                          .accessibility_label("关闭工作区菜单")
+                          .w(px(22.0))
+                          .h(px(22.0))
+                          .items_center()
+                          .justify_center()
+                          .rounded(px(4.0))
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || (cb_close_btn.on_close)())
+                          .child(dynamic(move || {
+                            mica_icons::close_sm(palette(dark_mode.get()).text_faint_hex)
+                          })),
+                      ),
+                  )
+                  .child(when(move || items.get().len() > WS_FILTER_THRESHOLD, {
+                    let cb_sub = cb_filter_submit.clone();
+                    move || {
+                      let cb_s = cb_sub.clone();
+                      view().px_3().pb_2().child(
+                        view()
+                          .h(px(32.0))
+                          .px_2()
+                          .flex_row()
+                          .items_center()
+                          .gap_2()
+                          .rounded(px(6.0))
+                          .border_1()
+                          .border_color(move || palette(dark_mode.get()).border_normal)
+                          .bg(move || palette(dark_mode.get()).surface_sunken)
+                          .child(dynamic(move || {
+                            mica_icons::search(palette(dark_mode.get()).text_faint_hex)
+                          }))
                           .child(
-                            text("导入工作区").text_size(px(14.0)).font_weight(FontWeight::MEDIUM)
-                              .text_color(move || palette(dark_mode.get()).text_primary),
+                            input()
+                              .test_id("workspace-filter-input")
+                              .auto_focus(true)
+                              .submit_behavior(SubmitBehavior::Submit)
+                              .placeholder("筛选工作区…")
+                              .flex_1()
+                              .min_w(px(0.0))
+                              .text_size(px(13.0))
+                              .text_color(move || palette(dark_mode.get()).text_primary)
+                              .bg(move || palette(dark_mode.get()).surface_sunken)
+                              .value(move || filter_query.get())
+                              .on_change(move |v: &str| filter_query.set(v.to_owned()))
+                              .on_submit(move |q: &str| {
+                                let needle = q.trim().to_lowercase();
+                                let first = items.get_untracked().into_iter().find(|w| {
+                                  needle.is_empty() || w.name.to_lowercase().contains(&needle)
+                                });
+                                if let Some(ws) = first {
+                                  (cb_s.on_select)(ws.id);
+                                  (cb_s.on_close)();
+                                }
+                              }),
                           ),
                       )
-                      .child(dynamic(move || {
-                        let hex = palette(dark_mode.get()).text_faint_hex;
-                        if import_expanded.get() {
-                          mica_icons::chevron_down(hex)
-                        } else {
-                          mica_icons::chevron_right(hex)
+                    }
+                  }))
+                  .child(scroll().w_full().max_h(px(320.0)).child(dynamic(move || {
+                    let all = items.get();
+                    let q = filter_query.get().trim().to_lowercase();
+                    let filtered: Vec<WorkspaceSwitcherItem> =
+                      if all.len() > WS_FILTER_THRESHOLD && !q.is_empty() {
+                        all
+                          .into_iter()
+                          .filter(|w| w.name.to_lowercase().contains(&q))
+                          .collect()
+                      } else {
+                        all
+                      };
+                    let cur_id = active_workspace_id.get();
+                    let open_sub = expanded_ws_menu.get().map(|x| x.0);
+                    let p = palette(dark_mode.get());
+                    if filtered.is_empty() {
+                      return view().w_full().px_3().py_2().child(
+                        text("没有匹配的工作区")
+                          .text_size(px(12.0))
+                          .text_color(p.text_faint),
+                      );
+                    }
+                    let mut col = view().w_full();
+                    for (idx, ws) in filtered.into_iter().enumerate() {
+                      let ws_id = ws.id;
+                      let ws_name = ws.name.clone();
+                      let is_cur = ws_id == cur_id;
+                      let cb_sel = cb_list.clone();
+                      let cb_close_sel = cb_list.clone();
+                      let menu_btn_ref = element_ref();
+                      let wn_menu = ws_name.clone();
+                      let row_view = view()
+                        .w_full()
+                        .px_2()
+                        .flex_row()
+                        .items_center()
+                        .child(
+                          button()
+                            .test_id(&format!("workspace-item-{idx}"))
+                            .accessibility_label(format!("切换到工作区 {ws_name}"))
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .px_2()
+                            .py_2()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .rounded(px(6.0))
+                            .bg(if is_cur {
+                              p.surface_hover
+                            } else {
+                              p.surface_overlay
+                            })
+                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                            .on_press(move || {
+                              expanded_ws_menu.set(None);
+                              (cb_sel.on_select)(ws_id);
+                              (cb_close_sel.on_close)();
+                            })
+                            .child(if is_cur {
+                              mica_icons::check_icon(p.text_primary_hex)
+                            } else {
+                              mica_icons::cloud(p.text_faint_hex)
+                            })
+                            .child(
+                              view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(
+                                  text(ws.name.clone())
+                                    .text_size(px(14.0))
+                                    .font_weight(if is_cur {
+                                      FontWeight::MEDIUM
+                                    } else {
+                                      FontWeight::NORMAL
+                                    })
+                                    .text_color(p.text_primary)
+                                    .truncate(),
+                                )
+                                .child(if ws.page_count > 0 {
+                                  view().pt(px(2.0)).child(
+                                    text(format!("{} 个页面", ws.page_count))
+                                      .text_size(px(12.0))
+                                      .text_color(p.text_faint),
+                                  )
+                                } else {
+                                  view()
+                                }),
+                            ),
+                        )
+                        .child(
+                          button()
+                            .element_ref(&menu_btn_ref)
+                            .test_id(&format!("ws-row-menu-{idx}"))
+                            .accessibility_label(format!("工作区 {ws_name} 菜单"))
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.0))
+                            .bg(if open_sub == Some(ws_id) {
+                              p.surface_hover
+                            } else {
+                              p.surface_overlay
+                            })
+                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                            .on_press(move || {
+                              let cur_open = expanded_ws_menu.get_untracked().map(|x| x.0);
+                              if cur_open == Some(ws_id) {
+                                expanded_ws_menu.set(None);
+                              } else {
+                                expanded_ws_menu.set(Some((ws_id, wn_menu.clone(), menu_btn_ref)));
+                              }
+                            })
+                            .child(mica_icons::more_dots(p.text_muted_hex)),
+                        );
+                      col = col.child(row_view);
+                    }
+                    col
+                  })))
+                  .child(when(move || expanded_ws_menu.get().is_some(), {
+                    let cb_row = cb_row_inner.clone();
+                    move || {
+                      let Some((ws_id, rename_init, anchor_ref)) = expanded_ws_menu.get() else {
+                        return view().into_element();
+                      };
+                      let (cb_bk, cb_md, cb_if, cb_id, cb_del) = (
+                        cb_row.clone(),
+                        cb_row.clone(),
+                        cb_row.clone(),
+                        cb_row.clone(),
+                        cb_row.clone(),
+                      );
+                      let mut menu = view()
+                        .test_id("ws-row-action-menu")
+                        .w(px(210.0))
+                        .py_1()
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(move || palette(dark_mode.get()).border_normal)
+                        .bg(move || palette(dark_mode.get()).surface_overlay)
+                        .shadow_md()
+                        .child(menu_item_row(
+                          "ws-action-rename",
+                          "重命名",
+                          dark_mode,
+                          false,
+                          move || {
+                            expanded_ws_menu.set(None);
+                            rename_ws_id.set(Some(ws_id));
+                            rename_ws_initial.set(rename_init.clone());
+                            rename_ws_open.set(true);
+                          },
+                        ))
+                        .child(menu_item_row(
+                          "ws-action-export-backup",
+                          "导出：备份(Mica 格式)",
+                          dark_mode,
+                          false,
+                          move || {
+                            expanded_ws_menu.set(None);
+                            (cb_bk.on_close)();
+                            (cb_bk.on_export_backup)(ws_id);
+                          },
+                        ))
+                        .child(menu_item_row(
+                          "ws-action-export-md",
+                          "导出：Markdown",
+                          dark_mode,
+                          false,
+                          move || {
+                            expanded_ws_menu.set(None);
+                            (cb_md.on_close)();
+                            (cb_md.on_export_markdown)(ws_id);
+                          },
+                        ))
+                        .child(menu_item_row(
+                          "ws-action-import-files",
+                          "导入：文件(.md/.zip)",
+                          dark_mode,
+                          false,
+                          move || {
+                            expanded_ws_menu.set(None);
+                            (cb_if.on_close)();
+                            (cb_if.on_import_files)(ws_id);
+                          },
+                        ));
+                      if !crate::web_runtime::is_web() {
+                        menu = menu.child(menu_item_row(
+                          "ws-action-import-folder",
+                          "导入：文件夹",
+                          dark_mode,
+                          false,
+                          move || {
+                            expanded_ws_menu.set(None);
+                            (cb_id.on_close)();
+                            (cb_id.on_import_folder)(ws_id);
+                          },
+                        ));
+                      }
+                      menu = menu.child(menu_divider(dark_mode)).child(menu_item_row(
+                        "ws-action-delete",
+                        "删除",
+                        dark_mode,
+                        true,
+                        move || {
+                          expanded_ws_menu.set(None);
+                          (cb_del.on_close)();
+                          (cb_del.on_delete)(ws_id);
+                        },
+                      ));
+
+                      overlay()
+                        .anchor(&anchor_ref)
+                        .placement(Placement::Bottom)
+                        .align(Align::End)
+                        .offset(px(4.0))
+                        .margin(px(8.0))
+                        .on_press_outside(move |_: &Point<Points>| expanded_ws_menu.set(None))
+                        .on_cancel(move || expanded_ws_menu.set(None))
+                        .child(menu)
+                        .into_element()
+                    }
+                  }))
+                  .child(menu_divider(dark_mode))
+                  .child(when(
+                    move || !creating_new.get(),
+                    move || {
+                      button()
+                        .test_id("ws-create-trigger")
+                        .accessibility_label("新建工作区")
+                        .w_full()
+                        .h(px(36.0))
+                        .px_3()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                        .on_press(move || {
+                          new_ws_name.set(String::new());
+                          creating_new.set(true);
+                        })
+                        .child(dynamic(move || {
+                          mica_icons::plus(palette(dark_mode.get()).text_primary_hex)
+                        }))
+                        .child(
+                          text("新建工作区")
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || palette(dark_mode.get()).text_primary),
+                        )
+                    },
+                  ))
+                  .child(when(move || creating_new.get(), {
+                    let cb_sub = cb_create_submit.clone();
+                    let cb_btn = cb_create_btn.clone();
+                    move || {
+                      let cb_s = cb_sub.clone();
+                      let cb_b = cb_btn.clone();
+                      view()
+                        .px_3()
+                        .py_1()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                          input()
+                            .test_id("ws-create-input")
+                            .auto_focus(true)
+                            .submit_behavior(SubmitBehavior::Submit)
+                            .placeholder("新工作区名称…")
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(30.0))
+                            .px_2()
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(move || palette(dark_mode.get()).accent)
+                            .bg(move || palette(dark_mode.get()).surface_base)
+                            .text_size(px(13.0))
+                            .text_color(move || palette(dark_mode.get()).text_primary)
+                            .value(move || new_ws_name.get())
+                            .on_change(move |v: &str| new_ws_name.set(v.to_owned()))
+                            .on_submit(move |v: &str| {
+                              let name = v.trim();
+                              if !name.is_empty() {
+                                (cb_s.on_create)(name.to_string());
+                                creating_new.set(false);
+                                (cb_s.on_close)();
+                              }
+                            }),
+                        )
+                        .child(
+                          button()
+                            .test_id("ws-create-confirm")
+                            .accessibility_label("确认新建工作区")
+                            .px_2()
+                            .h(px(30.0))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.0))
+                            .bg(move || palette(dark_mode.get()).accent)
+                            .on_press(move || {
+                              let raw = new_ws_name.get_untracked();
+                              let name = raw.trim();
+                              if !name.is_empty() {
+                                (cb_b.on_create)(name.to_string());
+                                creating_new.set(false);
+                                (cb_b.on_close)();
+                              }
+                            })
+                            .child(
+                              text("创建")
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || palette(dark_mode.get()).on_primary),
+                            ),
+                        )
+                    }
+                  }))
+                  .child(
+                    view()
+                      .w_full()
+                      .child(
+                        button()
+                          .test_id("ws-import-toggle")
+                          .accessibility_label("导入工作区")
+                          .w_full()
+                          .h(px(36.0))
+                          .px_3()
+                          .flex_row()
+                          .items_center()
+                          .justify_between()
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || import_expanded.set(!import_expanded.get_untracked()))
+                          .child(
+                            view()
+                              .flex_row()
+                              .items_center()
+                              .gap_2()
+                              .child(dynamic(move || {
+                                mica_icons::import_icon(palette(dark_mode.get()).text_primary_hex)
+                              }))
+                              .child(
+                                text("导入工作区")
+                                  .text_size(px(14.0))
+                                  .font_weight(FontWeight::MEDIUM)
+                                  .text_color(move || palette(dark_mode.get()).text_primary),
+                              ),
+                          )
+                          .child(dynamic(move || {
+                            let hex = palette(dark_mode.get()).text_faint_hex;
+                            if import_expanded.get() {
+                              mica_icons::chevron_down(hex)
+                            } else {
+                              mica_icons::chevron_right(hex)
+                            }
+                          })),
+                      )
+                      .child(when(move || import_expanded.get(), {
+                        let cb_z = cb_imp_zip.clone();
+                        let cb_n = cb_imp_notion.clone();
+                        move || {
+                          let cb_z2 = cb_z.clone();
+                          let cb_n2 = cb_n.clone();
+                          view()
+                            .w_full()
+                            .px_2()
+                            .pb_1()
+                            .gap(px(2.0))
+                            .child(workspace_import_option_row(
+                              "ws-import-zip",
+                              "从 ZIP 导入",
+                              "Mica / Markdown",
+                              true,
+                              dark_mode,
+                              move || {
+                                import_expanded.set(false);
+                                (cb_z2.on_close)();
+                                (cb_z2.on_import_workspace_zip)();
+                              },
+                            ))
+                            .child(workspace_import_option_row(
+                              "ws-import-notion",
+                              "从 Notion 导入",
+                              "Markdown & CSV",
+                              false,
+                              dark_mode,
+                              move || {
+                                import_expanded.set(false);
+                                (cb_n2.on_close)();
+                                (cb_n2.on_import_workspace_notion)();
+                              },
+                            ))
                         }
                       })),
-                  )
-                  .child(when(move || import_expanded.get(), {
-                    let cb_z = cb_imp_zip.clone();
-                    let cb_n = cb_imp_notion.clone();
-                    move || {
-                      let cb_z2 = cb_z.clone();
-                      let cb_n2 = cb_n.clone();
-                      view()
-                        .w_full().px_2().pb_1().gap(px(2.0))
-                        .child(workspace_import_option_row(
-                          "ws-import-zip",
-                          "从 ZIP 导入",
-                          "Mica / Markdown",
-                          true,
-                          dark_mode,
-                          move || {
-                            import_expanded.set(false);
-                            (cb_z2.on_close)();
-                            (cb_z2.on_import_workspace_zip)();
-                          },
-                        ))
-                        .child(workspace_import_option_row(
-                          "ws-import-notion",
-                          "从 Notion 导入",
-                          "Markdown & CSV",
-                          false,
-                          dark_mode,
-                          move || {
-                            import_expanded.set(false);
-                            (cb_n2.on_close)();
-                            (cb_n2.on_import_workspace_notion)();
-                          },
-                        ))
-                    }
-                  })),
-              ),
-          )
-        }))
+                  ),
+              )
+          },
+        ))
         .child(rename_dialog_modal(
           rename_ws_open,
           rename_ws_initial,
@@ -2554,12 +3472,22 @@ fn workspace_import_option_row(
   button()
     .test_id(test_id)
     .accessibility_label(label)
-    .w_full().h(px(32.0)).pl(px(28.0)).pr_2().rounded(px(6.0))
-    .flex_row().items_center().justify_between().gap_2()
+    .w_full()
+    .h(px(32.0))
+    .pl(px(28.0))
+    .pr_2()
+    .rounded(px(6.0))
+    .flex_row()
+    .items_center()
+    .justify_between()
+    .gap_2()
     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
     .on_press(on_press)
     .child(
-      view().flex_row().items_center().gap_2()
+      view()
+        .flex_row()
+        .items_center()
+        .gap_2()
         .child(dynamic(move || {
           let hex = palette(dark_mode.get()).text_muted_hex;
           if is_zip {
@@ -2569,12 +3497,14 @@ fn workspace_import_option_row(
           }
         }))
         .child(
-          text(label).text_size(px(13.0))
+          text(label)
+            .text_size(px(13.0))
             .text_color(move || palette(dark_mode.get()).text_primary),
         ),
     )
     .child(
-      text(format_tag).text_size(px(11.5))
+      text(format_tag)
+        .text_size(px(11.5))
         .text_color(move || palette(dark_mode.get()).text_faint),
     )
 }
@@ -2601,7 +3531,12 @@ pub fn rename_dialog_modal(
     let close_key = close_esc.clone();
     on_key_with(
       "escape",
-      KeyOptions { when: When::Always, repeat: false, pass_through: true, ..KeyOptions::default() },
+      KeyOptions {
+        when: When::Always,
+        repeat: false,
+        pass_through: true,
+        ..KeyOptions::default()
+      },
       move |_| close_key(),
     );
   });
@@ -2620,38 +3555,62 @@ pub fn rename_dialog_modal(
 
       view()
         .test_id("rename-dialog-backdrop")
-        .absolute().inset_0().z_index(60).items_center().justify_center()
+        .absolute()
+        .inset_0()
+        .z_index(60)
+        .items_center()
+        .justify_center()
         .bg(move || palette(dark_mode.get()).backdrop)
         .child(
           button()
-            .test_id("rename-dialog-dismiss").accessibility_label("关闭重命名弹窗")
-            .absolute().inset_0().on_press(move || close_bg()),
+            .test_id("rename-dialog-dismiss")
+            .accessibility_label("关闭重命名弹窗")
+            .absolute()
+            .inset_0()
+            .on_press(move || close_bg()),
         )
         .child(
           view()
             .test_id("rename-dialog-modal")
-            .w(px(400.0)).p(px(20.0)).gap(px(14.0)).rounded(px(10.0))
-            .border_1().border_color(move || palette(dark_mode.get()).border_normal)
+            .w(px(400.0))
+            .p(px(20.0))
+            .gap(px(14.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(move || palette(dark_mode.get()).border_normal)
             .bg(move || palette(dark_mode.get()).surface_overlay)
             .z_index(61)
             .child(
-              text(title).text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD)
+              text(title)
+                .text_size(px(16.0))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || palette(dark_mode.get()).text_primary),
             )
             .child(
-              view().w_full().gap(px(6.0))
+              view()
+                .w_full()
+                .gap(px(6.0))
                 .child(
-                  text("名称").text_size(px(12.0)).font_weight(FontWeight::MEDIUM)
+                  text("名称")
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(move || palette(dark_mode.get()).text_faint),
                 )
                 .child(
                   input()
-                    .test_id("rename-dialog-input").auto_focus(true)
-                    .submit_behavior(SubmitBehavior::Submit).placeholder("输入名称…")
-                    .w_full().h(px(36.0)).px_3().rounded(px(6.0))
-                    .border_1().border_color(move || palette(dark_mode.get()).border_normal)
+                    .test_id("rename-dialog-input")
+                    .auto_focus(true)
+                    .submit_behavior(SubmitBehavior::Submit)
+                    .placeholder("输入名称…")
+                    .w_full()
+                    .h(px(36.0))
+                    .px_3()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(move || palette(dark_mode.get()).border_normal)
                     .bg(move || palette(dark_mode.get()).surface_base)
-                    .text_size(px(14.0)).text_color(move || palette(dark_mode.get()).text_primary)
+                    .text_size(px(14.0))
+                    .text_color(move || palette(dark_mode.get()).text_primary)
                     .value(move || draft.get())
                     .on_change(move |v: &str| draft.set(v.to_owned()))
                     .on_submit(move |submitted: &str| {
@@ -2670,19 +3629,38 @@ pub fn rename_dialog_modal(
                 ),
             )
             .child(
-              view().w_full().flex_row().items_center().justify_end().gap_2()
+              view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap_2()
                 .child(
                   button()
-                    .test_id("rename-dialog-cancel").accessibility_label("取消")
-                    .h(px(32.0)).px_3().items_center().justify_center().rounded(px(6.0))
+                    .test_id("rename-dialog-cancel")
+                    .accessibility_label("取消")
+                    .h(px(32.0))
+                    .px_3()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
                     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                     .on_press(move || close_cancel())
-                    .child(text("取消").text_size(px(13.0)).text_color(move || palette(dark_mode.get()).text_muted)),
+                    .child(
+                      text("取消")
+                        .text_size(px(13.0))
+                        .text_color(move || palette(dark_mode.get()).text_muted),
+                    ),
                 )
                 .child(
                   button()
-                    .test_id("rename-dialog-save").accessibility_label("保存")
-                    .h(px(32.0)).px_4().items_center().justify_center().rounded(px(6.0))
+                    .test_id("rename-dialog-save")
+                    .accessibility_label("保存")
+                    .h(px(32.0))
+                    .px_4()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
                     .bg(move || palette(dark_mode.get()).accent)
                     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).accent_hover))
                     .on_press(move || {
@@ -2695,7 +3673,9 @@ pub fn rename_dialog_modal(
                       }
                     })
                     .child(
-                      text("保存").text_size(px(13.0)).font_weight(FontWeight::MEDIUM)
+                      text("保存")
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(move || palette(dark_mode.get()).on_primary),
                     ),
                 ),
@@ -2711,7 +3691,10 @@ mod tests {
 
   #[test]
   fn footer_account_label_never_exposes_full_email() {
-    assert_eq!(format_footer_account_label("willzhmic@outlook.com"), "willzhmic");
+    assert_eq!(
+      format_footer_account_label("willzhmic@outlook.com"),
+      "willzhmic"
+    );
     assert_eq!(format_footer_account_label("Will Zhang"), "Will Zhang");
     assert_eq!(format_footer_account_label("本地工作区"), "本地工作区");
     assert_eq!(format_footer_account_label(""), "本地工作区");
@@ -2725,14 +3708,23 @@ mod tests {
       assert_eq!(sel_idle, p.selection_bg);
 
       let sel_hover = tree_row_bg(&p, true, false, false, true);
-      assert_eq!((sel_hover.r, sel_hover.g, sel_hover.b), (p.selection_bg.r, p.selection_bg.g, p.selection_bg.b));
-      assert!(sel_hover.a > p.selection_bg.a, "hovered multi-selected row should keep stronger blue tint");
+      assert_eq!(
+        (sel_hover.r, sel_hover.g, sel_hover.b),
+        (p.selection_bg.r, p.selection_bg.g, p.selection_bg.b)
+      );
+      assert!(
+        sel_hover.a > p.selection_bg.a,
+        "hovered multi-selected row should keep stronger blue tint"
+      );
       assert_ne!(sel_hover, p.surface_hover);
 
       assert_eq!(tree_row_bg(&p, false, false, false, true), p.surface_hover);
       assert_eq!(tree_row_bg(&p, false, true, false, false), p.surface_hover);
       assert_eq!(tree_row_bg(&p, false, false, true, false), p.surface_hover);
-      assert_eq!(tree_row_bg(&p, false, false, false, false), p.surface_raised);
+      assert_eq!(
+        tree_row_bg(&p, false, false, false, false),
+        p.surface_raised
+      );
     }
   }
 }

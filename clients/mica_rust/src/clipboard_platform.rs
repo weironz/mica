@@ -39,7 +39,10 @@ pub fn read_windows_cf_html(expected_text: &str) -> Option<String> {
   }
 
   // UTF-16LE null-terminated "HTML Format"
-  let name_u16: Vec<u16> = "HTML Format".encode_utf16().chain(std::iter::once(0)).collect();
+  let name_u16: Vec<u16> = "HTML Format"
+    .encode_utf16()
+    .chain(std::iter::once(0))
+    .collect();
   unsafe {
     let fmt = RegisterClipboardFormatW(name_u16.as_ptr());
     if fmt == 0 || IsClipboardFormatAvailable(fmt) == 0 {
@@ -186,7 +189,8 @@ pub fn extract_cf_html_fragment(raw: &str) -> Option<String> {
 /// so callers prefer pasting the table over a preview bitmap flavor.
 pub fn clipboard_html_is_data_table(html: &str) -> bool {
   let lower = html.to_ascii_lowercase();
-  let has_table = lower.contains("<table ") || lower.contains("<table>") || lower.contains("<table\n");
+  let has_table =
+    lower.contains("<table ") || lower.contains("<table>") || lower.contains("<table\n");
   if !has_table {
     return false;
   }
@@ -231,7 +235,10 @@ pub fn persist_pasted_image(bytes: &[u8], mime: &str, name: &str) -> Option<Stri
         _ => "image/png",
       }
     };
-    Some(format!("data:{resolved_mime};base64,{}", encode_base64(bytes)))
+    Some(format!(
+      "data:{resolved_mime};base64,{}",
+      encode_base64(bytes)
+    ))
   }
 }
 
@@ -244,9 +251,11 @@ pub fn image_uri_from_pasted_file_uri(uri: &str) -> Option<(String, String)> {
   }
   let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
   let lower = without_query.to_ascii_lowercase();
-  let is_img = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif"]
-    .iter()
-    .any(|ext| lower.ends_with(ext));
+  let is_img = [
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif",
+  ]
+  .iter()
+  .any(|ext| lower.ends_with(ext));
   if !is_img {
     return None;
   }
@@ -770,17 +779,20 @@ mod tests {
 
   #[test]
   fn clipboard_html_table_vs_image_discrimination() {
-    assert!(clipboard_html_is_data_table("<table><tr><td>A</td></tr></table>"));
-    assert!(!clipboard_html_is_data_table("<table><tr><td><img src=\"a.png\"></td></tr></table>"));
+    assert!(clipboard_html_is_data_table(
+      "<table><tr><td>A</td></tr></table>"
+    ));
+    assert!(!clipboard_html_is_data_table(
+      "<table><tr><td><img src=\"a.png\"></td></tr></table>"
+    ));
     assert!(!clipboard_html_is_data_table("<p>Hello</p>"));
   }
 
   #[test]
   fn probe_png_and_bmp_dimensions() {
     let png: [u8; 24] = [
-      0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A,
-      0, 0, 0, 13, b'I', b'H', b'D', b'R',
-      0, 0, 0x02, 0x80, // 640
+      0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
+      0x02, 0x80, // 640
       0, 0, 0x01, 0xE0, // 480
     ];
     assert_eq!(probe_image_dimensions(&png), Some((640, 480)));
@@ -796,7 +808,10 @@ mod tests {
         "screen%20shot".to_owned()
       ))
     );
-    assert_eq!(image_uri_from_pasted_file_uri("file:///C:/Users/demo/notes.txt"), None);
+    assert_eq!(
+      image_uri_from_pasted_file_uri("file:///C:/Users/demo/notes.txt"),
+      None
+    );
   }
 
   #[test]
@@ -817,7 +832,11 @@ mod tests {
     let mut png = std::io::Cursor::new(Vec::new());
     img.write_to(&mut png, image::ImageFormat::Png).unwrap();
     let (out_png, out_dib) = prepare_windows_clipboard_image(png.get_ref());
-    assert!(out_png.as_ref().is_some_and(|b| b.starts_with(b"\x89PNG\r\n\x1a\n")));
+    assert!(
+      out_png
+        .as_ref()
+        .is_some_and(|b| b.starts_with(b"\x89PNG\r\n\x1a\n"))
+    );
     let dib = out_dib.expect("CF_DIB bytes");
     // 40-byte BITMAPINFOHEADER + 2*2*4 BGRA pixels
     assert_eq!(dib.len(), 40 + 16);
@@ -828,7 +847,9 @@ mod tests {
     // while PNG stays valid and alpha-preserving.
     let transparent = image::RgbaImage::from_pixel(1, 1, image::Rgba([0x00, 0x00, 0x00, 0x00]));
     let mut t_png = std::io::Cursor::new(Vec::new());
-    transparent.write_to(&mut t_png, image::ImageFormat::Png).unwrap();
+    transparent
+      .write_to(&mut t_png, image::ImageFormat::Png)
+      .unwrap();
     let (t_out_png, t_out_dib) = prepare_windows_clipboard_image(t_png.get_ref());
     assert!(t_out_png.is_some());
     let t_dib = t_out_dib.expect("transparent CF_DIB");

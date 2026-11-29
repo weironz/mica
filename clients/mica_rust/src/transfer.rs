@@ -12,13 +12,12 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use mica_api_types::View;
+use mica_interchange::{
+  ImportMode, ImportPlan, TreeNode, build_markdown_only_tree_zip, build_markdown_tree_zip,
+  build_zip, normalize_archive, plan_import, plan_vault_import, read_zip,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use mica_interchange::{ZipFileEntry, percent_decode, restore_embedded_boards_in_markdown};
-use mica_interchange::{
-  ImportMode, ImportPlan, TreeNode, build_markdown_only_tree_zip,
-  build_markdown_tree_zip, build_zip, normalize_archive, plan_import,
-  plan_vault_import, read_zip,
-};
 use mica_md::{DocumentSnapshotPayload, ParseOptions, parse as parse_markdown};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -448,8 +447,8 @@ pub fn parse_zip_archive_to_pages(
 ) -> Result<Vec<ImportedPageSpec>, String> {
   let raw = read_zip(bytes).map_err(|e| format!("读取 ZIP 归档失败：{e}"))?;
   if notion_mode {
-    let plan = plan_import(raw, true, ImportMode::AsIs)
-      .map_err(|e| format!("解析 Notion 归档失败：{e}"))?;
+    let plan =
+      plan_import(raw, true, ImportMode::AsIs).map_err(|e| format!("解析 Notion 归档失败：{e}"))?;
     let pages = plan_to_imported_pages(&plan);
     if pages.is_empty() {
       return Err(
@@ -539,8 +538,8 @@ fn walk_markdown_dir(
   current: &Path,
   out: &mut Vec<ZipFileEntry>,
 ) -> Result<(), String> {
-  let read = std::fs::read_dir(current)
-    .map_err(|e| format!("读取目录失败 {}：{e}", current.display()))?;
+  let read =
+    std::fs::read_dir(current).map_err(|e| format!("读取目录失败 {}：{e}", current.display()))?;
   let mut children: Vec<PathBuf> = Vec::new();
   for entry in read {
     let entry = entry.map_err(|e| format!("遍历目录失败 {}：{e}", current.display()))?;
@@ -560,7 +559,8 @@ fn walk_markdown_dir(
       walk_markdown_dir(root, &path, out)?;
     } else if path.is_file() {
       let ext = path.extension().and_then(|e| e.to_str());
-      let is_md = ext.is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
+      let is_md =
+        ext.is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
       let is_svg = ext.is_some_and(|e| e.eq_ignore_ascii_case("svg"));
       if !is_md && !is_svg {
         continue;
@@ -585,8 +585,8 @@ fn walk_markdown_dir(
         archive_name.truncate(trim_len);
         archive_name.push_str(".md");
       }
-      let bytes = std::fs::read(&path)
-        .map_err(|e| format!("读取文件失败 {}：{e}", path.display()))?;
+      let bytes =
+        std::fs::read(&path).map_err(|e| format!("读取文件失败 {}：{e}", path.display()))?;
       out.push(ZipFileEntry {
         name: archive_name,
         bytes,
@@ -597,7 +597,10 @@ fn walk_markdown_dir(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_relative_board_svg_from_disk(base_dir: &Path, raw_dest: &str) -> Option<Cow<'static, [u8]>> {
+fn read_relative_board_svg_from_disk(
+  base_dir: &Path,
+  raw_dest: &str,
+) -> Option<Cow<'static, [u8]>> {
   let trimmed = raw_dest.trim();
   if trimmed.is_empty()
     || trimmed.contains('\0')
@@ -610,10 +613,7 @@ fn read_relative_board_svg_from_disk(base_dir: &Path, raw_dest: &str) -> Option<
   {
     return None;
   }
-  let stripped = trimmed
-    .split(['?', '#'])
-    .next()
-    .unwrap_or(trimmed);
+  let stripped = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
   let decoded = percent_decode(stripped);
   if !decoded.to_ascii_lowercase().ends_with(".svg") {
     return None;
@@ -736,8 +736,8 @@ pub async fn pick_import_file_bytes(
     let paths = pick_import_files(filter_name, exts, multiple).await?;
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
-      let bytes = std::fs::read(&path)
-        .map_err(|e| format!("读取文件失败 {}：{e}", path.display()))?;
+      let bytes =
+        std::fs::read(&path).map_err(|e| format!("读取文件失败 {}：{e}", path.display()))?;
       let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -789,7 +789,11 @@ pub fn parse_picked_file_bytes(
     .map(|(s, _)| s)
     .unwrap_or(filename)
     .trim();
-  let title = if stem.is_empty() { "导入文档".to_string() } else { stem.to_string() };
+  let title = if stem.is_empty() {
+    "导入文档".to_string()
+  } else {
+    stem.to_string()
+  };
 
   if ext == "svg" {
     if let Some(snap) = mica_board::extract_board_snapshot_from_svg(bytes)
@@ -797,7 +801,11 @@ pub fn parse_picked_file_bytes(
     {
       let md = format!("```mica-board\n{compact}\n```\n");
       return Ok(vec![ImportedPageSpec {
-        title: if snap.title.trim().is_empty() { title } else { snap.title },
+        title: if snap.title.trim().is_empty() {
+          title
+        } else {
+          snap.title
+        },
         markdown: md,
         folder_path: Vec::new(),
       }]);
@@ -921,7 +929,11 @@ pub fn export_markdown_file(title: &str, markdown: &str) -> Result<String, Strin
   #[cfg(target_arch = "wasm32")]
   {
     let filename = format!("{}.md", sanitize_filename(title, DEFAULT_DOC_FALLBACK));
-    crate::web_runtime::web_download_bytes(&filename, "text/markdown;charset=utf-8", markdown.as_bytes())?;
+    crate::web_runtime::web_download_bytes(
+      &filename,
+      "text/markdown;charset=utf-8",
+      markdown.as_bytes(),
+    )?;
     Ok(format!("已下载 {filename}（{} 字节）", markdown.len()))
   }
 }
@@ -956,9 +968,16 @@ pub fn export_workspace_bundle(
   }
   #[cfg(target_arch = "wasm32")]
   {
-    let filename = format!("{}.mica.json", sanitize_filename(workspace_name, DEFAULT_WORKSPACE_FALLBACK));
+    let filename = format!(
+      "{}.mica.json",
+      sanitize_filename(workspace_name, DEFAULT_WORKSPACE_FALLBACK)
+    );
     let json = serialize_workspace_bundle(workspace_name, pages)?;
-    crate::web_runtime::web_download_bytes(&filename, "application/json;charset=utf-8", json.as_bytes())?;
+    crate::web_runtime::web_download_bytes(
+      &filename,
+      "application/json;charset=utf-8",
+      json.as_bytes(),
+    )?;
     Ok(format!(
       "已下载 {filename}（{} 篇页面，{} 字节）",
       pages.len(),
@@ -984,8 +1003,8 @@ pub fn import_markdown_from_path(path: &str) -> Result<(String, String), String>
     if !file_path.is_file() {
       return Err(format!("目标不是文件：{}", file_path.display()));
     }
-    let bytes = std::fs::read(file_path)
-      .map_err(|e| format!("读取文件失败 {}：{e}", file_path.display()))?;
+    let bytes =
+      std::fs::read(file_path).map_err(|e| format!("读取文件失败 {}：{e}", file_path.display()))?;
     let raw = String::from_utf8(bytes)
       .map_err(|e| format!("文件不是有效的 UTF-8 编码 {}：{e}", file_path.display()))?;
     let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
@@ -1059,12 +1078,18 @@ mod tests {
 
   #[test]
   fn filename_sanitization_strips_forbidden_and_traversal() {
-    assert_eq!(sanitize_filename("  欢迎使用 Mica  ", "untitled"), "欢迎使用 Mica");
+    assert_eq!(
+      sanitize_filename("  欢迎使用 Mica  ", "untitled"),
+      "欢迎使用 Mica"
+    );
     assert_eq!(
       sanitize_filename("Project: Q1/Q2 <Draft>*?", "untitled"),
       "Project-Q1-Q2 Draft"
     );
-    assert_eq!(sanitize_filename("../../etc/passwd", "untitled"), "etc-passwd");
+    assert_eq!(
+      sanitize_filename("../../etc/passwd", "untitled"),
+      "etc-passwd"
+    );
     assert_eq!(sanitize_filename("...///...", "untitled"), "untitled");
     assert_eq!(sanitize_filename("CON", "untitled"), "_CON");
     assert_eq!(sanitize_filename("   ", "fallback"), "fallback");
@@ -1148,7 +1173,15 @@ mod tests {
     let doc2_obj_id = Uuid::new_v4();
 
     let views = vec![
-      sample_view(ws_id, folder_id, folder_id, None, "folder", "产品设计", "a0"),
+      sample_view(
+        ws_id,
+        folder_id,
+        folder_id,
+        None,
+        "folder",
+        "产品设计",
+        "a0",
+      ),
       sample_view(
         ws_id,
         doc1_view_id,
@@ -1161,13 +1194,20 @@ mod tests {
       sample_view(ws_id, doc2_view_id, doc2_obj_id, None, "page", "首页", "a1"),
     ];
     let mut docs = HashMap::new();
-    docs.insert(doc1_obj_id, "第一段正文。\n\n- 要点 A\n- 要点 B".to_string());
+    docs.insert(
+      doc1_obj_id,
+      "第一段正文。\n\n- 要点 A\n- 要点 B".to_string(),
+    );
     docs.insert(doc2_obj_id, "欢迎使用 Mica 纯 Rust 客户端。".to_string());
 
     // 1. Full `.mica.zip` backup includes sidecar `.mica.json` + manifest.json + `.md`
-    let backup_bytes =
-      build_workspace_zip_bytes("研发工作区", &views, &docs, ArchiveExportFormat::BackupMicaZip)
-        .expect("build backup zip");
+    let backup_bytes = build_workspace_zip_bytes(
+      "研发工作区",
+      &views,
+      &docs,
+      ArchiveExportFormat::BackupMicaZip,
+    )
+    .expect("build backup zip");
     let raw_entries = read_zip(&backup_bytes).expect("read backup zip");
     assert!(raw_entries.iter().any(|e| e.name == "manifest.json"));
     assert!(raw_entries.iter().any(|e| e.name.ends_with(".mica.json")));
@@ -1190,22 +1230,22 @@ mod tests {
     assert!(root_doc.markdown.contains("欢迎使用 Mica"));
 
     // 2. Portable Markdown `.zip` omits `.mica.json` sidecars and still round-trips!
-    let md_zip_bytes =
-      build_workspace_zip_bytes("研发工作区", &views, &docs, ArchiveExportFormat::MarkdownZip)
-        .expect("build md zip");
+    let md_zip_bytes = build_workspace_zip_bytes(
+      "研发工作区",
+      &views,
+      &docs,
+      ArchiveExportFormat::MarkdownZip,
+    )
+    .expect("build md zip");
     let md_entries = read_zip(&md_zip_bytes).expect("read md zip");
     assert!(!md_entries.iter().any(|e| e.name.ends_with(".mica.json")));
     let imported_md = parse_zip_archive_to_pages(&md_zip_bytes, false).expect("import md zip");
     assert_eq!(imported_md.len(), 2);
 
     // 3. Subtree ZIP export for folder contains only its descendants
-    let sub_bytes = build_subtree_zip_bytes(
-      folder_id,
-      &views,
-      &docs,
-      ArchiveExportFormat::MarkdownZip,
-    )
-    .expect("build subtree zip");
+    let sub_bytes =
+      build_subtree_zip_bytes(folder_id, &views, &docs, ArchiveExportFormat::MarkdownZip)
+        .expect("build subtree zip");
     let imported_sub = parse_zip_archive_to_pages(&sub_bytes, false).expect("import subtree zip");
     assert_eq!(imported_sub.len(), 1);
     assert_eq!(imported_sub[0].title, "架构规范");
@@ -1225,13 +1265,19 @@ mod tests {
 
     let unwrapped = import_folder_from_disk(&dir, false).expect("import folder unwrapped");
     assert_eq!(unwrapped.len(), 2);
-    let nested = unwrapped.iter().find(|p| p.title == "接口").expect("nested");
+    let nested = unwrapped
+      .iter()
+      .find(|p| p.title == "接口")
+      .expect("nested");
     assert_eq!(nested.folder_path, vec!["项目文档".to_string()]);
 
     let wrapped = import_folder_from_disk(&dir, true).expect("import folder wrapped");
     assert_eq!(wrapped.len(), 2);
     let root_folder = dir.file_name().unwrap().to_string_lossy().to_string();
-    let wrapped_nested = wrapped.iter().find(|p| p.title == "接口").expect("wrapped nested");
+    let wrapped_nested = wrapped
+      .iter()
+      .find(|p| p.title == "接口")
+      .expect("wrapped nested");
     assert_eq!(
       wrapped_nested.folder_path,
       vec![root_folder, "项目文档".to_string()]
@@ -1251,7 +1297,10 @@ mod tests {
     let mut snap = mica_board::BoardSnapshot::template_flowchart();
     snap.title = "部署架构图".into();
     snap.nodes[0].text = "负载均衡 & API".into();
-    let original_md = format!("前置说明。\n\n```mica-board\n{}\n```\n", snap.to_compact_json());
+    let original_md = format!(
+      "前置说明。\n\n```mica-board\n{}\n```\n",
+      snap.to_compact_json()
+    );
 
     let views = vec![
       View {
@@ -1306,11 +1355,14 @@ mod tests {
     };
 
     // 1. Export portable Markdown ZIP: emits clean SVG image in markdown + embedded-source SVG in assets/.
-    let md_zip =
-      build_workspace_zip_bytes("研发", &views, &docs, ArchiveExportFormat::MarkdownZip)
-        .expect("build portable markdown zip");
+    let md_zip = build_workspace_zip_bytes("研发", &views, &docs, ArchiveExportFormat::MarkdownZip)
+      .expect("build portable markdown zip");
     let raw_entries = read_zip(&md_zip).expect("read zip");
-    assert!(raw_entries.iter().any(|e| e.name == "assets/部署架构图.svg"));
+    assert!(
+      raw_entries
+        .iter()
+        .any(|e| e.name == "assets/部署架构图.svg")
+    );
     let exported_md = String::from_utf8(
       raw_entries
         .iter()
@@ -1353,16 +1405,27 @@ mod tests {
   #[test]
   fn infer_mime_type_and_parse_picked_file_bytes_handle_md_and_board_svg() {
     assert_eq!(infer_mime_type("notes.zip", &[]), "application/zip");
-    assert_eq!(infer_mime_type("doc.md", &[]), "text/markdown;charset=utf-8");
-    assert_eq!(infer_mime_type("diagram.svg", &[]), "image/svg+xml;charset=utf-8");
-    assert_eq!(infer_mime_type("board.mica-board.json", &[]), "application/json;charset=utf-8");
+    assert_eq!(
+      infer_mime_type("doc.md", &[]),
+      "text/markdown;charset=utf-8"
+    );
+    assert_eq!(
+      infer_mime_type("diagram.svg", &[]),
+      "image/svg+xml;charset=utf-8"
+    );
+    assert_eq!(
+      infer_mime_type("board.mica-board.json", &[]),
+      "application/json;charset=utf-8"
+    );
 
-    let md_specs = parse_picked_file_bytes("hello.md", "\u{feff}# Hi\n\nBody".as_bytes(), false).unwrap();
+    let md_specs =
+      parse_picked_file_bytes("hello.md", "\u{feff}# Hi\n\nBody".as_bytes(), false).unwrap();
     assert_eq!(md_specs.len(), 1);
     assert_eq!(md_specs[0].title, "hello");
     assert_eq!(md_specs[0].markdown, "# Hi\n\nBody");
 
-    let snap = mica_board::BoardSnapshot::parse_json(&mica_board::starter_board_json("flowchart")).unwrap();
+    let snap =
+      mica_board::BoardSnapshot::parse_json(&mica_board::starter_board_json("flowchart")).unwrap();
     let svg = mica_board::render_board_svg_with_source(&snap, None);
     let svg_specs = parse_picked_file_bytes("arch.svg", svg.as_bytes(), false).unwrap();
     assert_eq!(svg_specs.len(), 1);
@@ -1390,9 +1453,13 @@ mod tests {
     };
     let mut docs = HashMap::new();
     docs.insert(doc_id, "# Cloud Body".to_string());
-    let zip_bytes =
-      build_subtree_zip_bytes(doc_id, &[cloud_view], &docs, ArchiveExportFormat::MarkdownZip)
-        .expect("export cloud page ZIP by object_id");
+    let zip_bytes = build_subtree_zip_bytes(
+      doc_id,
+      &[cloud_view],
+      &docs,
+      ArchiveExportFormat::MarkdownZip,
+    )
+    .expect("export cloud page ZIP by object_id");
     let reimported = parse_zip_archive_to_pages(&zip_bytes, false).unwrap();
     assert_eq!(reimported.len(), 1);
     assert!(reimported[0].markdown.contains("Cloud Body"));

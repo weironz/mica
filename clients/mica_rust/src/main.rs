@@ -27,7 +27,10 @@ fn install_panic_log_hook() {
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> impl std::process::Termination {
-  if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
+  if std::env::args()
+    .skip(1)
+    .any(|a| a == "--version" || a == "-V")
+  {
     println!("Mica {}", env!("CARGO_PKG_VERSION"));
     std::process::exit(0);
   }

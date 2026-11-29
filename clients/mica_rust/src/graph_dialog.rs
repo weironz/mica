@@ -66,16 +66,17 @@ impl PageGraphData {
 /// Scans `mica://page/{id}` and `[[Title]]` wiki links across active workspace pages,
 /// computes node degrees, counts unlinked pages, and runs deterministic
 /// Fruchterman–Reingold force-directed layout on `2000×2000`.
-pub fn build_local_page_graph(
-  views: &[View],
-  docs: &HashMap<Uuid, String>,
-) -> PageGraphData {
+pub fn build_local_page_graph(views: &[View], docs: &HashMap<Uuid, String>) -> PageGraphData {
   let mut pages: Vec<&View> = views
     .iter()
     .filter(|v| v.object_type != "folder" && !v.is_deleted)
     .collect();
   // Deterministic input ordering so duplicate titles / seed order are stable.
-  pages.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.object_id.cmp(&b.object_id)));
+  pages.sort_by(|a, b| {
+    a.name
+      .cmp(&b.name)
+      .then_with(|| a.object_id.cmp(&b.object_id))
+  });
 
   let mut id_lookup: HashMap<Uuid, Uuid> = HashMap::with_capacity(pages.len() * 2);
   let mut title_lookup: HashMap<String, Uuid> = HashMap::with_capacity(pages.len());
@@ -84,7 +85,9 @@ pub fn build_local_page_graph(
   for v in &pages {
     id_lookup.insert(v.object_id, v.object_id);
     id_lookup.insert(v.id, v.object_id);
-    page_names.entry(v.object_id).or_insert_with(|| v.name.clone());
+    page_names
+      .entry(v.object_id)
+      .or_insert_with(|| v.name.clone());
     let norm = normalize_title(&v.name);
     if !norm.is_empty() {
       title_lookup.entry(norm).or_insert(v.object_id);
@@ -269,11 +272,7 @@ fn normalize_title(raw: &str) -> String {
   raw.trim().to_lowercase()
 }
 
-fn extract_mica_page_links(
-  md: &str,
-  id_lookup: &HashMap<Uuid, Uuid>,
-  out: &mut Vec<Uuid>,
-) {
+fn extract_mica_page_links(md: &str, id_lookup: &HashMap<Uuid, Uuid>, out: &mut Vec<Uuid>) {
   const PREFIX: &str = "mica://page/";
   let mut rest = md;
   while let Some(idx) = rest.find(PREFIX) {
@@ -288,11 +287,7 @@ fn extract_mica_page_links(
   }
 }
 
-fn extract_wiki_links(
-  md: &str,
-  title_lookup: &HashMap<String, Uuid>,
-  out: &mut Vec<Uuid>,
-) {
+fn extract_wiki_links(md: &str, title_lookup: &HashMap<String, Uuid>, out: &mut Vec<Uuid>) {
   let mut rest = md;
   while let Some(start) = rest.find("[[") {
     let after = &rest[start + 2..];
@@ -450,34 +445,30 @@ pub fn graph_dialog_modal(
             )
             .child(
               // Body: Empty state OR Interactive Canvas
-              view()
-                .flex_1()
-                .min_h(px(0.0))
-                .relative()
-                .child(dynamic({
-                  let open_cb = open_cb.clone();
-                  let has_fitted = has_fitted.clone();
-                  let drag_state = drag_state.clone();
-                  move || {
-                    let data = graph.get();
-                    if data.is_empty() {
-                      return empty_graph_view(data.unlinked, dark_mode).into_element();
-                    }
-                    interactive_graph_body(
-                      graph,
-                      current_doc,
-                      dark_mode,
-                      zoom,
-                      pan,
-                      viewport_size,
-                      has_fitted.clone(),
-                      hovered_id,
-                      drag_state.clone(),
-                      open_cb.clone(),
-                    )
-                    .into_element()
+              view().flex_1().min_h(px(0.0)).relative().child(dynamic({
+                let open_cb = open_cb.clone();
+                let has_fitted = has_fitted.clone();
+                let drag_state = drag_state.clone();
+                move || {
+                  let data = graph.get();
+                  if data.is_empty() {
+                    return empty_graph_view(data.unlinked, dark_mode).into_element();
                   }
-                })),
+                  interactive_graph_body(
+                    graph,
+                    current_doc,
+                    dark_mode,
+                    zoom,
+                    pan,
+                    viewport_size,
+                    has_fitted.clone(),
+                    hovered_id,
+                    drag_state.clone(),
+                    open_cb.clone(),
+                  )
+                  .into_element()
+                }
+              })),
             ),
         )
     }
@@ -678,22 +669,25 @@ fn interactive_graph_body(
         pan.set((fx - wx * new_z, fy - wy * new_z));
       }),
     )
-    .child(when(move || graph.get().unlinked > 0, move || {
-      view()
-        .test_id("graph-unlinked-note")
-        .absolute()
-        .left(px(12.0))
-        .bottom(px(12.0))
-        .px_2()
-        .py_1()
-        .rounded(px(6.0))
-        .bg(move || palette(dark_mode.get()).surface_overlay)
-        .child(
-          text(move || format!("另有 {} 个页面没有任何链接，未画出", graph.get().unlinked))
-            .text_size(px(12.0))
-            .text_color(move || palette(dark_mode.get()).text_faint),
-        )
-    }))
+    .child(when(
+      move || graph.get().unlinked > 0,
+      move || {
+        view()
+          .test_id("graph-unlinked-note")
+          .absolute()
+          .left(px(12.0))
+          .bottom(px(12.0))
+          .px_2()
+          .py_1()
+          .rounded(px(6.0))
+          .bg(move || palette(dark_mode.get()).surface_overlay)
+          .child(
+            text(move || format!("另有 {} 个页面没有任何链接，未画出", graph.get().unlinked))
+              .text_size(px(12.0))
+              .text_color(move || palette(dark_mode.get()).text_faint),
+          )
+      },
+    ))
     .child(
       // Floating bottom-right zoom controls: - / 重置 / +
       view()
@@ -780,15 +774,15 @@ fn paint_graph(
   vp: (f32, f32),
 ) -> Painter {
   let pal: MicaPalette = palette(dark);
-  let mut p = Painter::new()
-    .fill_color(pal.surface_overlay)
-    .fill_rect(px(0.0), px(0.0), px(vp.0.max(200.0)), px(vp.1.max(200.0)));
+  let mut p = Painter::new().fill_color(pal.surface_overlay).fill_rect(
+    px(0.0),
+    px(0.0),
+    px(vp.0.max(200.0)),
+    px(vp.1.max(200.0)),
+  );
 
-  let positions: HashMap<Uuid, (f32, f32)> = data
-    .nodes
-    .iter()
-    .map(|n| (n.id, (n.x, n.y)))
-    .collect();
+  let positions: HashMap<Uuid, (f32, f32)> =
+    data.nodes.iter().map(|n| (n.id, (n.x, n.y))).collect();
 
   p = p.save().translate(px(pan.0), px(pan.1)).scale(zoom, zoom);
 
@@ -835,7 +829,13 @@ fn paint_graph(
     p = p
       .fill_color(fill)
       .begin_path()
-      .arc(px(node.x), px(node.y), px(radius), radians(0.0), radians(TAU))
+      .arc(
+        px(node.x),
+        px(node.y),
+        px(radius),
+        radians(0.0),
+        radians(TAU),
+      )
       .fill();
 
     if is_current {
@@ -924,7 +924,8 @@ mod tests {
     let mut docs = HashMap::new();
     docs.insert(
       hub,
-      "参考 [[Alpha 设计]] 和 [[Beta 方案|别名]]，以及自链 [[架构总览]] 和 [[已删除]]。".to_string(),
+      "参考 [[Alpha 设计]] 和 [[Beta 方案|别名]]，以及自链 [[架构总览]] 和 [[已删除]]。"
+        .to_string(),
     );
     docs.insert(
       alpha,
@@ -986,8 +987,20 @@ mod tests {
     let a = Uuid::from_u128(10);
     let b = Uuid::from_u128(20);
     let nodes = vec![
-      GraphNode { id: a, name: "A".into(), degree: 2, x: 100.0, y: 100.0 },
-      GraphNode { id: b, name: "B".into(), degree: 1, x: 200.0, y: 200.0 },
+      GraphNode {
+        id: a,
+        name: "A".into(),
+        degree: 2,
+        x: 100.0,
+        y: 100.0,
+      },
+      GraphNode {
+        id: b,
+        name: "B".into(),
+        degree: 1,
+        x: 200.0,
+        y: 200.0,
+      },
     ];
     assert_eq!(nearest_node(&nodes, 110.0, 110.0, 26.0), Some(a));
     assert_eq!(nearest_node(&nodes, 150.0, 150.0, 26.0), None);

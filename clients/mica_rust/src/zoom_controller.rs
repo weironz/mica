@@ -106,27 +106,30 @@ impl ZoomController {
 pub fn zoom_badge_overlay(zoom: &ZoomController, dark_mode: Signal<bool>) -> impl IntoElement {
   let vis = zoom.badge_visible;
   let factor = zoom.factor;
-  when(move || vis.get(), move || {
-    view()
-      .test_id("zoom-level-badge")
-      .absolute()
-      .top(px(44.0))
-      .right(px(16.0))
-      .z_index(58)
-      .px_3()
-      .py_1()
-      .rounded(px(999.0))
-      .border_1()
-      .border_color(move || palette(dark_mode.get()).border_normal)
-      .bg(move || palette(dark_mode.get()).surface_overlay)
-      .shadow_md()
-      .child(
-        text(move || format!("{}%", (factor.get() * 100.0).round() as u32))
-          .text_size(px(12.5))
-          .font_weight(FontWeight::MEDIUM)
-          .text_color(move || palette(dark_mode.get()).text_primary),
-      )
-  })
+  when(
+    move || vis.get(),
+    move || {
+      view()
+        .test_id("zoom-level-badge")
+        .absolute()
+        .top(px(44.0))
+        .right(px(16.0))
+        .z_index(58)
+        .px_3()
+        .py_1()
+        .rounded(px(999.0))
+        .border_1()
+        .border_color(move || palette(dark_mode.get()).border_normal)
+        .bg(move || palette(dark_mode.get()).surface_overlay)
+        .shadow_md()
+        .child(
+          text(move || format!("{}%", (factor.get() * 100.0).round() as u32))
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || palette(dark_mode.get()).text_primary),
+        )
+    },
+  )
 }
 
 #[cfg(test)]

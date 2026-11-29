@@ -130,31 +130,33 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
           )),
         )
         .child(
-          view().window_drag(false).child(tooltip::with_dynamic_tooltip(
-            button()
-              .test_id("toggle-sidebar-btn")
-              .accessibility_label("折叠或展开左侧边栏")
-              .w(px(30.0))
-              .h(px(30.0))
-              .items_center()
-              .justify_center()
-              .rounded(px(6.0))
-              .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-              .on_press(move || {
-                tooltip::hide_tooltip();
-                sidebar_open.set(!sidebar_open.get_untracked());
-              })
-              .child(dynamic(move || {
-                mica_icons::sidebar_toggle(palette(dark_mode.get()).text_muted_hex)
-              })),
-            move || {
-              if sidebar_open.get_untracked() {
-                "折叠侧边栏"
-              } else {
-                "展开侧边栏"
-              }
-            },
-          )),
+          view()
+            .window_drag(false)
+            .child(tooltip::with_dynamic_tooltip(
+              button()
+                .test_id("toggle-sidebar-btn")
+                .accessibility_label("折叠或展开左侧边栏")
+                .w(px(30.0))
+                .h(px(30.0))
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || {
+                  tooltip::hide_tooltip();
+                  sidebar_open.set(!sidebar_open.get_untracked());
+                })
+                .child(dynamic(move || {
+                  mica_icons::sidebar_toggle(palette(dark_mode.get()).text_muted_hex)
+                })),
+              move || {
+                if sidebar_open.get_untracked() {
+                  "折叠侧边栏"
+                } else {
+                  "展开侧边栏"
+                }
+              },
+            )),
         ),
     )
     .child(
@@ -250,7 +252,11 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
           let active_idx = active_tab_idx.get();
           let mode = active_mode.get();
           let p = palette(dark_mode.get());
-          let mut strip = view().flex_row().items_end().gap(px(2.0)).window_drag(false);
+          let mut strip = view()
+            .flex_row()
+            .items_end()
+            .gap(px(2.0))
+            .window_drag(false);
           for (idx, tab) in tabs.iter().enumerate() {
             let is_active = mode == MODE_DOC && idx == active_idx;
             let sel_cb = on_select_tab.clone();
@@ -437,11 +443,13 @@ pub(crate) fn render_cloud_relogin_banner(
     .border_b_1()
     .border_color(move || palette(dark_mode.get()).border_normal)
     .child(
-      text("云端登录已过期 — 当前仅显示本地缓存，无法同步或加载未缓存的云端页面（云端数据安全无损）")
-        .flex_1()
-        .text_size(px(12.5))
-        .text_color(move || palette(dark_mode.get()).warning)
-        .truncate(),
+      text(
+        "云端登录已过期 — 当前仅显示本地缓存，无法同步或加载未缓存的云端页面（云端数据安全无损）",
+      )
+      .flex_1()
+      .text_size(px(12.5))
+      .text_color(move || palette(dark_mode.get()).warning)
+      .truncate(),
     )
     .child(
       button()
@@ -522,52 +530,46 @@ pub(crate) fn render_doc_load_error_overlay(
             .items_center()
             .gap_2()
             .pt_2()
-            .child(when(
-              move || !is_cloud_signed_in.get(),
-              {
-                let relogin = on_relogin.clone();
-                move || {
-                  let relogin = relogin.clone();
-                  button()
-                    .test_id("doc-error-relogin-btn")
-                    .h(px(32.0))
-                    .px_4()
-                    .rounded(px(6.0))
-                    .bg(move || palette(dark_mode.get()).accent)
-                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).accent_hover))
-                    .on_press(move || relogin())
-                    .child(
-                      text("重新登录云端")
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || palette(dark_mode.get()).on_primary),
-                    )
-                }
-              },
-            ))
-            .child(when(
-              move || is_cloud_signed_in.get(),
-              {
-                let retry = on_retry.clone();
-                move || {
-                  let retry = retry.clone();
-                  button()
-                    .test_id("doc-error-retry-btn")
-                    .h(px(32.0))
-                    .px_4()
-                    .rounded(px(6.0))
-                    .bg(move || palette(dark_mode.get()).accent)
-                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).accent_hover))
-                    .on_press(move || retry())
-                    .child(
-                      text("重试加载")
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || palette(dark_mode.get()).on_primary),
-                    )
-                }
-              },
-            )),
+            .child(when(move || !is_cloud_signed_in.get(), {
+              let relogin = on_relogin.clone();
+              move || {
+                let relogin = relogin.clone();
+                button()
+                  .test_id("doc-error-relogin-btn")
+                  .h(px(32.0))
+                  .px_4()
+                  .rounded(px(6.0))
+                  .bg(move || palette(dark_mode.get()).accent)
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).accent_hover))
+                  .on_press(move || relogin())
+                  .child(
+                    text("重新登录云端")
+                      .text_size(px(13.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(move || palette(dark_mode.get()).on_primary),
+                  )
+              }
+            }))
+            .child(when(move || is_cloud_signed_in.get(), {
+              let retry = on_retry.clone();
+              move || {
+                let retry = retry.clone();
+                button()
+                  .test_id("doc-error-retry-btn")
+                  .h(px(32.0))
+                  .px_4()
+                  .rounded(px(6.0))
+                  .bg(move || palette(dark_mode.get()).accent)
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).accent_hover))
+                  .on_press(move || retry())
+                  .child(
+                    text("重试加载")
+                      .text_size(px(13.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(move || palette(dark_mode.get()).on_primary),
+                  )
+              }
+            })),
         ),
     )
 }
@@ -674,11 +676,8 @@ pub(crate) fn render_embedded_board_modal(
       }),
       Some(Rc::new(move || {
         let local_json = bs_close.borrow().export_compact_json();
-        let merged = atomic_blocks::merge_embedded_board_json(
-          &base_json_close,
-          &local_json,
-          &base_json_close,
-        );
+        let merged =
+          atomic_blocks::merge_embedded_board_json(&base_json_close, &local_json, &base_json_close);
         br_close.update_block_source_at(pos, &merged);
         embedded_board_edit.set(None);
       })),

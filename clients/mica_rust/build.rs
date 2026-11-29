@@ -239,7 +239,14 @@ fn build_version_block(
 
 fn write_res_entry(out: &mut Vec<u8>, res_type: u16, res_id: u16, data: &[u8]) {
   let data_size = u32::try_from(data.len()).expect("resource data exceeds u32::MAX");
-  write_res_header(out, data_size, res_type, res_id, RES_MEMORY_FLAGS, LANG_EN_US);
+  write_res_header(
+    out,
+    data_size,
+    res_type,
+    res_id,
+    RES_MEMORY_FLAGS,
+    LANG_EN_US,
+  );
   out.extend_from_slice(data);
   while !out.len().is_multiple_of(4) {
     out.push(0);

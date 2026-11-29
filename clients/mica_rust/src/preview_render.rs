@@ -223,10 +223,15 @@ async fn call_js_preview_mermaid(source: &str, theme_json: &str) -> Option<Strin
   use wasm_bindgen::JsValue;
 
   let win = web_sys::window()?;
-  let func_val = js_sys::Reflect::get(&win, &JsValue::from_str("__micaPreviewRenderMermaid")).ok()?;
+  let func_val =
+    js_sys::Reflect::get(&win, &JsValue::from_str("__micaPreviewRenderMermaid")).ok()?;
   let func: js_sys::Function = func_val.dyn_into().ok()?;
   let promise_val = func
-    .call2(&win, &JsValue::from_str(source), &JsValue::from_str(theme_json))
+    .call2(
+      &win,
+      &JsValue::from_str(source),
+      &JsValue::from_str(theme_json),
+    )
     .ok()?;
   let promise: js_sys::Promise = promise_val.dyn_into().ok()?;
   let res = wasm_bindgen_futures::JsFuture::from(promise).await.ok()?;
@@ -260,7 +265,8 @@ mod tests {
 
   #[test]
   fn decode_math_svg_json_parses_preview_wasm_wire_format() {
-    let raw = r#"{"svg":"<svg viewBox=\"0 0 10 5\"></svg>","width":2.5,"height":1.25,"baseline":0.85}"#;
+    let raw =
+      r#"{"svg":"<svg viewBox=\"0 0 10 5\"></svg>","width":2.5,"height":1.25,"baseline":0.85}"#;
     let parsed = decode_math_svg_json(raw).expect("valid math wire payload");
     assert!(parsed.svg.contains("viewBox"));
     assert!((parsed.width - 2.5).abs() < 1e-6);

@@ -180,34 +180,49 @@ pub(crate) fn page_more_menu_view(
     let br_link = bridge.clone();
     let br_path = bridge.clone();
     menu = menu
-      .child(menu_row("page-menu-board", "打开无限白板", dark_mode, move || {
-        on_board();
-        page_menu_open.set(false);
-      }))
-      .child(menu_row("page-menu-copy-link", "复制页面链接", dark_mode, move || {
-        let id = page_id_sig.get_untracked();
-        set_clipboard(format!("mica://page/{id}"));
-        br_link.set_status_flash("已复制链接");
-        page_menu_open.set(false);
-      }))
-      .child(menu_row("page-menu-copy-path", "复制页面路径", dark_mode, move || {
-        let mut segs: Vec<String> = Vec::new();
-        let ws = ws_name_sig.get_untracked();
-        if !ws.trim().is_empty() {
-          segs.push(ws.trim().to_string());
-        }
-        for part in folder_name_sig.get_untracked().split(" > ") {
-          let p = part.trim();
-          if !p.is_empty() {
-            segs.push(p.to_string());
+      .child(menu_row(
+        "page-menu-board",
+        "打开无限白板",
+        dark_mode,
+        move || {
+          on_board();
+          page_menu_open.set(false);
+        },
+      ))
+      .child(menu_row(
+        "page-menu-copy-link",
+        "复制页面链接",
+        dark_mode,
+        move || {
+          let id = page_id_sig.get_untracked();
+          set_clipboard(format!("mica://page/{id}"));
+          br_link.set_status_flash("已复制链接");
+          page_menu_open.set(false);
+        },
+      ))
+      .child(menu_row(
+        "page-menu-copy-path",
+        "复制页面路径",
+        dark_mode,
+        move || {
+          let mut segs: Vec<String> = Vec::new();
+          let ws = ws_name_sig.get_untracked();
+          if !ws.trim().is_empty() {
+            segs.push(ws.trim().to_string());
           }
-        }
-        if !segs.is_empty() {
-          set_clipboard(segs.join("/"));
-          br_path.set_status_flash("已复制页面路径");
-        }
-        page_menu_open.set(false);
-      }))
+          for part in folder_name_sig.get_untracked().split(" > ") {
+            let p = part.trim();
+            if !p.is_empty() {
+              segs.push(p.to_string());
+            }
+          }
+          if !segs.is_empty() {
+            set_clipboard(segs.join("/"));
+            br_path.set_status_flash("已复制页面路径");
+          }
+          page_menu_open.set(false);
+        },
+      ))
       .child(menu_sep(dark_mode));
   }
 
@@ -242,43 +257,83 @@ pub(crate) fn page_more_menu_view(
           },
         ))
         .child(menu_sep(dark_mode))
-        .child(menu_row("page-menu-copy-md", "复制页面内容", dark_mode, move || {
-          set_clipboard(bridge.export_markdown());
-          bridge.set_status_flash("已复制页面内容");
-          page_menu_open.set(false);
-        }))
+        .child(menu_row(
+          "page-menu-copy-md",
+          "复制页面内容",
+          dark_mode,
+          move || {
+            set_clipboard(bridge.export_markdown());
+            bridge.set_status_flash("已复制页面内容");
+            page_menu_open.set(false);
+          },
+        ))
         .child(menu_sep(dark_mode))
-        .child(menu_row("page-menu-export-zip", "导出(ZIP,含图片)", dark_mode, move || {
-          on_zip();
-          page_menu_open.set(false);
-        }))
-        .child(menu_row("page-menu-export-html", "导出为 HTML", dark_mode, move || {
-          on_html();
-          page_menu_open.set(false);
-        }))
-        .child(menu_row("page-menu-export-pdf", "导出为 PDF", dark_mode, move || {
-          on_pdf();
-          page_menu_open.set(false);
-        }))
+        .child(menu_row(
+          "page-menu-export-zip",
+          "导出(ZIP,含图片)",
+          dark_mode,
+          move || {
+            on_zip();
+            page_menu_open.set(false);
+          },
+        ))
+        .child(menu_row(
+          "page-menu-export-html",
+          "导出为 HTML",
+          dark_mode,
+          move || {
+            on_html();
+            page_menu_open.set(false);
+          },
+        ))
+        .child(menu_row(
+          "page-menu-export-pdf",
+          "导出为 PDF",
+          dark_mode,
+          move || {
+            on_pdf();
+            page_menu_open.set(false);
+          },
+        ))
         .child(menu_sep(dark_mode))
-        .child(menu_row("page-menu-import-md", "导入 Markdown…", dark_mode, move || {
-          on_import();
-          page_menu_open.set(false);
-        }))
+        .child(menu_row(
+          "page-menu-import-md",
+          "导入 Markdown…",
+          dark_mode,
+          move || {
+            on_import();
+            page_menu_open.set(false);
+          },
+        ))
         .child(menu_sep(dark_mode))
-        .child(menu_row("page-menu-version-history", "版本历史", dark_mode, move || {
-          on_ver();
-          page_menu_open.set(false);
-        }))
-        .child(menu_row("page-menu-snapshot", "保存检查点", dark_mode, move || {
-          on_snap();
-          page_menu_open.set(false);
-        }))
+        .child(menu_row(
+          "page-menu-version-history",
+          "版本历史",
+          dark_mode,
+          move || {
+            on_ver();
+            page_menu_open.set(false);
+          },
+        ))
+        .child(menu_row(
+          "page-menu-snapshot",
+          "保存检查点",
+          dark_mode,
+          move || {
+            on_snap();
+            page_menu_open.set(false);
+          },
+        ))
         .child(menu_sep(dark_mode))
-        .child(menu_row("page-menu-trash", "移入回收站", dark_mode, move || {
-          on_trash();
-          page_menu_open.set(false);
-        })),
+        .child(menu_row(
+          "page-menu-trash",
+          "移入回收站",
+          dark_mode,
+          move || {
+            on_trash();
+            page_menu_open.set(false);
+          },
+        )),
     )
 }
 
@@ -556,223 +611,236 @@ pub(crate) fn bubble_menu_view(
   link_draft: Signal<String>,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
-  when(move || has_text_selection.get(), move || {
-    let active_marks = bridge.active_marks_signal();
-    let active_kind = bridge.active_kind_signal();
-    let active_level = bridge.active_level_signal();
-    let ai_enabled = header.ai_enabled;
-    let on_ai = header.on_inline_ai.clone();
+  when(
+    move || has_text_selection.get(),
+    move || {
+      let active_marks = bridge.active_marks_signal();
+      let active_kind = bridge.active_kind_signal();
+      let active_level = bridge.active_level_signal();
+      let ai_enabled = header.ai_enabled;
+      let on_ai = header.on_inline_ai.clone();
 
-    let b_bold = bridge.clone();
-    let b_italic = bridge.clone();
-    let b_strike = bridge.clone();
-    let b_highlight = bridge.clone();
-    let b_code = bridge.clone();
-    let b_link = bridge.clone();
-    let b_h1 = bridge.clone();
-    let b_h2 = bridge.clone();
-    let b_h3 = bridge.clone();
-    let b_para = bridge.clone();
-    let b_bullet = bridge.clone();
-    let b_ordered = bridge.clone();
-    let b_todo = bridge.clone();
-    let b_outdent = bridge.clone();
-    let b_indent = bridge.clone();
-    let b_quote = bridge.clone();
-    let b_code_blk = bridge.clone();
-    let b_ai = bridge.clone();
+      let b_bold = bridge.clone();
+      let b_italic = bridge.clone();
+      let b_strike = bridge.clone();
+      let b_highlight = bridge.clone();
+      let b_code = bridge.clone();
+      let b_link = bridge.clone();
+      let b_h1 = bridge.clone();
+      let b_h2 = bridge.clone();
+      let b_h3 = bridge.clone();
+      let b_para = bridge.clone();
+      let b_bullet = bridge.clone();
+      let b_ordered = bridge.clone();
+      let b_todo = bridge.clone();
+      let b_outdent = bridge.clone();
+      let b_indent = bridge.clone();
+      let b_quote = bridge.clone();
+      let b_code_blk = bridge.clone();
+      let b_ai = bridge.clone();
 
-    view()
-      .test_id("editor-bubble-menu")
-      .flex_row()
-      .items_center()
-      .gap(px(2.0))
-      .px_1()
-      .py_1()
-      .rounded(px(8.0))
-      .border_1()
-      .border_color(move || palette(dark_mode.get()).border_normal)
-      .bg(move || palette(dark_mode.get()).surface_overlay)
-      .child(bubble_btn(
-        "bubble-bold",
-        "加粗",
-        dark_mode,
-        computed(move || active_marks.get().iter().any(|m| m == "bold" || m == "strong")),
-        move || b_bold.toggle_mark("bold"),
-        mica_icons::bold_icon,
-      ))
-      .child(bubble_btn(
-        "bubble-italic",
-        "斜体",
-        dark_mode,
-        computed(move || active_marks.get().iter().any(|m| m == "italic" || m == "em")),
-        move || b_italic.toggle_mark("italic"),
-        mica_icons::italic_icon,
-      ))
-      .child(bubble_btn(
-        "bubble-strike",
-        "删除线",
-        dark_mode,
-        computed(move || active_marks.get().iter().any(|m| m == "strike")),
-        move || b_strike.toggle_mark("strike"),
-        mica_icons::strikethrough_icon,
-      ))
-      .child(bubble_btn(
-        "bubble-highlight",
-        "高亮",
-        dark_mode,
-        computed(move || active_marks.get().iter().any(|m| m == "highlight")),
-        move || b_highlight.toggle_mark("highlight"),
-        mica_icons::highlight_icon,
-      ))
-      .child(bubble_btn(
-        "bubble-code",
-        "行内代码",
-        dark_mode,
-        computed(move || active_marks.get().iter().any(|m| m == "code")),
-        move || b_code.toggle_mark("code"),
-        mica_icons::code_icon,
-      ))
-      .child(bubble_btn(
-        "bubble-link",
-        "链接",
-        dark_mode,
-        computed(move || active_marks.get().iter().any(|m| m == "link")),
-        move || {
-          link_draft.set(b_link.current_link_href().unwrap_or_default());
-          link_prompt_open.set(true);
-        },
-        mica_icons::link_icon,
-      ))
-      .child(toolbar_sep(dark_mode))
-      .child(bubble_btn(
-        "bubble-h1",
-        "一级标题",
-        dark_mode,
-        computed(move || active_kind.get() == "heading" && active_level.get() == 1),
-        move || toggle_block_type(&b_h1, "heading", Some(1)),
-        |c| mica_icons::heading_box("1", c),
-      ))
-      .child(bubble_btn(
-        "bubble-h2",
-        "二级标题",
-        dark_mode,
-        computed(move || active_kind.get() == "heading" && active_level.get() == 2),
-        move || toggle_block_type(&b_h2, "heading", Some(2)),
-        |c| mica_icons::heading_box("2", c),
-      ))
-      .child(bubble_btn(
-        "bubble-h3",
-        "三级标题",
-        dark_mode,
-        computed(move || active_kind.get() == "heading" && active_level.get() == 3),
-        move || toggle_block_type(&b_h3, "heading", Some(3)),
-        |c| mica_icons::heading_box("3", c),
-      ))
-      .child(bubble_btn(
-        "bubble-para",
-        "正文",
-        dark_mode,
-        computed(move || active_kind.get() == "paragraph"),
-        move || b_para.set_block_type("paragraph", None),
-        mica_icons::align_text,
-      ))
-      .child(bubble_btn(
-        "bubble-bullet",
-        "无序列表",
-        dark_mode,
-        computed(move || matches!(active_kind.get().as_str(), "bulleted_list" | "bulletList")),
-        move || toggle_block_type(&b_bullet, "bulleted_list", None),
-        mica_icons::list_bullet,
-      ))
-      .child(bubble_btn(
-        "bubble-ordered",
-        "有序列表",
-        dark_mode,
-        computed(move || matches!(active_kind.get().as_str(), "numbered_list" | "orderedList")),
-        move || toggle_block_type(&b_ordered, "numbered_list", None),
-        mica_icons::list_ordered,
-      ))
-      .child(bubble_btn(
-        "bubble-todo",
-        "待办",
-        dark_mode,
-        computed(move || matches!(active_kind.get().as_str(), "todo" | "taskItem")),
-        move || toggle_block_type(&b_todo, "todo", None),
-        mica_icons::todo_box,
-      ))
-      .child(bubble_btn(
-        "bubble-outdent",
-        "减少缩进 (Shift+Tab)",
-        dark_mode,
-        computed(|| false),
-        move || {
-          b_outdent.dispatch(EditorCommand::Indent { delta: -1 });
-          b_outdent.request_focus();
-        },
-        mica_icons::indent_decrease,
-      ))
-      .child(bubble_btn(
-        "bubble-indent",
-        "增加缩进 (Tab)",
-        dark_mode,
-        computed(|| false),
-        move || {
-          b_indent.dispatch(EditorCommand::Indent { delta: 1 });
-          b_indent.request_focus();
-        },
-        mica_icons::indent_increase,
-      ))
-      .child(bubble_btn(
-        "bubble-quote",
-        "引用",
-        dark_mode,
-        computed(move || matches!(active_kind.get().as_str(), "quote" | "blockquote")),
-        move || toggle_block_type(&b_quote, "quote", None),
-        mica_icons::quote_icon,
-      ))
-      .child(bubble_btn(
-        "bubble-code-block",
-        "代码块",
-        dark_mode,
-        computed(move || active_kind.get() == "code_block"),
-        move || b_code_blk.insert_custom_block("code_block", "", None),
-        terminal_icon,
-      ))
-      .child(when(move || ai_enabled.get(), {
-        let on_ai = on_ai.clone();
-        let b_ai = b_ai.clone();
-        move || {
+      view()
+        .test_id("editor-bubble-menu")
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .px_1()
+        .py_1()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || palette(dark_mode.get()).border_normal)
+        .bg(move || palette(dark_mode.get()).surface_overlay)
+        .child(bubble_btn(
+          "bubble-bold",
+          "加粗",
+          dark_mode,
+          computed(move || {
+            active_marks
+              .get()
+              .iter()
+              .any(|m| m == "bold" || m == "strong")
+          }),
+          move || b_bold.toggle_mark("bold"),
+          mica_icons::bold_icon,
+        ))
+        .child(bubble_btn(
+          "bubble-italic",
+          "斜体",
+          dark_mode,
+          computed(move || {
+            active_marks
+              .get()
+              .iter()
+              .any(|m| m == "italic" || m == "em")
+          }),
+          move || b_italic.toggle_mark("italic"),
+          mica_icons::italic_icon,
+        ))
+        .child(bubble_btn(
+          "bubble-strike",
+          "删除线",
+          dark_mode,
+          computed(move || active_marks.get().iter().any(|m| m == "strike")),
+          move || b_strike.toggle_mark("strike"),
+          mica_icons::strikethrough_icon,
+        ))
+        .child(bubble_btn(
+          "bubble-highlight",
+          "高亮",
+          dark_mode,
+          computed(move || active_marks.get().iter().any(|m| m == "highlight")),
+          move || b_highlight.toggle_mark("highlight"),
+          mica_icons::highlight_icon,
+        ))
+        .child(bubble_btn(
+          "bubble-code",
+          "行内代码",
+          dark_mode,
+          computed(move || active_marks.get().iter().any(|m| m == "code")),
+          move || b_code.toggle_mark("code"),
+          mica_icons::code_icon,
+        ))
+        .child(bubble_btn(
+          "bubble-link",
+          "链接",
+          dark_mode,
+          computed(move || active_marks.get().iter().any(|m| m == "link")),
+          move || {
+            link_draft.set(b_link.current_link_href().unwrap_or_default());
+            link_prompt_open.set(true);
+          },
+          mica_icons::link_icon,
+        ))
+        .child(toolbar_sep(dark_mode))
+        .child(bubble_btn(
+          "bubble-h1",
+          "一级标题",
+          dark_mode,
+          computed(move || active_kind.get() == "heading" && active_level.get() == 1),
+          move || toggle_block_type(&b_h1, "heading", Some(1)),
+          |c| mica_icons::heading_box("1", c),
+        ))
+        .child(bubble_btn(
+          "bubble-h2",
+          "二级标题",
+          dark_mode,
+          computed(move || active_kind.get() == "heading" && active_level.get() == 2),
+          move || toggle_block_type(&b_h2, "heading", Some(2)),
+          |c| mica_icons::heading_box("2", c),
+        ))
+        .child(bubble_btn(
+          "bubble-h3",
+          "三级标题",
+          dark_mode,
+          computed(move || active_kind.get() == "heading" && active_level.get() == 3),
+          move || toggle_block_type(&b_h3, "heading", Some(3)),
+          |c| mica_icons::heading_box("3", c),
+        ))
+        .child(bubble_btn(
+          "bubble-para",
+          "正文",
+          dark_mode,
+          computed(move || active_kind.get() == "paragraph"),
+          move || b_para.set_block_type("paragraph", None),
+          mica_icons::align_text,
+        ))
+        .child(bubble_btn(
+          "bubble-bullet",
+          "无序列表",
+          dark_mode,
+          computed(move || matches!(active_kind.get().as_str(), "bulleted_list" | "bulletList")),
+          move || toggle_block_type(&b_bullet, "bulleted_list", None),
+          mica_icons::list_bullet,
+        ))
+        .child(bubble_btn(
+          "bubble-ordered",
+          "有序列表",
+          dark_mode,
+          computed(move || matches!(active_kind.get().as_str(), "numbered_list" | "orderedList")),
+          move || toggle_block_type(&b_ordered, "numbered_list", None),
+          mica_icons::list_ordered,
+        ))
+        .child(bubble_btn(
+          "bubble-todo",
+          "待办",
+          dark_mode,
+          computed(move || matches!(active_kind.get().as_str(), "todo" | "taskItem")),
+          move || toggle_block_type(&b_todo, "todo", None),
+          mica_icons::todo_box,
+        ))
+        .child(bubble_btn(
+          "bubble-outdent",
+          "减少缩进 (Shift+Tab)",
+          dark_mode,
+          computed(|| false),
+          move || {
+            b_outdent.dispatch(EditorCommand::Indent { delta: -1 });
+            b_outdent.request_focus();
+          },
+          mica_icons::indent_decrease,
+        ))
+        .child(bubble_btn(
+          "bubble-indent",
+          "增加缩进 (Tab)",
+          dark_mode,
+          computed(|| false),
+          move || {
+            b_indent.dispatch(EditorCommand::Indent { delta: 1 });
+            b_indent.request_focus();
+          },
+          mica_icons::indent_increase,
+        ))
+        .child(bubble_btn(
+          "bubble-quote",
+          "引用",
+          dark_mode,
+          computed(move || matches!(active_kind.get().as_str(), "quote" | "blockquote")),
+          move || toggle_block_type(&b_quote, "quote", None),
+          mica_icons::quote_icon,
+        ))
+        .child(bubble_btn(
+          "bubble-code-block",
+          "代码块",
+          dark_mode,
+          computed(move || active_kind.get() == "code_block"),
+          move || b_code_blk.insert_custom_block("code_block", "", None),
+          terminal_icon,
+        ))
+        .child(when(move || ai_enabled.get(), {
           let on_ai = on_ai.clone();
           let b_ai = b_ai.clone();
-          view()
-            .flex_row()
-            .items_center()
-            .child(toolbar_sep(dark_mode))
-            .child(
-              button()
-                .test_id("bubble-ai")
-                .accessibility_label("用 AI 改写所选")
-                .h(px(26.0))
-                .px_2()
-                .flex_row()
-                .items_center()
-                .gap(px(4.0))
-                .rounded(px(5.0))
-                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                .on_press(move || on_ai(b_ai.selected_text()))
-                .child(dynamic(move || {
-                  mica_icons::sparkles_icon(palette(dark_mode.get()).accent_hex)
-                }))
-                .child(
-                  text("用 AI 改写所选")
-                    .text_size(px(11.5))
-                    .text_color(move || palette(dark_mode.get()).text_primary),
-                ),
-            )
-        }
-      }))
-  })
+          move || {
+            let on_ai = on_ai.clone();
+            let b_ai = b_ai.clone();
+            view()
+              .flex_row()
+              .items_center()
+              .child(toolbar_sep(dark_mode))
+              .child(
+                button()
+                  .test_id("bubble-ai")
+                  .accessibility_label("用 AI 改写所选")
+                  .h(px(26.0))
+                  .px_2()
+                  .flex_row()
+                  .items_center()
+                  .gap(px(4.0))
+                  .rounded(px(5.0))
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || on_ai(b_ai.selected_text()))
+                  .child(dynamic(move || {
+                    mica_icons::sparkles_icon(palette(dark_mode.get()).accent_hex)
+                  }))
+                  .child(
+                    text("用 AI 改写所选")
+                      .text_size(px(11.5))
+                      .text_color(move || palette(dark_mode.get()).text_primary),
+                  ),
+              )
+          }
+        }))
+    },
+  )
 }
 
 fn bubble_btn<F, I>(
@@ -825,7 +893,9 @@ fn local_stroked(size_px: f32, color: &str, inner: &str) -> Svg {
   let doc = format!(
     r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"##
   );
-  svg(ImageSrc::svg_markup(&doc)).w(px(size_px)).h(px(size_px))
+  svg(ImageSrc::svg_markup(&doc))
+    .w(px(size_px))
+    .h(px(size_px))
 }
 
 pub(crate) fn terminal_icon(color: &str) -> Svg {
@@ -894,7 +964,15 @@ where
   F: Fn(&'static str) -> I + 'static,
   I: IntoElement + 'static,
 {
-  toolbar_btn_inner(tid, a11y, Some(el_ref), dark_mode, active, on_click, icon_fn)
+  toolbar_btn_inner(
+    tid,
+    a11y,
+    Some(el_ref),
+    dark_mode,
+    active,
+    on_click,
+    icon_fn,
+  )
 }
 
 fn toolbar_btn_inner<F, I>(
@@ -1109,153 +1187,157 @@ pub(crate) fn editor_context_menu_overlay(
   _viewport_bounds: Signal<(f32, f32)>,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
-  when(move || menu_pos.get().is_some(), move || {
-    let Some((raw_x, raw_y)) = menu_pos.get() else {
-      return view().into_element();
-    };
-    let has_sel = has_selection.get();
-    let show_comment = has_sel && is_cloud.get();
-    let (b_cp, b_ct, b_ps, b_pp, b_sa) = (
-      bridge.clone(),
-      bridge.clone(),
-      bridge.clone(),
-      bridge.clone(),
-      bridge.clone(),
-    );
-    let on_comment = header.on_toggle_comments.clone();
+  when(
+    move || menu_pos.get().is_some(),
+    move || {
+      let Some((raw_x, raw_y)) = menu_pos.get() else {
+        return view().into_element();
+      };
+      let has_sel = has_selection.get();
+      let show_comment = has_sel && is_cloud.get();
+      let (b_cp, b_ct, b_ps, b_pp, b_sa) = (
+        bridge.clone(),
+        bridge.clone(),
+        bridge.clone(),
+        bridge.clone(),
+        bridge.clone(),
+      );
+      let on_comment = header.on_toggle_comments.clone();
 
-    let ctx_btn = move |tid: &'static str, label: &'static str, enabled: bool, on_act: Rc<dyn Fn()>| {
-      button()
-        .test_id(tid)
-        .accessibility_label(label)
-        .w_full()
-        .px_3()
-        .py_1()
-        .rounded(px(6.0))
-        .hover(move |s| {
-          if enabled {
-            s.bg(palette(dark_mode.get_untracked()).surface_hover)
-          } else {
-            s
-          }
-        })
-        .on_press(move || {
-          if enabled {
-            on_act();
-          }
-        })
-        .child(
-          text(label)
-            .text_size(px(12.5))
-            .text_color(move || {
+      let ctx_btn =
+        move |tid: &'static str, label: &'static str, enabled: bool, on_act: Rc<dyn Fn()>| {
+          button()
+            .test_id(tid)
+            .accessibility_label(label)
+            .w_full()
+            .px_3()
+            .py_1()
+            .rounded(px(6.0))
+            .hover(move |s| {
+              if enabled {
+                s.bg(palette(dark_mode.get_untracked()).surface_hover)
+              } else {
+                s
+              }
+            })
+            .on_press(move || {
+              if enabled {
+                on_act();
+              }
+            })
+            .child(text(label).text_size(px(12.5)).text_color(move || {
               let p = palette(dark_mode.get());
-              if enabled { p.text_primary } else { p.text_ghost }
-            }),
-        )
-    };
+              if enabled {
+                p.text_primary
+              } else {
+                p.text_ghost
+              }
+            }))
+        };
 
-    let mut card = view()
-      .test_id("editor-context-menu")
-      .w(px(196.0))
-      .p_1()
-      .gap(px(2.0))
-      .rounded(px(8.0))
-      .border_1()
-      .border_color(move || palette(dark_mode.get()).border_normal)
-      .bg(move || palette(dark_mode.get()).surface_overlay)
-      .shadow_md()
-      .child(ctx_btn(
-        "ed-ctx-copy",
-        "复制",
-        has_sel,
-        Rc::new(move || {
-          if let Some(payload) = b_cp.copy_selection() {
-            write_rich_clipboard(payload);
-            b_cp.set_status_flash("已复制");
-          }
-          menu_pos.set(None);
-        }),
-      ))
-      .child(ctx_btn(
-        "ed-ctx-cut",
-        "剪切",
-        has_sel,
-        Rc::new(move || {
-          if let Some(payload) = b_ct.copy_selection() {
-            write_rich_clipboard(payload);
-            b_ct.dispatch(EditorCommand::DeleteBackward);
-            b_ct.set_status_flash("已剪切");
-          }
-          menu_pos.set(None);
-        }),
-      ));
-    if show_comment {
-      card = card.child(ctx_btn(
-        "ed-ctx-comment",
-        "添加评论",
-        true,
-        Rc::new(move || {
-          menu_pos.set(None);
-          on_comment();
-        }),
-      ));
-    }
-    card = card
-      .child(menu_sep(dark_mode))
-      .child(ctx_btn(
-        "ed-ctx-paste",
-        "粘贴",
-        true,
-        Rc::new(move || {
-          menu_pos.set(None);
-          let br = b_ps.clone();
-          spawn(async move {
-            let txt = clipboard_string().await;
-            let html = crate::clipboard_platform::read_windows_cf_html(&txt).unwrap_or_default();
-            if !txt.is_empty() || !html.is_empty() {
-              br.paste_clipboard(&txt, &html, false);
+      let mut card = view()
+        .test_id("editor-context-menu")
+        .w(px(196.0))
+        .p_1()
+        .gap(px(2.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || palette(dark_mode.get()).border_normal)
+        .bg(move || palette(dark_mode.get()).surface_overlay)
+        .shadow_md()
+        .child(ctx_btn(
+          "ed-ctx-copy",
+          "复制",
+          has_sel,
+          Rc::new(move || {
+            if let Some(payload) = b_cp.copy_selection() {
+              write_rich_clipboard(payload);
+              b_cp.set_status_flash("已复制");
             }
-            br.request_focus();
-          });
-        }),
-      ))
-      .child(ctx_btn(
-        "ed-ctx-paste-plain",
-        "粘贴为纯文本",
-        true,
-        Rc::new(move || {
-          menu_pos.set(None);
-          let br = b_pp.clone();
-          spawn(async move {
-            let txt = clipboard_string().await;
-            if !txt.is_empty() {
-              br.paste_clipboard(&txt, "", true);
+            menu_pos.set(None);
+          }),
+        ))
+        .child(ctx_btn(
+          "ed-ctx-cut",
+          "剪切",
+          has_sel,
+          Rc::new(move || {
+            if let Some(payload) = b_ct.copy_selection() {
+              write_rich_clipboard(payload);
+              b_ct.dispatch(EditorCommand::DeleteBackward);
+              b_ct.set_status_flash("已剪切");
             }
-            br.request_focus();
-          });
-        }),
-      ))
-      .child(menu_sep(dark_mode))
-      .child(ctx_btn(
-        "ed-ctx-select-all",
-        "全选",
-        true,
-        Rc::new(move || {
-          menu_pos.set(None);
-          b_sa.select_all();
-          b_sa.request_focus();
-        }),
-      ));
+            menu_pos.set(None);
+          }),
+        ));
+      if show_comment {
+        card = card.child(ctx_btn(
+          "ed-ctx-comment",
+          "添加评论",
+          true,
+          Rc::new(move || {
+            menu_pos.set(None);
+            on_comment();
+          }),
+        ));
+      }
+      card = card
+        .child(menu_sep(dark_mode))
+        .child(ctx_btn(
+          "ed-ctx-paste",
+          "粘贴",
+          true,
+          Rc::new(move || {
+            menu_pos.set(None);
+            let br = b_ps.clone();
+            spawn(async move {
+              let txt = clipboard_string().await;
+              let html = crate::clipboard_platform::read_windows_cf_html(&txt).unwrap_or_default();
+              if !txt.is_empty() || !html.is_empty() {
+                br.paste_clipboard(&txt, &html, false);
+              }
+              br.request_focus();
+            });
+          }),
+        ))
+        .child(ctx_btn(
+          "ed-ctx-paste-plain",
+          "粘贴为纯文本",
+          true,
+          Rc::new(move || {
+            menu_pos.set(None);
+            let br = b_pp.clone();
+            spawn(async move {
+              let txt = clipboard_string().await;
+              if !txt.is_empty() {
+                br.paste_clipboard(&txt, "", true);
+              }
+              br.request_focus();
+            });
+          }),
+        ))
+        .child(menu_sep(dark_mode))
+        .child(ctx_btn(
+          "ed-ctx-select-all",
+          "全选",
+          true,
+          Rc::new(move || {
+            menu_pos.set(None);
+            b_sa.select_all();
+            b_sa.request_focus();
+          }),
+        ));
 
-    overlay()
-      .anchor_point(move || point(px(raw_x.max(8.0)), px(raw_y.max(8.0))))
-      .placement(Placement::Bottom)
-      .align(Align::Start)
-      .offset(px(2.0))
-      .margin(px(8.0))
-      .on_press_outside(move |_: &Point<Points>| menu_pos.set(None))
-      .on_cancel(move || menu_pos.set(None))
-      .child(card)
-      .into_element()
-  })
+      overlay()
+        .anchor_point(move || point(px(raw_x.max(8.0)), px(raw_y.max(8.0))))
+        .placement(Placement::Bottom)
+        .align(Align::Start)
+        .offset(px(2.0))
+        .margin(px(8.0))
+        .on_press_outside(move |_: &Point<Points>| menu_pos.set(None))
+        .on_cancel(move || menu_pos.set(None))
+        .child(card)
+        .into_element()
+    },
+  )
 }

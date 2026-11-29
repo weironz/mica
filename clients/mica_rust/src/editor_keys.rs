@@ -16,7 +16,7 @@ use crate::{
   editor_bridge::MicaDocumentBridge,
   editor_positioning::move_caret_vertical_preserving_x,
   editor_slash::{SlashItem, extract_slash_query, filter_slash_items},
-  editor_view::{ImeSinkState, SLASH_MENU_WIDTH, SINK_LIMIT, SlashMenuSignals},
+  editor_view::{ImeSinkState, SINK_LIMIT, SLASH_MENU_WIDTH, SlashMenuSignals},
   text_geometry::VisibleLayoutCache,
 };
 
@@ -174,7 +174,11 @@ pub(crate) fn try_backspace_to_title(
 ) -> bool {
   let sel = bridge.selection();
   let first = bridge.block_at(0);
-  if !should_backspace_to_title(show_page_title.get_untracked(), sel.as_ref(), first.as_ref()) {
+  if !should_backspace_to_title(
+    show_page_title.get_untracked(),
+    sel.as_ref(),
+    first.as_ref(),
+  ) {
     return false;
   }
   // Exact inverse of Title Enter (aligned with `origin/main` 2026-08-28 fix):
@@ -214,8 +218,8 @@ pub(crate) fn handle_clipboard_paste(
     p.html.clone()
   };
 
-  let is_data_table_html = !html.is_empty()
-    && crate::clipboard_platform::clipboard_html_is_data_table(&html);
+  let is_data_table_html =
+    !html.is_empty() && crate::clipboard_platform::clipboard_html_is_data_table(&html);
 
   // 1. Pasted image bytes (screenshot / copy image from browser or app):
   //    uploads to cloud storage (getting `file_id`) when signed in, or stores in
@@ -286,8 +290,7 @@ pub(crate) fn handle_clipboard_paste(
   }
 
   // 3. Same-workspace Mica blob URL: reuse `file_id` directly.
-  if html.is_empty()
-    && crate::image_blocks::try_handle_pasted_image_url(&p.text, bridge, image_ctx)
+  if html.is_empty() && crate::image_blocks::try_handle_pasted_image_url(&p.text, bridge, image_ctx)
   {
     sync_slash_palette_from_caret(bridge, slash, ai_enabled);
     return;
@@ -381,7 +384,9 @@ pub(crate) fn handle_editor_key(
       }
     }
     EditorKeyAction::Backspace => {
-      if let Some((img_idx, _, _)) = crate::image_blocks::selected_single_image_block(bridge, image_ctx) {
+      if let Some((img_idx, _, _)) =
+        crate::image_blocks::selected_single_image_block(bridge, image_ctx)
+      {
         bridge.delete_block_and_focus_neighbor(img_idx);
         sync_slash_palette_from_caret(bridge, slash, ai_enabled);
         return;
@@ -400,7 +405,9 @@ pub(crate) fn handle_editor_key(
       sync_slash_palette_from_caret(bridge, slash, ai_enabled);
     }
     EditorKeyAction::Delete => {
-      if let Some((img_idx, _, _)) = crate::image_blocks::selected_single_image_block(bridge, image_ctx) {
+      if let Some((img_idx, _, _)) =
+        crate::image_blocks::selected_single_image_block(bridge, image_ctx)
+      {
         bridge.delete_block_and_focus_neighbor(img_idx);
         sync_slash_palette_from_caret(bridge, slash, ai_enabled);
         return;
@@ -441,7 +448,9 @@ pub(crate) fn handle_editor_key(
       bridge.select_all();
     }
     EditorKeyAction::Copy => {
-      if let Some((_, _, resolved)) = crate::image_blocks::selected_single_image_block(bridge, image_ctx) {
+      if let Some((_, _, resolved)) =
+        crate::image_blocks::selected_single_image_block(bridge, image_ctx)
+      {
         crate::image_blocks::copy_image_from_user_action(resolved, image_ctx.clone());
         return;
       }
@@ -451,7 +460,9 @@ pub(crate) fn handle_editor_key(
       }
     }
     EditorKeyAction::Cut => {
-      if let Some((_, bid, resolved)) = crate::image_blocks::selected_single_image_block(bridge, image_ctx) {
+      if let Some((_, bid, resolved)) =
+        crate::image_blocks::selected_single_image_block(bridge, image_ctx)
+      {
         crate::image_blocks::cut_image_block(bridge.clone(), bid, resolved, image_ctx.clone());
         return;
       }
@@ -525,7 +536,11 @@ fn move_caret_horizontal(bridge: &MicaDocumentBridge, dir: i32, shift: bool, wor
     return;
   };
   if !shift && !sel.is_collapsed() {
-    let target = if dir < 0 { sel.start_pos() } else { sel.end_pos() };
+    let target = if dir < 0 {
+      sel.start_pos()
+    } else {
+      sel.end_pos()
+    };
     bridge.set_selection(DocSelection::caret(target.node, target.offset));
     return;
   }
@@ -583,7 +598,11 @@ fn prev_word_boundary(text: &str, u16_off: u32) -> u32 {
   while i > 0 && !chars[i - 1].1.is_whitespace() {
     i -= 1;
   }
-  let byte_idx = if i < chars.len() { chars[i].0 } else { prefix.len() };
+  let byte_idx = if i < chars.len() {
+    chars[i].0
+  } else {
+    prefix.len()
+  };
   utf16_len(&prefix[..byte_idx])
 }
 
@@ -598,7 +617,11 @@ fn next_word_boundary(text: &str, u16_off: u32) -> u32 {
   while i < chars.len() && chars[i].1.is_whitespace() {
     i += 1;
   }
-  let byte_idx = if i < chars.len() { chars[i].0 } else { suffix.len() };
+  let byte_idx = if i < chars.len() {
+    chars[i].0
+  } else {
+    suffix.len()
+  };
   u16_off + utf16_len(&suffix[..byte_idx])
 }
 
@@ -611,8 +634,8 @@ pub(crate) fn close_slash(slash: SlashMenuSignals) {
 
 pub(crate) fn update_slash_anchor(_bridge: &MicaDocumentBridge, slash: SlashMenuSignals) {
   let (box_w, _box_h) = slash.box_size.get_untracked();
-  let left = ((box_w - SLASH_MENU_WIDTH) * 0.5)
-    .clamp(16.0, (box_w - SLASH_MENU_WIDTH - 16.0).max(16.0));
+  let left =
+    ((box_w - SLASH_MENU_WIDTH) * 0.5).clamp(16.0, (box_w - SLASH_MENU_WIDTH - 16.0).max(16.0));
   slash.anchor.set((left, 64.0));
 }
 
@@ -654,7 +677,10 @@ pub(crate) fn sync_slash_palette_from_caret(
   }
   let focus = sel.focus_pos();
   if let Some(block) = bridge.block_at(focus.node)
-    && !matches!(block.kind.as_str(), "code_block" | "table" | "image" | "divider" | "math_block")
+    && !matches!(
+      block.kind.as_str(),
+      "code_block" | "table" | "image" | "divider" | "math_block"
+    )
   {
     let before = utf16_slice(&block.text, 0, focus.offset);
     if let Some((_, query)) = extract_slash_query(before) {
@@ -697,4 +723,3 @@ pub(crate) fn execute_slash_item(
   }
   bridge.replace_slash_token_and_apply(item.kind, item.level, item.alert, item.template);
 }
-

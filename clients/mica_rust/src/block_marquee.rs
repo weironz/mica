@@ -175,7 +175,10 @@ mod tests {
       (2, RectF::new(100.0, 80.0, 700.0, 110.0)),
     ];
     let left_strip = RectF::from_points(90.0, 10.0, 150.0, 90.0);
-    assert_eq!(hit_block_range(left_strip, &narrow_miss_middle), Some((0, 2)));
+    assert_eq!(
+      hit_block_range(left_strip, &narrow_miss_middle),
+      Some((0, 2))
+    );
 
     // Miss all blocks
     let miss = RectF::from_points(10.0, 10.0, 50.0, 90.0);
@@ -191,23 +194,43 @@ mod tests {
     let c_bottom = 450.0;
 
     // Blank left and right margins (seamless all the way up to content_left / content_right)
-    assert!(starts_marquee_in_margin(50.0, 100.0, w, c_left, c_right, c_bottom));
-    assert!(starts_marquee_in_margin(192.0, 100.0, w, c_left, c_right, c_bottom));
-    assert!(starts_marquee_in_margin(1006.0, 100.0, w, c_left, c_right, c_bottom));
-    assert!(starts_marquee_in_margin(1050.0, 100.0, w, c_left, c_right, c_bottom));
+    assert!(starts_marquee_in_margin(
+      50.0, 100.0, w, c_left, c_right, c_bottom
+    ));
+    assert!(starts_marquee_in_margin(
+      192.0, 100.0, w, c_left, c_right, c_bottom
+    ));
+    assert!(starts_marquee_in_margin(
+      1006.0, 100.0, w, c_left, c_right, c_bottom
+    ));
+    assert!(starts_marquee_in_margin(
+      1050.0, 100.0, w, c_left, c_right, c_bottom
+    ));
 
     // Right 16px scrollbar strip excluded (> 1184)
-    assert!(!starts_marquee_in_margin(1190.0, 100.0, w, c_left, c_right, c_bottom));
+    assert!(!starts_marquee_in_margin(
+      1190.0, 100.0, w, c_left, c_right, c_bottom
+    ));
 
     // Left & right 24px gutters inside content column start marquee
-    assert!(starts_marquee_in_margin(210.0, 100.0, w, c_left, c_right, c_bottom));
-    assert!(starts_marquee_in_margin(990.0, 100.0, w, c_left, c_right, c_bottom));
+    assert!(starts_marquee_in_margin(
+      210.0, 100.0, w, c_left, c_right, c_bottom
+    ));
+    assert!(starts_marquee_in_margin(
+      990.0, 100.0, w, c_left, c_right, c_bottom
+    ));
 
     // Inside prose text body -> normal text selection (false)
-    assert!(!starts_marquee_in_margin(350.0, 100.0, w, c_left, c_right, c_bottom));
-    assert!(!starts_marquee_in_margin(950.0, 100.0, w, c_left, c_right, c_bottom));
+    assert!(!starts_marquee_in_margin(
+      350.0, 100.0, w, c_left, c_right, c_bottom
+    ));
+    assert!(!starts_marquee_in_margin(
+      950.0, 100.0, w, c_left, c_right, c_bottom
+    ));
 
     // Below content_bottom inside content column -> starts marquee (true)
-    assert!(starts_marquee_in_margin(350.0, 480.0, w, c_left, c_right, c_bottom));
+    assert!(starts_marquee_in_margin(
+      350.0, 480.0, w, c_left, c_right, c_bottom
+    ));
   }
 }

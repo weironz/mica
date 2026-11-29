@@ -304,14 +304,30 @@ fn toolbar_row(props: UsageStatsProps) -> impl IntoElement {
             .py(px(5.0))
             .rounded(px(7.0))
             .border_1()
-            .border_color(if all_active { pal.accent } else { pal.border_subtle })
-            .bg(if all_active { pal.accent_soft } else { pal.surface_raised })
+            .border_color(if all_active {
+              pal.accent
+            } else {
+              pal.border_subtle
+            })
+            .bg(if all_active {
+              pal.accent_soft
+            } else {
+              pal.surface_raised
+            })
             .on_press(move || on_sel_all(None))
             .child(
               text(tr("全部工作区", "All Workspaces"))
                 .text_size(px(12.0))
-                .font_weight(if all_active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                .text_color(if all_active { pal.accent } else { pal.text_primary }),
+                .font_weight(if all_active {
+                  FontWeight::SEMIBOLD
+                } else {
+                  FontWeight::NORMAL
+                })
+                .text_color(if all_active {
+                  pal.accent
+                } else {
+                  pal.text_primary
+                }),
             ),
         );
 
@@ -329,14 +345,30 @@ fn toolbar_row(props: UsageStatsProps) -> impl IntoElement {
                 .py(px(5.0))
                 .rounded(px(7.0))
                 .border_1()
-                .border_color(if is_active { pal.accent } else { pal.border_subtle })
-                .bg(if is_active { pal.accent_soft } else { pal.surface_raised })
+                .border_color(if is_active {
+                  pal.accent
+                } else {
+                  pal.border_subtle
+                })
+                .bg(if is_active {
+                  pal.accent_soft
+                } else {
+                  pal.surface_raised
+                })
                 .on_press(move || on_sel(Some(ws_id.clone())))
                 .child(
                   text(ws.name)
                     .text_size(px(12.0))
-                    .font_weight(if is_active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                    .text_color(if is_active { pal.accent } else { pal.text_primary }),
+                    .font_weight(if is_active {
+                      FontWeight::SEMIBOLD
+                    } else {
+                      FontWeight::NORMAL
+                    })
+                    .text_color(if is_active {
+                      pal.accent
+                    } else {
+                      pal.text_primary
+                    }),
                 ),
             );
           }
@@ -383,7 +415,9 @@ fn toolbar_row(props: UsageStatsProps) -> impl IntoElement {
             .flex_row()
             .items_center()
             .gap(px(5.0))
-            .child(dynamic(move || mica_icons::refresh_icon(palette(dm.get()).text_muted_hex)))
+            .child(dynamic(move || {
+              mica_icons::refresh_icon(palette(dm.get()).text_muted_hex)
+            }))
             .child(
               text(move || {
                 if loading.get() {
@@ -457,19 +491,37 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
 
     let avg_words = total_words.checked_div(live_pages).unwrap_or(0);
     let (storage_sub, quota_ratio_opt) = if !cloud {
-      (tr("本地存储 · 无配额上限", "Local vault · No quota").to_string(), None)
+      (
+        tr("本地存储 · 无配额上限", "Local vault · No quota").to_string(),
+        None,
+      )
     } else if ws_filter.is_some() && quota_bytes > 0 {
       let pct = percent_u64(storage_bytes, quota_bytes).min(100);
       let ratio = (storage_bytes as f64 / quota_bytes as f64).clamp(0.0, 1.0) as f32;
-      (format!("配额 {} · 已用 {pct}%", format_bytes_human(quota_bytes)), Some(ratio))
+      (
+        format!("配额 {} · 已用 {pct}%", format_bytes_human(quota_bytes)),
+        Some(ratio),
+      )
     } else if let Some(ref ov_ref) = overview.get_untracked()
-      && let Some(per_ws_quota) = ov_ref.workspaces.iter().map(|w| w.quota_bytes).find(|&q| q > 0)
+      && let Some(per_ws_quota) = ov_ref
+        .workspaces
+        .iter()
+        .map(|w| w.quota_bytes)
+        .find(|&q| q > 0)
     {
-      let peak_bytes = ov_ref.workspaces.iter().map(|w| w.storage_bytes).max().unwrap_or(0);
+      let peak_bytes = ov_ref
+        .workspaces
+        .iter()
+        .map(|w| w.storage_bytes)
+        .max()
+        .unwrap_or(0);
       let peak_pct = percent_u64(peak_bytes, per_ws_quota).min(100);
       let ratio = (peak_bytes as f64 / per_ws_quota as f64).clamp(0.0, 1.0) as f32;
       (
-        format!("单区配额 {} · 峰值 {peak_pct}%", format_bytes_human(per_ws_quota)),
+        format!(
+          "单区配额 {} · 峰值 {peak_pct}%",
+          format_bytes_human(per_ws_quota)
+        ),
         Some(ratio),
       )
     } else {
@@ -510,7 +562,11 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
         "usage-stats-kpi-media",
         tr("图片 / 附件", "Media"),
         &format_count(image_count + attachment_count),
-        &format!("{} 图 · {} 附件", format_count(image_count), format_count(attachment_count)),
+        &format!(
+          "{} 图 · {} 附件",
+          format_count(image_count),
+          format_count(attachment_count)
+        ),
         None,
         pal,
       ))
@@ -544,7 +600,11 @@ fn kpi_card(
     .border_color(pal.border_subtle)
     .bg(pal.surface_raised)
     .gap(px(4.0))
-    .child(text(label.to_string()).text_size(px(12.0)).text_color(pal.text_muted))
+    .child(
+      text(label.to_string())
+        .text_size(px(12.0))
+        .text_color(pal.text_muted),
+    )
     .child(
       text(value.to_string())
         .truncate()
@@ -552,10 +612,18 @@ fn kpi_card(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(pal.text_primary),
     )
-    .child(text(subtitle.to_string()).text_size(px(11.5)).text_color(pal.text_faint));
+    .child(
+      text(subtitle.to_string())
+        .text_size(px(11.5))
+        .text_color(pal.text_faint),
+    );
 
   if let Some(ratio) = progress {
-    let fill_color = if ratio >= 0.85 { pal.danger } else { pal.accent };
+    let fill_color = if ratio >= 0.85 {
+      pal.danger
+    } else {
+      pal.accent
+    };
     card = card.child(
       view()
         .mt(px(4.0))
@@ -564,7 +632,13 @@ fn kpi_card(
         .rounded(px(3.0))
         .bg(pal.surface_sunken)
         .overflow_hidden()
-        .child(view().h_full().w(relative(ratio)).rounded(px(3.0)).bg(fill_color)),
+        .child(
+          view()
+            .h_full()
+            .w(relative(ratio))
+            .rounded(px(3.0))
+            .bg(fill_color),
+        ),
     );
   }
   card
@@ -665,9 +739,12 @@ fn writing_trend_card(
       let pal = palette(dm.get());
       let Some(act) = activity.get() else {
         return view().child(
-          text(tr("暂无写作活跃记录，创建或编辑页面后将自动累计。", "No writing activity recorded yet."))
-            .text_size(px(12.0))
-            .text_color(pal.text_muted),
+          text(tr(
+            "暂无写作活跃记录，创建或编辑页面后将自动累计。",
+            "No writing activity recorded yet.",
+          ))
+          .text_size(px(12.0))
+          .text_color(pal.text_muted),
         );
       };
       let t = &act.totals;
@@ -686,9 +763,17 @@ fn writing_trend_card(
         .items_center()
         .justify_between()
         .gap(px(8.0))
-        .child(text(summary_text).text_size(px(12.5)).text_color(pal.text_muted));
+        .child(
+          text(summary_text)
+            .text_size(px(12.5))
+            .text_color(pal.text_muted),
+        );
       if let Some(since) = act.tracking_since.as_deref() {
-        let day_only = if since.len() >= 10 { &since[..10] } else { since };
+        let day_only = if since.len() >= 10 {
+          &since[..10]
+        } else {
+          since
+        };
         row = row.child(
           text(format!("编辑与字数变化自 {day_only} 起统计"))
             .text_size(px(11.5))
@@ -711,17 +796,17 @@ fn writing_trend_card(
           .justify_center()
           .rounded(px(8.0))
           .bg(pal.surface_base)
-          .child(text(tr("等待数据…", "Loading…")).text_size(px(12.0)).text_color(pal.text_faint));
+          .child(
+            text(tr("等待数据…", "Loading…"))
+              .text_size(px(12.0))
+              .text_color(pal.text_faint),
+          );
       };
       if act.daily.is_empty() {
         return view().w_full().h(px(80.0));
       }
 
-      let values: Vec<u64> = act
-        .daily
-        .iter()
-        .map(|d| metric_value(d, metric))
-        .collect();
+      let values: Vec<u64> = act.daily.iter().map(|d| metric_value(d, metric)).collect();
       let max_val = values.iter().copied().max().unwrap_or(0);
 
       let mut bars_row = view()
@@ -763,7 +848,11 @@ fn writing_trend_card(
       }
 
       // Axis labels (first / middle / last date) + hover tooltip readout
-      let first_date = act.daily.first().map(|d| d.date.clone()).unwrap_or_default();
+      let first_date = act
+        .daily
+        .first()
+        .map(|d| d.date.clone())
+        .unwrap_or_default();
       let mid_date = act
         .daily
         .get(act.daily.len() / 2)
@@ -782,24 +871,32 @@ fn writing_trend_card(
         )
       });
 
-      view()
-        .w_full()
-        .gap(px(6.0))
-        .child(bars_row)
-        .child(
-          view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .child(text(first_date).text_size(px(11.0)).text_color(pal.text_faint))
-            .child(
-              text(hover_detail.unwrap_or(mid_date))
-                .text_size(px(11.5))
-                .text_color(if hovered.is_some() { pal.text_primary } else { pal.text_faint }),
-            )
-            .child(text(last_date).text_size(px(11.0)).text_color(pal.text_faint)),
-        )
+      view().w_full().gap(px(6.0)).child(bars_row).child(
+        view()
+          .w_full()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .child(
+            text(first_date)
+              .text_size(px(11.0))
+              .text_color(pal.text_faint),
+          )
+          .child(
+            text(hover_detail.unwrap_or(mid_date))
+              .text_size(px(11.5))
+              .text_color(if hovered.is_some() {
+                pal.text_primary
+              } else {
+                pal.text_faint
+              }),
+          )
+          .child(
+            text(last_date)
+              .text_size(px(11.0))
+              .text_color(pal.text_faint),
+          ),
+      )
     }))
 }
 
@@ -870,9 +967,24 @@ fn range_pills(
 
 fn metric_pills(dm: Signal<bool>, trend_metric: Signal<TrendMetric>) -> impl IntoElement {
   const METRICS: &[(TrendMetric, &str, &str, &str)] = &[
-    (TrendMetric::PagesCreated, "usage-stats-metric-created", "新建页面", "Created"),
-    (TrendMetric::PagesEdited, "usage-stats-metric-edited", "编辑页面", "Edited"),
-    (TrendMetric::WordsAdded, "usage-stats-metric-words", "新增字数", "Words"),
+    (
+      TrendMetric::PagesCreated,
+      "usage-stats-metric-created",
+      "新建页面",
+      "Created",
+    ),
+    (
+      TrendMetric::PagesEdited,
+      "usage-stats-metric-edited",
+      "编辑页面",
+      "Edited",
+    ),
+    (
+      TrendMetric::WordsAdded,
+      "usage-stats-metric-words",
+      "新增字数",
+      "Words",
+    ),
   ];
   let mut row = view()
     .flex_row()
@@ -993,7 +1105,9 @@ fn heatmap_card(
 
       // Legend + hover detail strip
       let mut legend = view().flex_row().items_center().gap(px(4.0)).child(
-        text(tr("少", "Less")).text_size(px(11.0)).text_color(pal.text_faint),
+        text(tr("少", "Less"))
+          .text_size(px(11.0))
+          .text_color(pal.text_faint),
       );
       for lvl in 0..=4u8 {
         legend = legend.child(
@@ -1004,37 +1118,37 @@ fn heatmap_card(
             .bg(heatmap_cell_color(lvl, dark)),
         );
       }
-      legend = legend.child(text(tr("多", "More")).text_size(px(11.0)).text_color(pal.text_faint));
+      legend = legend.child(
+        text(tr("多", "More"))
+          .text_size(px(11.0))
+          .text_color(pal.text_faint),
+      );
 
-      view()
-        .w_full()
-        .gap(px(8.0))
-        .child(grid)
-        .child(
-          view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .child(
-              text(move || {
-                if let Some(pt) = hovered_heat.get() {
-                  format!(
-                    "{} · 新建 {} 篇 · 编辑 {} 篇 · 新增 +{} 词",
-                    pt.date,
-                    format_count(pt.pages_created),
-                    format_count(pt.pages_edited),
-                    format_count(pt.words_added),
-                  )
-                } else {
-                  tr("悬停格子查看当日详情", "Hover a cell for daily details").to_string()
-                }
-              })
-              .text_size(px(11.5))
-              .text_color(pal.text_muted),
-            )
-            .child(legend),
-        )
+      view().w_full().gap(px(8.0)).child(grid).child(
+        view()
+          .w_full()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .child(
+            text(move || {
+              if let Some(pt) = hovered_heat.get() {
+                format!(
+                  "{} · 新建 {} 篇 · 编辑 {} 篇 · 新增 +{} 词",
+                  pt.date,
+                  format_count(pt.pages_created),
+                  format_count(pt.pages_edited),
+                  format_count(pt.words_added),
+                )
+              } else {
+                tr("悬停格子查看当日详情", "Hover a cell for daily details").to_string()
+              }
+            })
+            .text_size(px(11.5))
+            .text_color(pal.text_muted),
+          )
+          .child(legend),
+      )
     }))
 }
 
@@ -1048,34 +1162,41 @@ fn health_card(props: UsageStatsProps) -> impl IntoElement {
     let ov = overview.get();
     let ws_filter = selected_ws.get();
 
-    let (live_pages, link_edges, orphan_pages, empty_pages, trashed_pages, public_shares, unresolved_comments) =
-      if let Some(ov) = ov {
-        if let Some(ref target_id) = ws_filter
-          && let Some(ws) = ov.workspaces.iter().find(|w| &w.workspace_id == target_id)
-        {
-          (
-            ws.live_pages,
-            ws.link_edges,
-            ws.orphan_pages,
-            ws.empty_pages,
-            ws.trashed_pages,
-            ws.public_shares,
-            ws.unresolved_comments,
-          )
-        } else {
-          (
-            ov.summary.live_page_count,
-            ov.health.link_edges,
-            ov.health.orphan_pages,
-            ov.health.empty_pages,
-            ov.summary.trashed_page_count,
-            ov.health.public_shares,
-            ov.health.unresolved_comments,
-          )
-        }
+    let (
+      live_pages,
+      link_edges,
+      orphan_pages,
+      empty_pages,
+      trashed_pages,
+      public_shares,
+      unresolved_comments,
+    ) = if let Some(ov) = ov {
+      if let Some(ref target_id) = ws_filter
+        && let Some(ws) = ov.workspaces.iter().find(|w| &w.workspace_id == target_id)
+      {
+        (
+          ws.live_pages,
+          ws.link_edges,
+          ws.orphan_pages,
+          ws.empty_pages,
+          ws.trashed_pages,
+          ws.public_shares,
+          ws.unresolved_comments,
+        )
       } else {
-        (0, 0, 0, 0, 0, 0, 0)
-      };
+        (
+          ov.summary.live_page_count,
+          ov.health.link_edges,
+          ov.health.orphan_pages,
+          ov.health.empty_pages,
+          ov.summary.trashed_page_count,
+          ov.health.public_shares,
+          ov.health.unresolved_comments,
+        )
+      }
+    } else {
+      (0, 0, 0, 0, 0, 0, 0)
+    };
 
     let orphan_pct = percent_u64(orphan_pages, live_pages);
 
@@ -1100,14 +1221,26 @@ fn health_card(props: UsageStatsProps) -> impl IntoElement {
           .flex_row()
           .flex_wrap()
           .gap(px(8.0))
-          .child(health_pill(tr("双向链接", "Links"), &format!("{} 条", format_count(link_edges)), pal))
+          .child(health_pill(
+            tr("双向链接", "Links"),
+            &format!("{} 条", format_count(link_edges)),
+            pal,
+          ))
           .child(health_pill(
             tr("孤岛页面", "Orphan Pages"),
             &format!("{} 篇 ({orphan_pct}%)", format_count(orphan_pages)),
             pal,
           ))
-          .child(health_pill(tr("空页面", "Empty Pages"), &format!("{} 篇", format_count(empty_pages)), pal))
-          .child(health_pill(tr("回收站", "Trash"), &format!("{} 篇", format_count(trashed_pages)), pal))
+          .child(health_pill(
+            tr("空页面", "Empty Pages"),
+            &format!("{} 篇", format_count(empty_pages)),
+            pal,
+          ))
+          .child(health_pill(
+            tr("回收站", "Trash"),
+            &format!("{} 篇", format_count(trashed_pages)),
+            pal,
+          ))
           .child(health_pill(
             tr("公开分享", "Public Shares"),
             &format!("{} 个", format_count(public_shares)),
@@ -1122,11 +1255,7 @@ fn health_card(props: UsageStatsProps) -> impl IntoElement {
   })
 }
 
-fn health_pill(
-  label: &str,
-  value: &str,
-  pal: MicaPalette,
-) -> impl IntoElement {
+fn health_pill(label: &str, value: &str, pal: MicaPalette) -> impl IntoElement {
   view()
     .px(px(10.0))
     .py(px(6.0))
@@ -1137,7 +1266,11 @@ fn health_pill(
     .flex_row()
     .items_center()
     .gap(px(6.0))
-    .child(text(label.to_string()).text_size(px(12.0)).text_color(pal.text_muted))
+    .child(
+      text(label.to_string())
+        .text_size(px(12.0))
+        .text_color(pal.text_muted),
+    )
     .child(
       text(value.to_string())
         .text_size(px(12.0))
@@ -1179,9 +1312,14 @@ fn workspaces_table_card(
             .text_color(move || palette(dm.get()).text_primary),
         )
         .child(
-          text(move || tr("点击工作区行可下钻筛选上方统计", "Click a row to drill down"))
-            .text_size(px(11.5))
-            .text_color(move || palette(dm.get()).text_faint),
+          text(move || {
+            tr(
+              "点击工作区行可下钻筛选上方统计",
+              "Click a row to drill down",
+            )
+          })
+          .text_size(px(11.5))
+          .text_color(move || palette(dm.get()).text_faint),
         ),
     )
     // Sortable column header row
@@ -1196,21 +1334,55 @@ fn workspaces_table_card(
         .items_center()
         .gap(px(8.0))
         .child(
-          view()
-            .flex_1()
-            .min_w(px(140.0))
-            .child(text(move || tr("工作区名称", "Workspace")).text_size(px(11.5)).text_color(move || palette(dm.get()).text_muted)),
+          view().flex_1().min_w(px(140.0)).child(
+            text(move || tr("工作区名称", "Workspace"))
+              .text_size(px(11.5))
+              .text_color(move || palette(dm.get()).text_muted),
+          ),
         )
-        .child(sort_header_btn("usage-stats-sort-pages", "页面", "Pages", 72.0, WorkspaceSortKey::Pages, sort_key, dm))
-        .child(sort_header_btn("usage-stats-sort-words", "字数", "Words", 86.0, WorkspaceSortKey::Words, sort_key, dm))
+        .child(sort_header_btn(
+          "usage-stats-sort-pages",
+          "页面",
+          "Pages",
+          72.0,
+          WorkspaceSortKey::Pages,
+          sort_key,
+          dm,
+        ))
+        .child(sort_header_btn(
+          "usage-stats-sort-words",
+          "字数",
+          "Words",
+          86.0,
+          WorkspaceSortKey::Words,
+          sort_key,
+          dm,
+        ))
         .child(
-          view()
-            .w(px(74.0))
-            .items_end()
-            .child(text(move || tr("图/附件", "Media")).text_size(px(11.5)).text_color(move || palette(dm.get()).text_muted)),
+          view().w(px(74.0)).items_end().child(
+            text(move || tr("图/附件", "Media"))
+              .text_size(px(11.5))
+              .text_color(move || palette(dm.get()).text_muted),
+          ),
         )
-        .child(sort_header_btn("usage-stats-sort-storage", "存储", "Storage", 84.0, WorkspaceSortKey::Storage, sort_key, dm))
-        .child(sort_header_btn("usage-stats-sort-updated", "最近更新", "Updated", 92.0, WorkspaceSortKey::Updated, sort_key, dm)),
+        .child(sort_header_btn(
+          "usage-stats-sort-storage",
+          "存储",
+          "Storage",
+          84.0,
+          WorkspaceSortKey::Storage,
+          sort_key,
+          dm,
+        ))
+        .child(sort_header_btn(
+          "usage-stats-sort-updated",
+          "最近更新",
+          "Updated",
+          92.0,
+          WorkspaceSortKey::Updated,
+          sort_key,
+          dm,
+        )),
     )
     // Table rows
     .child(dynamic(move || {
@@ -1219,7 +1391,9 @@ fn workspaces_table_card(
       let key = sort_key.get();
       let Some(ov) = overview.get() else {
         return view().py(px(12.0)).items_center().child(
-          text(tr("暂无工作区数据", "No workspaces yet")).text_size(px(12.0)).text_color(pal.text_faint),
+          text(tr("暂无工作区数据", "No workspaces yet"))
+            .text_size(px(12.0))
+            .text_color(pal.text_faint),
         );
       };
       let sorted = sort_workspaces(&ov.workspaces, key);
@@ -1238,8 +1412,16 @@ fn workspaces_table_card(
             .py(px(8.0))
             .rounded(px(7.0))
             .border_1()
-            .border_color(if is_selected { pal.accent } else { rgba(0x0000_0000) })
-            .bg(if is_selected { pal.accent_soft } else { pal.surface_base })
+            .border_color(if is_selected {
+              pal.accent
+            } else {
+              rgba(0x0000_0000)
+            })
+            .bg(if is_selected {
+              pal.accent_soft
+            } else {
+              pal.surface_base
+            })
             .hover(move |s| s.bg(pal.surface_hover))
             .on_press(move || {
               if is_selected {
@@ -1271,15 +1453,31 @@ fn workspaces_table_card(
                     .text_color(pal.text_faint),
                 ),
             )
-            .child(table_num_cell(&format_count(ws.live_pages), 72.0, pal.text_primary))
-            .child(table_num_cell(&format_count(ws.words), 86.0, pal.text_primary))
+            .child(table_num_cell(
+              &format_count(ws.live_pages),
+              72.0,
+              pal.text_primary,
+            ))
+            .child(table_num_cell(
+              &format_count(ws.words),
+              86.0,
+              pal.text_primary,
+            ))
             .child(table_num_cell(
               &format!("{}/{}", ws.image_count, ws.attachment_count),
               74.0,
               pal.text_muted,
             ))
-            .child(table_num_cell(&format_bytes_human(ws.storage_bytes), 84.0, pal.text_primary))
-            .child(table_num_cell(&short_updated_date(ws.updated_at.as_deref()), 92.0, pal.text_muted)),
+            .child(table_num_cell(
+              &format_bytes_human(ws.storage_bytes),
+              84.0,
+              pal.text_primary,
+            ))
+            .child(table_num_cell(
+              &short_updated_date(ws.updated_at.as_deref()),
+              92.0,
+              pal.text_muted,
+            )),
         );
       }
       list
@@ -1373,9 +1571,18 @@ mod tests {
       mk("b", "Beta", 20, 50, 1000),
       mk("c", "Gamma", 10, 900, 2000),
     ];
-    assert_eq!(sort_workspaces(&items, WorkspaceSortKey::Pages)[0].workspace_id, "b");
-    assert_eq!(sort_workspaces(&items, WorkspaceSortKey::Words)[0].workspace_id, "c");
-    assert_eq!(sort_workspaces(&items, WorkspaceSortKey::Storage)[0].workspace_id, "a");
+    assert_eq!(
+      sort_workspaces(&items, WorkspaceSortKey::Pages)[0].workspace_id,
+      "b"
+    );
+    assert_eq!(
+      sort_workspaces(&items, WorkspaceSortKey::Words)[0].workspace_id,
+      "c"
+    );
+    assert_eq!(
+      sort_workspaces(&items, WorkspaceSortKey::Storage)[0].workspace_id,
+      "a"
+    );
   }
 
   #[test]

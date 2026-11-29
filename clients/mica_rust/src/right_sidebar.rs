@@ -139,9 +139,11 @@ pub fn right_sidebar_view_with_extras(
     .test_id("right-sidebar")
     .relative()
     .w(move || {
-      px(width_sig
-        .get()
-        .clamp(RIGHT_SIDEBAR_MIN_WIDTH, RIGHT_SIDEBAR_MAX_WIDTH))
+      px(
+        width_sig
+          .get()
+          .clamp(RIGHT_SIDEBAR_MIN_WIDTH, RIGHT_SIDEBAR_MAX_WIDTH),
+      )
     })
     .h_full()
     .flex_shrink_0()
@@ -255,8 +257,10 @@ pub fn right_sidebar_view_with_extras(
     )
     .child(
       // Scrollable tab body
-      scroll().flex_1().min_h(px(0.0)).child(dynamic(move || {
-        match active_tab.get() {
+      scroll()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(dynamic(move || match active_tab.get() {
           ToolsTab::Outline => view()
             .w_full()
             .px_3()
@@ -273,15 +277,10 @@ pub fn right_sidebar_view_with_extras(
             .child(section_divider(dark_mode))
             .child(backlinks_section(props_body.clone()))
             .into_element(),
-          ToolsTab::Comments => comments_tab_view(
-            ex_body.clone(),
-            dark_mode,
-            replying_to,
-            reply_draft,
-          )
-          .into_element(),
-        }
-      })),
+          ToolsTab::Comments => {
+            comments_tab_view(ex_body.clone(), dark_mode, replying_to, reply_draft).into_element()
+          }
+        })),
     )
     .child(right_sidebar_resize_handle(width_sig, dark_mode))
 }
@@ -384,7 +383,11 @@ fn tools_tab_btn(
     .child(
       text(label)
         .text_size(px(12.5))
-        .font_weight(if active { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+        .font_weight(if active {
+          FontWeight::MEDIUM
+        } else {
+          FontWeight::NORMAL
+        })
         .text_color(if active { p.text_primary } else { p.text_muted }),
     );
   if badge > 0 {
@@ -401,16 +404,17 @@ fn tools_tab_btn(
     .px_2()
     .py(px(5.0))
     .rounded(px(6.0))
-    .bg(if active { p.surface_hover } else { p.surface_base })
+    .bg(if active {
+      p.surface_hover
+    } else {
+      p.surface_base
+    })
     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
     .on_press(on_press)
     .child(row)
 }
 
-fn right_sidebar_resize_handle(
-  width: Signal<f32>,
-  dark_mode: Signal<bool>,
-) -> impl IntoElement {
+fn right_sidebar_resize_handle(width: Signal<f32>, dark_mode: Signal<bool>) -> impl IntoElement {
   let drag_start_w = signal(RIGHT_SIDEBAR_DEFAULT_WIDTH);
   let handle_state = signal(ResizeHandleState::Idle);
 
@@ -878,28 +882,30 @@ fn comments_tab_view(
         let tid_focus = tid.clone();
         let can_focus = !thread.is_orphaned && focus_cb.is_some();
 
-        let mut card = view().test_id(&format!("comment-thread-{i}")).w_full().gap(px(6.0)).child(
-          button()
-            .test_id(&format!("comment-quote-{i}"))
-            .accessibility_label("定位到被评论的文字")
-            .w_full()
-            .px_2()
-            .py(px(6.0))
-            .rounded(px(6.0))
-            .bg(if thread.is_orphaned {
-              p.surface_sunken
-            } else {
-              p.comment_highlight
-            })
-            .on_press(move || {
-              if can_focus
-                && let Some(f) = &focus_cb
-              {
-                f(tid_focus.clone());
-              }
-            })
-            .child(quote_el),
-        );
+        let mut card = view()
+          .test_id(&format!("comment-thread-{i}"))
+          .w_full()
+          .gap(px(6.0))
+          .child(
+            button()
+              .test_id(&format!("comment-quote-{i}"))
+              .accessibility_label("定位到被评论的文字")
+              .w_full()
+              .px_2()
+              .py(px(6.0))
+              .rounded(px(6.0))
+              .bg(if thread.is_orphaned {
+                p.surface_sunken
+              } else {
+                p.comment_highlight
+              })
+              .on_press(move || {
+                if can_focus && let Some(f) = &focus_cb {
+                  f(tid_focus.clone());
+                }
+              })
+              .child(quote_el),
+          );
 
         if thread.is_orphaned {
           card = card.child(

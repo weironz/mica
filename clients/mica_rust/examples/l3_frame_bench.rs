@@ -110,14 +110,18 @@ fn main() {
 
   // 6. Toggle Outline Sidebar + Search Modal open/query frame latency
   let t_outline = Instant::now();
-  app.press("id:toggle-right-panel-btn").expect("open outline");
+  app
+    .press("id:toggle-right-panel-btn")
+    .expect("open outline");
   app.wait_for("页面大纲").expect("outline visible");
   let outline_ms = t_outline.elapsed().as_secs_f64() * 1000.0;
   app.press("id:right-sidebar-close").expect("close outline");
 
   let t_search = Instant::now();
   app.press("id:open-search-btn").expect("open search");
-  app.type_text("id:search-query-input", "性能测试").expect("search query");
+  app
+    .type_text("id:search-query-input", "性能测试")
+    .expect("search query");
   let search_ms = t_search.elapsed().as_secs_f64() * 1000.0;
   println!("  l3_open_outline_sidebar              {outline_ms:.2} ms");
   println!("  l3_open_and_query_search_modal       {search_ms:.2} ms");

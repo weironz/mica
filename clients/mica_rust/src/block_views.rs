@@ -47,7 +47,12 @@ use crate::{
 
 pub(crate) type TextMeasureFn = Rc<dyn Fn(&str, &str) -> Points>;
 
-pub(crate) const TRANSPARENT_RGBA: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+pub(crate) const TRANSPARENT_RGBA: Rgba = Rgba {
+  r: 0.0,
+  g: 0.0,
+  b: 0.0,
+  a: 0.0,
+};
 pub(crate) const MATH_LIGHT_BG: Rgba = Rgba {
   r: 0xF5 as f32 / 255.0,
   g: 0xF3 as f32 / 255.0,
@@ -104,7 +109,9 @@ pub fn resolve_link_target(raw: &str) -> Option<LinkTarget> {
   if lower.starts_with("mica://page/") {
     let rest = &trimmed["mica://page/".len()..];
     let id_part = rest.split(['?', '#', '/']).next().unwrap_or("");
-    return uuid::Uuid::parse_str(id_part).ok().map(LinkTarget::MicaPage);
+    return uuid::Uuid::parse_str(id_part)
+      .ok()
+      .map(LinkTarget::MicaPage);
   }
   if lower.starts_with("https://")
     || lower.starts_with("http://")
@@ -122,10 +129,7 @@ pub fn resolve_link_target(raw: &str) -> Option<LinkTarget> {
 /// Opens a validated inline hyperlink: internal `mica://page/<uuid>` links jump
 /// directly within Mica when `open_page` is provided, while safe external URLs
 /// launch via `nsh_core::open_url`.
-pub(crate) fn open_editor_link(
-  raw_href: &str,
-  open_page: Option<&OpenMicaPageCallback>,
-) -> bool {
+pub(crate) fn open_editor_link(raw_href: &str, open_page: Option<&OpenMicaPageCallback>) -> bool {
   match resolve_link_target(raw_href) {
     Some(LinkTarget::MicaPage(id)) => {
       if let Some(cb) = open_page {
@@ -188,8 +192,15 @@ pub(crate) fn hit_link_in_lines(
 /// Content shown inside the fullscreen pan/zoom lightbox modal.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LightboxContent {
-  Mermaid { block_index: usize, source: String },
-  Image { url: String, alt: String, natural_size: Option<(f32, f32)> },
+  Mermaid {
+    block_index: usize,
+    source: String,
+  },
+  Image {
+    url: String,
+    alt: String,
+    natural_size: Option<(f32, f32)>,
+  },
 }
 
 /// Rectangular multi-cell selection inside a table block: `(block_id, anchor, focus)`.
@@ -246,10 +257,19 @@ pub(crate) fn row_text_origin_offset(
 ) -> (f32, f32) {
   let kind = effective_block_kind(block);
   let li_inset = list_continuation_inset_px(block);
-  let indent = block.data.get("indent").and_then(Value::as_u64).unwrap_or(0).min(8) as f32;
+  let indent = block
+    .data
+    .get("indent")
+    .and_then(Value::as_u64)
+    .unwrap_or(0)
+    .min(8) as f32;
   match kind {
     "code_block" => {
-      let line_numbers = block.data.get("lineNumbers").and_then(Value::as_bool).unwrap_or(false);
+      let line_numbers = block
+        .data
+        .get("lineNumbers")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
       let ln_w = if line_numbers { 28.0 } else { 0.0 };
       let has_title = block
         .data
@@ -270,8 +290,14 @@ pub(crate) fn row_text_origin_offset(
       let top_extra = if has_callout { 36.0 } else { 8.0 };
       (content_left + li_inset + 17.0, top_extra)
     }
-    "bulleted_list" | "todo" => (content_left + indent * 24.0 + 26.0, text_frame_origin.1.max(2.0)),
-    "numbered_list" => (content_left + indent * 24.0 + 28.0, text_frame_origin.1.max(2.0)),
+    "bulleted_list" | "todo" => (
+      content_left + indent * 24.0 + 26.0,
+      text_frame_origin.1.max(2.0),
+    ),
+    "numbered_list" => (
+      content_left + indent * 24.0 + 28.0,
+      text_frame_origin.1.max(2.0),
+    ),
     _ => (
       content_left + li_inset + indent * 24.0 + text_frame_origin.0,
       text_frame_origin.1,
@@ -330,7 +356,9 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
     effect(move || {
       let idx = at.index();
       if let Some(bid) = cell_block_id.get() {
-        layouts_sync.borrow_mut().register_row_ref(&bid, idx, row_ref);
+        layouts_sync
+          .borrow_mut()
+          .register_row_ref(&bid, idx, row_ref);
       }
     });
   }
@@ -396,9 +424,8 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
         f32::INFINITY,
       );
       blank_marquee_guard.set(in_side_margin);
-      marquee_origin_page_row.set(
-        in_side_margin.then_some((e.page_position.x.0, e.page_position.y.0)),
-      );
+      marquee_origin_page_row
+        .set(in_side_margin.then_some((e.page_position.x.0, e.page_position.y.0)));
     })
     // Unified full-width cross-block drag handler: covers left/right margins AND
     // every block kind (prose, tables, dividers, code blocks, images, boards,
@@ -508,8 +535,10 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
             })
             .min(block_u16_len)
           } else {
-            offset_at_point(&lines, local_x, local_y, eff_font, &|f, t| drag_measure(f, t))
-              .min(block_u16_len)
+            offset_at_point(&lines, local_x, local_y, eff_font, &|f, t| {
+              drag_measure(f, t)
+            })
+            .min(block_u16_len)
           }
         };
         DocPosition::new(idx, off)
@@ -552,7 +581,9 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
               return view().h(px(1.0)).into_element();
             };
             let idx_now = live_index(at);
-            layouts_reg.borrow_mut().register_row_ref(&block_id, idx_now, row_ref);
+            layouts_reg
+              .borrow_mut()
+              .register_row_ref(&block_id, idx_now, row_ref);
             if is_code {
               let rev_sig = bridge.block_rev_signal(&block_id);
               let li_inset = bridge
@@ -581,18 +612,21 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
         // Scoped non-interactive selection highlight for marquee block selection
         // AND cross-block range selections spanning non-prose blocks (tables,
         // dividers, code blocks, images, boards, Mermaid, math).
-        .child(when(move || show_block_overlay.get(), move || {
-          view()
-            .test_id("block-selection-overlay")
-            .absolute()
-            .left(px(20.0))
-            .right(px(20.0))
-            .top(px(2.5))
-            .bottom(px(2.5))
-            .rounded(px(4.0))
-            .bg(move || palette(dark_mode.get()).selection_bg)
-            .pointer_events(PointerEvents::None)
-        })),
+        .child(when(
+          move || show_block_overlay.get(),
+          move || {
+            view()
+              .test_id("block-selection-overlay")
+              .absolute()
+              .left(px(20.0))
+              .right(px(20.0))
+              .top(px(2.5))
+              .bottom(px(2.5))
+              .rounded(px(4.0))
+              .bg(move || palette(dark_mode.get()).selection_bg)
+              .pointer_events(PointerEvents::None)
+          },
+        )),
     )
 }
 
@@ -635,30 +669,58 @@ fn render_block_body(env: &BlockRenderEnv, at: Position, block: EditorBlock) -> 
 
 // ── 1. Prose Blocks (paragraph / heading / lists / todo / single-layer quote) ─
 
-fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBlock) -> impl IntoElement {
+fn render_prose_block_view(
+  env: &BlockRenderEnv,
+  at: Position,
+  block: EditorBlock,
+) -> impl IntoElement {
   let dark_mode = env.dark_mode;
   let bridge = env.bridge.clone();
   let layouts = env.layouts.clone();
   let block_id = block.id.clone();
   let kind = block.kind.clone();
   let init_idx = live_index(at);
-  let indent = block.data.get("indent").and_then(Value::as_u64).unwrap_or(0).min(8) as f32;
+  let indent = block
+    .data
+    .get("indent")
+    .and_then(Value::as_u64)
+    .unwrap_or(0)
+    .min(8) as f32;
   let heading_level = if kind == "heading" {
-    block.data.get("level").and_then(Value::as_u64).unwrap_or(1).clamp(1, 6)
+    block
+      .data
+      .get("level")
+      .and_then(Value::as_u64)
+      .unwrap_or(1)
+      .clamp(1, 6)
   } else {
     0
   };
   let callout = if kind == "quote" {
-    block.data.get("alert").and_then(Value::as_str).and_then(CalloutKind::from_attr)
+    block
+      .data
+      .get("alert")
+      .and_then(Value::as_str)
+      .and_then(CalloutKind::from_attr)
   } else {
     None
   };
-  let todo_checked = block.data.get("checked").and_then(Value::as_bool).unwrap_or(false);
+  let todo_checked = block
+    .data
+    .get("checked")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
 
   let (base_px, font_family) = use_context::<crate::mica_theme::UiAppearance>()
-    .map(|a| (a.editor_font_px.get() as f32 * a.editor_zoom_factor(), a.editor_font_family.get()))
+    .map(|a| {
+      (
+        a.editor_font_px.get() as f32 * a.editor_zoom_factor(),
+        a.editor_font_family.get(),
+      )
+    })
     .unwrap_or((16.0, ""));
-  let (font_px, line_h, weight_num, css_font) = block_typography(&kind, heading_level, base_px, font_family);
+  let (font_px, line_h, weight_num, css_font) =
+    block_typography(&kind, heading_level, base_px, font_family);
   let font_weight = match weight_num {
     600..=900 => FontWeight::SEMIBOLD,
     500..=599 => FontWeight::MEDIUM,
@@ -886,7 +948,15 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
         blank_marquee_ready.set(false);
         marquee_origin_page.set(None);
 
-        let off = hit_offset(&layouts_click, &bid_click, &text_click, &font_click, &measure_click, e.position.x.0, e.position.y.0);
+        let off = hit_offset(
+          &layouts_click,
+          &bid_click,
+          &text_click,
+          &font_click,
+          &measure_click,
+          e.position.x.0,
+          e.position.y.0,
+        );
         tap_tracker_down.borrow_mut().reset();
         let click_count = e.clicks.clamp(1, 3);
         let _ = last_click;
@@ -895,14 +965,16 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
         if click_count == 3 {
           inline_math_edit.set(None);
           let end_u16 = utf16_len(&text_click);
-          let sel = DocSelection::from_positions(DocPosition::new(idx, 0), DocPosition::new(idx, end_u16));
+          let sel =
+            DocSelection::from_positions(DocPosition::new(idx, 0), DocPosition::new(idx, end_u16));
           drag_anchor_d.set(Some(sel.anchor_pos()));
           touch_sel_down.set(false);
           br_click.set_selection(sel);
         } else if click_count == 2 {
           inline_math_edit.set(None);
           let (ws, we) = crate::touch_selection::touch_word_bounds(&text_click, off);
-          let sel = DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
+          let sel =
+            DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
           drag_anchor_d.set(Some(sel.anchor_pos()));
           touch_sel_down.set(false);
           br_click.set_selection(sel);
@@ -978,13 +1050,17 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
           if click_count == 3 {
             inline_math_edit.set(None);
             let end_u16 = utf16_len(&text_touch_press);
-            let sel = DocSelection::from_positions(DocPosition::new(idx, 0), DocPosition::new(idx, end_u16));
+            let sel = DocSelection::from_positions(
+              DocPosition::new(idx, 0),
+              DocPosition::new(idx, end_u16),
+            );
             touch_sel_press.set(!sel.is_collapsed());
             br_touch_press.set_selection(sel);
           } else if click_count == 2 {
             inline_math_edit.set(None);
             let (ws, we) = crate::touch_selection::touch_word_bounds(&text_touch_press, off);
-            let sel = DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
+            let sel =
+              DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
             touch_sel_press.set(!sel.is_collapsed());
             br_touch_press.set_selection(sel);
           } else {
@@ -1022,7 +1098,10 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
               br_touch_press.set_selection(DocSelection::caret(idx, off));
             }
           }
-          if crate::touch_selection::should_request_keyboard_focus_on_touch_tap(click_count, opened_link) {
+          if crate::touch_selection::should_request_keyboard_focus_on_touch_tap(
+            click_count,
+            opened_link,
+          ) {
             br_touch_press.request_focus();
           }
           return;
@@ -1051,11 +1130,20 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
         marquee_origin_lp.set(None);
         drag_anchor_lp.set(None);
 
-        let off = hit_offset(&layouts_lp, &bid_lp, &text_lp, &font_lp, &measure_lp, e.position.x.0, e.position.y.0);
+        let off = hit_offset(
+          &layouts_lp,
+          &bid_lp,
+          &text_lp,
+          &font_lp,
+          &measure_lp,
+          e.position.x.0,
+          e.position.y.0,
+        );
         let idx = live_index(at);
         let (ws, we) = crate::touch_selection::touch_word_bounds(&text_lp, off);
         if we > ws {
-          let sel = DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
+          let sel =
+            DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
           touch_sel_lp.set(true);
           br_lp.set_selection(sel);
         }
@@ -1097,7 +1185,15 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
         };
         inner_drag_hit_m.set(Some((e.page_position.x.0, e.page_position.y.0)));
         let idx = live_index(at);
-        let off = hit_offset(&layouts_move, &bid_move, &text_move, &font_move, &measure_move, e.position.x.0, e.position.y.0);
+        let off = hit_offset(
+          &layouts_move,
+          &bid_move,
+          &text_move,
+          &font_move,
+          &measure_move,
+          e.position.x.0,
+          e.position.y.0,
+        );
         let next = DocSelection::from_positions(anchor, DocPosition::new(idx, off));
         if br_move.selection().as_ref() != Some(&next) {
           br_move.set_selection(next);
@@ -1131,9 +1227,15 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
               let has_range = !sel.is_collapsed() && idx >= start_p.node && idx <= end_p.node;
               let has_caret = sel.is_collapsed() && focus_p.node == idx;
               if has_range || has_caret {
-                let focused = if has_caret { editor_focused.get() } else { false };
+                let focused = if has_caret {
+                  editor_focused.get()
+                } else {
+                  false
+                };
                 let preedit = if has_caret && focused {
-                  preedit_overlay_sig.get().filter(|(bi, _, comp)| *bi == idx && !comp.is_empty())
+                  preedit_overlay_sig
+                    .get()
+                    .filter(|(bi, _, comp)| *bi == idx && !comp.is_empty())
                 } else {
                   None
                 };
@@ -1149,15 +1251,27 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
           };
           let find_all = br_ov_find.find_matches_signal().get();
           let has_find = find_all.iter().any(|fm| fm.block_index == idx);
-          let find_active = if has_find { br_ov_find.find_active_idx_signal().get() } else { 0 };
+          let find_active = if has_find {
+            br_ov_find.find_active_idx_signal().get()
+          } else {
+            0
+          };
           if sel_relevant.is_none() && !has_find {
             None
           } else {
-            Some((idx, layout_rev.get(), dark_mode.get(), sel_relevant, has_find, find_active))
+            Some((
+              idx,
+              layout_rev.get(),
+              dark_mode.get(),
+              sel_relevant,
+              has_find,
+              find_active,
+            ))
           }
         });
         dynamic(move || {
-          let Some((idx, _lrev, dark, sel_relevant, has_find, find_active)) = local_overlay.get() else {
+          let Some((idx, _lrev, dark, sel_relevant, has_find, find_active)) = local_overlay.get()
+          else {
             return view()
               .absolute()
               .inset_0()
@@ -1194,18 +1308,25 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
                 continue;
               }
               let bg = if mi == find_active {
-                Rgba { r: 0.96, g: 0.62, b: 0.04, a: 0.42 }
+                Rgba {
+                  r: 0.96,
+                  g: 0.62,
+                  b: 0.04,
+                  a: 0.42,
+                }
               } else {
-                Rgba { r: 0.98, g: 0.80, b: 0.08, a: 0.28 }
+                Rgba {
+                  r: 0.98,
+                  g: 0.80,
+                  b: 0.08,
+                  a: 0.28,
+                }
               };
-              for (rx, ry, rw, rh) in selection_rects_for_range(
-                lines,
-                fm.start,
-                fm.end,
-                &font_sel,
-                line_h,
-                &|f, t| measure_sel(f, t),
-              ) {
+              for (rx, ry, rw, rh) in
+                selection_rects_for_range(lines, fm.start, fm.end, &font_sel, line_h, &|f, t| {
+                  measure_sel(f, t)
+                })
+              {
                 layer = layer.child(
                   view()
                     .absolute()
@@ -1225,24 +1346,26 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
             let start_p = sel.start_pos();
             let end_p = sel.end_pos();
             let focus_p = sel.focus_pos();
-            if !sel.is_collapsed()
-              && idx >= start_p.node
-              && idx <= end_p.node
-            {
+            if !sel.is_collapsed() && idx >= start_p.node && idx <= end_p.node {
               let b_len = br_sel
                 .block_at(idx)
                 .map(|b| utf16_len(&b.text))
                 .unwrap_or(0);
-              let s_u16 = if idx == start_p.node { start_p.offset } else { 0 };
-              let e_u16 = if idx == end_p.node { end_p.offset } else { b_len.max(1) };
-              for (rx, ry, rw, rh) in selection_rects_for_range(
-                lines,
-                s_u16,
-                e_u16,
-                &font_sel,
-                line_h,
-                &|f, t| measure_sel(f, t),
-              ) {
+              let s_u16 = if idx == start_p.node {
+                start_p.offset
+              } else {
+                0
+              };
+              let e_u16 = if idx == end_p.node {
+                end_p.offset
+              } else {
+                b_len.max(1)
+              };
+              for (rx, ry, rw, rh) in
+                selection_rects_for_range(lines, s_u16, e_u16, &font_sel, line_h, &|f, t| {
+                  measure_sel(f, t)
+                })
+              {
                 layer = layer.child(
                   view()
                     .absolute()
@@ -1256,13 +1379,10 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
               }
             }
             if sel.is_collapsed() && focus_p.node == idx && focused {
-              let (cx, cy, ch) = caret_rect_for_offset(
-                lines,
-                focus_p.offset,
-                &font_sel,
-                line_h,
-                &|f, t| measure_sel(f, t),
-              );
+              let (cx, cy, ch) =
+                caret_rect_for_offset(lines, focus_p.offset, &font_sel, line_h, &|f, t| {
+                  measure_sel(f, t)
+                });
               if let Some((_, _, comp)) = active_preedit {
                 layer = layer.child(
                   view()
@@ -1288,20 +1408,20 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
                 layer = layer.child(
                   view()
                     .test_id("mica-active-caret")
-                  .absolute()
-                  .left(px(cx))
-                  .top(px(cy + 1.0))
-                  .w(px(2.0))
-                  .h(px((ch - 2.0).max(14.0)))
-                  .rounded(px(1.0))
-                  .bg(move || {
-                    if caret_blink_on.get() {
-                      palette(dark_mode.get()).accent
-                    } else {
-                      TRANSPARENT_RGBA
-                    }
-                  }),
-              );
+                    .absolute()
+                    .left(px(cx))
+                    .top(px(cy + 1.0))
+                    .w(px(2.0))
+                    .h(px((ch - 2.0).max(14.0)))
+                    .rounded(px(1.0))
+                    .bg(move || {
+                      if caret_blink_on.get() {
+                        palette(dark_mode.get()).accent
+                      } else {
+                        TRANSPARENT_RGBA
+                      }
+                    }),
+                );
               }
             }
           }
@@ -1428,16 +1548,27 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
                 .border_1()
                 .border_color(move || {
                   let p = palette(dark_mode.get());
-                  if todo_checked { p.accent } else { p.border_strong }
+                  if todo_checked {
+                    p.accent
+                  } else {
+                    p.border_strong
+                  }
                 })
                 .bg(move || {
                   let p = palette(dark_mode.get());
-                  if todo_checked { p.accent } else { p.surface_base }
+                  if todo_checked {
+                    p.accent
+                  } else {
+                    p.surface_base
+                  }
                 })
                 .items_center()
                 .justify_center()
                 .on_press(move || br_todo.toggle_todo_at(live_index(at)))
-                .child(when(move || todo_checked, move || mica_icons::check_icon("#FFFFFF"))),
+                .child(when(
+                  move || todo_checked,
+                  move || mica_icons::check_icon("#FFFFFF"),
+                )),
             ),
         )
         .child(text_box)
@@ -1464,7 +1595,10 @@ fn render_prose_block_view(env: &BlockRenderEnv, at: Position, block: EditorBloc
         .bg(move || {
           let dark = dark_mode.get();
           match callout {
-            Some(c) => Rgba { a: 0.06, ..c.accent(dark).0 },
+            Some(c) => Rgba {
+              a: 0.06,
+              ..c.accent(dark).0
+            },
             None => TRANSPARENT_RGBA,
           }
         })
@@ -1576,7 +1710,12 @@ pub(crate) fn quote_group_edges(
   }
   let indent_of = |b: &EditorBlock| b.data.get("indent").and_then(Value::as_u64).unwrap_or(0);
   let li_of = |b: &EditorBlock| b.data.get("li").and_then(Value::as_u64);
-  let qbreak_of = |b: &EditorBlock| b.data.get("qbreak").and_then(Value::as_bool).unwrap_or(false);
+  let qbreak_of = |b: &EditorBlock| {
+    b.data
+      .get("qbreak")
+      .and_then(Value::as_bool)
+      .unwrap_or(false)
+  };
   let has_callout = |b: &EditorBlock| {
     b.data
       .get("alert")
@@ -1723,7 +1862,11 @@ pub(crate) fn build_inline_runs(
   runs
 }
 
-pub(crate) fn render_inline_span(run: InlineRun, font_px: f32, dark_mode: Signal<bool>) -> impl IntoElement {
+pub(crate) fn render_inline_span(
+  run: InlineRun,
+  font_px: f32,
+  dark_mode: Signal<bool>,
+) -> impl IntoElement {
   let mut t = text(run.text);
   if run.bold {
     t = t.font_weight(FontWeight::BOLD);
@@ -1757,27 +1900,39 @@ pub(crate) fn render_inline_span(run: InlineRun, font_px: f32, dark_mode: Signal
   t
 }
 
+pub use crate::block_atomic_views::{parse_svg_aspect_size, render_mermaid_svg_for_theme};
 use crate::block_atomic_views::{
   render_board_block_view, render_math_block_view, render_mermaid_block_view,
 };
-pub use crate::block_atomic_views::{parse_svg_aspect_size, render_mermaid_svg_for_theme};
 use crate::block_code::render_code_block_view;
 pub use crate::block_code::resolve_code_block_language_display;
 
 // ── 6. Image Block (Delegated to `crate::image_blocks`) ──────────────────────
 
-fn render_image_block_view(env: &BlockRenderEnv, at: Position, block: EditorBlock) -> impl IntoElement {
+fn render_image_block_view(
+  env: &BlockRenderEnv,
+  at: Position,
+  block: EditorBlock,
+) -> impl IntoElement {
   crate::image_blocks::render_image_block_view(env, at, block)
 }
 
-pub(crate) fn mini_chip(label: &'static str, dark_mode: Signal<bool>, on_press: impl Fn() + 'static) -> impl IntoElement {
+pub(crate) fn mini_chip(
+  label: &'static str,
+  dark_mode: Signal<bool>,
+  on_press: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
     .px_2()
     .py_1()
     .rounded(px(4.0))
     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
     .on_press(on_press)
-    .child(text(label).text_size(px(11.5)).text_color(move || palette(dark_mode.get()).text_primary))
+    .child(
+      text(label)
+        .text_size(px(11.5))
+        .text_color(move || palette(dark_mode.get()).text_primary),
+    )
 }
 
 // ── 7. Table Block (Content-Adaptive Columns + Free Multi-Cell Drag Select) ──
@@ -1858,26 +2013,24 @@ fn render_divider_block_view(env: &BlockRenderEnv, at: Position) -> impl IntoEle
     .justify_center()
     .on_press_down(move |_: &nsh_core::PressEvent| select_on_down())
     .on_press(move |_: &nsh_core::PressEvent| select_on_press())
-    .child(
-      view()
-        .w_full()
-        .h(px(1.5))
-        .bg(move || {
-          let p = palette(dark_mode.get());
-          if is_atom_selected.get() {
-            p.accent
-          } else {
-            p.quote_bar
-          }
-        }),
-    )
-    .child(when(move || is_atom_selected.get(), move || {
-      view()
-        .test_id("divider-selected-indicator")
-        .absolute()
-        .inset_0()
-        .pointer_events(nsh_core::PointerEvents::None)
+    .child(view().w_full().h(px(1.5)).bg(move || {
+      let p = palette(dark_mode.get());
+      if is_atom_selected.get() {
+        p.accent
+      } else {
+        p.quote_bar
+      }
     }))
+    .child(when(
+      move || is_atom_selected.get(),
+      move || {
+        view()
+          .test_id("divider-selected-indicator")
+          .absolute()
+          .inset_0()
+          .pointer_events(nsh_core::PointerEvents::None)
+      },
+    ))
 }
 
 // ── 9. Floating Zoom & Pan Lightbox Dialog (Mermaid & Images) ────────────────
@@ -2010,7 +2163,9 @@ pub fn render_lightbox_modal(
                   nsh_core::TouchPhase::Move => {
                     if e.points.len() >= 2 {
                       tap_dragged.set(true);
-                    } else if let (Some((sx, sy)), Some(p)) = (tap_origin.get_untracked(), e.points.first()) {
+                    } else if let (Some((sx, sy)), Some(p)) =
+                      (tap_origin.get_untracked(), e.points.first())
+                    {
                       let dx = f32::from(p.location.x) - sx;
                       let dy = f32::from(p.location.y) - sy;
                       if dx * dx + dy * dy > 36.0 {
@@ -2026,7 +2181,8 @@ pub fn render_lightbox_modal(
                       let (ox, oy) = pan.get_untracked();
                       let img_l = (cw - bw * z) * 0.5 + ox;
                       let img_t = (ch - bh * z) * 0.5 + oy;
-                      let inside = tx >= img_l && tx <= img_l + bw * z && ty >= img_t && ty <= img_t + bh * z;
+                      let inside =
+                        tx >= img_l && tx <= img_l + bw * z && ty >= img_t && ty <= img_t + bh * z;
                       tap_origin.set(None);
                       if !inside {
                         close_tap();
@@ -2082,28 +2238,35 @@ pub fn render_lightbox_modal(
                 .pointer_events(PointerEvents::None)
                 .child(stage_content),
             )
-            .child(when(move || !frameless, move || {
-              view()
-                .absolute()
-                .left(px(12.0))
-                .bottom(px(10.0))
-                .px_2()
-                .py_1()
-                .rounded(px(6.0))
-                .bg(move || palette(dark_mode.get()).surface_overlay)
-                .border_1()
-                .border_color(move || palette(dark_mode.get()).border_subtle)
-                .pointer_events(PointerEvents::None)
-                .child(
-                  text("双指捏合 / 滚轮缩放 · 拖拽平移")
-                    .text_size(px(11.5))
-                    .text_color(move || palette(dark_mode.get()).text_faint),
-                )
-            }))
+            .child(when(
+              move || !frameless,
+              move || {
+                view()
+                  .absolute()
+                  .left(px(12.0))
+                  .bottom(px(10.0))
+                  .px_2()
+                  .py_1()
+                  .rounded(px(6.0))
+                  .bg(move || palette(dark_mode.get()).surface_overlay)
+                  .border_1()
+                  .border_color(move || palette(dark_mode.get()).border_subtle)
+                  .pointer_events(PointerEvents::None)
+                  .child(
+                    text("双指捏合 / 滚轮缩放 · 拖拽平移")
+                      .text_size(px(11.5))
+                      .text_color(move || palette(dark_mode.get()).text_faint),
+                  )
+              },
+            ))
         };
 
       let modal_content = match content {
-        LightboxContent::Image { url, alt, natural_size } => {
+        LightboxContent::Image {
+          url,
+          alt,
+          natural_size,
+        } => {
           let raw_natural = signal(natural_size);
           let fit_now = compute_image_lightbox_fit(natural_size, canvas_size.get_untracked());
           base_size.set(fit_now);
@@ -2115,14 +2278,19 @@ pub fn render_lightbox_modal(
             .h(move || px(base_size.get().1 * zoom.get()))
             .rounded(px(4.0))
             .shadow_md()
-            .on_load(move |sz: &nsh_core::geometry::Size<nsh_core::geometry::DevicePixels>| {
-              let nw = sz.width.0 as f32;
-              let nh = sz.height.0 as f32;
-              if nw > 1.0 && nh > 1.0 {
-                raw_natural.set(Some((nw, nh)));
-                base_size.set(compute_image_lightbox_fit(Some((nw, nh)), canvas_size.get_untracked()));
-              }
-            })
+            .on_load(
+              move |sz: &nsh_core::geometry::Size<nsh_core::geometry::DevicePixels>| {
+                let nw = sz.width.0 as f32;
+                let nh = sz.height.0 as f32;
+                if nw > 1.0 && nh > 1.0 {
+                  raw_natural.set(Some((nw, nh)));
+                  base_size.set(compute_image_lightbox_fit(
+                    Some((nw, nh)),
+                    canvas_size.get_untracked(),
+                  ));
+                }
+              },
+            )
             .into_element();
 
           let reset_fn = gesture_reset.clone();
@@ -2245,13 +2413,20 @@ pub fn render_lightbox_modal(
                           pan.set((0.0, 0.0));
                           reset_fn.borrow_mut().reset();
                         })
-                        .child(text("重置").text_size(px(11.5)).text_color(rgba(0xF4F4_F5FF))),
+                        .child(
+                          text("重置")
+                            .text_size(px(11.5))
+                            .text_color(rgba(0xF4F4_F5FF)),
+                        ),
                     ),
                 ),
             )
             .into_element()
         }
-        LightboxContent::Mermaid { block_index, source } => {
+        LightboxContent::Mermaid {
+          block_index,
+          source,
+        } => {
           let live_source = signal(source.clone());
           let init_svg = render_mermaid_svg_for_theme(&source, dark_mode.get_untracked());
           let (init_w, init_h) = init_svg
@@ -2380,7 +2555,11 @@ pub fn render_lightbox_modal(
                         .rounded(px(6.0))
                         .bg(move || palette(dark_mode.get()).accent)
                         .on_press(close_btn_fn)
-                        .child(text("关闭").text_size(px(12.5)).text_color(nsh_core::color::white())),
+                        .child(
+                          text("关闭")
+                            .text_size(px(12.5))
+                            .text_color(nsh_core::color::white()),
+                        ),
                     ),
                 ),
             )
@@ -2390,35 +2569,38 @@ pub fn render_lightbox_modal(
                 .w_full()
                 .min_h(px(0.0))
                 .child(build_zoom_pan_stage(diagram_el, false, None))
-                .child(when(move || show_source.get(), move || {
-                  let br_e = br_s.clone();
-                  let se = live_source.get_untracked();
-                  view()
-                    .w_full()
-                    .h(px(200.0))
-                    .flex_shrink_0()
-                    .p_3()
-                    .border_t_1()
-                    .border_color(move || palette(dark_mode.get()).border_normal)
-                    .bg(move || palette(dark_mode.get()).code_bg)
-                    .child(
-                      input()
-                        .w_full()
-                        .h_full()
-                        .multiline(true)
-                        .default_value(se)
-                        .text_size(px(13.0))
-                        .line_height(px(20.0))
-                        .font_family("monospace")
-                        .text_color(move || palette(dark_mode.get()).text_primary)
-                        .bg(move || palette(dark_mode.get()).code_bg)
-                        .border(px(0.0))
-                        .on_change(move |v: &str| {
-                          br_e.update_block_source_at(block_index, v);
-                          live_source.set(v.to_string());
-                        }),
-                    )
-                })),
+                .child(when(
+                  move || show_source.get(),
+                  move || {
+                    let br_e = br_s.clone();
+                    let se = live_source.get_untracked();
+                    view()
+                      .w_full()
+                      .h(px(200.0))
+                      .flex_shrink_0()
+                      .p_3()
+                      .border_t_1()
+                      .border_color(move || palette(dark_mode.get()).border_normal)
+                      .bg(move || palette(dark_mode.get()).code_bg)
+                      .child(
+                        input()
+                          .w_full()
+                          .h_full()
+                          .multiline(true)
+                          .default_value(se)
+                          .text_size(px(13.0))
+                          .line_height(px(20.0))
+                          .font_family("monospace")
+                          .text_color(move || palette(dark_mode.get()).text_primary)
+                          .bg(move || palette(dark_mode.get()).code_bg)
+                          .border(px(0.0))
+                          .on_change(move |v: &str| {
+                            br_e.update_block_source_at(block_index, v);
+                            live_source.set(v.to_string());
+                          }),
+                      )
+                  },
+                )),
             )
             .into_element()
         }
@@ -2519,16 +2701,28 @@ fn stroked_icon(color: &str, body: &str) -> Svg {
 }
 
 fn icon_lightbulb(c: &str) -> Svg {
-  stroked_icon(c, r##"<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>"##)
+  stroked_icon(
+    c,
+    r##"<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>"##,
+  )
 }
 fn icon_important_badge(c: &str) -> Svg {
-  stroked_icon(c, r##"<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>"##)
+  stroked_icon(
+    c,
+    r##"<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>"##,
+  )
 }
 fn icon_warning_triangle(c: &str) -> Svg {
-  stroked_icon(c, r##"<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>"##)
+  stroked_icon(
+    c,
+    r##"<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>"##,
+  )
 }
 fn icon_caution_octagon(c: &str) -> Svg {
-  stroked_icon(c, r##"<polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9 7.9 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>"##)
+  stroked_icon(
+    c,
+    r##"<polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9 7.9 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>"##,
+  )
 }
 
 #[cfg(test)]
@@ -2555,9 +2749,18 @@ mod tests {
     q4_callout.data = serde_json::json!({ "alert": "note" });
 
     assert_eq!(quote_group_edges(None, &q1, Some(&q2)), (false, true));
-    assert_eq!(quote_group_edges(Some(&q1), &q2, Some(&q3_break)), (true, false));
-    assert_eq!(quote_group_edges(Some(&q2), &q3_break, Some(&q4_callout)), (false, false));
-    assert_eq!(quote_group_edges(Some(&q3_break), &q4_callout, None), (false, false));
+    assert_eq!(
+      quote_group_edges(Some(&q1), &q2, Some(&q3_break)),
+      (true, false)
+    );
+    assert_eq!(
+      quote_group_edges(Some(&q2), &q3_break, Some(&q4_callout)),
+      (false, false)
+    );
+    assert_eq!(
+      quote_group_edges(Some(&q3_break), &q4_callout, None),
+      (false, false)
+    );
   }
 
   #[test]
@@ -2575,25 +2778,43 @@ mod tests {
   #[test]
   fn row_text_origin_offset_accounts_for_code_block_quote_and_list_padding() {
     let mut code = EditorBlock::new("c0", "code_block", "fn main() {}");
-    assert_eq!(row_text_origin_offset(&code, 100.0, (0.0, 0.0)), (114.0, 20.0));
+    assert_eq!(
+      row_text_origin_offset(&code, 100.0, (0.0, 0.0)),
+      (114.0, 20.0)
+    );
 
     code.data = serde_json::json!({ "lineNumbers": true, "li": 0, "title": "demo.rs" });
-    assert_eq!(row_text_origin_offset(&code, 100.0, (0.0, 0.0)), (168.0, 42.0));
+    assert_eq!(
+      row_text_origin_offset(&code, 100.0, (0.0, 0.0)),
+      (168.0, 42.0)
+    );
 
     let quote = EditorBlock::new("q0", "quote", "cited");
-    assert_eq!(row_text_origin_offset(&quote, 100.0, (0.0, 0.0)), (117.0, 8.0));
+    assert_eq!(
+      row_text_origin_offset(&quote, 100.0, (0.0, 0.0)),
+      (117.0, 8.0)
+    );
 
     let mut bullet = EditorBlock::new("l0", "bulleted_list", "item");
     bullet.data = serde_json::json!({ "indent": 1 });
-    assert_eq!(row_text_origin_offset(&bullet, 100.0, (0.0, 2.0)), (150.0, 2.0));
+    assert_eq!(
+      row_text_origin_offset(&bullet, 100.0, (0.0, 2.0)),
+      (150.0, 2.0)
+    );
   }
 
   #[test]
   fn mermaid_cjk_svg_rasterizes_dark_text_pixels() {
     let src = "flowchart LR\n  P0[阶段0 准备与到货验收] --> P1[阶段1 上架与布线]";
     let svg = render_mermaid_svg_for_theme(src, false).expect("merman should render flowchart");
-    assert!(svg.contains("阶段0"), "SVG should contain Chinese label text");
-    assert!(svg.contains("<text"), "resvg-safe Mermaid SVG should contain <text> nodes");
+    assert!(
+      svg.contains("阶段0"),
+      "SVG should contain Chinese label text"
+    );
+    assert!(
+      svg.contains("<text"),
+      "resvg-safe Mermaid SVG should contain <text> nodes"
+    );
     let raster = nsh_core::svg::rasterize(svg.as_bytes(), 900)
       .expect("nsh_core::svg::rasterize should rasterize Mermaid SVG");
     let dark_pixels = raster
@@ -2634,11 +2855,15 @@ mod tests {
   fn resolve_link_target_validates_external_mica_and_rejects_unsafe_schemes() {
     assert_eq!(
       resolve_link_target("https://docs.nvidia.com/dgx/"),
-      Some(LinkTarget::ExternalUrl("https://docs.nvidia.com/dgx/".to_owned()))
+      Some(LinkTarget::ExternalUrl(
+        "https://docs.nvidia.com/dgx/".to_owned()
+      ))
     );
     assert_eq!(
       resolve_link_target("www.example.com/docs"),
-      Some(LinkTarget::ExternalUrl("https://www.example.com/docs".to_owned()))
+      Some(LinkTarget::ExternalUrl(
+        "https://www.example.com/docs".to_owned()
+      ))
     );
     let page_id = uuid::Uuid::new_v4();
     assert_eq!(
@@ -2657,15 +2882,40 @@ mod tests {
     link.href = Some(text.to_owned());
     let marks = vec![link];
     let measure = |_: &str, s: &str| Points((s.chars().count() as f32) * 8.0);
-    let lines = crate::text_geometry::synthesize_wrapped_lines(text, 600.0, "400 15px sans-serif", 24.0, &measure);
+    let lines = crate::text_geometry::synthesize_wrapped_lines(
+      text,
+      600.0,
+      "400 15px sans-serif",
+      24.0,
+      &measure,
+    );
     // Inside the link text (width ~224px) -> hits link
     assert_eq!(
-      hit_link_in_lines(&lines, text, &marks, 64.0, 10.0, "400 15px sans-serif", 24.0, &measure).as_deref(),
+      hit_link_in_lines(
+        &lines,
+        text,
+        &marks,
+        64.0,
+        10.0,
+        "400 15px sans-serif",
+        24.0,
+        &measure
+      )
+      .as_deref(),
       Some(text)
     );
     // Blank whitespace well to the right of the link -> returns None so user can click end-of-line
     assert_eq!(
-      hit_link_in_lines(&lines, text, &marks, 320.0, 10.0, "400 15px sans-serif", 24.0, &measure),
+      hit_link_in_lines(
+        &lines,
+        text,
+        &marks,
+        320.0,
+        10.0,
+        "400 15px sans-serif",
+        24.0,
+        &measure
+      ),
       None
     );
   }
@@ -2700,8 +2950,14 @@ mod tests {
     );
     // Large landscape image scales proportionally inside viewport minus comfortable edge margin.
     let (w, h) = compute_image_lightbox_fit(Some((2400.0, 1200.0)), (1280.0, 820.0));
-    assert!((w - 1200.0).abs() < 0.5 && (h - 600.0).abs() < 0.5, "got ({w}, {h})");
+    assert!(
+      (w - 1200.0).abs() < 0.5 && (h - 600.0).abs() < 0.5,
+      "got ({w}, {h})"
+    );
     // Unloaded fallback uses bounded default size.
-    assert_eq!(compute_image_lightbox_fit(None, (1280.0, 820.0)), (720.0, 480.0));
+    assert_eq!(
+      compute_image_lightbox_fit(None, (1280.0, 820.0)),
+      (720.0, 480.0)
+    );
   }
 }

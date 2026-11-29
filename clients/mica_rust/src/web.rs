@@ -11,7 +11,4 @@
 
 #![cfg(target_arch = "wasm32")]
 
-nsh_platform_web::rust_app!(
-  Vec::new(),
-  nsh_core::element::Root::of::<crate::MicaApp>()
-);
+nsh_platform_web::rust_app!(Vec::new(), nsh_core::element::Root::of::<crate::MicaApp>());

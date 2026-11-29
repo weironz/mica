@@ -187,10 +187,8 @@ impl TreeSelection {
 /// selected parent folder. Cycle-safe against stale parent pointers.
 pub fn independent_selection(selected: &[Uuid], rows: &[TreeRow]) -> Vec<Uuid> {
   let wanted: HashSet<Uuid> = selected.iter().copied().collect();
-  let parent_of: HashMap<Uuid, Option<Uuid>> = rows
-    .iter()
-    .map(|r| (r.view_id, r.parent_view_id))
-    .collect();
+  let parent_of: HashMap<Uuid, Option<Uuid>> =
+    rows.iter().map(|r| (r.view_id, r.parent_view_id)).collect();
 
   // Order candidates in visible tree order first, then any remaining selected IDs.
   let mut ordered: Vec<Uuid> = Vec::with_capacity(wanted.len());
@@ -535,9 +533,12 @@ pub fn placement_for_located(
   root_focused: bool,
   active_doc_object_id: Option<Uuid>,
 ) -> CreatePlacement {
-  let Some(located) =
-    resolve_located_row(all_live_rows, focused_nav_id, root_focused, active_doc_object_id)
-  else {
+  let Some(located) = resolve_located_row(
+    all_live_rows,
+    focused_nav_id,
+    root_focused,
+    active_doc_object_id,
+  ) else {
     return CreatePlacement {
       parent_id: None,
       after_view_id: None,
@@ -577,10 +578,14 @@ pub fn placement_in_folder(
       after_view_id: None,
     };
   }
-  let after_view_id =
-    resolve_located_row(all_live_rows, focused_nav_id, root_focused, active_doc_object_id)
-      .filter(|loc| !loc.is_folder && effective_parent_id(loc, all_live_rows) == Some(folder_id))
-      .map(|loc| loc.view_id);
+  let after_view_id = resolve_located_row(
+    all_live_rows,
+    focused_nav_id,
+    root_focused,
+    active_doc_object_id,
+  )
+  .filter(|loc| !loc.is_folder && effective_parent_id(loc, all_live_rows) == Some(folder_id))
+  .map(|loc| loc.view_id);
   CreatePlacement {
     parent_id: Some(folder_id),
     after_view_id,
@@ -609,7 +614,9 @@ pub fn ordered_siblings_placing_after(
     .copied()
     .filter(|&id| id != created_view_id)
     .collect();
-  let anchor_idx = without_created.iter().position(|&id| id == anchor_view_id)?;
+  let anchor_idx = without_created
+    .iter()
+    .position(|&id| id == anchor_view_id)?;
   let mut desired = Vec::with_capacity(without_created.len() + 1);
   desired.extend_from_slice(&without_created[..=anchor_idx]);
   desired.push(created_view_id);
@@ -683,7 +690,10 @@ mod tests {
 
     let bot_inner = tree_drag_autoscroll_speed(380.0, 400.0);
     let bot_past = tree_drag_autoscroll_speed(430.0, 400.0);
-    assert!(bot_inner > 0.0, "near bottom edge must scroll down: {bot_inner}");
+    assert!(
+      bot_inner > 0.0,
+      "near bottom edge must scroll down: {bot_inner}"
+    );
     assert!(
       bot_past > bot_inner,
       "past bottom edge ({bot_past}) must scroll faster than inside zone ({bot_inner})"
@@ -719,13 +729,7 @@ mod tests {
     assert!((ly - 15.0).abs() < 0.01);
   }
 
-  fn mk_row(
-    id: Uuid,
-    name: &str,
-    is_folder: bool,
-    depth: usize,
-    parent: Option<Uuid>,
-  ) -> TreeRow {
+  fn mk_row(id: Uuid, name: &str, is_folder: bool, depth: usize, parent: Option<Uuid>) -> TreeRow {
     TreeRow {
       view_id: id,
       object_id: Uuid::new_v4(),
@@ -761,23 +765,73 @@ mod tests {
     ];
 
     // Page cannot accept Into
-    assert!(!TreeDropPlanner::can_drop(&[p2], &rows[2], DropMode::Into, &rows));
+    assert!(!TreeDropPlanner::can_drop(
+      &[p2],
+      &rows[2],
+      DropMode::Into,
+      &rows
+    ));
     // Page CAN accept Before / After (its parent is Folder 2)
-    assert!(TreeDropPlanner::can_drop(&[p2], &rows[2], DropMode::Before, &rows));
-    assert!(TreeDropPlanner::can_drop(&[p2], &rows[2], DropMode::After, &rows));
+    assert!(TreeDropPlanner::can_drop(
+      &[p2],
+      &rows[2],
+      DropMode::Before,
+      &rows
+    ));
+    assert!(TreeDropPlanner::can_drop(
+      &[p2],
+      &rows[2],
+      DropMode::After,
+      &rows
+    ));
 
     // Folder CAN accept Into for non-ancestor
-    assert!(TreeDropPlanner::can_drop(&[p2], &rows[0], DropMode::Into, &rows));
-    assert!(TreeDropPlanner::can_drop(&[p2], &rows[1], DropMode::Into, &rows));
+    assert!(TreeDropPlanner::can_drop(
+      &[p2],
+      &rows[0],
+      DropMode::Into,
+      &rows
+    ));
+    assert!(TreeDropPlanner::can_drop(
+      &[p2],
+      &rows[1],
+      DropMode::Into,
+      &rows
+    ));
 
     // Anti-cycle: folder cannot drop onto itself or its descendants (any mode)
-    assert!(!TreeDropPlanner::can_drop(&[f1], &rows[0], DropMode::Into, &rows));
-    assert!(!TreeDropPlanner::can_drop(&[f1], &rows[1], DropMode::Into, &rows));
-    assert!(!TreeDropPlanner::can_drop(&[f1], &rows[1], DropMode::Before, &rows));
-    assert!(!TreeDropPlanner::can_drop(&[f1], &rows[2], DropMode::After, &rows));
+    assert!(!TreeDropPlanner::can_drop(
+      &[f1],
+      &rows[0],
+      DropMode::Into,
+      &rows
+    ));
+    assert!(!TreeDropPlanner::can_drop(
+      &[f1],
+      &rows[1],
+      DropMode::Into,
+      &rows
+    ));
+    assert!(!TreeDropPlanner::can_drop(
+      &[f1],
+      &rows[1],
+      DropMode::Before,
+      &rows
+    ));
+    assert!(!TreeDropPlanner::can_drop(
+      &[f1],
+      &rows[2],
+      DropMode::After,
+      &rows
+    ));
 
     // Batch containing ancestor f1 and unrelated p2 must also be rejected on f2
-    assert!(!TreeDropPlanner::can_drop(&[p2, f1], &rows[1], DropMode::Into, &rows));
+    assert!(!TreeDropPlanner::can_drop(
+      &[p2, f1],
+      &rows[1],
+      DropMode::Into,
+      &rows
+    ));
   }
 
   #[test]
@@ -919,17 +973,38 @@ mod tests {
 
   #[test]
   fn drop_zone_splits_30_40_30_and_renamed_to_validates() {
-    assert_eq!(TreeDropPlanner::drop_zone_for_local_y(0.0, 30.0), DropMode::Before);
-    assert_eq!(TreeDropPlanner::drop_zone_for_local_y(8.9, 30.0), DropMode::Before);
-    assert_eq!(TreeDropPlanner::drop_zone_for_local_y(9.0, 30.0), DropMode::Into);
-    assert_eq!(TreeDropPlanner::drop_zone_for_local_y(20.9, 30.0), DropMode::Into);
-    assert_eq!(TreeDropPlanner::drop_zone_for_local_y(21.0, 30.0), DropMode::After);
-    assert_eq!(TreeDropPlanner::drop_zone_for_local_y(30.0, 30.0), DropMode::After);
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_local_y(0.0, 30.0),
+      DropMode::Before
+    );
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_local_y(8.9, 30.0),
+      DropMode::Before
+    );
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_local_y(9.0, 30.0),
+      DropMode::Into
+    );
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_local_y(20.9, 30.0),
+      DropMode::Into
+    );
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_local_y(21.0, 30.0),
+      DropMode::After
+    );
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_local_y(30.0, 30.0),
+      DropMode::After
+    );
 
     assert_eq!(renamed_to("   ", "Old"), None);
     assert_eq!(renamed_to("Old", "Old"), None);
     assert_eq!(renamed_to("  Old  ", "Old"), None);
-    assert_eq!(renamed_to("  New Name  ", "Old"), Some("New Name".to_string()));
+    assert_eq!(
+      renamed_to("  New Name  ", "Old"),
+      Some("New Name".to_string())
+    );
   }
 
   #[test]

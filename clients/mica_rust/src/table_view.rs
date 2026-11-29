@@ -24,8 +24,7 @@ use std::{
 };
 
 use mica_editor::{
-  EditorBlock, TableCell, TableModel, TableNavDirection, TableOp,
-  marks::EditorMark,
+  EditorBlock, TableCell, TableModel, TableNavDirection, TableOp, marks::EditorMark,
   utf16::utf16_len,
 };
 use nsh_base::{ScrollbarMode, button, scrollbar};
@@ -126,11 +125,7 @@ pub fn compute_adaptive_table_layout(model: &TableModel) -> (bool, Vec<f32>, Vec
   let wide_table = model.table_width > 1.001;
 
   let mut weights: Vec<f32> = if has_custom_widths {
-    model
-      .widths
-      .iter()
-      .map(|&w| (w as f32).max(0.01))
-      .collect()
+    model.widths.iter().map(|&w| (w as f32).max(0.01)).collect()
   } else {
     raw_units
       .iter()
@@ -260,7 +255,12 @@ pub fn splice_cell_marks(
 }
 
 /// Computes resized adjacent column shares when dragging divider `c` (`1..col_count`) by `dx`.
-pub fn apply_column_divider_drag(shares: &[f32], col: usize, dx: f32, grid_w: f32) -> Option<Vec<f64>> {
+pub fn apply_column_divider_drag(
+  shares: &[f32],
+  col: usize,
+  dx: f32,
+  grid_w: f32,
+) -> Option<Vec<f64>> {
   if col == 0 || col >= shares.len() || dx.abs() < 3.0 {
     return None;
   }
@@ -311,7 +311,10 @@ pub fn compute_live_column_drag(
       next[last] -= take_last;
       let rem = want_shrink - take_last;
       if rem > 0.0 && last > 0 {
-        let other_slack: f32 = next[..last].iter().map(|&w| (w - min_col_px).max(0.0)).sum();
+        let other_slack: f32 = next[..last]
+          .iter()
+          .map(|&w| (w - min_col_px).max(0.0))
+          .sum();
         if other_slack > 0.001 {
           let ratio = (rem / other_slack).min(1.0);
           for w in &mut next[..last] {
@@ -361,14 +364,10 @@ fn table_menu_item(
     .items_center()
     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
     .on_press(on_click)
-    .child(
-      text(label_owned)
-        .text_size(px(12.5))
-        .text_color(move || {
-          let p = palette(dark_mode.get());
-          if danger { p.danger } else { p.text_primary }
-        }),
-    )
+    .child(text(label_owned).text_size(px(12.5)).text_color(move || {
+      let p = palette(dark_mode.get());
+      if danger { p.danger } else { p.text_primary }
+    }))
 }
 
 fn menu_divider(dark_mode: Signal<bool>) -> impl IntoElement {
@@ -511,7 +510,10 @@ pub(crate) fn render_table_block_view(
     } else {
       (avail * model_table_width).clamp(min_grid_w, max_grid_w)
     };
-    shares_for_memo.iter().map(|&s| base_grid_w * s).collect::<Vec<f32>>()
+    shares_for_memo
+      .iter()
+      .map(|&s| base_grid_w * s)
+      .collect::<Vec<f32>>()
   });
 
   let grid_w = computed(move || live_col_pxs.get().iter().sum::<f32>().max(120.0));
@@ -605,25 +607,19 @@ pub(crate) fn render_table_block_view(
               };
               open_menu.set(next);
             })
-            .child(
-              view()
-                .w(px(22.0))
-                .h(px(3.5))
-                .rounded(px(2.0))
-                .bg(move || {
-                  let p = palette(dark_mode.get());
-                  let active = open_menu.get() == Some(TableMenuKind::Col(c));
-                  let self_hov = hovered_col_handle.get() == Some(c);
-                  let col_hov = hovered_cell.get().is_some_and(|(_, hc)| hc == c);
-                  if active || self_hov {
-                    p.accent
-                  } else if col_hov {
-                    p.border_strong
-                  } else {
-                    TRANSPARENT_RGBA
-                  }
-                }),
-            ),
+            .child(view().w(px(22.0)).h(px(3.5)).rounded(px(2.0)).bg(move || {
+              let p = palette(dark_mode.get());
+              let active = open_menu.get() == Some(TableMenuKind::Col(c));
+              let self_hov = hovered_col_handle.get() == Some(c);
+              let col_hov = hovered_cell.get().is_some_and(|(_, hc)| hc == c);
+              if active || self_hov {
+                p.accent
+              } else if col_hov {
+                p.border_strong
+              } else {
+                TRANSPARENT_RGBA
+              }
+            })),
         ),
     );
   }
@@ -651,22 +647,20 @@ pub(crate) fn render_table_block_view(
       .border_color(move || palette(dark_mode.get()).border_normal)
       .bg(move || {
         let p = palette(dark_mode.get());
-        if is_header { p.surface_raised } else { p.surface_base }
+        if is_header {
+          p.surface_raised
+        } else {
+          p.surface_base
+        }
       });
 
     if r == 0 {
-      row_cells = row_cells
-        .border_t_1()
-        .rounded_t(px(6.0))
-        .overflow_hidden();
+      row_cells = row_cells.border_t_1().rounded_t(px(6.0)).overflow_hidden();
     } else {
       row_cells = row_cells.border_t_1();
     }
     if is_last_row {
-      row_cells = row_cells
-        .border_b_1()
-        .rounded_b(px(6.0))
-        .overflow_hidden();
+      row_cells = row_cells.border_b_1().rounded_b(px(6.0)).overflow_hidden();
     }
 
     for (c, align_c) in model_aligns.iter().enumerate().take(col_count) {
@@ -678,31 +672,29 @@ pub(crate) fn render_table_block_view(
         .unwrap_or_default();
       let col_align = align_c.clone();
 
-      let cell_el = render_table_cell(
-        TableCellCtx {
-          init_idx,
-          at,
-          row: r,
-          col: c,
-          row_count,
-          is_header,
-          col_align,
-          cell_obj,
-          block_id: block_id.clone(),
-          bridge: bridge.clone(),
-          dark_mode,
-          live_col_pxs,
-          focused_cell,
-          table_selection,
-          table_drag_anchor,
-          marquee_selected,
-          drag_anchor,
-          editor_focused,
-          hovered_cell,
-          table_caret_blink,
-          blink_reset_rev,
-        },
-      );
+      let cell_el = render_table_cell(TableCellCtx {
+        init_idx,
+        at,
+        row: r,
+        col: c,
+        row_count,
+        is_header,
+        col_align,
+        cell_obj,
+        block_id: block_id.clone(),
+        bridge: bridge.clone(),
+        dark_mode,
+        live_col_pxs,
+        focused_cell,
+        table_selection,
+        table_drag_anchor,
+        marquee_selected,
+        drag_anchor,
+        editor_focused,
+        hovered_cell,
+        table_caret_blink,
+        blink_reset_rev,
+      });
       row_cells = row_cells.child(cell_el);
     }
 
@@ -749,25 +741,19 @@ pub(crate) fn render_table_block_view(
                 };
                 open_menu.set(next);
               })
-              .child(
-                view()
-                  .w(px(4.0))
-                  .h(px(16.0))
-                  .rounded(px(2.0))
-                  .bg(move || {
-                    let p = palette(dark_mode.get());
-                    let active = open_menu.get() == Some(TableMenuKind::Row(r));
-                    let self_hov = hovered_row_handle.get() == Some(r);
-                    let row_hov = hovered_cell.get().is_some_and(|(hr, _)| hr == r);
-                    if active || self_hov {
-                      p.accent
-                    } else if row_hov {
-                      p.border_strong
-                    } else {
-                      TRANSPARENT_RGBA
-                    }
-                  }),
-              ),
+              .child(view().w(px(4.0)).h(px(16.0)).rounded(px(2.0)).bg(move || {
+                let p = palette(dark_mode.get());
+                let active = open_menu.get() == Some(TableMenuKind::Row(r));
+                let self_hov = hovered_row_handle.get() == Some(r);
+                let row_hov = hovered_cell.get().is_some_and(|(hr, _)| hr == r);
+                if active || self_hov {
+                  p.accent
+                } else if row_hov {
+                  p.border_strong
+                } else {
+                  TRANSPARENT_RGBA
+                }
+              })),
           ),
       )
       .child(row_cells);
@@ -855,13 +841,12 @@ pub(crate) fn render_table_block_view(
             .iter()
             .map(|&w| (w / final_grid_w) as f64)
             .collect();
-          let next_table_width = if (final_grid_w - avail).abs() <= 1.5
-            && (model_table_width - 1.0).abs() <= 1e-4
-          {
-            1.0
-          } else {
-            (final_grid_w / avail).clamp(0.15, MAX_TABLE_WIDTH_FACTOR) as f64
-          };
+          let next_table_width =
+            if (final_grid_w - avail).abs() <= 1.5 && (model_table_width - 1.0).abs() <= 1e-4 {
+              1.0
+            } else {
+              (final_grid_w / avail).clamp(0.15, MAX_TABLE_WIDTH_FACTOR) as f64
+            };
           br_r.table_op(
             live_index(at),
             TableOp::SetLayout {
@@ -876,20 +861,17 @@ pub(crate) fn render_table_block_view(
         })
         .child(
           // Crisp 2px full-height vertical guide bar visible while hovering OR dragging ANY row
-          view()
-            .w(px(2.0))
-            .h_full()
-            .bg(move || {
-              let active = hovered_resize_col.get() == Some(c)
-                || live_drag.get().as_ref().is_some_and(|d| d.divider_col == c);
-              if active {
-                let mut a = palette(dark_mode.get()).accent;
-                a.a = 0.72;
-                a
-              } else {
-                TRANSPARENT_RGBA
-              }
-            }),
+          view().w(px(2.0)).h_full().bg(move || {
+            let active = hovered_resize_col.get() == Some(c)
+              || live_drag.get().as_ref().is_some_and(|d| d.divider_col == c);
+            if active {
+              let mut a = palette(dark_mode.get()).accent;
+              a.a = 0.72;
+              a
+            } else {
+              TRANSPARENT_RGBA
+            }
+          }),
         ),
     );
   }
@@ -917,14 +899,34 @@ pub(crate) fn render_table_block_view(
       let dark = dark_mode.get();
       if add_col_hovered.get() {
         if dark {
-          Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.14 }
+          Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.14,
+          }
         } else {
-          Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.09 }
+          Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.09,
+          }
         }
       } else if dark {
-        Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.06 }
+        Rgba {
+          r: 1.0,
+          g: 1.0,
+          b: 1.0,
+          a: 0.06,
+        }
       } else {
-        Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.04 }
+        Rgba {
+          r: 0.0,
+          g: 0.0,
+          b: 0.0,
+          a: 0.04,
+        }
       }
     })
     .on_press(move || {
@@ -978,14 +980,34 @@ pub(crate) fn render_table_block_view(
           let dark = dark_mode.get();
           if add_row_hovered.get() {
             if dark {
-              Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.14 }
+              Rgba {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 0.14,
+              }
             } else {
-              Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.09 }
+              Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.09,
+              }
             }
           } else if dark {
-            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.06 }
+            Rgba {
+              r: 1.0,
+              g: 1.0,
+              b: 1.0,
+              a: 0.06,
+            }
           } else {
-            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.04 }
+            Rgba {
+              r: 0.0,
+              g: 0.0,
+              b: 0.0,
+              a: 0.04,
+            }
           }
         })
         .on_press(move || {
@@ -1008,9 +1030,8 @@ pub(crate) fn render_table_block_view(
     .child(middle_row)
     .child(bottom_add_row);
 
-  let needs_hscroll = computed(move || {
-    LEFT_GUTTER_PX + grid_w.get() + RIGHT_ADD_W_PX > viewport_w.get() + 1.0
-  });
+  let needs_hscroll =
+    computed(move || LEFT_GUTTER_PX + grid_w.get() + RIGHT_ADD_W_PX > viewport_w.get() + 1.0);
 
   // Horizontal scroll wrapper + proportional horizontal scrollbar (occupies vertical
   // height only when the table actually overflows the viewport width).
@@ -1035,17 +1056,39 @@ pub(crate) fn render_table_block_view(
         .thumb_style(move |s| {
           let dark = dark_mode.get();
           let color = if dark {
-            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.28 }
+            Rgba {
+              r: 1.0,
+              g: 1.0,
+              b: 1.0,
+              a: 0.28,
+            }
           } else {
-            Rgba { r: 0.09, g: 0.11, b: 0.15, a: 0.26 }
+            Rgba {
+              r: 0.09,
+              g: 0.11,
+              b: 0.15,
+              a: 0.26,
+            }
           };
           s.bg(color).rounded(px(4.0))
         })
         .w_full()
         .pl(px(LEFT_GUTTER_PX))
         .pr(px(RIGHT_ADD_W_PX))
-        .h(move || if needs_hscroll.get() { px(8.0) } else { px(1.0) })
-        .py(move || if needs_hscroll.get() { px(1.0) } else { px(0.0) }),
+        .h(move || {
+          if needs_hscroll.get() {
+            px(8.0)
+          } else {
+            px(1.0)
+          }
+        })
+        .py(move || {
+          if needs_hscroll.get() {
+            px(1.0)
+          } else {
+            px(0.0)
+          }
+        }),
     );
 
   // ── 4. Top-level `overlay()` Menus (Table / Row / Column) ──
@@ -1084,255 +1127,408 @@ pub(crate) fn render_table_block_view(
       hovered_cell.set(None);
     })
     .child(scrollable_body)
-    .child(when(move || open_menu.get().is_some(), move || {
-      let kind = open_menu.get_untracked().unwrap_or(TableMenuKind::Table);
-      let br_m = br_menus.clone();
-      match kind {
-        TableMenuKind::Table => {
-          let (b1, b2, b3, b4, b5, b6) = (
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-          );
-          let menu = view()
-            .test_id("table-corner-menu")
-            .w(px(156.0))
-            .p_1()
-            .rounded(px(8.0))
-            .bg(move || palette(dark_mode.get()).surface_overlay)
-            .border_1()
-            .border_color(move || palette(dark_mode.get()).border_normal)
-            .child(table_menu_item("table-align-left", "整表左对齐", false, dark_mode, move || {
-              open_menu.set(None);
-              b1.table_op(live_index(at), TableOp::SetAlign { align: "left".to_owned() });
-            }))
-            .child(table_menu_item("table-align-center", "整表居中", false, dark_mode, move || {
-              open_menu.set(None);
-              b2.table_op(live_index(at), TableOp::SetAlign { align: "center".to_owned() });
-            }))
-            .child(table_menu_item("table-align-right", "整表右对齐", false, dark_mode, move || {
-              open_menu.set(None);
-              b3.table_op(live_index(at), TableOp::SetAlign { align: "right".to_owned() });
-            }))
-            .child(menu_divider(dark_mode))
-            .child(table_menu_item("table-autofit", "自适应列宽", false, dark_mode, move || {
-              open_menu.set(None);
-              b4.table_op(
-                live_index(at),
-                TableOp::SetLayout {
-                  widths: vec![1.0; col_count],
-                  width: 1.0,
+    .child(when(
+      move || open_menu.get().is_some(),
+      move || {
+        let kind = open_menu.get_untracked().unwrap_or(TableMenuKind::Table);
+        let br_m = br_menus.clone();
+        match kind {
+          TableMenuKind::Table => {
+            let (b1, b2, b3, b4, b5, b6) = (
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+            );
+            let menu = view()
+              .test_id("table-corner-menu")
+              .w(px(156.0))
+              .p_1()
+              .rounded(px(8.0))
+              .bg(move || palette(dark_mode.get()).surface_overlay)
+              .border_1()
+              .border_color(move || palette(dark_mode.get()).border_normal)
+              .child(table_menu_item(
+                "table-align-left",
+                "整表左对齐",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  b1.table_op(
+                    live_index(at),
+                    TableOp::SetAlign {
+                      align: "left".to_owned(),
+                    },
+                  );
                 },
-              );
-            }))
-            .child(table_menu_item("table-copy-all", "复制表格", false, dark_mode, move || {
-              open_menu.set(None);
-              if let Some(payload) = b5.copy_table_area(
-                live_index(at),
-                0,
-                0,
-                row_count.saturating_sub(1),
-                col_count.saturating_sub(1),
-              ) {
-                let text_out = if !payload.markdown.is_empty() {
-                  payload.markdown
-                } else {
-                  payload.plain
-                };
-                set_clipboard(text_out);
-              }
-            }))
-            .child(menu_divider(dark_mode))
-            .child(table_menu_item("table-delete", "删除表格", true, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b6.delete_block_at(live_index(at));
-            }));
-          overlay()
-            .anchor(&corner_ref)
-            .placement(Placement::Bottom)
-            .align(Align::Start)
-            .offset(px(4.0))
-            .on_press_outside(move |_: &Point<Points>| open_menu.set(None))
-            .on_cancel(move || open_menu.set(None))
-            .child(menu)
-        }
-        TableMenuKind::Row(r) => {
-          let anchor_ref = row_refs_ov.get(r).copied().unwrap_or(corner_ref);
-          let (b1, b2, b3, b4, b5, b6) = (
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-          );
-          let mut menu = view()
-            .test_id("table-row-menu")
-            .w(px(156.0))
-            .p_1()
-            .rounded(px(8.0))
-            .bg(move || palette(dark_mode.get()).surface_overlay)
-            .border_1()
-            .border_color(move || palette(dark_mode.get()).border_normal);
-          if r > 0 {
-            menu = menu.child(table_menu_item("table-row-move-up", "向上移动一行", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b1.table_op(live_index(at), TableOp::MoveRow { row: r, delta: -1 });
-            }));
-          }
-          if r + 1 < row_count {
-            menu = menu.child(table_menu_item("table-row-move-down", "向下移动一行", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b2.table_op(live_index(at), TableOp::MoveRow { row: r, delta: 1 });
-            }));
-          }
-          menu = menu
-            .child(table_menu_item("table-row-insert-above", "上方插入行", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b3.table_op(live_index(at), TableOp::InsertRow { at: r });
-            }))
-            .child(table_menu_item("table-row-insert-below", "下方插入行", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b4.table_op(live_index(at), TableOp::InsertRow { at: r + 1 });
-            }))
-            .child(menu_divider(dark_mode))
-            .child(table_menu_item("table-row-clear", "清空整行内容", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b5.table_op(
-                live_index(at),
-                TableOp::ClearCells {
-                  r0: r,
-                  c0: 0,
-                  r1: r,
-                  c1: col_count.saturating_sub(1),
+              ))
+              .child(table_menu_item(
+                "table-align-center",
+                "整表居中",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  b2.table_op(
+                    live_index(at),
+                    TableOp::SetAlign {
+                      align: "center".to_owned(),
+                    },
+                  );
                 },
-              );
-            }));
-          if row_count > 1 {
-            menu = menu.child(table_menu_item("table-row-delete", "删除此行", true, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b6.table_op(live_index(at), TableOp::DeleteRow { at: r });
-            }));
-          }
-          overlay()
-            .anchor(&anchor_ref)
-            .placement(Placement::Right)
-            .align(Align::Start)
-            .offset(px(4.0))
-            .on_press_outside(move |_: &Point<Points>| open_menu.set(None))
-            .on_cancel(move || open_menu.set(None))
-            .child(menu)
-        }
-        TableMenuKind::Col(c) => {
-          let anchor_ref = col_refs_ov.get(c).copied().unwrap_or(corner_ref);
-          let (b1, b2, b3, b4, b5, b6, b7, b8, b9) = (
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-            br_m.clone(),
-          );
-          let mut menu = view()
-            .test_id("table-col-menu")
-            .w(px(156.0))
-            .p_1()
-            .rounded(px(8.0))
-            .bg(move || palette(dark_mode.get()).surface_overlay)
-            .border_1()
-            .border_color(move || palette(dark_mode.get()).border_normal);
-          if c > 0 {
-            menu = menu.child(table_menu_item("table-col-move-left", "向左移动一列", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b1.table_op(live_index(at), TableOp::MoveColumn { col: c, delta: -1 });
-            }));
-          }
-          if c + 1 < col_count {
-            menu = menu.child(table_menu_item("table-col-move-right", "向右移动一列", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b2.table_op(live_index(at), TableOp::MoveColumn { col: c, delta: 1 });
-            }));
-          }
-          menu = menu
-            .child(table_menu_item("table-col-insert-left", "左侧插入列", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b3.table_op(live_index(at), TableOp::InsertColumn { at: c });
-            }))
-            .child(table_menu_item("table-col-insert-right", "右侧插入列", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b4.table_op(live_index(at), TableOp::InsertColumn { at: c + 1 });
-            }))
-            .child(menu_divider(dark_mode))
-            .child(table_menu_item("table-col-align-left", "列左对齐", false, dark_mode, move || {
-              open_menu.set(None);
-              b5.table_op(
-                live_index(at),
-                TableOp::SetColumnAlign { col: c, align: "left".to_owned() },
-              );
-            }))
-            .child(table_menu_item("table-col-align-center", "列居中对齐", false, dark_mode, move || {
-              open_menu.set(None);
-              b6.table_op(
-                live_index(at),
-                TableOp::SetColumnAlign { col: c, align: "center".to_owned() },
-              );
-            }))
-            .child(table_menu_item("table-col-align-right", "列右对齐", false, dark_mode, move || {
-              open_menu.set(None);
-              b7.table_op(
-                live_index(at),
-                TableOp::SetColumnAlign { col: c, align: "right".to_owned() },
-              );
-            }))
-            .child(menu_divider(dark_mode))
-            .child(table_menu_item("table-col-clear", "清空整列内容", false, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b8.table_op(
-                live_index(at),
-                TableOp::ClearCells {
-                  r0: 0,
-                  c0: c,
-                  r1: row_count.saturating_sub(1),
-                  c1: c,
+              ))
+              .child(table_menu_item(
+                "table-align-right",
+                "整表右对齐",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  b3.table_op(
+                    live_index(at),
+                    TableOp::SetAlign {
+                      align: "right".to_owned(),
+                    },
+                  );
                 },
-              );
-            }));
-          if col_count > 1 {
-            menu = menu.child(table_menu_item("table-col-delete", "删除此列", true, dark_mode, move || {
-              open_menu.set(None);
-              table_selection.set(None);
-              b9.table_op(live_index(at), TableOp::DeleteColumn { at: c });
-            }));
+              ))
+              .child(menu_divider(dark_mode))
+              .child(table_menu_item(
+                "table-autofit",
+                "自适应列宽",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  b4.table_op(
+                    live_index(at),
+                    TableOp::SetLayout {
+                      widths: vec![1.0; col_count],
+                      width: 1.0,
+                    },
+                  );
+                },
+              ))
+              .child(table_menu_item(
+                "table-copy-all",
+                "复制表格",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  if let Some(payload) = b5.copy_table_area(
+                    live_index(at),
+                    0,
+                    0,
+                    row_count.saturating_sub(1),
+                    col_count.saturating_sub(1),
+                  ) {
+                    let text_out = if !payload.markdown.is_empty() {
+                      payload.markdown
+                    } else {
+                      payload.plain
+                    };
+                    set_clipboard(text_out);
+                  }
+                },
+              ))
+              .child(menu_divider(dark_mode))
+              .child(table_menu_item(
+                "table-delete",
+                "删除表格",
+                true,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b6.delete_block_at(live_index(at));
+                },
+              ));
+            overlay()
+              .anchor(&corner_ref)
+              .placement(Placement::Bottom)
+              .align(Align::Start)
+              .offset(px(4.0))
+              .on_press_outside(move |_: &Point<Points>| open_menu.set(None))
+              .on_cancel(move || open_menu.set(None))
+              .child(menu)
           }
-          overlay()
-            .anchor(&anchor_ref)
-            .placement(Placement::Bottom)
-            .align(Align::Center)
-            .offset(px(4.0))
-            .on_press_outside(move |_: &Point<Points>| open_menu.set(None))
-            .on_cancel(move || open_menu.set(None))
-            .child(menu)
+          TableMenuKind::Row(r) => {
+            let anchor_ref = row_refs_ov.get(r).copied().unwrap_or(corner_ref);
+            let (b1, b2, b3, b4, b5, b6) = (
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+            );
+            let mut menu = view()
+              .test_id("table-row-menu")
+              .w(px(156.0))
+              .p_1()
+              .rounded(px(8.0))
+              .bg(move || palette(dark_mode.get()).surface_overlay)
+              .border_1()
+              .border_color(move || palette(dark_mode.get()).border_normal);
+            if r > 0 {
+              menu = menu.child(table_menu_item(
+                "table-row-move-up",
+                "向上移动一行",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b1.table_op(live_index(at), TableOp::MoveRow { row: r, delta: -1 });
+                },
+              ));
+            }
+            if r + 1 < row_count {
+              menu = menu.child(table_menu_item(
+                "table-row-move-down",
+                "向下移动一行",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b2.table_op(live_index(at), TableOp::MoveRow { row: r, delta: 1 });
+                },
+              ));
+            }
+            menu = menu
+              .child(table_menu_item(
+                "table-row-insert-above",
+                "上方插入行",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b3.table_op(live_index(at), TableOp::InsertRow { at: r });
+                },
+              ))
+              .child(table_menu_item(
+                "table-row-insert-below",
+                "下方插入行",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b4.table_op(live_index(at), TableOp::InsertRow { at: r + 1 });
+                },
+              ))
+              .child(menu_divider(dark_mode))
+              .child(table_menu_item(
+                "table-row-clear",
+                "清空整行内容",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b5.table_op(
+                    live_index(at),
+                    TableOp::ClearCells {
+                      r0: r,
+                      c0: 0,
+                      r1: r,
+                      c1: col_count.saturating_sub(1),
+                    },
+                  );
+                },
+              ));
+            if row_count > 1 {
+              menu = menu.child(table_menu_item(
+                "table-row-delete",
+                "删除此行",
+                true,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b6.table_op(live_index(at), TableOp::DeleteRow { at: r });
+                },
+              ));
+            }
+            overlay()
+              .anchor(&anchor_ref)
+              .placement(Placement::Right)
+              .align(Align::Start)
+              .offset(px(4.0))
+              .on_press_outside(move |_: &Point<Points>| open_menu.set(None))
+              .on_cancel(move || open_menu.set(None))
+              .child(menu)
+          }
+          TableMenuKind::Col(c) => {
+            let anchor_ref = col_refs_ov.get(c).copied().unwrap_or(corner_ref);
+            let (b1, b2, b3, b4, b5, b6, b7, b8, b9) = (
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+              br_m.clone(),
+            );
+            let mut menu = view()
+              .test_id("table-col-menu")
+              .w(px(156.0))
+              .p_1()
+              .rounded(px(8.0))
+              .bg(move || palette(dark_mode.get()).surface_overlay)
+              .border_1()
+              .border_color(move || palette(dark_mode.get()).border_normal);
+            if c > 0 {
+              menu = menu.child(table_menu_item(
+                "table-col-move-left",
+                "向左移动一列",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b1.table_op(live_index(at), TableOp::MoveColumn { col: c, delta: -1 });
+                },
+              ));
+            }
+            if c + 1 < col_count {
+              menu = menu.child(table_menu_item(
+                "table-col-move-right",
+                "向右移动一列",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b2.table_op(live_index(at), TableOp::MoveColumn { col: c, delta: 1 });
+                },
+              ));
+            }
+            menu = menu
+              .child(table_menu_item(
+                "table-col-insert-left",
+                "左侧插入列",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b3.table_op(live_index(at), TableOp::InsertColumn { at: c });
+                },
+              ))
+              .child(table_menu_item(
+                "table-col-insert-right",
+                "右侧插入列",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b4.table_op(live_index(at), TableOp::InsertColumn { at: c + 1 });
+                },
+              ))
+              .child(menu_divider(dark_mode))
+              .child(table_menu_item(
+                "table-col-align-left",
+                "列左对齐",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  b5.table_op(
+                    live_index(at),
+                    TableOp::SetColumnAlign {
+                      col: c,
+                      align: "left".to_owned(),
+                    },
+                  );
+                },
+              ))
+              .child(table_menu_item(
+                "table-col-align-center",
+                "列居中对齐",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  b6.table_op(
+                    live_index(at),
+                    TableOp::SetColumnAlign {
+                      col: c,
+                      align: "center".to_owned(),
+                    },
+                  );
+                },
+              ))
+              .child(table_menu_item(
+                "table-col-align-right",
+                "列右对齐",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  b7.table_op(
+                    live_index(at),
+                    TableOp::SetColumnAlign {
+                      col: c,
+                      align: "right".to_owned(),
+                    },
+                  );
+                },
+              ))
+              .child(menu_divider(dark_mode))
+              .child(table_menu_item(
+                "table-col-clear",
+                "清空整列内容",
+                false,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b8.table_op(
+                    live_index(at),
+                    TableOp::ClearCells {
+                      r0: 0,
+                      c0: c,
+                      r1: row_count.saturating_sub(1),
+                      c1: c,
+                    },
+                  );
+                },
+              ));
+            if col_count > 1 {
+              menu = menu.child(table_menu_item(
+                "table-col-delete",
+                "删除此列",
+                true,
+                dark_mode,
+                move || {
+                  open_menu.set(None);
+                  table_selection.set(None);
+                  b9.table_op(live_index(at), TableOp::DeleteColumn { at: c });
+                },
+              ));
+            }
+            overlay()
+              .anchor(&anchor_ref)
+              .placement(Placement::Bottom)
+              .align(Align::Center)
+              .offset(px(4.0))
+              .on_press_outside(move |_: &Point<Points>| open_menu.set(None))
+              .on_cancel(move || open_menu.set(None))
+              .child(menu)
+          }
         }
-      }
-    }))
+      },
+    ))
 }
 
 struct TableCellCtx {
@@ -1423,21 +1619,22 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   // Helper: borrow native `EventKind::TextLayout` lines when usable, or
   // synthesize exact wrapped lines via `text_measurer` so clicking/dragging
   // works cleanly even before `TextLayout` arrives.
-  let resolve_cell_lines = move |lines: &[TextLine], frame: Bounds<Points>, txt: &str| -> Vec<TextLine> {
-    if lines_usable_for_text(lines, txt) {
-      return lines.to_vec();
-    }
-    let wrap_w = if frame.size.width.0 > 24.0 {
-      frame.size.width.0
-    } else {
-      let col_w = live_col_pxs.get_untracked().get(c).copied().unwrap_or(80.0);
-      (col_w - 24.0).max(40.0)
+  let resolve_cell_lines =
+    move |lines: &[TextLine], frame: Bounds<Points>, txt: &str| -> Vec<TextLine> {
+      if lines_usable_for_text(lines, txt) {
+        return lines.to_vec();
+      }
+      let wrap_w = if frame.size.width.0 > 24.0 {
+        frame.size.width.0
+      } else {
+        let col_w = live_col_pxs.get_untracked().get(c).copied().unwrap_or(80.0);
+        (col_w - 24.0).max(40.0)
+      };
+      let measurer = text_measurer();
+      synthesize_wrapped_lines(txt, wrap_w, cell_font, CELL_LINE_H_PX, &|f, s| {
+        measurer(f, s)
+      })
     };
-    let measurer = text_measurer();
-    synthesize_wrapped_lines(txt, wrap_w, cell_font, CELL_LINE_H_PX, &|f, s| {
-      measurer(f, s)
-    })
-  };
 
   // Compute live caret `(x, y, h)` inside the cell text container from real `TextLayout`.
   let cl_caret = cell_layout.clone();
@@ -1471,8 +1668,16 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       } else {
         Cow::Owned(resolve_cell_lines(raw_lines, frame, &txt))
       };
-      let origin_x = if frame.size.width.0 > 0.5 { frame.origin.x.0 } else { 12.0 };
-      let origin_y = if frame.size.height.0 > 0.5 { frame.origin.y.0 } else { 8.0 };
+      let origin_x = if frame.size.width.0 > 0.5 {
+        frame.origin.x.0
+      } else {
+        12.0
+      };
+      let origin_y = if frame.size.height.0 > 0.5 {
+        frame.origin.y.0
+      } else {
+        8.0
+      };
       let lx = (local_x - origin_x).max(0.0);
       let ly = (local_y - origin_y).max(0.0);
       let measurer = text_measurer();
@@ -1497,14 +1702,29 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       } else {
         Cow::Owned(resolve_cell_lines(raw_lines, frame, &txt))
       };
-      let origin_x = if frame.size.width.0 > 0.5 { frame.origin.x.0 } else { 12.0 };
-      let origin_y = if frame.size.height.0 > 0.5 { frame.origin.y.0 } else { 8.0 };
+      let origin_x = if frame.size.width.0 > 0.5 {
+        frame.origin.x.0
+      } else {
+        12.0
+      };
+      let origin_y = if frame.size.height.0 > 0.5 {
+        frame.origin.y.0
+      } else {
+        8.0
+      };
       let lx = local_x - origin_x;
       let ly = local_y - origin_y;
       let measurer = text_measurer();
-      hit_link_in_lines(&lines, &txt, &marks, lx, ly, cell_font, CELL_LINE_H_PX, &|f, s| {
-        measurer(f, s)
-      })
+      hit_link_in_lines(
+        &lines,
+        &txt,
+        &marks,
+        lx,
+        ly,
+        cell_font,
+        CELL_LINE_H_PX,
+        &|f, s| measurer(f, s),
+      )
     }
   };
   let hit_link_down = hit_cell_link.clone();
@@ -1594,69 +1814,75 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       t
     }))
     // 2. Scoped inline selection rects + blinking caret overlay (zero background change!)
-    .child(when(move || is_active.get(), move || {
-      let cl_ov = cl_sel.clone();
-      view()
-        .absolute()
-        .inset_0()
-        .z_index(4)
-        .pointer_events(PointerEvents::None)
-        .child(dynamic(move || {
-          let _ = layout_rev.get();
-          let (s, e) = visual_sel.get();
-          let dark = dark_mode.get();
-          let p = palette(dark);
-          let mut layer = view().absolute().inset_0().pointer_events(PointerEvents::None);
-          if s != e {
-            let txt = live_text.get_untracked();
-            let (ref raw_lines, frame) = *cl_ov.borrow();
-            let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
-              Cow::Borrowed(raw_lines.as_slice())
-            } else {
-              Cow::Owned(resolve_cell_lines(raw_lines, frame, &txt))
-            };
-            let measurer = text_measurer();
-            let rects = selection_rects_for_range(
-              &lines,
-              s.min(e),
-              s.max(e),
-              cell_font,
-              CELL_LINE_H_PX,
-              &|f, txt| measurer(f, txt),
-            );
-            for (rx, ry, rw, rh) in rects {
-              let inset_y = 1.5_f32;
+    .child(when(
+      move || is_active.get(),
+      move || {
+        let cl_ov = cl_sel.clone();
+        view()
+          .absolute()
+          .inset_0()
+          .z_index(4)
+          .pointer_events(PointerEvents::None)
+          .child(dynamic(move || {
+            let _ = layout_rev.get();
+            let (s, e) = visual_sel.get();
+            let dark = dark_mode.get();
+            let p = palette(dark);
+            let mut layer = view()
+              .absolute()
+              .inset_0()
+              .pointer_events(PointerEvents::None);
+            if s != e {
+              let txt = live_text.get_untracked();
+              let (ref raw_lines, frame) = *cl_ov.borrow();
+              let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
+                Cow::Borrowed(raw_lines.as_slice())
+              } else {
+                Cow::Owned(resolve_cell_lines(raw_lines, frame, &txt))
+              };
+              let measurer = text_measurer();
+              let rects = selection_rects_for_range(
+                &lines,
+                s.min(e),
+                s.max(e),
+                cell_font,
+                CELL_LINE_H_PX,
+                &|f, txt| measurer(f, txt),
+              );
+              for (rx, ry, rw, rh) in rects {
+                let inset_y = 1.5_f32;
+                layer = layer.child(
+                  view()
+                    .test_id("mica-table-cell-selection-rect")
+                    .absolute()
+                    .left(px(rx))
+                    .top(px(ry + inset_y))
+                    .w(px(rw.max(4.0)))
+                    .h(px((rh - inset_y * 2.0).max(14.0)))
+                    .rounded(px(2.0))
+                    .bg(p.selection_bg),
+                );
+              }
+            } else if table_caret_blink.get() {
+              let (cx, cy, ch) = caret_rect.get();
+              let caret_h = (ch - 3.0).clamp(14.0, 20.0);
+              let caret_y = cy + ((ch - caret_h) * 0.5).max(0.0);
               layer = layer.child(
                 view()
-                  .test_id("mica-table-cell-selection-rect")
+                  .test_id("mica-table-active-caret")
                   .absolute()
-                  .left(px(rx))
-                  .top(px(ry + inset_y))
-                  .w(px(rw.max(4.0)))
-                  .h(px((rh - inset_y * 2.0).max(14.0)))
-                  .rounded(px(2.0))
-                  .bg(p.selection_bg),
+                  .left(px(cx))
+                  .top(px(caret_y))
+                  .w(px(1.5))
+                  .h(px(caret_h))
+                  .rounded(px(1.0))
+                  .bg(p.accent),
               );
             }
-          } else if table_caret_blink.get() {
-            let (cx, cy, ch) = caret_rect.get();
-            let caret_h = (ch - 3.0).clamp(14.0, 20.0);
-            let caret_y = cy + ((ch - caret_h) * 0.5).max(0.0);
-            layer = layer.child(
-              view()
-                .test_id("mica-table-active-caret")
-                .absolute()
-                .left(px(cx))
-                .top(px(caret_y))
-                .w(px(1.5))
-                .h(px(caret_h))
-                .rounded(px(1.0))
-                .bg(p.accent),
-            );
-          }
-          layer
-        }))
-    }))
+            layer
+          }))
+      },
+    ))
     // 3. Invisible caret-anchored IME input proxy (`test_id("table-cell-input-...")`)
     .child(when(move || is_active.get(), {
       let br_c = br_chg.clone();
@@ -2013,9 +2239,15 @@ mod tests {
       None,
     );
     let (wide_after, shares_after, _) = compute_adaptive_table_layout(&widened_model);
-    assert!(wide_after, "widened table with table_width > 1.0 must allow horizontal overflow");
+    assert!(
+      wide_after,
+      "widened table with table_width > 1.0 must allow horizontal overflow"
+    );
     for s in shares_after {
-      assert!((s - 0.20).abs() < 1e-4, "custom near-equal shares must not snap back to auto: {s}");
+      assert!(
+        (s - 0.20).abs() < 1e-4,
+        "custom near-equal shares must not snap back to auto: {s}"
+      );
     }
   }
 

@@ -6,11 +6,7 @@
 //! - Settings Account tab profile card (`settings_view.rs`)
 //! - Workspace members list (`workspace_views.rs`)
 
-use nsh_core::{
-  ResizeMode,
-  element::ImageSrc,
-  prelude::*,
-};
+use nsh_core::{ResizeMode, element::ImageSrc, prelude::*};
 
 /// Server-enforced raw avatar payload limit (`4 MiB`).
 pub const MAX_AVATAR_BYTES: usize = 4 * 1024 * 1024;
@@ -105,18 +101,15 @@ pub fn user_avatar(
       });
       if let Some(u) = active {
         let u_err = u.clone();
-        view()
-          .absolute()
-          .inset_0()
-          .child(
-            image(ImageSrc::from(u))
-              .w_full()
-              .h_full()
-              .object_fit(ResizeMode::Cover)
-              .on_error(move |_msg: &str| {
-                failed_url.set(Some(u_err.clone()));
-              }),
-          )
+        view().absolute().inset_0().child(
+          image(ImageSrc::from(u))
+            .w_full()
+            .h_full()
+            .object_fit(ResizeMode::Cover)
+            .on_error(move |_msg: &str| {
+              failed_url.set(Some(u_err.clone()));
+            }),
+        )
       } else {
         view()
       }
@@ -158,7 +151,10 @@ mod tests {
   #[test]
   fn effective_avatar_url_appends_cache_bust_cleanly() {
     let url = effective_avatar_url("https://mica.cloudcele.com", "u1", Some("v1"), 3).unwrap();
-    assert_eq!(url, "https://mica.cloudcele.com/api/users/u1/avatar?v=v1&cb=3");
+    assert_eq!(
+      url,
+      "https://mica.cloudcele.com/api/users/u1/avatar?v=v1&cb=3"
+    );
     assert!(effective_avatar_url("https://mica.cloudcele.com", "u1", None, 2).is_none());
   }
 

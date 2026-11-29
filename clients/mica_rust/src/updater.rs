@@ -50,7 +50,10 @@ pub enum UpdateError {
 impl fmt::Display for UpdateError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      Self::UnsupportedPlatform => write!(f, "当前平台不支持应用内自动安装更新，请前往 GitHub Releases 手动下载"),
+      Self::UnsupportedPlatform => write!(
+        f,
+        "当前平台不支持应用内自动安装更新，请前往 GitHub Releases 手动下载"
+      ),
       Self::Network(m) => write!(f, "下载更新失败：{m}"),
       Self::Integrity(m) => write!(f, "安装包完整性校验失败（已自动删除，未执行）：{m}"),
       Self::Io(m) => write!(f, "安装程序启动失败：{m}"),
@@ -190,7 +193,13 @@ pub fn parse_sha256_manifest_for_asset(manifest_text: &str, asset_name: &str) ->
     });
     match file_col {
       Some(name) if name == target => return Some(hash),
-      None if manifest_text.lines().filter(|l| !l.trim().is_empty()).count() == 1 => {
+      None
+        if manifest_text
+          .lines()
+          .filter(|l| !l.trim().is_empty())
+          .count()
+          == 1 =>
+      {
         return Some(hash);
       }
       _ => {}
@@ -358,8 +367,7 @@ pub fn download_and_launch_installer_blocking(
   }
 
   let total = info.size.unwrap_or(0);
-  let mut file =
-    std::fs::File::create(&setup_path).map_err(|e| UpdateError::Io(e.to_string()))?;
+  let mut file = std::fs::File::create(&setup_path).map_err(|e| UpdateError::Io(e.to_string()))?;
   let mut reader = resp.body_mut().as_reader();
   let mut buf = [0u8; 64 * 1024];
   let mut bytes = Vec::with_capacity(total.min(64 * 1024 * 1024) as usize);
@@ -379,7 +387,9 @@ pub fn download_and_launch_installer_blocking(
       on_progress((bytes.len() as f32 / total as f32).clamp(0.0, 1.0));
     }
   }
-  file.sync_all().map_err(|e| UpdateError::Io(e.to_string()))?;
+  file
+    .sync_all()
+    .map_err(|e| UpdateError::Io(e.to_string()))?;
   drop(file);
 
   // Strict pre-launch verification: reject truncated, tampered, or unsigned files.
@@ -450,8 +460,16 @@ mod tests {
     );
 
     // Same or older version returns None.
-    assert!(parse_github_release_json(&json, "0.15.0").unwrap().is_none());
-    assert!(parse_github_release_json(&json, "0.16.0").unwrap().is_none());
+    assert!(
+      parse_github_release_json(&json, "0.15.0")
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+      parse_github_release_json(&json, "0.16.0")
+        .unwrap()
+        .is_none()
+    );
   }
 
   #[test]

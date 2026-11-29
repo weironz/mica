@@ -114,7 +114,12 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
   let recents = if props.recents.is_empty() {
     derive_recents_from_tree(&props.tree.borrow())
   } else {
-    props.recents.iter().take(MAX_RECENT_ITEMS).cloned().collect()
+    props
+      .recents
+      .iter()
+      .take(MAX_RECENT_ITEMS)
+      .cloned()
+      .collect()
   };
 
   let other_workspaces: Vec<SearchWorkspaceChip> = if props.on_switch_workspace.is_some() {
@@ -221,8 +226,7 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                 .value(move || query.get())
                 .on_change(move |q: &str| {
                   query.set(q.to_owned());
-                  let w_hits =
-                    matching_workspaces(&workspaces_q, current_ws_id, q, has_ws_switch);
+                  let w_hits = matching_workspaces(&workspaces_q, current_ws_id, q, has_ws_switch);
                   let r_hits = run_rich_workspace_search(
                     &tree_q.borrow(),
                     &docs_q.borrow(),
@@ -236,16 +240,14 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                 .on_key_press(move |k: &str| match k {
                   "ArrowDown" => {
                     let count = ws_hits.get_untracked().len() + hits.get_untracked().len();
-                    if let Some(next) =
-                      move_selection_wrap(selected_idx.get_untracked(), count, 1)
+                    if let Some(next) = move_selection_wrap(selected_idx.get_untracked(), count, 1)
                     {
                       selected_idx.set(next);
                     }
                   }
                   "ArrowUp" => {
                     let count = ws_hits.get_untracked().len() + hits.get_untracked().len();
-                    if let Some(next) =
-                      move_selection_wrap(selected_idx.get_untracked(), count, -1)
+                    if let Some(next) = move_selection_wrap(selected_idx.get_untracked(), count, -1)
                     {
                       selected_idx.set(next);
                     }
@@ -384,9 +386,7 @@ fn activate_hit(props: &SearchViewProps, hit: &RichSearchHit, in_new_tab: bool) 
     (props.on_close)();
     return;
   }
-  if in_new_tab
-    && let Some(cb) = &props.on_open_doc_new_tab
-  {
+  if in_new_tab && let Some(cb) = &props.on_open_doc_new_tab {
     cb(hit.document_id, hit.title.clone());
     (props.on_close)();
     return;
@@ -470,10 +470,11 @@ fn render_search_body(
 
       // Up to 6 recently edited pages
       if !recents.is_empty() {
-        let mut rec_col = view()
-          .w_full()
-          .gap_1()
-          .child(text("最近编辑").text_size(px(11.5)).text_color(p.text_faint));
+        let mut rec_col = view().w_full().gap_1().child(
+          text("最近编辑")
+            .text_size(px(11.5))
+            .text_color(p.text_faint),
+        );
         for (i, item) in recents.iter().enumerate() {
           let doc_id = item.document_id;
           let title = item.title.clone();
@@ -721,11 +722,7 @@ fn render_match_line(hit: &RichSearchHit, query: &str, dark_mode: Signal<bool>) 
             ),
         );
       } else {
-        row = row.child(
-          text(run.text)
-            .text_size(px(12.0))
-            .text_color(p.text_muted),
-        );
+        row = row.child(text(run.text).text_size(px(12.0)).text_color(p.text_muted));
       }
     }
     return row;
@@ -856,7 +853,11 @@ fn derive_recents_from_tree(tree: &PageTreeModel) -> Vec<SearchRecentItem> {
       pages.push(v);
     }
   }
-  pages.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.name.cmp(&b.name)));
+  pages.sort_by(|a, b| {
+    b.updated_at
+      .cmp(&a.updated_at)
+      .then_with(|| a.name.cmp(&b.name))
+  });
   pages
     .into_iter()
     .take(MAX_RECENT_ITEMS)
@@ -981,13 +982,7 @@ mod tests {
   use super::*;
   use mica_api_types::View;
 
-  fn mk_view(
-    id: Uuid,
-    obj: Uuid,
-    parent: Option<Uuid>,
-    object_type: &str,
-    name: &str,
-  ) -> View {
+  fn mk_view(id: Uuid, obj: Uuid, parent: Option<Uuid>, object_type: &str, name: &str) -> View {
     let now = Utc::now();
     View {
       id,
@@ -1012,11 +1007,26 @@ mod tests {
     assert_eq!(
       runs,
       vec![
-        HighlightRun { text: "Hello ".into(), hit: false },
-        HighlightRun { text: "Mica".into(), hit: true },
-        HighlightRun { text: " and ".into(), hit: false },
-        HighlightRun { text: "MICA".into(), hit: true },
-        HighlightRun { text: " world".into(), hit: false },
+        HighlightRun {
+          text: "Hello ".into(),
+          hit: false
+        },
+        HighlightRun {
+          text: "Mica".into(),
+          hit: true
+        },
+        HighlightRun {
+          text: " and ".into(),
+          hit: false
+        },
+        HighlightRun {
+          text: "MICA".into(),
+          hit: true
+        },
+        HighlightRun {
+          text: " world".into(),
+          hit: false
+        },
       ]
     );
   }

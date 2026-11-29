@@ -381,17 +381,20 @@ fn help_submenu(
       dark_mode,
       cb.on_open_about,
     ))
-    .child(when(move || show_check_update, move || {
-      menu_action_row(
-        "app-menu-check-update",
-        "检查更新",
-        None,
-        None,
-        open,
-        dark_mode,
-        on_check_update.clone(),
-      )
-    }))
+    .child(when(
+      move || show_check_update,
+      move || {
+        menu_action_row(
+          "app-menu-check-update",
+          "检查更新",
+          None,
+          None,
+          open,
+          dark_mode,
+          on_check_update.clone(),
+        )
+      },
+    ))
 }
 
 fn menu_action_row(
@@ -434,32 +437,24 @@ fn menu_action_row(
       open.set(false);
       action();
     })
-    .child(
-      text(label)
-        .text_size(px(13.5))
-        .text_color(move || {
-          let p = palette(dark_mode.get());
-          if is_disabled() {
-            p.text_ghost
-          } else {
-            p.text_primary
-          }
-        }),
-    );
+    .child(text(label).text_size(px(13.5)).text_color(move || {
+      let p = palette(dark_mode.get());
+      if is_disabled() {
+        p.text_ghost
+      } else {
+        p.text_primary
+      }
+    }));
 
   if let Some(sc) = shortcut {
-    btn = btn.child(
-      text(sc)
-        .text_size(px(11.5))
-        .text_color(move || {
-          let p = palette(dark_mode.get());
-          if is_disabled() {
-            p.text_ghost
-          } else {
-            p.text_faint
-          }
-        }),
-    );
+    btn = btn.child(text(sc).text_size(px(11.5)).text_color(move || {
+      let p = palette(dark_mode.get());
+      if is_disabled() {
+        p.text_ghost
+      } else {
+        p.text_faint
+      }
+    }));
   }
   btn
 }
@@ -496,9 +491,12 @@ fn menu_check_row(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .child(when(move || checked.get(), move || {
-          dynamic(move || mica_icons::check_icon(palette(dark_mode.get()).text_primary_hex))
-        })),
+        .child(when(
+          move || checked.get(),
+          move || {
+            dynamic(move || mica_icons::check_icon(palette(dark_mode.get()).text_primary_hex))
+          },
+        )),
     )
     .child(
       text(label)
@@ -648,21 +646,18 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
                 .justify_between()
                 .gap(px(12.0))
                 .child(
-                  view()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(
-                      text(move || {
-                        let status = update_status.get();
-                        if status.trim().is_empty() {
-                          format!("当前版本 v{app_version}")
-                        } else {
-                          status
-                        }
-                      })
-                      .text_size(px(12.5))
-                      .text_color(move || palette(dark_mode.get()).text_muted),
-                    ),
+                  view().flex_1().min_w(px(0.0)).child(
+                    text(move || {
+                      let status = update_status.get();
+                      if status.trim().is_empty() {
+                        format!("当前版本 v{app_version}")
+                      } else {
+                        status
+                      }
+                    })
+                    .text_size(px(12.5))
+                    .text_color(move || palette(dark_mode.get()).text_muted),
+                  ),
                 )
                 .child(when(move || show_check_update, {
                   let check_cb = check_cb.clone();
@@ -675,7 +670,9 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
                       .items_center()
                       .gap(px(8.0))
                       .child(when(
-                        move || available_update.get().is_some() && crate::updater::update_supported(),
+                        move || {
+                          available_update.get().is_some() && crate::updater::update_supported()
+                        },
                         {
                           let install_cb = install_cb.clone();
                           move || {
@@ -721,7 +718,11 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
                           .on_press(move || check_cb())
                           .child(
                             text(move || {
-                              if update_busy.get() { "检查中…" } else { "检查更新" }
+                              if update_busy.get() {
+                                "检查中…"
+                              } else {
+                                "检查更新"
+                              }
                             })
                             .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
@@ -935,12 +936,7 @@ pub fn account_menu_popover(
                       .gap(px(2.0))
                       .child(
                         text(move || {
-                          account_identity_copy(
-                            is_local.get(),
-                            &display_name.get(),
-                            &email.get(),
-                          )
-                          .0
+                          account_identity_copy(is_local.get(), &display_name.get(), &email.get()).0
                         })
                         .truncate()
                         .text_size(px(13.5))
@@ -949,23 +945,15 @@ pub fn account_menu_popover(
                       )
                       .child(when(
                         move || {
-                          account_identity_copy(
-                            is_local.get(),
-                            &display_name.get(),
-                            &email.get(),
-                          )
-                          .1
-                          .is_some()
+                          account_identity_copy(is_local.get(), &display_name.get(), &email.get())
+                            .1
+                            .is_some()
                         },
                         move || {
                           text(move || {
-                            account_identity_copy(
-                              is_local.get(),
-                              &display_name.get(),
-                              &email.get(),
-                            )
-                            .1
-                            .unwrap_or_default()
+                            account_identity_copy(is_local.get(), &display_name.get(), &email.get())
+                              .1
+                              .unwrap_or_default()
                           })
                           .truncate()
                           .text_size(px(12.0))
@@ -989,16 +977,12 @@ pub fn account_menu_popover(
                   account_card(dark_mode)
                     .test_id("account-quick-switch-card")
                     .child(
-                      view()
-                        .px(px(10.0))
-                        .pt(px(5.0))
-                        .pb(px(3.0))
-                        .child(
-                          text("切换环境")
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || palette(dark_mode.get()).text_faint),
-                        ),
+                      view().px(px(10.0)).pt(px(5.0)).pb(px(3.0)).child(
+                        text("切换环境")
+                          .text_size(px(11.0))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(move || palette(dark_mode.get()).text_faint),
+                      ),
                     )
                     .child(
                       scroll()
@@ -1122,12 +1106,9 @@ pub fn account_menu_popover(
                                             mica_icons::cloud(c)
                                           }))
                                           .child(
-                                            text(host)
-                                              .truncate()
-                                              .text_size(px(13.0))
-                                              .text_color(move || {
-                                                palette(dark_mode.get()).text_primary
-                                              }),
+                                            text(host).truncate().text_size(px(13.0)).text_color(
+                                              move || palette(dark_mode.get()).text_primary,
+                                            ),
                                           ),
                                       )
                                       .child(when(
@@ -1232,12 +1213,8 @@ pub fn account_menu_popover(
             )
             .child(when(
               move || {
-                account_session_action(
-                  is_local.get(),
-                  is_signed_in.get(),
-                  show_cloud_signin.get(),
-                )
-                .is_some()
+                account_session_action(is_local.get(), is_signed_in.get(), show_cloud_signin.get())
+                  .is_some()
               },
               {
                 let on_sign_out = on_sign_out.clone();
@@ -1432,7 +1409,10 @@ mod tests {
 
   #[test]
   fn cloud_identity_falls_back_cleanly() {
-    assert_eq!(account_avatar_initial(false, "willmica", "w@example.com"), "W");
+    assert_eq!(
+      account_avatar_initial(false, "willmica", "w@example.com"),
+      "W"
+    );
     assert_eq!(account_avatar_initial(false, "", "alice@example.com"), "A");
     assert_eq!(account_avatar_initial(false, "", ""), "M");
     assert_eq!(
@@ -1441,7 +1421,10 @@ mod tests {
     );
     assert_eq!(
       account_identity_copy(false, "willzhmic@outlook.com", "willzhmic@outlook.com"),
-      ("willzhmic".to_string(), Some("willzhmic@outlook.com".to_string()))
+      (
+        "willzhmic".to_string(),
+        Some("willzhmic@outlook.com".to_string())
+      )
     );
     assert_eq!(
       account_identity_copy(false, "", ""),

@@ -25,17 +25,51 @@ use crate::{
   },
   mica_icons,
   mica_theme::palette,
-  text_geometry::{VisibleLayoutCache, caret_rect_for_offset, offset_at_point, selection_rects_for_range},
+  text_geometry::{
+    VisibleLayoutCache, caret_rect_for_offset, offset_at_point, selection_rects_for_range,
+  },
 };
 
 // ── 2. Code Block (Lazy Editor + `min_rows(1)` + Top-Level `overlay()` Menus) ─
 
 const CODE_LANGUAGES: &[&str] = &[
-  "auto", "plain", "bash", "c", "cpp", "csharp", "css", "dart", "diff", "dockerfile",
-  "go", "graphql", "html", "ini", "java", "javascript", "json", "kotlin", "lua",
-  "makefile", "markdown", "mermaid", "mica-board", "nginx", "php", "powershell",
-  "python", "ruby", "rust", "scala", "shell", "sql", "swift", "toml", "typescript",
-  "xml", "yaml",
+  "auto",
+  "plain",
+  "bash",
+  "c",
+  "cpp",
+  "csharp",
+  "css",
+  "dart",
+  "diff",
+  "dockerfile",
+  "go",
+  "graphql",
+  "html",
+  "ini",
+  "java",
+  "javascript",
+  "json",
+  "kotlin",
+  "lua",
+  "makefile",
+  "markdown",
+  "mermaid",
+  "mica-board",
+  "nginx",
+  "php",
+  "powershell",
+  "python",
+  "ruby",
+  "rust",
+  "scala",
+  "shell",
+  "sql",
+  "swift",
+  "toml",
+  "typescript",
+  "xml",
+  "yaml",
 ];
 
 /// Resolves `(highlight_lang, toolbar_badge_label)` for a code block:
@@ -111,9 +145,7 @@ pub(crate) fn render_code_block_view(
     rev_sig.get();
     br_snap.block_by_id(&bid_snap)
   });
-  let live_src = computed(move || {
-    live_block.get().map(|b| b.text).unwrap_or_default()
-  });
+  let live_src = computed(move || live_block.get().map(|b| b.text).unwrap_or_default());
   let live_meta = computed(move || {
     live_block
       .get()
@@ -126,7 +158,11 @@ pub(crate) fn render_code_block_view(
           .trim()
           .to_string();
         let wrap = b.data.get("wrap").and_then(Value::as_bool).unwrap_or(false);
-        let line_numbers = b.data.get("lineNumbers").and_then(Value::as_bool).unwrap_or(false);
+        let line_numbers = b
+          .data
+          .get("lineNumbers")
+          .and_then(Value::as_bool)
+          .unwrap_or(false);
         let title = b
           .data
           .get("title")
@@ -284,18 +320,29 @@ pub(crate) fn render_code_block_view(
 
         let text_click = live_src.get_untracked();
         let text_u16_len = utf16_len(&text_click);
-        let off = hit_code_offset(&layouts_click, &bid_click, &text_click, &measure_click, e.position.x.0, e.position.y.0);
+        let off = hit_code_offset(
+          &layouts_click,
+          &bid_click,
+          &text_click,
+          &measure_click,
+          e.position.x.0,
+          e.position.y.0,
+        );
         tap_tracker_code_down.borrow_mut().reset();
         let click_count = e.clicks.clamp(1, 3);
         let idx = live_index(at);
         if click_count == 3 {
-          let sel = DocSelection::from_positions(DocPosition::new(idx, 0), DocPosition::new(idx, text_u16_len));
+          let sel = DocSelection::from_positions(
+            DocPosition::new(idx, 0),
+            DocPosition::new(idx, text_u16_len),
+          );
           drag_anchor.set(Some(sel.anchor_pos()));
           touch_sel_code_press.set(false);
           br_click.set_selection(sel);
         } else if click_count == 2 {
           let (ws, we) = crate::touch_selection::touch_word_bounds(&text_click, off);
-          let sel = DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
+          let sel =
+            DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
           drag_anchor.set(Some(sel.anchor_pos()));
           touch_sel_code_press.set(false);
           br_click.set_selection(sel);
@@ -321,11 +368,19 @@ pub(crate) fn render_code_block_view(
         marquee_origin_page.set(None);
         drag_anchor.set(None);
         let text_code_lp = live_src.get_untracked();
-        let off = hit_code_offset(&layouts_code_lp, &bid_code_lp, &text_code_lp, &measure_lp, e.position.x.0, e.position.y.0);
+        let off = hit_code_offset(
+          &layouts_code_lp,
+          &bid_code_lp,
+          &text_code_lp,
+          &measure_lp,
+          e.position.x.0,
+          e.position.y.0,
+        );
         let idx = live_index(at);
         let (ws, we) = crate::touch_selection::touch_word_bounds(&text_code_lp, off);
         if we > ws {
-          let sel = DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
+          let sel =
+            DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
           touch_sel_code_lp.set(true);
           br_code_lp.set_selection(sel);
         }
@@ -359,19 +414,24 @@ pub(crate) fn render_code_block_view(
           );
           let idx = live_index(at);
           if click_count == 3 {
-            let sel = DocSelection::from_positions(DocPosition::new(idx, 0), DocPosition::new(idx, text_u16_len));
+            let sel = DocSelection::from_positions(
+              DocPosition::new(idx, 0),
+              DocPosition::new(idx, text_u16_len),
+            );
             touch_sel_code_press.set(!sel.is_collapsed());
             br_press.set_selection(sel);
           } else if click_count == 2 {
             let (ws, we) = crate::touch_selection::touch_word_bounds(&text_click, off);
-            let sel = DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
+            let sel =
+              DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
             touch_sel_code_press.set(!sel.is_collapsed());
             br_press.set_selection(sel);
           } else {
             touch_sel_code_press.set(false);
             br_press.set_selection(DocSelection::caret(idx, off));
           }
-          if crate::touch_selection::should_request_keyboard_focus_on_touch_tap(click_count, false) {
+          if crate::touch_selection::should_request_keyboard_focus_on_touch_tap(click_count, false)
+          {
             br_press.request_focus();
           }
           return;
@@ -397,7 +457,14 @@ pub(crate) fn render_code_block_view(
         inner_drag_hit_code.set(Some((e.page_position.x.0, e.page_position.y.0)));
         let idx = live_index(at);
         let text_code_move = live_src.get_untracked();
-        let off = hit_code_offset(&layouts_move, &bid_move, &text_code_move, &measure_move, e.position.x.0, e.position.y.0);
+        let off = hit_code_offset(
+          &layouts_move,
+          &bid_move,
+          &text_code_move,
+          &measure_move,
+          e.position.x.0,
+          e.position.y.0,
+        );
         let next = DocSelection::from_positions(anchor, DocPosition::new(idx, off));
         if br_move.selection().as_ref() != Some(&next) {
           br_move.set_selection(next);
@@ -423,9 +490,15 @@ pub(crate) fn render_code_block_view(
               let has_range = !sel.is_collapsed() && idx >= start_p.node && idx <= end_p.node;
               let has_caret = sel.is_collapsed() && focus_p.node == idx;
               if has_range || has_caret {
-                let focused = if has_caret { editor_focused.get() } else { false };
+                let focused = if has_caret {
+                  editor_focused.get()
+                } else {
+                  false
+                };
                 let preedit = if has_caret && focused {
-                  preedit_overlay_sig.get().filter(|(bi, _, comp)| *bi == idx && !comp.is_empty())
+                  preedit_overlay_sig
+                    .get()
+                    .filter(|(bi, _, comp)| *bi == idx && !comp.is_empty())
                 } else {
                   None
                 };
@@ -441,15 +514,29 @@ pub(crate) fn render_code_block_view(
           };
           let find_all = br_ov_find.find_matches_signal().get();
           let has_find = find_all.iter().any(|fm| fm.block_index == idx);
-          let find_active = if has_find { br_ov_find.find_active_idx_signal().get() } else { 0 };
+          let find_active = if has_find {
+            br_ov_find.find_active_idx_signal().get()
+          } else {
+            0
+          };
           if sel_relevant.is_none() && !has_find {
             None
           } else {
-            Some((idx, rev, layout_rev.get(), dark_mode.get(), sel_relevant, has_find, find_active))
+            Some((
+              idx,
+              rev,
+              layout_rev.get(),
+              dark_mode.get(),
+              sel_relevant,
+              has_find,
+              find_active,
+            ))
           }
         });
         dynamic(move || {
-          let Some((idx, _rev, _lrev, dark, sel_relevant, has_find, find_active)) = local_overlay.get() else {
+          let Some((idx, _rev, _lrev, dark, sel_relevant, has_find, find_active)) =
+            local_overlay.get()
+          else {
             return view()
               .absolute()
               .inset_0()
@@ -491,9 +578,19 @@ pub(crate) fn render_code_block_view(
                 continue;
               }
               let bg = if mi == find_active {
-                Rgba { r: 0.96, g: 0.62, b: 0.04, a: 0.42 }
+                Rgba {
+                  r: 0.96,
+                  g: 0.62,
+                  b: 0.04,
+                  a: 0.42,
+                }
               } else {
-                Rgba { r: 0.98, g: 0.80, b: 0.08, a: 0.28 }
+                Rgba {
+                  r: 0.98,
+                  g: 0.80,
+                  b: 0.08,
+                  a: 0.28,
+                }
               };
               for (rx, ry, rw, rh) in selection_rects_for_range(
                 lines,
@@ -522,16 +619,21 @@ pub(crate) fn render_code_block_view(
             let end_p = sel.end_pos();
             let focus_p = sel.focus_pos();
             if !sel.is_collapsed() && idx >= start_p.node && idx <= end_p.node {
-              let s_u16 = if idx == start_p.node { start_p.offset } else { 0 };
-              let e_u16 = if idx == end_p.node { end_p.offset } else { text_u16_len.max(1) };
-              for (rx, ry, rw, rh) in selection_rects_for_range(
-                lines,
-                s_u16,
-                e_u16,
-                code_font,
-                code_line_h,
-                &|f, t| measure_sel(f, t),
-              ) {
+              let s_u16 = if idx == start_p.node {
+                start_p.offset
+              } else {
+                0
+              };
+              let e_u16 = if idx == end_p.node {
+                end_p.offset
+              } else {
+                text_u16_len.max(1)
+              };
+              for (rx, ry, rw, rh) in
+                selection_rects_for_range(lines, s_u16, e_u16, code_font, code_line_h, &|f, t| {
+                  measure_sel(f, t)
+                })
+              {
                 layer = layer.child(
                   view()
                     .absolute()
@@ -545,13 +647,10 @@ pub(crate) fn render_code_block_view(
               }
             }
             if sel.is_collapsed() && focus_p.node == idx && focused {
-              let (cx, cy, ch) = caret_rect_for_offset(
-                lines,
-                focus_p.offset,
-                code_font,
-                code_line_h,
-                &|f, t| measure_sel(f, t),
-              );
+              let (cx, cy, ch) =
+                caret_rect_for_offset(lines, focus_p.offset, code_font, code_line_h, &|f, t| {
+                  measure_sel(f, t)
+                });
               if let Some((_, _, comp)) = active_preedit {
                 layer = layer.child(
                   view()
@@ -621,23 +720,22 @@ pub(crate) fn render_code_block_view(
       .child(dynamic(move || {
         let text_render = live_src.get();
         let (lang_hl, _) = live_lang.get();
-        render_highlighted_code_text(&text_render, &lang_hl, dark_mode)
-          .on(EventKind::TextLayout, {
-            let layouts_tl = layouts_l.clone();
-            let bid_tl = bid_l.clone();
-            move |p: &EventPayload| {
-              if let EventPayload::TextLayout(lines) = p
-                && layouts_tl.borrow_mut().update_lines(
-                  &bid_tl,
-                  lines.clone(),
-                  code_font.to_owned(),
-                  code_line_h,
-                )
-              {
-                layout_rev.update(|v| *v = v.wrapping_add(1));
-              }
+        render_highlighted_code_text(&text_render, &lang_hl, dark_mode).on(EventKind::TextLayout, {
+          let layouts_tl = layouts_l.clone();
+          let bid_tl = bid_l.clone();
+          move |p: &EventPayload| {
+            if let EventPayload::TextLayout(lines) = p
+              && layouts_tl.borrow_mut().update_lines(
+                &bid_tl,
+                lines.clone(),
+                code_font.to_owned(),
+                code_line_h,
+              )
+            {
+              layout_rev.update(|v| *v = v.wrapping_add(1));
             }
-          })
+          }
+        })
       }))
   };
 
@@ -652,27 +750,30 @@ pub(crate) fn render_code_block_view(
     .w_full()
     .flex_row()
     .items_start()
-    .child(when(move || live_line_numbers.get(), move || {
-      view()
-        .min_w(px(28.0))
-        .pr(px(12.0))
-        .flex_shrink_0()
-        .items_end()
-        .pointer_events(PointerEvents::None)
-        .child(
-          text(move || {
-            let line_count = live_src.get().bytes().filter(|&b| b == b'\n').count() + 1;
-            (1..=line_count)
-              .map(|n| n.to_string())
-              .collect::<Vec<_>>()
-              .join("\n")
-          })
-          .text_size(px(13.0))
-          .line_height(px(code_line_h))
-          .font_family("monospace")
-          .text_color(move || palette(dark_mode.get()).text_faint),
-        )
-    }))
+    .child(when(
+      move || live_line_numbers.get(),
+      move || {
+        view()
+          .min_w(px(28.0))
+          .pr(px(12.0))
+          .flex_shrink_0()
+          .items_end()
+          .pointer_events(PointerEvents::None)
+          .child(
+            text(move || {
+              let line_count = live_src.get().bytes().filter(|&b| b == b'\n').count() + 1;
+              (1..=line_count)
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+            })
+            .text_size(px(13.0))
+            .line_height(px(code_line_h))
+            .font_family("monospace")
+            .text_color(move || palette(dark_mode.get()).text_faint),
+          )
+      },
+    ))
     .child(code_text_box);
 
   let layouts_row = layouts;
@@ -706,7 +807,11 @@ pub(crate) fn render_code_block_view(
         .on_press_down(move |e: &PressEvent| {
           *pending_card_touch_down.borrow_mut() = None;
           let text_u16_len = utf16_len(&live_src.get_untracked());
-          let off = if e.position.x.0 < 14.0 { 0 } else { text_u16_len };
+          let off = if e.position.x.0 < 14.0 {
+            0
+          } else {
+            text_u16_len
+          };
           if last_ptr_touch_card.get_untracked() {
             *pending_card_touch_down.borrow_mut() = Some(off);
             return;
@@ -907,48 +1012,51 @@ pub(crate) fn render_code_block_view(
                       let is_cur = lang == cur_l2;
                       let br_item = br_l2.clone();
                       let lang_owned = lang.to_string();
-                      list = list.child(
-                        button()
-                          .test_id(&format!("code-lang-{lang}"))
-                          .w_full()
-                          .h(px(30.0))
-                          .px_2()
-                          .rounded(px(5.0))
-                          .flex_row()
-                          .items_center()
-                          .gap_2()
-                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                          .on_press(move || {
-                            lang_open.set(false);
-                            let val = if lang_owned == "auto" {
-                              Value::Null
-                            } else {
-                              Value::String(lang_owned.clone())
-                            };
-                            br_item.update_block_data_attr_at(live_index(at), "language", val);
-                          })
-                          .child(
-                            view()
-                              .w(px(16.0))
-                              .items_center()
-                              .justify_center()
-                              .children(is_cur.then(|| mica_icons::check_icon(p.text_primary_hex))),
-                          )
-                          .child(
-                            text(lang)
-                              .text_size(px(12.5))
-                              .font_weight(if is_cur { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                              .text_color(p.text_primary),
-                          ),
-                      );
+                      list =
+                        list.child(
+                          button()
+                            .test_id(&format!("code-lang-{lang}"))
+                            .w_full()
+                            .h(px(30.0))
+                            .px_2()
+                            .rounded(px(5.0))
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                            .on_press(move || {
+                              lang_open.set(false);
+                              let val = if lang_owned == "auto" {
+                                Value::Null
+                              } else {
+                                Value::String(lang_owned.clone())
+                              };
+                              br_item.update_block_data_attr_at(live_index(at), "language", val);
+                            })
+                            .child(
+                              view().w(px(16.0)).items_center().justify_center().children(
+                                is_cur.then(|| mica_icons::check_icon(p.text_primary_hex)),
+                              ),
+                            )
+                            .child(
+                              text(lang)
+                                .text_size(px(12.5))
+                                .font_weight(if is_cur {
+                                  FontWeight::MEDIUM
+                                } else {
+                                  FontWeight::NORMAL
+                                })
+                                .text_color(p.text_primary),
+                            ),
+                        );
                     }
                     if count == 0 {
                       list = list.child(
-                        view()
-                          .w_full()
-                          .py_4()
-                          .items_center()
-                          .child(text("无匹配结果").text_size(px(12.0)).text_color(p.text_faint)),
+                        view().w_full().py_4().items_center().child(
+                          text("无匹配结果")
+                            .text_size(px(12.0))
+                            .text_color(p.text_faint),
+                        ),
                       );
                     }
                     list
@@ -1004,7 +1112,11 @@ pub(crate) fn render_code_block_view(
                       });
                     }
                   })
-                  .child(text(label).text_size(px(12.5)).text_color(move || palette(dark_mode.get()).text_primary)),
+                  .child(
+                    text(label)
+                      .text_size(px(12.5))
+                      .text_color(move || palette(dark_mode.get()).text_primary),
+                  ),
               );
             }
             overlay()
@@ -1053,13 +1165,23 @@ pub(crate) fn render_code_block_view(
                       .items_center()
                       .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                       .on_press(move || {
-                        bw.update_block_data_attr_at(live_index(at), "wrap", Value::Bool(!live_wrap.get_untracked()));
+                        bw.update_block_data_attr_at(
+                          live_index(at),
+                          "wrap",
+                          Value::Bool(!live_wrap.get_untracked()),
+                        );
                         more_open.set(false);
                       })
                       .child(
-                        text(move || if live_wrap.get() { "取消换行" } else { "自动换行" })
-                          .text_size(px(12.5))
-                          .text_color(move || palette(dark_mode.get()).text_primary),
+                        text(move || {
+                          if live_wrap.get() {
+                            "取消换行"
+                          } else {
+                            "自动换行"
+                          }
+                        })
+                        .text_size(px(12.5))
+                        .text_color(move || palette(dark_mode.get()).text_primary),
                       ),
                   )
                   .child(
@@ -1073,13 +1195,23 @@ pub(crate) fn render_code_block_view(
                       .items_center()
                       .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                       .on_press(move || {
-                        bl.update_block_data_attr_at(live_index(at), "lineNumbers", Value::Bool(!live_line_numbers.get_untracked()));
+                        bl.update_block_data_attr_at(
+                          live_index(at),
+                          "lineNumbers",
+                          Value::Bool(!live_line_numbers.get_untracked()),
+                        );
                         more_open.set(false);
                       })
                       .child(
-                        text(move || if live_line_numbers.get() { "隐藏行号" } else { "显示行号" })
-                          .text_size(px(12.5))
-                          .text_color(move || palette(dark_mode.get()).text_primary),
+                        text(move || {
+                          if live_line_numbers.get() {
+                            "隐藏行号"
+                          } else {
+                            "显示行号"
+                          }
+                        })
+                        .text_size(px(12.5))
+                        .text_color(move || palette(dark_mode.get()).text_primary),
                       ),
                   )
                   .child(
@@ -1123,29 +1255,36 @@ pub(crate) fn render_code_block_view(
                         more_open.set(false);
                         bd.delete_block_at(live_index(at));
                       })
-                      .child(text("删除代码块").text_size(px(12.5)).text_color(move || palette(dark_mode.get()).danger)),
+                      .child(
+                        text("删除代码块")
+                          .text_size(px(12.5))
+                          .text_color(move || palette(dark_mode.get()).danger),
+                      ),
                   ),
               )
           }
         }))
-        .child(when(move || ai_notice.get().is_some(), move || {
-          view()
-            .absolute()
-            .bottom(px(8.0))
-            .right(px(8.0))
-            .z_index(30)
-            .px_2()
-            .py_1()
-            .rounded(px(5.0))
-            .bg(move || palette(dark_mode.get()).surface_overlay)
-            .border_1()
-            .border_color(move || palette(dark_mode.get()).border_normal)
-            .child(
-              text(move || ai_notice.get().unwrap_or_default())
-                .text_size(px(11.5))
-                .text_color(move || palette(dark_mode.get()).text_muted),
-            )
-        })),
+        .child(when(
+          move || ai_notice.get().is_some(),
+          move || {
+            view()
+              .absolute()
+              .bottom(px(8.0))
+              .right(px(8.0))
+              .z_index(30)
+              .px_2()
+              .py_1()
+              .rounded(px(5.0))
+              .bg(move || palette(dark_mode.get()).surface_overlay)
+              .border_1()
+              .border_color(move || palette(dark_mode.get()).border_normal)
+              .child(
+                text(move || ai_notice.get().unwrap_or_default())
+                  .text_size(px(11.5))
+                  .text_color(move || palette(dark_mode.get()).text_muted),
+              )
+          },
+        )),
     )
     .child(when(move || title_editing.get(), {
       let br_t = br_title.clone();
@@ -1179,7 +1318,11 @@ pub(crate) fn render_code_block_view(
               .on_change(move |v: &str| title_draft.set(v.to_owned()))
               .on_submit(move |v: &str| {
                 let clean = v.trim();
-                let val = if clean.is_empty() { Value::Null } else { Value::String(clean.to_owned()) };
+                let val = if clean.is_empty() {
+                  Value::Null
+                } else {
+                  Value::String(clean.to_owned())
+                };
                 br_sub.update_block_data_attr_at(live_index(at), "title", val);
                 title_editing.set(false);
               }),
@@ -1187,7 +1330,11 @@ pub(crate) fn render_code_block_view(
           .child(mini_chip("保存", dark_mode, move || {
             let cur = title_draft.get_untracked();
             let clean = cur.trim();
-            let val = if clean.is_empty() { Value::Null } else { Value::String(clean.to_owned()) };
+            let val = if clean.is_empty() {
+              Value::Null
+            } else {
+              Value::String(clean.to_owned())
+            };
             br_save.update_block_data_attr_at(live_index(at), "title", val);
             title_editing.set(false);
           }))

@@ -75,12 +75,14 @@ fn mini_icon(color: &str, inner: &str) -> Svg {
 
 fn property_type_icon(value: &PropertyValue, color: &str) -> Svg {
   match value {
-    PropertyValue::Text(_) => {
-      mini_icon(color, r##"<path d="M3.5 5.5H16.5M3.5 10H16.5M3.5 14.5H11.5"/>"##)
-    }
-    PropertyValue::Number(_) => {
-      mini_icon(color, r##"<path d="M7.5 3.5L6 16.5M14 3.5L12.5 16.5M4 7.5H16M3.5 12.5H15.5"/>"##)
-    }
+    PropertyValue::Text(_) => mini_icon(
+      color,
+      r##"<path d="M3.5 5.5H16.5M3.5 10H16.5M3.5 14.5H11.5"/>"##,
+    ),
+    PropertyValue::Number(_) => mini_icon(
+      color,
+      r##"<path d="M7.5 3.5L6 16.5M14 3.5L12.5 16.5M4 7.5H16M3.5 12.5H15.5"/>"##,
+    ),
     PropertyValue::Checkbox(_) => mini_icon(
       color,
       r##"<rect x="3.5" y="3.5" width="13" height="13" rx="2.5"/><path d="M7 10.2L9.2 12.4L13.5 7.8"/>"##,
@@ -307,19 +309,14 @@ fn property_row_view(
       ),
     )
     .child(view().w(px(8.0)).flex_shrink_0())
-    .child(
-      view()
-        .flex_1()
-        .min_w(px(0.0))
-        .child(property_value_editor(
-          prop.key.clone(),
-          prop.value,
-          front_matter,
-          dark_mode,
-          on_change_front_matter,
-          on_open_tag,
-        )),
-    )
+    .child(view().flex_1().min_w(px(0.0)).child(property_value_editor(
+      prop.key.clone(),
+      prop.value,
+      front_matter,
+      dark_mode,
+      on_change_front_matter,
+      on_open_tag,
+    )))
     .child(
       // Reserved 22px slot so hover-revealed delete never causes layout shift.
       view().w(px(22.0)).h(px(22.0)).flex_shrink_0().child(
@@ -562,7 +559,11 @@ mod tests {
   #[test]
   fn surgical_upsert_and_remove_preserves_untouched_lines() {
     let fm = "# keep comment\ntitle: Original\ntags: [a, b]";
-    let updated = upsert_property(fm, "tags", &PropertyValue::List(vec!["a".into(), "c".into()]));
+    let updated = upsert_property(
+      fm,
+      "tags",
+      &PropertyValue::List(vec!["a".into(), "c".into()]),
+    );
     assert_eq!(updated, "# keep comment\ntitle: Original\ntags: [a, c]");
 
     let removed = remove_property(&updated, "title");

@@ -78,11 +78,7 @@ pub use mica_client::{net, storage, web_idb, web_runtime, ws_transport};
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
-use std::{
-  cell::RefCell,
-  collections::HashMap,
-  rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use chrono::Utc;
 use mica_board::BoardSession;
@@ -95,12 +91,12 @@ use nsh_core::{
 };
 use uuid::Uuid;
 
-pub(crate) use crate::app_modals::{
-  collect_all_views, compute_backlinks_for, configure_hidden_title_bar, format_version_entries,
-  make_view, resolve_parent_folder_name, STARTER_MARKDOWN,
-};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app_modals::record_startup_probe_once;
+pub(crate) use crate::app_modals::{
+  STARTER_MARKDOWN, collect_all_views, compute_backlinks_for, configure_hidden_title_bar,
+  format_version_entries, make_view, resolve_parent_folder_name,
+};
 use crate::{
   ai_dialog::InlineAiPhase,
   app_chrome::{EmbeddedBoardEdit, TopBarProps},
@@ -212,7 +208,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   };
   let active_origin = signal(initial_origin.clone());
 
-  let mut views = if allow_local { vault.list_views(&initial_origin) } else { Vec::new() };
+  let mut views = if allow_local {
+    vault.list_views(&initial_origin)
+  } else {
+    Vec::new()
+  };
   let ws_id: Uuid;
   let default_folder_id: Uuid;
   let initial_doc_id: Option<Uuid>;
@@ -230,7 +230,14 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let folder_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
     let folder_view = make_view(ws_id, folder_id, "知识库", "folder", None, "0000000010");
-    let doc_view = make_view(ws_id, doc_id, "欢迎使用 Mica", "page", Some(folder_id), "0000000010");
+    let doc_view = make_view(
+      ws_id,
+      doc_id,
+      "欢迎使用 Mica",
+      "page",
+      Some(folder_id),
+      "0000000010",
+    );
     let _ = vault.save_view(&initial_origin, &folder_view);
     let _ = vault.save_view(&initial_origin, &doc_view);
     let _ = vault.save_markdown(&initial_origin, doc_id, STARTER_MARKDOWN);
@@ -242,10 +249,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     initial_folder_name = "知识库".to_string();
   } else {
     ws_id = views[0].workspace_id;
-    let folder = views.iter().find(|v| v.object_type == "folder" && !v.is_deleted);
+    let folder = views
+      .iter()
+      .find(|v| v.object_type == "folder" && !v.is_deleted);
     default_folder_id = folder.map(|v| v.id).unwrap_or_else(Uuid::new_v4);
     let fallback_folder_name = folder.map(|v| v.name.clone()).unwrap_or_default();
-    if let Some(page) = views.iter().find(|v| cloud_sync::is_page_view(v) && !v.is_deleted) {
+    if let Some(page) = views
+      .iter()
+      .find(|v| cloud_sync::is_page_view(v) && !v.is_deleted)
+    {
       initial_doc_id = Some(page.object_id);
       initial_title = page.name.clone();
       initial_folder_name = page
@@ -259,7 +271,14 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         .unwrap_or_default();
     } else {
       let doc_id = Uuid::new_v4();
-      let doc_view = make_view(ws_id, doc_id, "新页面", "page", Some(default_folder_id), "0000000010");
+      let doc_view = make_view(
+        ws_id,
+        doc_id,
+        "新页面",
+        "page",
+        Some(default_folder_id),
+        "0000000010",
+      );
       let _ = vault.save_view(&initial_origin, &doc_view);
       let _ = vault.save_markdown(&initial_origin, doc_id, "");
       views.push(doc_view);
@@ -272,7 +291,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let mut docs_map: HashMap<Uuid, String> = HashMap::new();
   for v in &views {
     if cloud_sync::is_page_view(v) {
-      let md = vault.load_markdown(&initial_origin, v.object_id).unwrap_or_default();
+      let md = vault
+        .load_markdown(&initial_origin, v.object_id)
+        .unwrap_or_default();
       docs_map.insert(v.object_id, md);
     }
   }
@@ -319,7 +340,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let active_folder_id = signal(default_folder_id);
 
   // Persisted UI preferences
-  let init_page_width = vault.page_width().clamp(page_width::PAGE_WIDTH_MIN, page_width::PAGE_WIDTH_MAX);
+  let init_page_width = vault
+    .page_width()
+    .clamp(page_width::PAGE_WIDTH_MIN, page_width::PAGE_WIDTH_MAX);
   let init_sidebar_width = vault
     .sidebar_width()
     .clamp(sidebar::SIDEBAR_MIN_WIDTH, sidebar::SIDEBAR_MAX_WIDTH);
@@ -344,7 +367,14 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let active_title = signal(initial_title.clone());
   let active_folder_name = signal(initial_folder_name);
   let workspace_name = signal(initial_ws_name);
-  let account_name = signal(if allow_local { "本地工作区" } else { "未登录" }.to_string());
+  let account_name = signal(
+    if allow_local {
+      "本地工作区"
+    } else {
+      "未登录"
+    }
+    .to_string(),
+  );
   let account_email = signal(if allow_local { "这台设备" } else { "" }.to_string());
   let is_cloud_signed_in = signal(false);
   let account_id = signal(String::new());
@@ -530,7 +560,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let can_go_forward = computed(move || {
     let tabs = open_tabs.get();
     let idx = active_tab_idx.get().min(tabs.len().saturating_sub(1));
-    tabs.get(idx).is_some_and(|t| t.cursor + 1 < t.history.len())
+    tabs
+      .get(idx)
+      .is_some_and(|t| t.cursor + 1 < t.history.len())
   });
   let can_close_tab = signal(false);
   effect(move || {
@@ -538,10 +570,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   });
 
   // Favorites (ordered Vec<Uuid>, persisted per workspace)
-  let init_favs = if ws_id.is_nil() { Vec::new() } else { vault.favorites_for(ws_id) };
+  let init_favs = if ws_id.is_nil() {
+    Vec::new()
+  } else {
+    vault.favorites_for(ws_id)
+  };
   let favorites: Rc<RefCell<Vec<Uuid>>> = Rc::new(RefCell::new(init_favs));
   let favorite_pages: Signal<Vec<(Uuid, String)>> = signal(Vec::new());
-  let active_is_favorite = signal(initial_doc_id.is_some_and(|id| favorites.borrow().contains(&id)));
+  let active_is_favorite =
+    signal(initial_doc_id.is_some_and(|id| favorites.borrow().contains(&id)));
 
   // Snapshots & Version History dialog state
   let (init_snaps, init_snap_ids, init_ver_items) = initial_doc_id
@@ -585,7 +622,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let world_busy = signal(false);
   let world_error = signal(String::new());
   let world_info = signal(String::new());
-  let world_active_origin = signal(if allow_local { LOCAL_ORIGIN.to_string() } else { initial_origin.clone() });
+  let world_active_origin = signal(if allow_local {
+    LOCAL_ORIGIN.to_string()
+  } else {
+    initial_origin.clone()
+  });
   let cloud_status = signal(
     if allow_local {
       "模式：本地离线 SQLite Vault"
@@ -654,35 +695,39 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   provide_context(OpenBoardCallback(Rc::new(move || {
     active_mode.set(MODE_BOARD);
   })));
-  provide_context(OpenBoardWithBlockCallback(Rc::new(move |pos: usize, json: String| {
-    let initial = if json.trim().is_empty() {
-      mica_board::starter_board_json("whiteboard")
-    } else {
-      json
-    };
-    let sess = Rc::new(RefCell::new(BoardSession::from_json(&initial)));
-    embedded_board_edit.set(Some(EmbeddedBoardEdit {
-      block_pos: pos,
-      base_json: initial,
-      session: sess,
-      rev: signal(0u64),
-    }));
-  })));
-  provide_context(CodeAiCallback(Rc::new(move |action: CodeAiAction, _pos: usize, code: String| {
-    let prompt = match action {
-      CodeAiAction::Explain => "请用中文简明解释下面这段代码的作用与关键逻辑。".to_string(),
-      CodeAiAction::Improve => "请优化下面这段代码的可读性与性能，并说明改动点。".to_string(),
-      CodeAiAction::Fix => "请排查下面这段代码中可能存在的 Bug 或边界问题。".to_string(),
-      CodeAiAction::Custom => String::new(),
-    };
-    inline_ai_context.set(format!("```\n{code}\n```"));
-    inline_ai_prompt.set(prompt);
-    inline_ai_allow_replace.set(false);
-    inline_ai_output.set(String::new());
-    inline_ai_phase.set(InlineAiPhase::Idle);
-    inline_ai_error.set(None);
-    inline_ai_open.set(true);
-  })));
+  provide_context(OpenBoardWithBlockCallback(Rc::new(
+    move |pos: usize, json: String| {
+      let initial = if json.trim().is_empty() {
+        mica_board::starter_board_json("whiteboard")
+      } else {
+        json
+      };
+      let sess = Rc::new(RefCell::new(BoardSession::from_json(&initial)));
+      embedded_board_edit.set(Some(EmbeddedBoardEdit {
+        block_pos: pos,
+        base_json: initial,
+        session: sess,
+        rev: signal(0u64),
+      }));
+    },
+  )));
+  provide_context(CodeAiCallback(Rc::new(
+    move |action: CodeAiAction, _pos: usize, code: String| {
+      let prompt = match action {
+        CodeAiAction::Explain => "请用中文简明解释下面这段代码的作用与关键逻辑。".to_string(),
+        CodeAiAction::Improve => "请优化下面这段代码的可读性与性能，并说明改动点。".to_string(),
+        CodeAiAction::Fix => "请排查下面这段代码中可能存在的 Bug 或边界问题。".to_string(),
+        CodeAiAction::Custom => String::new(),
+      };
+      inline_ai_context.set(format!("```\n{code}\n```"));
+      inline_ai_prompt.set(prompt);
+      inline_ai_allow_replace.set(false);
+      inline_ai_output.set(String::new());
+      inline_ai_phase.set(InlineAiPhase::Idle);
+      inline_ai_error.set(None);
+      inline_ai_open.set(true);
+    },
+  )));
 
   let doc_sync_sigs = DocSyncSignals::new();
   let DocSyncSignals {
@@ -903,11 +948,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
               None
             };
             let md = net::run_blocking(move || {
-              let image_map = image_blocks::build_blocks_image_urls(
-                &blocks,
-                ws_id,
-                cloud_origin_bg.as_deref(),
-              );
+              let image_map =
+                image_blocks::build_blocks_image_urls(&blocks, ws_id, cloud_origin_bg.as_deref());
               let md = mica_editor::export_blocks_markdown(&blocks, &image_map);
               let still_latest = seqs_bg
                 .lock()
@@ -1020,114 +1062,125 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let cc = cloud_connector.clone();
     let ds = doc_sync.clone();
     let exp_slot = on_cloud_expired_slot.clone();
-    Rc::new(move |doc_id: Uuid, title: String, record_history: bool, force_new_tab: bool| {
-      br.flush_pending_persist();
-      let orig = active_origin.get_untracked();
-      let ws_id = active_workspace_id.get_untracked();
-      let cached_md = docs
-        .borrow()
-        .get(&doc_id)
-        .cloned()
-        .or_else(|| v.load_markdown(&orig, doc_id));
-      let is_cloud_orig = cloud_sync::is_cloud_origin(&orig) && !ws_id.is_nil();
-      let is_cloud_signed = is_cloud_orig && is_cloud_signed_in.get_untracked();
-      let already_synced_here = is_cloud_signed && ds.is_active_for(&orig, ws_id, doc_id);
-      let needs_remote_load = is_cloud_signed && !already_synced_here && cached_md.is_none();
-      let md = cached_md.clone().unwrap_or_default();
-      if !already_synced_here && !needs_remote_load && cached_md.is_some() {
-        docs.borrow_mut().insert(doc_id, md.clone());
-      }
-      doc_loading.set(needs_remote_load);
-      if is_cloud_orig && !is_cloud_signed && cached_md.is_none() {
-        doc_load_error.set(Some(
-          "云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。"
-            .to_string(),
-        ));
-      } else {
-        doc_load_error.set(None);
-      }
-      // Never overwrite a live CRDT-synced cloud document with a synthetic `load_markdown`
-      // session when re-opening/re-clicking the already active page: doing so destroys the
-      // shared CRDT lineage while `ds.open_cloud_doc` returns early, causing causal-gap loss.
-      if !already_synced_here {
-        br.load_markdown(&md);
-      }
-      active_doc.set(Some(doc_id));
-      let nav_vid = tree_ref
-        .borrow()
-        .all_live_rows()
-        .into_iter()
-        .find(|r| !r.is_folder && r.object_id == doc_id)
-        .map(|r| r.view_id);
-      root_focused.set(false);
-      if let Some(vid) = nav_vid {
-        focused_nav_id.set(Some(vid));
-      }
-      active_doc_id_str.set(doc_id.to_string());
-      active_title.set(title.clone());
-      active_is_favorite.set(favs.borrow().contains(&doc_id));
-      ref_snaps(doc_id);
-      backlinks_sig.set(compute_backlinks_for(
-        &tree_ref.borrow(),
-        &docs.borrow(),
-        Some(doc_id),
-        &title,
-      ));
-
-      active_folder_name.set(
-        resolve_parent_folder_name(&tree_ref.borrow(), doc_id).unwrap_or_default(),
-      );
-
-      let mut tabs = open_tabs.get_untracked();
-      if force_new_tab {
-        // Always open a fresh tab so right-clicking any page (including the active one)
-        // and choosing "在新标签页打开" visibly creates and switches to a new tab.
-        tabs.push(OpenTab::single(doc_id, title.clone()));
-        active_tab_idx.set(tabs.len() - 1);
-      } else {
-        let cur = active_tab_idx.get_untracked().min(tabs.len().saturating_sub(1));
-        if tabs.get(cur).is_some_and(|t| t.doc_id == doc_id) {
-          tabs[cur].title = title.clone();
-        } else if let Some(pos) = tabs.iter().position(|t| t.doc_id == doc_id) {
-          tabs[pos].title = title.clone();
-          active_tab_idx.set(pos);
-        } else if record_history {
-          if tabs.is_empty() {
-            tabs.push(OpenTab::single(doc_id, title.clone()));
-            active_tab_idx.set(0);
-          } else {
-            tabs[cur].navigate(doc_id, title.clone());
-          }
-        } else if !tabs.is_empty() {
-          tabs[cur].doc_id = doc_id;
-          tabs[cur].title = title.clone();
+    Rc::new(
+      move |doc_id: Uuid, title: String, record_history: bool, force_new_tab: bool| {
+        br.flush_pending_persist();
+        let orig = active_origin.get_untracked();
+        let ws_id = active_workspace_id.get_untracked();
+        let cached_md = docs
+          .borrow()
+          .get(&doc_id)
+          .cloned()
+          .or_else(|| v.load_markdown(&orig, doc_id));
+        let is_cloud_orig = cloud_sync::is_cloud_origin(&orig) && !ws_id.is_nil();
+        let is_cloud_signed = is_cloud_orig && is_cloud_signed_in.get_untracked();
+        let already_synced_here = is_cloud_signed && ds.is_active_for(&orig, ws_id, doc_id);
+        let needs_remote_load = is_cloud_signed && !already_synced_here && cached_md.is_none();
+        let md = cached_md.clone().unwrap_or_default();
+        if !already_synced_here && !needs_remote_load && cached_md.is_some() {
+          docs.borrow_mut().insert(doc_id, md.clone());
         }
-      }
-      open_tabs.set(tabs);
-      active_mode.set(MODE_DOC);
-      if is_narrow.get_untracked() {
-        sidebar_open.set(false);
-      }
+        doc_loading.set(needs_remote_load);
+        if is_cloud_orig && !is_cloud_signed && cached_md.is_none() {
+          doc_load_error.set(Some(
+            "云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。"
+              .to_string(),
+          ));
+        } else {
+          doc_load_error.set(None);
+        }
+        // Never overwrite a live CRDT-synced cloud document with a synthetic `load_markdown`
+        // session when re-opening/re-clicking the already active page: doing so destroys the
+        // shared CRDT lineage while `ds.open_cloud_doc` returns early, causing causal-gap loss.
+        if !already_synced_here {
+          br.load_markdown(&md);
+        }
+        active_doc.set(Some(doc_id));
+        let nav_vid = tree_ref
+          .borrow()
+          .all_live_rows()
+          .into_iter()
+          .find(|r| !r.is_folder && r.object_id == doc_id)
+          .map(|r| r.view_id);
+        root_focused.set(false);
+        if let Some(vid) = nav_vid {
+          focused_nav_id.set(Some(vid));
+        }
+        active_doc_id_str.set(doc_id.to_string());
+        active_title.set(title.clone());
+        active_is_favorite.set(favs.borrow().contains(&doc_id));
+        ref_snaps(doc_id);
+        backlinks_sig.set(compute_backlinks_for(
+          &tree_ref.borrow(),
+          &docs.borrow(),
+          Some(doc_id),
+          &title,
+        ));
 
-      if already_synced_here {
-        // Live CRDT session is already attached to `(orig, ws_id, doc_id)`; no reload needed.
-      } else if cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() && !ws_id.is_nil() {
-        let srv_req = server_url.get_untracked();
-        ds.open_cloud_doc(srv_req.clone(), orig.clone(), ws_id, doc_id, account_name.get_untracked());
-        let fetch_epoch = doc_fetch_gen.get_untracked().wrapping_add(1);
-        doc_fetch_gen.set(fetch_epoch);
-        let dirty_snap = doc_dirty_gen.get_untracked();
-        let (cc_a, docs_a, v_a, br_a, tree_a, ds_a, exp_a) = (
-          cc.clone(),
-          docs.clone(),
-          v.clone(),
-          br.clone(),
-          tree_ref.clone(),
-          ds.clone(),
-          exp_slot.clone(),
-        );
-        let email_req = account_email.get_untracked();
-        app_owner.run(move || {
+        active_folder_name
+          .set(resolve_parent_folder_name(&tree_ref.borrow(), doc_id).unwrap_or_default());
+
+        let mut tabs = open_tabs.get_untracked();
+        if force_new_tab {
+          // Always open a fresh tab so right-clicking any page (including the active one)
+          // and choosing "在新标签页打开" visibly creates and switches to a new tab.
+          tabs.push(OpenTab::single(doc_id, title.clone()));
+          active_tab_idx.set(tabs.len() - 1);
+        } else {
+          let cur = active_tab_idx
+            .get_untracked()
+            .min(tabs.len().saturating_sub(1));
+          if tabs.get(cur).is_some_and(|t| t.doc_id == doc_id) {
+            tabs[cur].title = title.clone();
+          } else if let Some(pos) = tabs.iter().position(|t| t.doc_id == doc_id) {
+            tabs[pos].title = title.clone();
+            active_tab_idx.set(pos);
+          } else if record_history {
+            if tabs.is_empty() {
+              tabs.push(OpenTab::single(doc_id, title.clone()));
+              active_tab_idx.set(0);
+            } else {
+              tabs[cur].navigate(doc_id, title.clone());
+            }
+          } else if !tabs.is_empty() {
+            tabs[cur].doc_id = doc_id;
+            tabs[cur].title = title.clone();
+          }
+        }
+        open_tabs.set(tabs);
+        active_mode.set(MODE_DOC);
+        if is_narrow.get_untracked() {
+          sidebar_open.set(false);
+        }
+
+        if already_synced_here {
+          // Live CRDT session is already attached to `(orig, ws_id, doc_id)`; no reload needed.
+        } else if cloud_sync::is_cloud_origin(&orig)
+          && is_cloud_signed_in.get_untracked()
+          && !ws_id.is_nil()
+        {
+          let srv_req = server_url.get_untracked();
+          ds.open_cloud_doc(
+            srv_req.clone(),
+            orig.clone(),
+            ws_id,
+            doc_id,
+            account_name.get_untracked(),
+          );
+          let fetch_epoch = doc_fetch_gen.get_untracked().wrapping_add(1);
+          doc_fetch_gen.set(fetch_epoch);
+          let dirty_snap = doc_dirty_gen.get_untracked();
+          let (cc_a, docs_a, v_a, br_a, tree_a, ds_a, exp_a) = (
+            cc.clone(),
+            docs.clone(),
+            v.clone(),
+            br.clone(),
+            tree_ref.clone(),
+            ds.clone(),
+            exp_slot.clone(),
+          );
+          let email_req = account_email.get_untracked();
+          app_owner.run(move || {
           spawn(async move {
             let mut conn = cc_a.borrow().clone();
             let res = cloud_sync::fetch_cloud_document(&mut conn, ws_id, doc_id)
@@ -1184,11 +1237,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             }
           });
         });
-      } else {
-        doc_loading.set(false);
-        ds.close();
-      }
-    })
+        } else {
+          doc_loading.set(false);
+          ds.close();
+        }
+      },
+    )
   };
 
   let on_select_doc: Rc<dyn Fn(Uuid, String)> = {
@@ -1204,7 +1258,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let inner = open_doc_internal.clone();
     Rc::new(move || {
       let mut tabs = open_tabs.get_untracked();
-      let idx = active_tab_idx.get_untracked().min(tabs.len().saturating_sub(1));
+      let idx = active_tab_idx
+        .get_untracked()
+        .min(tabs.len().saturating_sub(1));
       if let Some(tab) = tabs.get_mut(idx)
         && tab.cursor > 0
       {
@@ -1220,7 +1276,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let inner = open_doc_internal.clone();
     Rc::new(move || {
       let mut tabs = open_tabs.get_untracked();
-      let idx = active_tab_idx.get_untracked().min(tabs.len().saturating_sub(1));
+      let idx = active_tab_idx
+        .get_untracked()
+        .min(tabs.len().saturating_sub(1));
       if let Some(tab) = tabs.get_mut(idx)
         && tab.cursor + 1 < tab.history.len()
       {
@@ -1348,9 +1406,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
 
   {
     let cs_views = cloud_session.clone();
-    views_watcher.set_on_views_changed(Rc::new(move |srv: String, cache_orig: String, ws_id: Uuid| {
-      cs_views.refresh_views_only(srv, cache_orig, ws_id);
-    }));
+    views_watcher.set_on_views_changed(Rc::new(
+      move |srv: String, cache_orig: String, ws_id: Uuid| {
+        cs_views.refresh_views_only(srv, cache_orig, ws_id);
+      },
+    ));
     let cs_exp = cloud_session.clone();
     let on_expired: Rc<dyn Fn(String)> = Rc::new(move |srv: String| {
       cs_exp.mark_cloud_session_expired(&srv, false);
@@ -1509,9 +1569,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         let reorder_ids = {
           let rows = tree_ref.borrow().all_live_rows();
           match after_view_id {
-            Some(anchor_id) => {
-              tree_dnd::ordered_siblings_placing_after(&rows, valid_parent, anchor_id, folder_view_id)
-            }
+            Some(anchor_id) => tree_dnd::ordered_siblings_placing_after(
+              &rows,
+              valid_parent,
+              anchor_id,
+              folder_view_id,
+            ),
             None => tree_dnd::ordered_siblings_appending(&rows, valid_parent, folder_view_id),
           }
         };
@@ -1561,68 +1624,79 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let inner = open_doc_internal.clone();
     let sync_t = sync_tree_snapshots.clone();
     let cs = cloud_session.clone();
-    Rc::new(move |base_parent: Option<Uuid>, specs: Vec<ImportedPageSpec>| {
-      if specs.is_empty() {
-        return 0;
-      }
-      let orig = active_origin.get_untracked();
-      let cur_ws = active_workspace_id.get_untracked();
-      if cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() && !cur_ws.is_nil() {
-        let count = specs.len();
-        cs.import_cloud_pages(orig, cur_ws, base_parent, specs);
-        return count;
-      }
-      let mut folder_cache: HashMap<(Option<Uuid>, String), Uuid> = HashMap::new();
-      let mut last_opened: Option<(Uuid, String)> = None;
-      let mut imported = 0usize;
-      for spec in specs {
-        let mut parent = base_parent;
-        for seg in spec.folder_path {
-          let seg_trim = seg.trim().to_string();
-          if seg_trim.is_empty() {
-            continue;
-          }
-          let key = (parent, seg_trim.clone());
-          let fid = if let Some(&existing) = folder_cache.get(&key) {
-            existing
-          } else {
-            let fid = Uuid::new_v4();
-            let pos = format!("{:010}", (tree_ref.borrow().all_live_rows().len() + 1) * 10);
-            let f = make_view(cur_ws, fid, &seg_trim, "folder", parent, &pos);
-            let _ = v.save_view(&orig, &f);
-            {
-              let mut t = tree_ref.borrow_mut();
-              t.upsert_view(f);
-              t.set_expanded(fid, true);
-            }
-            folder_cache.insert(key, fid);
-            fid
-          };
-          parent = Some(fid);
+    Rc::new(
+      move |base_parent: Option<Uuid>, specs: Vec<ImportedPageSpec>| {
+        if specs.is_empty() {
+          return 0;
         }
-        let doc_id = Uuid::new_v4();
-        let pos = format!("{:010}", (tree_ref.borrow().all_live_rows().len() + 1) * 10);
-        let page = make_view(cur_ws, doc_id, &spec.title, "page", parent, &pos);
-        let _ = v.save_view(&orig, &page);
-        let _ = v.save_markdown(&orig, doc_id, &spec.markdown);
-        v.record_doc_created(&orig, cur_ws, doc_id, mica_core::ActivitySource::Import, &spec.markdown);
+        let orig = active_origin.get_untracked();
+        let cur_ws = active_workspace_id.get_untracked();
+        if cloud_sync::is_cloud_origin(&orig)
+          && is_cloud_signed_in.get_untracked()
+          && !cur_ws.is_nil()
         {
-          let mut t = tree_ref.borrow_mut();
-          t.upsert_view(page);
-          if let Some(pid) = parent {
-            t.set_expanded(pid, true);
-          }
+          let count = specs.len();
+          cs.import_cloud_pages(orig, cur_ws, base_parent, specs);
+          return count;
         }
-        docs.borrow_mut().insert(doc_id, spec.markdown);
-        last_opened = Some((doc_id, spec.title));
-        imported += 1;
-      }
-      sync_t();
-      if let Some((did, title)) = last_opened {
-        inner(did, title, true, false);
-      }
-      imported
-    })
+        let mut folder_cache: HashMap<(Option<Uuid>, String), Uuid> = HashMap::new();
+        let mut last_opened: Option<(Uuid, String)> = None;
+        let mut imported = 0usize;
+        for spec in specs {
+          let mut parent = base_parent;
+          for seg in spec.folder_path {
+            let seg_trim = seg.trim().to_string();
+            if seg_trim.is_empty() {
+              continue;
+            }
+            let key = (parent, seg_trim.clone());
+            let fid = if let Some(&existing) = folder_cache.get(&key) {
+              existing
+            } else {
+              let fid = Uuid::new_v4();
+              let pos = format!("{:010}", (tree_ref.borrow().all_live_rows().len() + 1) * 10);
+              let f = make_view(cur_ws, fid, &seg_trim, "folder", parent, &pos);
+              let _ = v.save_view(&orig, &f);
+              {
+                let mut t = tree_ref.borrow_mut();
+                t.upsert_view(f);
+                t.set_expanded(fid, true);
+              }
+              folder_cache.insert(key, fid);
+              fid
+            };
+            parent = Some(fid);
+          }
+          let doc_id = Uuid::new_v4();
+          let pos = format!("{:010}", (tree_ref.borrow().all_live_rows().len() + 1) * 10);
+          let page = make_view(cur_ws, doc_id, &spec.title, "page", parent, &pos);
+          let _ = v.save_view(&orig, &page);
+          let _ = v.save_markdown(&orig, doc_id, &spec.markdown);
+          v.record_doc_created(
+            &orig,
+            cur_ws,
+            doc_id,
+            mica_core::ActivitySource::Import,
+            &spec.markdown,
+          );
+          {
+            let mut t = tree_ref.borrow_mut();
+            t.upsert_view(page);
+            if let Some(pid) = parent {
+              t.set_expanded(pid, true);
+            }
+          }
+          docs.borrow_mut().insert(doc_id, spec.markdown);
+          last_opened = Some((doc_id, spec.title));
+          imported += 1;
+        }
+        sync_t();
+        if let Some((did, title)) = last_opened {
+          inner(did, title, true, false);
+        }
+        imported
+      },
+    )
   };
 
   let reload_tree_from_vault: Rc<dyn Fn()> = {
@@ -1714,7 +1788,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         focused_nav_id.set(None);
       }
       reload();
-      cs.spawn_cloud_op("云端移入回收站", move |c| async move { c.delete_view(cur_ws, vid).await });
+      cs.spawn_cloud_op("云端移入回收站", move |c| async move {
+        c.delete_view(cur_ws, vid).await
+      });
     })
   };
 
@@ -1727,7 +1803,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let cur_ws = active_workspace_id.get_untracked();
       let _ = v.restore_view_subtree(&orig, vid);
       reload();
-      cs.spawn_cloud_op("云端恢复页面", move |c| async move { c.restore_view(cur_ws, vid).await });
+      cs.spawn_cloud_op("云端恢复页面", move |c| async move {
+        c.restore_view(cur_ws, vid).await
+      });
     })
   };
 
@@ -1740,7 +1818,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let cur_ws = active_workspace_id.get_untracked();
       let _ = v.purge_view_subtree(&orig, vid);
       reload();
-      cs.spawn_cloud_op("云端永久删除", move |c| async move { c.purge_view(cur_ws, vid).await });
+      cs.spawn_cloud_op("云端永久删除", move |c| async move {
+        c.purge_view(cur_ws, vid).await
+      });
     })
   };
 
@@ -1870,7 +1950,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         let _ = v.save_view(&entry.origin, &p);
         let _ = v.save_markdown(&entry.origin, did, "# 工作区首页\n\n在此开始记录。");
         ws_views = vec![f, p];
-      } else if !ws_views.iter().any(|r| cloud_sync::is_page_view(r) && !r.is_deleted) {
+      } else if !ws_views
+        .iter()
+        .any(|r| cloud_sync::is_page_view(r) && !r.is_deleted)
+      {
         let fid = ws_views
           .iter()
           .find(|r| r.object_type == "folder" && !r.is_deleted)
@@ -1981,7 +2064,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         ref_favs();
         sync_t();
 
-        if cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() && !cur_ws.is_nil() {
+        if cloud_sync::is_cloud_origin(&orig)
+          && is_cloud_signed_in.get_untracked()
+          && !cur_ws.is_nil()
+        {
           cs.pending_view_ops
             .borrow_mut()
             .set_pending_title(vid, persisted_name.clone());
@@ -2046,7 +2132,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         let _ = v.set_favorites_for(active_workspace_id.get_untracked(), &favs.borrow());
         active_is_favorite.set(now_fav);
         ref_favs();
-        br.set_status_flash(if now_fav { "已加入收藏" } else { "已取消收藏" });
+        br.set_status_flash(if now_fav {
+          "已加入收藏"
+        } else {
+          "已取消收藏"
+        });
       }
     })
   };
@@ -2203,7 +2293,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let next = !dark_mode.get_untracked();
       dark_mode.set(next);
       let _ = v.set_bool_pref("darkMode", next);
-      set_color_scheme(if next { Appearance::Dark } else { Appearance::Light });
+      set_color_scheme(if next {
+        Appearance::Dark
+      } else {
+        Appearance::Light
+      });
     })
   };
 
@@ -2240,74 +2334,135 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   // Global App-Level Keyboard Shortcuts (1:1 Flutter `_appShortcuts` + `tab_shortcuts.dart`)
   {
     let open_s = on_open_search.clone();
-    on_key_with("shift+mod+f", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
-      if search_modal_open.get_untracked() {
-        search_modal_open.set(false);
-      } else {
-        open_s();
-      }
-    });
+    on_key_with(
+      "shift+mod+f",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        if search_modal_open.get_untracked() {
+          search_modal_open.set(false);
+        } else {
+          open_s();
+        }
+      },
+    );
   }
   {
     let open_set = on_open_settings.clone();
-    on_key_with("mod+,", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
-      if settings_modal_open.get_untracked() {
-        settings_modal_open.set(false);
-      } else {
-        open_set();
-      }
-    });
+    on_key_with(
+      "mod+,",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        if settings_modal_open.get_untracked() {
+          settings_modal_open.set(false);
+        } else {
+          open_set();
+        }
+      },
+    );
   }
   {
     let new_p = on_new_page.clone();
-    on_key_with("mod+n", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
-      new_p();
-    });
+    on_key_with(
+      "mod+n",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        new_p();
+      },
+    );
   }
   {
     let open_s = on_open_search_with.clone();
-    on_key_with("mod+t", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
-      open_s(None, true);
-    });
+    on_key_with(
+      "mod+t",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        open_s(None, true);
+      },
+    );
   }
   {
     let close_tab = on_close_tab_at.clone();
-    on_key_with("mod+w", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
-      close_tab(active_tab_idx.get_untracked());
-    });
+    on_key_with(
+      "mod+w",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        close_tab(active_tab_idx.get_untracked());
+      },
+    );
   }
   {
     let inner = open_doc_internal.clone();
-    on_key_with("ctrl+tab", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
-      let tabs = open_tabs.get_untracked();
-      if tabs.len() > 1 {
-        let next = (active_tab_idx.get_untracked() + 1) % tabs.len();
-        active_tab_idx.set(next);
-        inner(tabs[next].doc_id, tabs[next].title.clone(), false, false);
-      }
-    });
+    on_key_with(
+      "ctrl+tab",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        let tabs = open_tabs.get_untracked();
+        if tabs.len() > 1 {
+          let next = (active_tab_idx.get_untracked() + 1) % tabs.len();
+          active_tab_idx.set(next);
+          inner(tabs[next].doc_id, tabs[next].title.clone(), false, false);
+        }
+      },
+    );
   }
   {
     let inner = open_doc_internal.clone();
-    on_key_with("shift+ctrl+tab", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
-      let tabs = open_tabs.get_untracked();
-      if tabs.len() > 1 {
-        let cur = active_tab_idx.get_untracked();
-        let next = (cur + tabs.len() - 1) % tabs.len();
-        active_tab_idx.set(next);
-        inner(tabs[next].doc_id, tabs[next].title.clone(), false, false);
-      }
-    });
+    on_key_with(
+      "shift+ctrl+tab",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        let tabs = open_tabs.get_untracked();
+        if tabs.len() > 1 {
+          let cur = active_tab_idx.get_untracked();
+          let next = (cur + tabs.len() - 1) % tabs.len();
+          active_tab_idx.set(next);
+          inner(tabs[next].doc_id, tabs[next].title.clone(), false, false);
+        }
+      },
+    );
   }
-  for (stroke, delta) in [("mod+=", 1), ("shift+mod+=", 1), ("mod+-", -1), ("mod+0", 0)] {
+  for (stroke, delta) in [
+    ("mod+=", 1),
+    ("shift+mod+=", 1),
+    ("mod+-", -1),
+    ("mod+0", 0),
+  ] {
     let zc = zoom_ctrl.clone();
-    on_key_with(stroke, KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
-      if delta == 0 {
-        zc.reset();
-      } else {
-        zc.step_by(delta);
-      }
-    });
+    on_key_with(
+      stroke,
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        if delta == 0 {
+          zc.reset();
+        } else {
+          zc.step_by(delta);
+        }
+      },
+    );
   }
   {
     let close_p = close_all_popovers.clone();
@@ -2378,7 +2533,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_trash_view: on_trash_view.clone(),
     on_move_view,
     on_open_board: Rc::new(move || {
-      active_mode.set(if active_mode.get_untracked() == MODE_BOARD { MODE_DOC } else { MODE_BOARD });
+      active_mode.set(if active_mode.get_untracked() == MODE_BOARD {
+        MODE_DOC
+      } else {
+        MODE_BOARD
+      });
     }),
     on_restore_view: on_restore_view.clone(),
     on_open_search: on_open_search.clone(),
@@ -2607,7 +2766,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         let orig = active_origin.get_untracked();
         if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
           share_loading.set(false);
-          share_error.set(Some("公开分享仅支持云端工作区，请先登录云端账号。".to_string()));
+          share_error.set(Some(
+            "公开分享仅支持云端工作区，请先登录云端账号。".to_string(),
+          ));
           return;
         }
         if let Some(doc_id) = active_doc.get_untracked() {
@@ -2816,7 +2977,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   });
 
   // Desktop auto-updater state + callbacks (Web reports server-managed updates)
-  let updater_bundle = app_overlays::init_desktop_updater(app_owner, allow_local, modals, bridge.clone());
+  let updater_bundle =
+    app_overlays::init_desktop_updater(app_owner, allow_local, modals, bridge.clone());
   let run_check_update = updater_bundle.run_check_update.clone();
 
   // App Menu, Account Menu, World Switcher, Version History, Share, AI & Workspace Settings states
@@ -3012,10 +3174,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_login: do_cloud_login,
     on_register: {
       let cs = cloud_session.clone();
-      Rc::new(move |url: String, email: String, display_name: String, password: String| {
-        let cs_run = cs.clone();
-        app_owner.run(move || cs_run.register(url, email, display_name, password));
-      })
+      Rc::new(
+        move |url: String, email: String, display_name: String, password: String| {
+          let cs_run = cs.clone();
+          app_owner.run(move || cs_run.register(url, email, display_name, password));
+        },
+      )
     },
     on_forgot_password: Rc::new(move |url: String, email: String| {
       let epoch = auth_gen.get_untracked().wrapping_add(1);
@@ -3062,8 +3226,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         br.flush_pending_persist();
         if let Some(doc_id) = active_doc.get_untracked() {
           let orig = active_origin.get_untracked();
-          let label = if name.trim().is_empty() { "检查点" } else { name.trim() };
-          if v.create_version_snapshot(&orig, doc_id, Some(label)).is_ok() {
+          let label = if name.trim().is_empty() {
+            "检查点"
+          } else {
+            name.trim()
+          };
+          if v
+            .create_version_snapshot(&orig, doc_id, Some(label))
+            .is_ok()
+          {
             ref_snaps(doc_id);
             br.set_status_flash("已保存检查点");
           }
@@ -3186,7 +3357,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
               async move { c.invite_member(cur_ws, &email, &role).await }
             })
             .await;
-            if active_origin.get_untracked() != orig || active_workspace_id.get_untracked() != cur_ws
+            if active_origin.get_untracked() != orig
+              || active_workspace_id.get_untracked() != cur_ws
             {
               return;
             }
@@ -3260,7 +3432,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         }
         let orig = active_origin.get_untracked();
         let _ = v.delete_workspace(&orig, cur);
-        cs.spawn_cloud_op("云端删除工作区", move |c| async move { c.delete_workspace(cur).await });
+        cs.spawn_cloud_op("云端删除工作区", move |c| async move {
+          c.delete_workspace(cur).await
+        });
         all.retain(|w| w.id != cur);
         let next = all[0].clone();
         workspaces.set(all);
@@ -3287,7 +3461,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             id: w.id,
             name: w.name,
             is_local: !cloud_sync::is_cloud_origin(&w.origin),
-            page_count: if w.id == cur_id { cur_pages } else { w.page_count.unwrap_or(0) },
+            page_count: if w.id == cur_id {
+              cur_pages
+            } else {
+              w.page_count.unwrap_or(0)
+            },
           })
           .collect(),
       );
@@ -3409,7 +3587,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             .overflow_hidden()
             .bg(move || palette(dark_mode.get()).surface_base)
             .child(when(
-              move || cloud_sync::is_cloud_origin(&active_origin.get()) && !is_cloud_signed_in.get(),
+              move || {
+                cloud_sync::is_cloud_origin(&active_origin.get()) && !is_cloud_signed_in.get()
+              },
               move || {
                 app_chrome::render_cloud_relogin_banner(
                   dark_mode,

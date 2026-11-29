@@ -41,9 +41,16 @@ use crate::{atomic_blocks::board_svg_theme, mica_icons};
 // Exact Feishu-Inspired Palette (`BoardColors` from `board_models.dart`)
 // ============================================================================
 
-const fn rgb_const(hex: u32) -> Rgba { rgba_const(hex, 1.0) }
+const fn rgb_const(hex: u32) -> Rgba {
+  rgba_const(hex, 1.0)
+}
 const fn rgba_const(hex: u32, a: f32) -> Rgba {
-  Rgba { r: ((hex >> 16) & 0xff) as f32 / 255.0, g: ((hex >> 8) & 0xff) as f32 / 255.0, b: (hex & 0xff) as f32 / 255.0, a }
+  Rgba {
+    r: ((hex >> 16) & 0xff) as f32 / 255.0,
+    g: ((hex >> 8) & 0xff) as f32 / 255.0,
+    b: (hex & 0xff) as f32 / 255.0,
+    a,
+  }
 }
 
 mod bc {
@@ -72,14 +79,30 @@ mod bc {
   pub const SURFACE_DARK: Rgba = rgb_const(0x252830);
   pub const DEFAULT_STROKE: Rgba = rgb_const(0x8C959F);
 
-  pub fn canvas(d: bool) -> Rgba { if d { CANVAS_DARK } else { CANVAS_LIGHT } }
-  pub fn panel(d: bool) -> Rgba { if d { PANEL_DARK } else { PANEL_LIGHT } }
-  pub fn border(d: bool) -> Rgba { if d { BORDER_DARK } else { BORDER_LIGHT } }
-  pub fn ink(d: bool) -> Rgba { if d { INK_DARK } else { INK_LIGHT } }
-  pub fn muted(d: bool) -> Rgba { if d { MUTED_DARK } else { MUTED_LIGHT } }
-  pub fn chip(d: bool) -> Rgba { if d { CHIP_DARK } else { CHIP_LIGHT } }
-  pub fn icon_hex(d: bool) -> &'static str { if d { "#D0D5DD" } else { "#374151" } }
-  pub fn brand_wash(d: bool) -> Rgba { if d { BRAND_WASH_DARK } else { BRAND_WASH_LIGHT } }
+  pub fn canvas(d: bool) -> Rgba {
+    if d { CANVAS_DARK } else { CANVAS_LIGHT }
+  }
+  pub fn panel(d: bool) -> Rgba {
+    if d { PANEL_DARK } else { PANEL_LIGHT }
+  }
+  pub fn border(d: bool) -> Rgba {
+    if d { BORDER_DARK } else { BORDER_LIGHT }
+  }
+  pub fn ink(d: bool) -> Rgba {
+    if d { INK_DARK } else { INK_LIGHT }
+  }
+  pub fn muted(d: bool) -> Rgba {
+    if d { MUTED_DARK } else { MUTED_LIGHT }
+  }
+  pub fn chip(d: bool) -> Rgba {
+    if d { CHIP_DARK } else { CHIP_LIGHT }
+  }
+  pub fn icon_hex(d: bool) -> &'static str {
+    if d { "#D0D5DD" } else { "#374151" }
+  }
+  pub fn brand_wash(d: bool) -> Rgba {
+    if d { BRAND_WASH_DARK } else { BRAND_WASH_LIGHT }
+  }
 }
 
 const FILL_SWATCHES: &[(&str, &str, Rgba)] = &[
@@ -122,7 +145,10 @@ pub fn merge_session_with_remote(
     return false;
   }
   if let Ok(snapshot) = BoardSnapshot::parse_json(&merged_json) {
-    session.dispatch(BoardCommand::ReplaceSnapshot { snapshot, record_undo: false });
+    session.dispatch(BoardCommand::ReplaceSnapshot {
+      snapshot,
+      record_undo: false,
+    });
     return true;
   }
   false
@@ -138,7 +164,16 @@ pub fn board_view_with_rev_and_close(
   on_persist_board: Rc<dyn Fn(String)>,
   on_close: Option<Rc<dyn Fn()>>,
 ) -> impl IntoElement {
-  let (initial_title, initial_mode, initial_tool, initial_undo, initial_redo, initial_counts, initial_zoom, initial_insp) = {
+  let (
+    initial_title,
+    initial_mode,
+    initial_tool,
+    initial_undo,
+    initial_redo,
+    initial_counts,
+    initial_zoom,
+    initial_insp,
+  ) = {
     let s = session.borrow();
     let snap = s.snapshot();
     (
@@ -200,23 +235,38 @@ pub fn board_view_with_rev_and_close(
   let (c_exp_cond, c_exp_body) = (ctx.clone(), ctx.clone());
 
   view()
-    .flex_1().w_full().h_full().relative().overflow_hidden()
+    .flex_1()
+    .w_full()
+    .h_full()
+    .relative()
+    .overflow_hidden()
     .bg(move || bc::canvas(dark_mode.get()))
     .on_mouse_up(move |_: &MouseEvent| c_root_up.finish_gesture_if_active())
     .on_key_down(move |ev: &KeyEvent| {
-      if ev.key == " " || ev.code == "Space" { space_down.set(true); }
+      if ev.key == " " || ev.code == "Space" {
+        space_down.set(true);
+      }
     })
     .on_key_up(move |ev: &KeyEvent| {
-      if ev.key == " " || ev.code == "Space" { space_up.set(false); }
+      if ev.key == " " || ev.code == "Space" {
+        space_up.set(false);
+      }
     })
     .child(build_top_bar(&ctx))
     .child(
       view()
-        .flex_1().w_full().relative().overflow_hidden()
+        .flex_1()
+        .w_full()
+        .relative()
+        .overflow_hidden()
         .child(
           canvas(move || {
             c_paint.rev.get();
-            paint_board(&c_paint.session.borrow(), c_paint.dark_mode.get(), c_paint.viewport_size.get())
+            paint_board(
+              &c_paint.session.borrow(),
+              c_paint.dark_mode.get(),
+              c_paint.viewport_size.get(),
+            )
           })
           .test_id("board-canvas")
           .on_layout(move |b: &Bounds<Points>| {
@@ -225,11 +275,19 @@ pub fn board_view_with_rev_and_close(
             let (pw, ph) = c_layout.viewport_size.get_untracked();
             if (pw - w).abs() > 1.0 || (ph - h).abs() > 1.0 {
               c_layout.viewport_size.set((w, h));
-              c_layout.session.borrow_mut().dispatch(BoardCommand::SetViewportSize { width: w as f64, height: h as f64 });
+              c_layout
+                .session
+                .borrow_mut()
+                .dispatch(BoardCommand::SetViewportSize {
+                  width: w as f64,
+                  height: h as f64,
+                });
             }
             if !c_layout.did_initial_fit.get_untracked() && w > 80.0 && h > 80.0 {
               c_layout.did_initial_fit.set(true);
-              c_layout.dispatch_and_handle(BoardCommand::FitToContent { viewport: Some([w as f64, h as f64]) });
+              c_layout.dispatch_and_handle(BoardCommand::FitToContent {
+                viewport: Some([w as f64, h as f64]),
+              });
             }
           })
           .on_press_down(move |ev: &PressEvent| {
@@ -247,13 +305,23 @@ pub fn board_view_with_rev_and_close(
             if ev.clicks >= 2 && patch.ui_effects.is_empty() {
               let (sel_node, sel_edge) = {
                 let s = c_pdown.session.borrow();
-                (s.selected_node_ids().first().cloned(), s.selected_edge_id().map(str::to_owned))
+                (
+                  s.selected_node_ids().first().cloned(),
+                  s.selected_edge_id().map(str::to_owned),
+                )
               };
               if let Some(nid) = sel_node {
                 c_pdown.dispatch_and_handle(BoardCommand::StartEditingNode { node_id: nid });
               } else if let Some(eid) = sel_edge {
-                let lbl = c_pdown.session.borrow().snapshot().edges.iter()
-                  .find(|e| e.id == eid).map(|e| e.label.clone()).unwrap_or_default();
+                let lbl = c_pdown
+                  .session
+                  .borrow()
+                  .snapshot()
+                  .edges
+                  .iter()
+                  .find(|e| e.id == eid)
+                  .map(|e| e.label.clone())
+                  .unwrap_or_default();
                 c_pdown.finish_gesture_if_active();
                 c_pdown.editing_edge_draft.set(lbl);
                 c_pdown.editing_edge_id.set(Some(eid));
@@ -262,14 +330,23 @@ pub fn board_view_with_rev_and_close(
             }
           })
           .on_mouse_move(move |ev: &MouseEvent| {
-            let (sx, sy) = (f32::from(ev.position.x) as f64, f32::from(ev.position.y) as f64);
+            let (sx, sy) = (
+              f32::from(ev.position.x) as f64,
+              f32::from(ev.position.y) as f64,
+            );
             if let Some(btn) = ev.pressed_button {
               let is_idle = matches!(c_pmove.session.borrow().gesture(), GestureState::Idle);
               if is_idle {
                 if btn == MouseButton::Middle {
                   c_pmove.dispatch_and_handle(BoardCommand::PointerDown {
-                    screen_x: sx, screen_y: sy, button: 1, shift: ev.modifiers.shift,
-                    alt: ev.modifiers.alt, space: false, read_only: false, timestamp_ms: None,
+                    screen_x: sx,
+                    screen_y: sy,
+                    button: 1,
+                    shift: ev.modifiers.shift,
+                    alt: ev.modifiers.alt,
+                    space: false,
+                    read_only: false,
+                    timestamp_ms: None,
                   });
                 }
                 return;
@@ -283,7 +360,11 @@ pub fn board_view_with_rev_and_close(
               let changed = {
                 let mut s = c_pmove.session.borrow_mut();
                 let before = s.active_rev();
-                s.dispatch(BoardCommand::PointerMove { screen_x: sx, screen_y: sy, alt: ev.modifiers.alt });
+                s.dispatch(BoardCommand::PointerMove {
+                  screen_x: sx,
+                  screen_y: sy,
+                  alt: ev.modifiers.alt,
+                });
                 s.active_rev() != before
               };
               if changed {
@@ -295,7 +376,10 @@ pub fn board_view_with_rev_and_close(
               let changed = {
                 let mut s = c_pmove.session.borrow_mut();
                 let before = s.active_rev();
-                s.dispatch(BoardCommand::PointerHover { screen_x: sx, screen_y: sy });
+                s.dispatch(BoardCommand::PointerHover {
+                  screen_x: sx,
+                  screen_y: sy,
+                });
                 s.active_rev() != before
               };
               if changed {
@@ -306,11 +390,14 @@ pub fn board_view_with_rev_and_close(
           .on_mouse_up(move |ev: &MouseEvent| {
             let active = !matches!(c_pup.session.borrow().gesture(), GestureState::Idle);
             if active {
-              c_pup.session.borrow_mut().dispatch(BoardCommand::PointerMove {
-                screen_x: f32::from(ev.position.x) as f64,
-                screen_y: f32::from(ev.position.y) as f64,
-                alt: ev.modifiers.alt,
-              });
+              c_pup
+                .session
+                .borrow_mut()
+                .dispatch(BoardCommand::PointerMove {
+                  screen_x: f32::from(ev.position.x) as f64,
+                  screen_y: f32::from(ev.position.y) as f64,
+                  alt: ev.modifiers.alt,
+                });
               c_pup.dispatch_and_handle(BoardCommand::PointerUp);
             }
           })
@@ -325,7 +412,9 @@ pub fn board_view_with_rev_and_close(
               focal_screen_y: f32::from(ev.position.y) as f64,
             });
           })
-          .flex_1().w_full().h_full(),
+          .flex_1()
+          .w_full()
+          .h_full(),
         )
         .child(build_left_dock(&ctx))
         .child(dynamic(move || {
@@ -335,16 +424,29 @@ pub fn board_view_with_rev_and_close(
           let dark = c_insp.dark_mode.get();
           build_contextual_inspector_for(&c_insp, &state, dark).into_element()
         }))
-        .child(when(move || c_inline_cond.editing_node_id.get().is_some(), move || {
-          build_world_inline_editor(&c_inline_body)
-        }))
+        .child(when(
+          move || c_inline_cond.editing_node_id.get().is_some(),
+          move || build_world_inline_editor(&c_inline_body),
+        ))
         .child(build_zoom_pill(&ctx))
         .child(build_shortcut_hint_pill(dark_mode)),
     )
-    .child(when(move || c_imp_cond.show_import_menu.get(), move || build_import_menu(&c_imp_body)))
-    .child(when(move || c_exp_cond.show_export_menu.get(), move || build_export_menu(&c_exp_body)))
-    .child(when(move || c_edge_cond.editing_edge_id.get().is_some(), move || build_edge_label_modal(&c_edge_body)))
-    .child(when(move || c_md_cond.show_md_import_modal.get(), move || build_md_import_modal(&c_md_body)))
+    .child(when(
+      move || c_imp_cond.show_import_menu.get(),
+      move || build_import_menu(&c_imp_body),
+    ))
+    .child(when(
+      move || c_exp_cond.show_export_menu.get(),
+      move || build_export_menu(&c_exp_body),
+    ))
+    .child(when(
+      move || c_edge_cond.editing_edge_id.get().is_some(),
+      move || build_edge_label_modal(&c_edge_body),
+    ))
+    .child(when(
+      move || c_md_cond.show_md_import_modal.get(),
+      move || build_md_import_modal(&c_md_body),
+    ))
 }
 
 // ============================================================================
@@ -383,7 +485,11 @@ fn compute_inspector_state(s: &BoardSession, editing_any: bool) -> Option<Inspec
   if busy {
     return None;
   }
-  if let Some(first) = s.selected_node_ids().first().and_then(|id| s.node_by_id(id)) {
+  if let Some(first) = s
+    .selected_node_ids()
+    .first()
+    .and_then(|id| s.node_by_id(id))
+  {
     return Some(InspectorState::Node {
       fill: first.style.fill.clone(),
       stroke: first.style.stroke.clone(),
@@ -444,7 +550,9 @@ struct BoardCtx {
 }
 
 impl BoardCtx {
-  fn bump(&self) { self.rev.set(self.rev.get_untracked() + 1); }
+  fn bump(&self) {
+    self.rev.set(self.rev.get_untracked() + 1);
+  }
 
   fn sync_chrome(&self) {
     let editing_any = self.editing_node_id.get_untracked().is_some()
@@ -462,13 +570,27 @@ impl BoardCtx {
         compute_inspector_state(&s, editing_any),
       )
     };
-    if self.tool_sig.get_untracked() != tool { self.tool_sig.set(tool); }
-    if self.board_mode_sig.get_untracked() != mode { self.board_mode_sig.set(mode); }
-    if self.can_undo_sig.get_untracked() != can_undo { self.can_undo_sig.set(can_undo); }
-    if self.can_redo_sig.get_untracked() != can_redo { self.can_redo_sig.set(can_redo); }
-    if self.counts_sig.get_untracked() != counts { self.counts_sig.set(counts); }
-    if self.zoom_pct_sig.get_untracked() != zoom_pct { self.zoom_pct_sig.set(zoom_pct); }
-    if self.inspector_state.get_untracked() != insp { self.inspector_state.set(insp); }
+    if self.tool_sig.get_untracked() != tool {
+      self.tool_sig.set(tool);
+    }
+    if self.board_mode_sig.get_untracked() != mode {
+      self.board_mode_sig.set(mode);
+    }
+    if self.can_undo_sig.get_untracked() != can_undo {
+      self.can_undo_sig.set(can_undo);
+    }
+    if self.can_redo_sig.get_untracked() != can_redo {
+      self.can_redo_sig.set(can_redo);
+    }
+    if self.counts_sig.get_untracked() != counts {
+      self.counts_sig.set(counts);
+    }
+    if self.zoom_pct_sig.get_untracked() != zoom_pct {
+      self.zoom_pct_sig.set(zoom_pct);
+    }
+    if self.inspector_state.get_untracked() != insp {
+      self.inspector_state.set(insp);
+    }
   }
 
   fn finish_gesture_if_active(&self) {
@@ -480,14 +602,25 @@ impl BoardCtx {
 
   fn now_ms(&self) -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
-    { self.mounted_at.elapsed().as_millis() as u64 }
+    {
+      self.mounted_at.elapsed().as_millis() as u64
+    }
     #[cfg(target_arch = "wasm32")]
-    { 0 }
+    {
+      0
+    }
   }
 
   fn close_popups(&self) {
-    for sig in [self.show_shape_panel, self.show_icon_panel, self.show_import_menu, self.show_export_menu] {
-      if sig.get_untracked() { sig.set(false); }
+    for sig in [
+      self.show_shape_panel,
+      self.show_icon_panel,
+      self.show_import_menu,
+      self.show_export_menu,
+    ] {
+      if sig.get_untracked() {
+        sig.set(false);
+      }
     }
   }
 
@@ -509,7 +642,12 @@ impl BoardCtx {
     let overlay_edit = patch.active_overlay.editing_node_id.clone();
     if overlay_edit != self.editing_node_id.get_untracked() {
       if let Some(ref nid) = overlay_edit {
-        let txt = self.session.borrow().node_by_id(nid).map(|n| n.text.clone()).unwrap_or_default();
+        let txt = self
+          .session
+          .borrow()
+          .node_by_id(nid)
+          .map(|n| n.text.clone())
+          .unwrap_or_default();
         self.editing_draft.set(txt);
       }
       self.editing_node_id.set(overlay_edit);
@@ -518,10 +656,14 @@ impl BoardCtx {
       self.title_draft.set(patch.active_overlay.title.clone());
     }
     if self.active_shape_kind.get_untracked() != patch.active_overlay.active_shape_kind {
-      self.active_shape_kind.set(patch.active_overlay.active_shape_kind.clone());
+      self
+        .active_shape_kind
+        .set(patch.active_overlay.active_shape_kind.clone());
     }
     if self.active_icon_id.get_untracked() != patch.active_overlay.active_icon_id {
-      self.active_icon_id.set(patch.active_overlay.active_icon_id.clone());
+      self
+        .active_icon_id
+        .set(patch.active_overlay.active_icon_id.clone());
     }
 
     for eff in &patch.ui_effects {
@@ -531,7 +673,10 @@ impl BoardCtx {
           self.editing_node_id.set(Some(node_id.clone()));
           self.editing_edge_id.set(None);
         }
-        UiEffect::PromptEdgeLabel { edge_id, current_label } => {
+        UiEffect::PromptEdgeLabel {
+          edge_id,
+          current_label,
+        } => {
           self.editing_edge_draft.set(current_label.clone());
           self.editing_edge_id.set(Some(edge_id.clone()));
           self.editing_node_id.set(None);
@@ -542,21 +687,43 @@ impl BoardCtx {
 
     self.sync_chrome();
     self.bump();
-    if let Some(json) = next_json { (self.on_persist)(json); }
+    if let Some(json) = next_json {
+      (self.on_persist)(json);
+    }
     patch
   }
 
-  fn style_nodes(&self, fill: Option<&str>, stroke: Option<&str>, dashed: Option<bool>, font_size: Option<f64>) {
+  fn style_nodes(
+    &self,
+    fill: Option<&str>,
+    stroke: Option<&str>,
+    dashed: Option<bool>,
+    font_size: Option<f64>,
+  ) {
     self.dispatch_and_handle(BoardCommand::UpdateSelectedNodesStyle {
-      fill: fill.map(str::to_string), stroke: stroke.map(str::to_string), dashed, font_size,
-      text_color: None, align: None, kind: None,
+      fill: fill.map(str::to_string),
+      stroke: stroke.map(str::to_string),
+      dashed,
+      font_size,
+      text_color: None,
+      align: None,
+      kind: None,
     });
   }
 
-  fn style_edge(&self, routing: Option<&str>, stroke: Option<&str>, dashed: Option<bool>, arrow_end: Option<&str>) {
+  fn style_edge(
+    &self,
+    routing: Option<&str>,
+    stroke: Option<&str>,
+    dashed: Option<bool>,
+    arrow_end: Option<&str>,
+  ) {
     self.dispatch_and_handle(BoardCommand::UpdateSelectedEdge {
-      routing: routing.map(str::to_string), stroke: stroke.map(str::to_string), dashed,
-      arrow_end: arrow_end.map(str::to_string), arrow_start: None,
+      routing: routing.map(str::to_string),
+      stroke: stroke.map(str::to_string),
+      dashed,
+      arrow_end: arrow_end.map(str::to_string),
+      arrow_start: None,
     });
   }
 
@@ -579,36 +746,58 @@ impl BoardCtx {
       )
     };
     self.dispatch_and_handle(BoardCommand::AddNode {
-      world_x: wx, world_y: wy, kind: kind.to_string(), icon: None,
-      text: Some(format!("{prefix} {}", count + 1)), width: None, height: None,
-      fill: fill.map(str::to_string), stroke: stroke.map(str::to_string), start_editing: false,
+      world_x: wx,
+      world_y: wy,
+      kind: kind.to_string(),
+      icon: None,
+      text: Some(format!("{prefix} {}", count + 1)),
+      width: None,
+      height: None,
+      fill: fill.map(str::to_string),
+      stroke: stroke.map(str::to_string),
+      start_editing: false,
     });
   }
 
   fn add_mind_child(&self, start_editing: bool) {
     let pid = {
       let s = self.session.borrow();
-      s.selected_node_ids().first().cloned().or_else(|| s.snapshot().nodes.first().map(|n| n.id.clone()))
+      s.selected_node_ids()
+        .first()
+        .cloned()
+        .or_else(|| s.snapshot().nodes.first().map(|n| n.id.clone()))
     };
     if let Some(parent_id) = pid {
-      self.dispatch_and_handle(BoardCommand::AddMindChild { parent_id, start_editing });
+      self.dispatch_and_handle(BoardCommand::AddMindChild {
+        parent_id,
+        start_editing,
+      });
     }
   }
 
   fn add_mind_sibling(&self, start_editing: bool) {
     let nid = {
       let s = self.session.borrow();
-      s.selected_node_ids().first().cloned().or_else(|| s.snapshot().nodes.first().map(|n| n.id.clone()))
+      s.selected_node_ids()
+        .first()
+        .cloned()
+        .or_else(|| s.snapshot().nodes.first().map(|n| n.id.clone()))
     };
     if let Some(node_id) = nid {
-      self.dispatch_and_handle(BoardCommand::AddMindSibling { node_id, start_editing });
+      self.dispatch_and_handle(BoardCommand::AddMindSibling {
+        node_id,
+        start_editing,
+      });
     }
   }
 
   fn start_editing_selected(&self) {
     let target = {
       let s = self.session.borrow();
-      s.selected_node_ids().first().cloned().or_else(|| s.snapshot().nodes.first().map(|n| n.id.clone()))
+      s.selected_node_ids()
+        .first()
+        .cloned()
+        .or_else(|| s.snapshot().nodes.first().map(|n| n.id.clone()))
     };
     if let Some(node_id) = target {
       self.dispatch_and_handle(BoardCommand::StartEditingNode { node_id });
@@ -616,7 +805,9 @@ impl BoardCtx {
   }
 
   fn finish_editing(&self) {
-    if self.editing_node_id.get_untracked().is_none() { return; }
+    if self.editing_node_id.get_untracked().is_none() {
+      return;
+    }
     let json = {
       let mut s = self.session.borrow_mut();
       s.dispatch(BoardCommand::FinishEditing);
@@ -631,13 +822,19 @@ impl BoardCtx {
   fn zoom_by(&self, factor: f64) {
     let (vw, vh) = self.viewport_size.get_untracked();
     self.dispatch_and_handle(BoardCommand::WheelZoom {
-      factor, focal_screen_x: (vw as f64) * 0.5, focal_screen_y: (vh as f64) * 0.5,
+      factor,
+      focal_screen_x: (vw as f64) * 0.5,
+      focal_screen_y: (vh as f64) * 0.5,
     });
   }
 
   fn reset_zoom(&self) {
     let pan = self.session.borrow().pan();
-    self.dispatch_and_handle(BoardCommand::SetViewport { zoom: 1.0, pan, viewport: None });
+    self.dispatch_and_handle(BoardCommand::SetViewport {
+      zoom: 1.0,
+      pan,
+      viewport: None,
+    });
   }
 
   fn fit_to_content(&self) {
@@ -657,7 +854,9 @@ impl BoardCtx {
       s.export_compact_json()
     };
     (self.on_persist)(json);
-    if let Some(ref cb) = self.on_close { cb(); }
+    if let Some(ref cb) = self.on_close {
+      cb();
+    }
   }
 
   fn save_text_with_fallback(
@@ -686,17 +885,25 @@ impl BoardCtx {
       #[cfg(not(target_arch = "wasm32"))]
       {
         let answer = pick_save_path(
-          SaveDialog::new().file_name(file_name).filter(FileFilter::new(filter_name, [ext])).title(dialog_title),
-        ).await;
+          SaveDialog::new()
+            .file_name(file_name)
+            .filter(FileFilter::new(filter_name, [ext]))
+            .title(dialog_title),
+        )
+        .await;
         match answer {
-          Ok(Some(path)) => {
-            match std::fs::write(&path, content.as_bytes()) {
-              Ok(()) => ctx.show_toast(format!("已导出 {label}：{}", path.display())),
-              Err(e) => { set_clipboard(content); ctx.show_toast(format!("写入失败 ({e})，已复制 {label} 到剪贴板")); }
+          Ok(Some(path)) => match std::fs::write(&path, content.as_bytes()) {
+            Ok(()) => ctx.show_toast(format!("已导出 {label}：{}", path.display())),
+            Err(e) => {
+              set_clipboard(content);
+              ctx.show_toast(format!("写入失败 ({e})，已复制 {label} 到剪贴板"));
             }
-          }
+          },
           Ok(None) => {}
-          Err(_) => { set_clipboard(content); ctx.show_toast(format!("已复制 {label} 到剪贴板")); }
+          Err(_) => {
+            set_clipboard(content);
+            ctx.show_toast(format!("已复制 {label} 到剪贴板"));
+          }
         }
       }
     });
@@ -714,14 +921,22 @@ impl BoardCtx {
     };
     self.last_svg_bytes.set(markup.len());
     self.save_text_with_fallback(
-      format!("{}.svg", sanitize_filename(&title)), "SVG Vector", "svg", "导出高清矢量 SVG", markup, "SVG",
+      format!("{}.svg", sanitize_filename(&title)),
+      "SVG Vector",
+      "svg",
+      "导出高清矢量 SVG",
+      markup,
+      "SVG",
     );
   }
 
   fn export_markdown_outline(&self) {
     self.close_popups();
     let md = mica_board::mindmap_to_markdown(self.session.borrow().snapshot());
-    if md.trim().is_empty() { self.show_toast("没有可导出的节点文本"); return; }
+    if md.trim().is_empty() {
+      self.show_toast("没有可导出的节点文本");
+      return;
+    }
     set_clipboard(md);
     self.show_toast("已复制 Markdown 大纲到剪贴板");
   }
@@ -733,7 +948,12 @@ impl BoardCtx {
       (s.export_compact_json(), s.snapshot().title.clone())
     };
     self.save_text_with_fallback(
-      format!("{}.mica-board.json", sanitize_filename(&title)), "Mica Board JSON", "json", "导出 .mica-board.json", json, "JSON",
+      format!("{}.mica-board.json", sanitize_filename(&title)),
+      "Mica Board JSON",
+      "json",
+      "导出 .mica-board.json",
+      json,
+      "JSON",
     );
   }
 
@@ -754,7 +974,9 @@ impl BoardCtx {
           return;
         }
       };
-      let Some(file) = picked.into_iter().next() else { return; };
+      let Some(file) = picked.into_iter().next() else {
+        return;
+      };
       let is_json = file
         .name
         .rsplit('.')
@@ -762,7 +984,9 @@ impl BoardCtx {
         .filter(|_| file.name.contains('.'))
         .is_some_and(|e| e.eq_ignore_ascii_case("json"));
       let imported = if is_json {
-        String::from_utf8(file.bytes).ok().and_then(|s| BoardSnapshot::parse_json(&s).ok())
+        String::from_utf8(file.bytes)
+          .ok()
+          .and_then(|s| BoardSnapshot::parse_json(&s).ok())
           .ok_or_else(|| "JSON 格式无法识别为 Mica 画板".to_string())
       } else if let Some(snap) = mica_board::extract_board_snapshot_from_svg(&file.bytes) {
         Ok(snap)
@@ -772,7 +996,10 @@ impl BoardCtx {
       match imported {
         Ok(snap) => {
           let (n, e) = (snap.nodes.len(), snap.edges.len());
-          ctx.dispatch_and_handle(BoardCommand::ReplaceSnapshot { snapshot: snap, record_undo: true });
+          ctx.dispatch_and_handle(BoardCommand::ReplaceSnapshot {
+            snapshot: snap,
+            record_undo: true,
+          });
           ctx.fit_to_content();
           ctx.show_toast(format!("已导入画板（{n} 个图形，{e} 条连线）"));
         }
@@ -783,22 +1010,40 @@ impl BoardCtx {
 
   fn apply_markdown_outline(&self) {
     let md = self.md_import_draft.get_untracked();
-    if md.trim().is_empty() { self.show_md_import_modal.set(false); return; }
+    if md.trim().is_empty() {
+      self.show_md_import_modal.set(false);
+      return;
+    }
     let title = self.session.borrow().snapshot().title.clone();
     let snap = mica_board::markdown_to_mindmap(&md, Some(&title));
     let n = snap.nodes.len();
     self.show_md_import_modal.set(false);
-    self.dispatch_and_handle(BoardCommand::ReplaceSnapshot { snapshot: snap, record_undo: true });
+    self.dispatch_and_handle(BoardCommand::ReplaceSnapshot {
+      snapshot: snap,
+      record_undo: true,
+    });
     self.fit_to_content();
     self.show_toast(format!("已由 Markdown 大纲生成思维导图（{n} 节点）"));
   }
 }
 
 fn sanitize_filename(raw: &str) -> String {
-  let cleaned: String = raw.trim().chars()
-    .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+  let cleaned: String = raw
+    .trim()
+    .chars()
+    .map(|c| {
+      if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+        '_'
+      } else {
+        c
+      }
+    })
     .collect();
-  if cleaned.is_empty() { "未命名画板".to_string() } else { cleaned }
+  if cleaned.is_empty() {
+    "未命名画板".to_string()
+  } else {
+    cleaned
+  }
 }
 
 // ============================================================================
@@ -807,43 +1052,88 @@ fn sanitize_filename(raw: &str) -> String {
 
 fn bind_key_cmd(ctx: &BoardCtx, binding: &str, key: &'static str, ctrl_or_meta: bool, shift: bool) {
   let c = ctx.clone();
-  on_key_with(binding, KeyOptions { when: When::NotEditing, ..KeyOptions::default() }, move |_| {
-    if !c.has_modal_or_edit_open() {
-      c.dispatch_and_handle(BoardCommand::KeyDown { key: key.to_string(), ctrl_or_meta, shift, read_only: false });
-    }
-  });
+  on_key_with(
+    binding,
+    KeyOptions {
+      when: When::NotEditing,
+      ..KeyOptions::default()
+    },
+    move |_| {
+      if !c.has_modal_or_edit_open() {
+        c.dispatch_and_handle(BoardCommand::KeyDown {
+          key: key.to_string(),
+          ctrl_or_meta,
+          shift,
+          read_only: false,
+        });
+      }
+    },
+  );
 }
 
 fn register_board_shortcuts(ctx: &BoardCtx) {
   for (binding, key) in [
-    ("v", "v"), ("h", "h"), ("s", "s"), ("t", "t"), ("l", "l"), ("p", "p"), ("f", "f"), ("m", "m"),
-    ("tab", "tab"), ("return", "enter"), ("delete", "delete"), ("backspace", "backspace"),
+    ("v", "v"),
+    ("h", "h"),
+    ("s", "s"),
+    ("t", "t"),
+    ("l", "l"),
+    ("p", "p"),
+    ("f", "f"),
+    ("m", "m"),
+    ("tab", "tab"),
+    ("return", "enter"),
+    ("delete", "delete"),
+    ("backspace", "backspace"),
   ] {
     bind_key_cmd(ctx, binding, key, false, false);
   }
   for (binding, key, shift) in [
-    ("mod+z", "z", false), ("shift+mod+z", "z", true), ("mod+y", "y", false),
-    ("mod+c", "c", false), ("mod+v", "v", false), ("mod+d", "d", false), ("mod+a", "a", false),
+    ("mod+z", "z", false),
+    ("shift+mod+z", "z", true),
+    ("mod+y", "y", false),
+    ("mod+c", "c", false),
+    ("mod+v", "v", false),
+    ("mod+d", "d", false),
+    ("mod+a", "a", false),
   ] {
     bind_key_cmd(ctx, binding, key, true, shift);
   }
 
   let c_esc = ctx.clone();
-  on_key_with("escape", KeyOptions { when: When::Always, pass_through: true, ..KeyOptions::default() }, move |_| {
-    if c_esc.show_md_import_modal.get_untracked() { c_esc.show_md_import_modal.set(false); return; }
-    if c_esc.editing_edge_id.get_untracked().is_some() {
-      c_esc.editing_edge_id.set(None);
-      c_esc.sync_chrome();
-      return;
-    }
-    if c_esc.show_shape_panel.get_untracked() || c_esc.show_icon_panel.get_untracked()
-      || c_esc.show_import_menu.get_untracked() || c_esc.show_export_menu.get_untracked()
-    {
-      c_esc.close_popups();
-      return;
-    }
-    c_esc.dispatch_and_handle(BoardCommand::KeyDown { key: "escape".into(), ctrl_or_meta: false, shift: false, read_only: false });
-  });
+  on_key_with(
+    "escape",
+    KeyOptions {
+      when: When::Always,
+      pass_through: true,
+      ..KeyOptions::default()
+    },
+    move |_| {
+      if c_esc.show_md_import_modal.get_untracked() {
+        c_esc.show_md_import_modal.set(false);
+        return;
+      }
+      if c_esc.editing_edge_id.get_untracked().is_some() {
+        c_esc.editing_edge_id.set(None);
+        c_esc.sync_chrome();
+        return;
+      }
+      if c_esc.show_shape_panel.get_untracked()
+        || c_esc.show_icon_panel.get_untracked()
+        || c_esc.show_import_menu.get_untracked()
+        || c_esc.show_export_menu.get_untracked()
+      {
+        c_esc.close_popups();
+        return;
+      }
+      c_esc.dispatch_and_handle(BoardCommand::KeyDown {
+        key: "escape".into(),
+        ctrl_or_meta: false,
+        shift: false,
+        read_only: false,
+      });
+    },
+  );
 }
 
 // ============================================================================
@@ -852,7 +1142,9 @@ fn register_board_shortcuts(ctx: &BoardCtx) {
 
 fn floating_panel(dm: Signal<bool>, tid: &'static str, radius: f32) -> View {
   view()
-    .test_id(tid).rounded(px(radius)).border_1()
+    .test_id(tid)
+    .rounded(px(radius))
+    .border_1()
     .border_color(move || bc::border(dm.get()))
     .bg(move || bc::panel(dm.get()))
     .shadow_md()
@@ -866,82 +1158,182 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     ctx.can_redo_sig,
     ctx.counts_sig,
   );
-  let (c_title_sub, c_undo, c_redo, c_layout) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
-  let (c_imp_btn, c_exp_btn, c_svg_quick, c_done) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
+  let (c_title_sub, c_undo, c_redo, c_layout) =
+    (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
+  let (c_imp_btn, c_exp_btn, c_svg_quick, c_done) =
+    (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
 
   view()
-    .test_id("board-top-bar").w_full().h(px(50.0)).px(px(14.0))
-    .flex_row().items_center().gap_2().border_b_1()
-    .border_color(move || bc::border(dm.get())).bg(move || bc::panel(dm.get()))
+    .test_id("board-top-bar")
+    .w_full()
+    .h(px(50.0))
+    .px(px(14.0))
+    .flex_row()
+    .items_center()
+    .gap_2()
+    .border_b_1()
+    .border_color(move || bc::border(dm.get()))
+    .bg(move || bc::panel(dm.get()))
     .child(dynamic(move || {
-      let glyph = if mode_sig.get() == "mindmap" { ICON_MINDMAP } else { ICON_DRAW };
+      let glyph = if mode_sig.get() == "mindmap" {
+        ICON_MINDMAP
+      } else {
+        ICON_DRAW
+      };
       dock_svg(19.0, "#3370FF", glyph)
     }))
     .child(
       input()
-        .test_id("board-title-input").w(px(220.0)).px_2().py_1().rounded(px(6.0))
-        .bg(move || bc::panel(dm.get())).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD)
-        .text_color(move || bc::ink(dm.get())).placeholder("未命名画板")
+        .test_id("board-title-input")
+        .w(px(220.0))
+        .px_2()
+        .py_1()
+        .rounded(px(6.0))
+        .bg(move || bc::panel(dm.get()))
+        .text_size(px(14.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(move || bc::ink(dm.get()))
+        .placeholder("未命名画板")
         .value(move || title_draft.get())
         .on_change(move |v: &str| title_draft.set(v.to_owned()))
-        .on_submit(move |v: &str| { c_title_sub.dispatch_and_handle(BoardCommand::SetTitle { title: v.to_owned() }); }),
+        .on_submit(move |v: &str| {
+          c_title_sub.dispatch_and_handle(BoardCommand::SetTitle {
+            title: v.to_owned(),
+          });
+        }),
     )
     .child(
-      button().test_id("board-undo").accessibility_label("撤销 (Ctrl+Z)")
-        .w(px(30.0)).h(px(30.0)).items_center().justify_center().rounded(px(6.0))
+      button()
+        .test_id("board-undo")
+        .accessibility_label("撤销 (Ctrl+Z)")
+        .w(px(30.0))
+        .h(px(30.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
         .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
-        .on_press(move || { c_undo.dispatch_and_handle(BoardCommand::Undo); })
+        .on_press(move || {
+          c_undo.dispatch_and_handle(BoardCommand::Undo);
+        })
         .child(dynamic(move || {
-          mica_icons::undo(if can_undo_sig.get() { bc::icon_hex(dm.get()) } else { "#9CA3AF" })
+          mica_icons::undo(if can_undo_sig.get() {
+            bc::icon_hex(dm.get())
+          } else {
+            "#9CA3AF"
+          })
         })),
     )
     .child(
-      button().test_id("board-redo").accessibility_label("重做 (Ctrl+Shift+Z)")
-        .w(px(30.0)).h(px(30.0)).items_center().justify_center().rounded(px(6.0))
+      button()
+        .test_id("board-redo")
+        .accessibility_label("重做 (Ctrl+Shift+Z)")
+        .w(px(30.0))
+        .h(px(30.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
         .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
-        .on_press(move || { c_redo.dispatch_and_handle(BoardCommand::Redo); })
+        .on_press(move || {
+          c_redo.dispatch_and_handle(BoardCommand::Redo);
+        })
         .child(dynamic(move || {
-          mica_icons::redo(if can_redo_sig.get() { bc::icon_hex(dm.get()) } else { "#9CA3AF" })
+          mica_icons::redo(if can_redo_sig.get() {
+            bc::icon_hex(dm.get())
+          } else {
+            "#9CA3AF"
+          })
         })),
     )
     .child(
-      button().test_id("board-layout").accessibility_label("整理导图 Auto Layout")
-        .px_2().h(px(30.0)).flex_row().items_center().gap_1().rounded(px(6.0))
+      button()
+        .test_id("board-layout")
+        .accessibility_label("整理导图 Auto Layout")
+        .px_2()
+        .h(px(30.0))
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .rounded(px(6.0))
         .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
-        .on_press(move || { c_layout.dispatch_and_handle(BoardCommand::LayoutMindmap); })
+        .on_press(move || {
+          c_layout.dispatch_and_handle(BoardCommand::LayoutMindmap);
+        })
         .child(dock_svg(15.0, "#3370FF", ICON_WAND))
-        .child(text("Auto Layout").text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(move || bc::ink(dm.get()))),
+        .child(
+          text("Auto Layout")
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || bc::ink(dm.get())),
+        ),
     )
     .child(
-      button().test_id("board-import-btn").accessibility_label("导入画板或 Markdown 大纲")
-        .px_2().h(px(30.0)).flex_row().items_center().gap_1().rounded(px(6.0))
+      button()
+        .test_id("board-import-btn")
+        .accessibility_label("导入画板或 Markdown 大纲")
+        .px_2()
+        .h(px(30.0))
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .rounded(px(6.0))
         .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
         .on_press(move || {
           let next = !c_imp_btn.show_import_menu.get_untracked();
           c_imp_btn.close_popups();
           c_imp_btn.show_import_menu.set(next);
         })
-        .child(dynamic(move || dock_svg(15.0, bc::icon_hex(dm.get()), ICON_UPLOAD)))
-        .child(text("导入").text_size(px(12.5)).text_color(move || bc::ink(dm.get()))),
+        .child(dynamic(move || {
+          dock_svg(15.0, bc::icon_hex(dm.get()), ICON_UPLOAD)
+        }))
+        .child(
+          text("导入")
+            .text_size(px(12.5))
+            .text_color(move || bc::ink(dm.get())),
+        ),
     )
     .child(
-      button().test_id("board-export-btn").accessibility_label("导出画板")
-        .px_2().h(px(30.0)).flex_row().items_center().gap_1().rounded(px(6.0))
+      button()
+        .test_id("board-export-btn")
+        .accessibility_label("导出画板")
+        .px_2()
+        .h(px(30.0))
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .rounded(px(6.0))
         .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
         .on_press(move || {
           let next = !c_exp_btn.show_export_menu.get_untracked();
           c_exp_btn.close_popups();
           c_exp_btn.show_export_menu.set(next);
         })
-        .child(dynamic(move || dock_svg(15.0, bc::icon_hex(dm.get()), ICON_DOWNLOAD)))
-        .child(text("导出").text_size(px(12.5)).text_color(move || bc::ink(dm.get()))),
+        .child(dynamic(move || {
+          dock_svg(15.0, bc::icon_hex(dm.get()), ICON_DOWNLOAD)
+        }))
+        .child(
+          text("导出")
+            .text_size(px(12.5))
+            .text_color(move || bc::ink(dm.get())),
+        ),
     )
     .child(
-      button().test_id("board-export-svg").accessibility_label("导出高清矢量 SVG")
-        .px_2().h(px(28.0)).items_center().justify_center().rounded(px(6.0))
-        .bg(move || bc::chip(dm.get())).hover(move |s| s.bg(bc::brand_wash(dm.get_untracked())))
+      button()
+        .test_id("board-export-svg")
+        .accessibility_label("导出高清矢量 SVG")
+        .px_2()
+        .h(px(28.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .bg(move || bc::chip(dm.get()))
+        .hover(move |s| s.bg(bc::brand_wash(dm.get_untracked())))
         .on_press(move || c_svg_quick.export_svg())
-        .child(text("SVG").text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(move || bc::ink(dm.get()))),
+        .child(
+          text("SVG")
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || bc::ink(dm.get())),
+        ),
     )
     .child(view().flex_1())
     .child(
@@ -949,41 +1341,104 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
         let (nodes, edges) = counts_sig.get();
         format!("{nodes} 图形 · {edges} 连线")
       })
-      .text_size(px(12.0)).text_color(move || bc::muted(dm.get())),
+      .text_size(px(12.0))
+      .text_color(move || bc::muted(dm.get())),
     )
     .child(
-      button().test_id("board-done-btn").accessibility_label("完成并保存画板")
-        .px(px(16.0)).py(px(6.0)).rounded(px(6.0)).bg(bc::BRAND)
+      button()
+        .test_id("board-done-btn")
+        .accessibility_label("完成并保存画板")
+        .px(px(16.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(bc::BRAND)
         .on_press(move || c_done.close_and_save())
-        .child(text("完成").text_size(px(13.0)).font_weight(FontWeight::MEDIUM).text_color(rgb_const(0xFFFFFF))),
+        .child(
+          text("完成")
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb_const(0xFFFFFF)),
+        ),
     )
 }
 
 fn build_import_menu(ctx: &BoardCtx) -> impl IntoElement + use<> {
   let (dm, c_drawio, c_md) = (ctx.dark_mode, ctx.clone(), ctx.clone());
   floating_panel(dm, "board-import-menu", 10.0)
-    .absolute().top(px(52.0)).left(px(400.0)).w(px(290.0)).z_index(45).p_1().gap_1()
-    .child(menu_row_btn(dm, "board-import-drawio", "导入 draw.io (.drawio/.xml/.svg/.png) 或 JSON", move || c_drawio.import_drawio_or_json()))
-    .child(menu_row_btn(dm, "board-import-md", "从 Markdown 大纲生成思维导图", move || {
-      c_md.close_popups();
-      c_md.show_md_import_modal.set(true);
-    }))
+    .absolute()
+    .top(px(52.0))
+    .left(px(400.0))
+    .w(px(290.0))
+    .z_index(45)
+    .p_1()
+    .gap_1()
+    .child(menu_row_btn(
+      dm,
+      "board-import-drawio",
+      "导入 draw.io (.drawio/.xml/.svg/.png) 或 JSON",
+      move || c_drawio.import_drawio_or_json(),
+    ))
+    .child(menu_row_btn(
+      dm,
+      "board-import-md",
+      "从 Markdown 大纲生成思维导图",
+      move || {
+        c_md.close_popups();
+        c_md.show_md_import_modal.set(true);
+      },
+    ))
 }
 
 fn build_export_menu(ctx: &BoardCtx) -> impl IntoElement + use<> {
   let (dm, c_svg, c_md, c_json) = (ctx.dark_mode, ctx.clone(), ctx.clone(), ctx.clone());
   floating_panel(dm, "board-export-menu", 10.0)
-    .absolute().top(px(52.0)).left(px(465.0)).w(px(220.0)).z_index(45).p_1().gap_1()
-    .child(menu_row_btn(dm, "board-export-svg-item", "导出高清矢量 SVG", move || c_svg.export_svg()))
-    .child(menu_row_btn(dm, "board-export-md", "复制为 Markdown 大纲", move || c_md.export_markdown_outline()))
-    .child(menu_row_btn(dm, "board-export-json", "导出 .mica-board.json", move || c_json.export_json()))
+    .absolute()
+    .top(px(52.0))
+    .left(px(465.0))
+    .w(px(220.0))
+    .z_index(45)
+    .p_1()
+    .gap_1()
+    .child(menu_row_btn(
+      dm,
+      "board-export-svg-item",
+      "导出高清矢量 SVG",
+      move || c_svg.export_svg(),
+    ))
+    .child(menu_row_btn(
+      dm,
+      "board-export-md",
+      "复制为 Markdown 大纲",
+      move || c_md.export_markdown_outline(),
+    ))
+    .child(menu_row_btn(
+      dm,
+      "board-export-json",
+      "导出 .mica-board.json",
+      move || c_json.export_json(),
+    ))
 }
 
-fn menu_row_btn(dm: Signal<bool>, tid: &'static str, label: &'static str, on_click: impl Fn() + 'static) -> impl IntoElement {
+fn menu_row_btn(
+  dm: Signal<bool>,
+  tid: &'static str,
+  label: &'static str,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
-    .test_id(tid).w_full().px_3().py_2().rounded(px(6.0)).items_start()
-    .hover(move |s| s.bg(bc::chip(dm.get_untracked()))).on_press(on_click)
-    .child(text(label).text_size(px(12.5)).text_color(move || bc::ink(dm.get())))
+    .test_id(tid)
+    .w_full()
+    .px_3()
+    .py_2()
+    .rounded(px(6.0))
+    .items_start()
+    .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
+    .on_press(on_click)
+    .child(
+      text(label)
+        .text_size(px(12.5))
+        .text_color(move || bc::ink(dm.get())),
+    )
 }
 
 // ============================================================================
@@ -994,48 +1449,171 @@ fn build_left_dock(ctx: &BoardCtx) -> impl IntoElement {
   let (dm, show_shapes, show_icons) = (ctx.dark_mode, ctx.show_shape_panel, ctx.show_icon_panel);
   let (c_sel, c_hand, c_shape, c_icon) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
   let (c_sticky, c_text, c_conn, c_pen) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
-  let (c_frame, c_mind, c_shape_fly, c_icon_fly) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
+  let (c_frame, c_mind, c_shape_fly, c_icon_fly) =
+    (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
 
   view()
-    .test_id("board-left-dock-wrap").absolute().left(px(14.0)).top(px(14.0)).z_index(25)
-    .flex_row().items_start().gap_2()
+    .test_id("board-left-dock-wrap")
+    .absolute()
+    .left(px(14.0))
+    .top(px(14.0))
+    .z_index(25)
+    .flex_row()
+    .items_start()
+    .gap_2()
     .child(
-      floating_panel(dm, "board-left-dock", 12.0).py_2().px(px(6.0)).gap(px(2.0)).items_center()
-        .child(dock_tool_btn(ctx, "board-tool-select", "选择 / 框选 (V)", ICON_CURSOR, |t, sp, ip| t == BoardTool::Select && !sp && !ip, move || {
-          c_sel.close_popups(); c_sel.dispatch_and_handle(BoardCommand::SetTool { tool: BoardTool::Select });
-        }))
-        .child(dock_tool_btn(ctx, "board-tool-hand", "抓手平移 (H / 按住空格)", ICON_HAND, |t, _, _| t == BoardTool::Hand, move || {
-          c_hand.close_popups(); c_hand.dispatch_and_handle(BoardCommand::SetTool { tool: BoardTool::Hand });
-        }))
-        .child(view().w(px(24.0)).h(px(1.0)).my(px(4.0)).bg(move || bc::border(dm.get())))
-        .child(dock_tool_btn(ctx, "board-tool-shape", "图形库（白板 / 流程图）", ICON_SHAPES, |t, sp, _| t == BoardTool::Shape || sp, move || {
-          let next = !c_shape.show_shape_panel.get_untracked(); c_shape.close_popups(); c_shape.show_shape_panel.set(next);
-        }))
-        .child(dock_tool_btn(ctx, "board-tool-icon", "架构图标库（20 个技术组件）", ICON_SERVER, |t, _, ip| t == BoardTool::Icon || ip, move || {
-          let next = !c_icon.show_icon_panel.get_untracked(); c_icon.close_popups(); c_icon.show_icon_panel.set(next);
-        }))
-        .child(dock_tool_btn(ctx, "board-add-sticky", "便签 (S)", ICON_STICKY, |t, _, _| t == BoardTool::Sticky, move || {
-          c_sticky.close_popups(); c_sticky.add_node_in_view("sticky", "便签", Some("#FFF7CC"), Some("#E0B422"));
-        }))
-        .child(dock_tool_btn(ctx, "board-tool-text", "文本 (T)", ICON_TEXT, |t, _, _| t == BoardTool::Text, move || {
-          c_text.close_popups(); c_text.dispatch_and_handle(BoardCommand::SetTool { tool: BoardTool::Text });
-        }))
-        .child(dock_tool_btn(ctx, "board-tool-connector", "连线 / 箭头 (L)", ICON_CONNECTOR, |t, _, _| t == BoardTool::Connector, move || {
-          c_conn.close_popups(); c_conn.dispatch_and_handle(BoardCommand::SetTool { tool: BoardTool::Connector });
-        }))
-        .child(dock_tool_btn(ctx, "board-tool-pen", "自由画笔 (P)", ICON_PEN, |t, _, _| t == BoardTool::Pen, move || {
-          c_pen.close_popups(); c_pen.dispatch_and_handle(BoardCommand::SetTool { tool: BoardTool::Pen });
-        }))
-        .child(dock_tool_btn(ctx, "board-tool-frame", "分组容器 Frame (F)", ICON_FRAME, |t, _, _| t == BoardTool::Frame, move || {
-          c_frame.close_popups(); c_frame.dispatch_and_handle(BoardCommand::SetTool { tool: BoardTool::Frame });
-        }))
-        .child(view().w(px(24.0)).h(px(1.0)).my(px(4.0)).bg(move || bc::border(dm.get())))
-        .child(dock_tool_btn(ctx, "board-add-node", "插入思维导图 (M)", ICON_MINDMAP, |t, _, _| t == BoardTool::Mindmap, move || {
-          c_mind.close_popups(); c_mind.add_node_in_view("mind_root", "中心主题", Some("#3370FF"), Some("#245BDB"));
-        })),
+      floating_panel(dm, "board-left-dock", 12.0)
+        .py_2()
+        .px(px(6.0))
+        .gap(px(2.0))
+        .items_center()
+        .child(dock_tool_btn(
+          ctx,
+          "board-tool-select",
+          "选择 / 框选 (V)",
+          ICON_CURSOR,
+          |t, sp, ip| t == BoardTool::Select && !sp && !ip,
+          move || {
+            c_sel.close_popups();
+            c_sel.dispatch_and_handle(BoardCommand::SetTool {
+              tool: BoardTool::Select,
+            });
+          },
+        ))
+        .child(dock_tool_btn(
+          ctx,
+          "board-tool-hand",
+          "抓手平移 (H / 按住空格)",
+          ICON_HAND,
+          |t, _, _| t == BoardTool::Hand,
+          move || {
+            c_hand.close_popups();
+            c_hand.dispatch_and_handle(BoardCommand::SetTool {
+              tool: BoardTool::Hand,
+            });
+          },
+        ))
+        .child(
+          view()
+            .w(px(24.0))
+            .h(px(1.0))
+            .my(px(4.0))
+            .bg(move || bc::border(dm.get())),
+        )
+        .child(dock_tool_btn(
+          ctx,
+          "board-tool-shape",
+          "图形库（白板 / 流程图）",
+          ICON_SHAPES,
+          |t, sp, _| t == BoardTool::Shape || sp,
+          move || {
+            let next = !c_shape.show_shape_panel.get_untracked();
+            c_shape.close_popups();
+            c_shape.show_shape_panel.set(next);
+          },
+        ))
+        .child(dock_tool_btn(
+          ctx,
+          "board-tool-icon",
+          "架构图标库（20 个技术组件）",
+          ICON_SERVER,
+          |t, _, ip| t == BoardTool::Icon || ip,
+          move || {
+            let next = !c_icon.show_icon_panel.get_untracked();
+            c_icon.close_popups();
+            c_icon.show_icon_panel.set(next);
+          },
+        ))
+        .child(dock_tool_btn(
+          ctx,
+          "board-add-sticky",
+          "便签 (S)",
+          ICON_STICKY,
+          |t, _, _| t == BoardTool::Sticky,
+          move || {
+            c_sticky.close_popups();
+            c_sticky.add_node_in_view("sticky", "便签", Some("#FFF7CC"), Some("#E0B422"));
+          },
+        ))
+        .child(dock_tool_btn(
+          ctx,
+          "board-tool-text",
+          "文本 (T)",
+          ICON_TEXT,
+          |t, _, _| t == BoardTool::Text,
+          move || {
+            c_text.close_popups();
+            c_text.dispatch_and_handle(BoardCommand::SetTool {
+              tool: BoardTool::Text,
+            });
+          },
+        ))
+        .child(dock_tool_btn(
+          ctx,
+          "board-tool-connector",
+          "连线 / 箭头 (L)",
+          ICON_CONNECTOR,
+          |t, _, _| t == BoardTool::Connector,
+          move || {
+            c_conn.close_popups();
+            c_conn.dispatch_and_handle(BoardCommand::SetTool {
+              tool: BoardTool::Connector,
+            });
+          },
+        ))
+        .child(dock_tool_btn(
+          ctx,
+          "board-tool-pen",
+          "自由画笔 (P)",
+          ICON_PEN,
+          |t, _, _| t == BoardTool::Pen,
+          move || {
+            c_pen.close_popups();
+            c_pen.dispatch_and_handle(BoardCommand::SetTool {
+              tool: BoardTool::Pen,
+            });
+          },
+        ))
+        .child(dock_tool_btn(
+          ctx,
+          "board-tool-frame",
+          "分组容器 Frame (F)",
+          ICON_FRAME,
+          |t, _, _| t == BoardTool::Frame,
+          move || {
+            c_frame.close_popups();
+            c_frame.dispatch_and_handle(BoardCommand::SetTool {
+              tool: BoardTool::Frame,
+            });
+          },
+        ))
+        .child(
+          view()
+            .w(px(24.0))
+            .h(px(1.0))
+            .my(px(4.0))
+            .bg(move || bc::border(dm.get())),
+        )
+        .child(dock_tool_btn(
+          ctx,
+          "board-add-node",
+          "插入思维导图 (M)",
+          ICON_MINDMAP,
+          |t, _, _| t == BoardTool::Mindmap,
+          move || {
+            c_mind.close_popups();
+            c_mind.add_node_in_view("mind_root", "中心主题", Some("#3370FF"), Some("#245BDB"));
+          },
+        )),
     )
-    .child(when(move || show_shapes.get(), move || build_shape_flyout(&c_shape_fly)))
-    .child(when(move || show_icons.get(), move || build_tech_icon_flyout(&c_icon_fly)))
+    .child(when(
+      move || show_shapes.get(),
+      move || build_shape_flyout(&c_shape_fly),
+    ))
+    .child(when(
+      move || show_icons.get(),
+      move || build_tech_icon_flyout(&c_icon_fly),
+    ))
 }
 
 fn dock_tool_btn(
@@ -1046,16 +1624,35 @@ fn dock_tool_btn(
   is_active: impl Fn(BoardTool, bool, bool) -> bool + Copy + 'static,
   on_click: impl Fn() + 'static,
 ) -> impl IntoElement {
-  let (dm, tool_sig, sp, ip) = (ctx.dark_mode, ctx.tool_sig, ctx.show_shape_panel, ctx.show_icon_panel);
+  let (dm, tool_sig, sp, ip) = (
+    ctx.dark_mode,
+    ctx.tool_sig,
+    ctx.show_shape_panel,
+    ctx.show_icon_panel,
+  );
   button()
-    .test_id(tid).accessibility_label(tooltip_text)
-    .w(px(36.0)).h(px(36.0)).items_center().justify_center().rounded(px(8.0))
+    .test_id(tid)
+    .accessibility_label(tooltip_text)
+    .w(px(36.0))
+    .h(px(36.0))
+    .items_center()
+    .justify_center()
+    .rounded(px(8.0))
     .bg(move || {
-      if is_active(tool_sig.get(), sp.get(), ip.get()) { bc::brand_wash(dm.get()) } else { rgba_const(0x000000, 0.0) }
+      if is_active(tool_sig.get(), sp.get(), ip.get()) {
+        bc::brand_wash(dm.get())
+      } else {
+        rgba_const(0x000000, 0.0)
+      }
     })
-    .hover(move |s| s.bg(bc::chip(dm.get_untracked()))).on_press(on_click)
+    .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
+    .on_press(on_click)
     .child(dynamic(move || {
-      let col = if is_active(tool_sig.get(), sp.get(), ip.get()) { "#3370FF" } else { bc::icon_hex(dm.get()) };
+      let col = if is_active(tool_sig.get(), sp.get(), ip.get()) {
+        "#3370FF"
+      } else {
+        bc::icon_hex(dm.get())
+      };
       dock_svg(19.0, col, svg_inner)
     }))
 }
@@ -1069,26 +1666,64 @@ fn build_shape_flyout(ctx: &BoardCtx) -> impl IntoElement + use<> {
       let (kind, label, tid) = (meta.kind, meta.label, format!("board-shape-{}", meta.kind));
       grid = grid.child(
         button()
-          .test_id(&tid).accessibility_label(label)
-          .w(px(80.0)).py(px(7.0)).px(px(4.0)).gap(px(4.0)).items_center().rounded(px(8.0)).border_1()
-          .border_color(move || if active_shape.get() == kind { bc::BRAND } else { rgba_const(0x000000, 0.0) })
-          .bg(move || if active_shape.get() == kind { bc::brand_wash(dm.get()) } else { bc::chip(dm.get()) })
+          .test_id(&tid)
+          .accessibility_label(label)
+          .w(px(80.0))
+          .py(px(7.0))
+          .px(px(4.0))
+          .gap(px(4.0))
+          .items_center()
+          .rounded(px(8.0))
+          .border_1()
+          .border_color(move || {
+            if active_shape.get() == kind {
+              bc::BRAND
+            } else {
+              rgba_const(0x000000, 0.0)
+            }
+          })
+          .bg(move || {
+            if active_shape.get() == kind {
+              bc::brand_wash(dm.get())
+            } else {
+              bc::chip(dm.get())
+            }
+          })
           .on_press(move || {
-            c_pick.dispatch_and_handle(BoardCommand::SetActiveShape { kind: kind.to_string() });
-            c_pick.dispatch_and_handle(BoardCommand::SetTool { tool: BoardTool::Shape });
+            c_pick.dispatch_and_handle(BoardCommand::SetActiveShape {
+              kind: kind.to_string(),
+            });
+            c_pick.dispatch_and_handle(BoardCommand::SetTool {
+              tool: BoardTool::Shape,
+            });
             c_pick.show_shape_panel.set(false);
           })
           .child(mini_shape_svg(kind, meta.default_fill, meta.default_stroke))
-          .child(text(label).text_size(px(11.0)).text_color(move || bc::ink(dm.get()))),
+          .child(
+            text(label)
+              .text_size(px(11.0))
+              .text_color(move || bc::ink(dm.get())),
+          ),
       );
     }
     grid
   };
 
-  floating_panel(dm, "board-shape-flyout", 12.0).w(px(280.0)).p_3().gap_2()
-    .child(text("基础图形（选后点击画布放置）").text_size(px(11.0)).text_color(move || bc::muted(dm.get())))
+  floating_panel(dm, "board-shape-flyout", 12.0)
+    .w(px(280.0))
+    .p_3()
+    .gap_2()
+    .child(
+      text("基础图形（选后点击画布放置）")
+        .text_size(px(11.0))
+        .text_color(move || bc::muted(dm.get())),
+    )
     .child(build_group("basic"))
-    .child(text("流程图标准图形").text_size(px(11.0)).text_color(move || bc::muted(dm.get())))
+    .child(
+      text("流程图标准图形")
+        .text_size(px(11.0))
+        .text_color(move || bc::muted(dm.get())),
+    )
     .child(build_group("flowchart"))
 }
 
@@ -1100,21 +1735,56 @@ fn build_tech_icon_flyout(ctx: &BoardCtx) -> impl IntoElement + use<> {
     let (id, label, tid) = (meta.id, meta.label, format!("board-tech-icon-{}", meta.id));
     grid = grid.child(
       button()
-        .test_id(&tid).accessibility_label(label)
-        .w(px(68.0)).py(px(7.0)).px(px(4.0)).gap(px(4.0)).items_center().rounded(px(8.0)).border_1()
-        .border_color(move || if active_icon.get() == id { bc::BRAND } else { rgba_const(0x000000, 0.0) })
-        .bg(move || if active_icon.get() == id { bc::brand_wash(dm.get()) } else { bc::chip(dm.get()) })
+        .test_id(&tid)
+        .accessibility_label(label)
+        .w(px(68.0))
+        .py(px(7.0))
+        .px(px(4.0))
+        .gap(px(4.0))
+        .items_center()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || {
+          if active_icon.get() == id {
+            bc::BRAND
+          } else {
+            rgba_const(0x000000, 0.0)
+          }
+        })
+        .bg(move || {
+          if active_icon.get() == id {
+            bc::brand_wash(dm.get())
+          } else {
+            bc::chip(dm.get())
+          }
+        })
         .on_press(move || {
-          c_pick.dispatch_and_handle(BoardCommand::SetActiveIcon { icon_id: id.to_string() });
-          c_pick.dispatch_and_handle(BoardCommand::SetTool { tool: BoardTool::Icon });
+          c_pick.dispatch_and_handle(BoardCommand::SetActiveIcon {
+            icon_id: id.to_string(),
+          });
+          c_pick.dispatch_and_handle(BoardCommand::SetTool {
+            tool: BoardTool::Icon,
+          });
           c_pick.show_icon_panel.set(false);
         })
         .child(mini_tech_icon_svg(id, meta.default_stroke))
-        .child(text(label).text_size(px(10.5)).text_color(move || bc::ink(dm.get()))),
+        .child(
+          text(label)
+            .text_size(px(10.5))
+            .text_color(move || bc::ink(dm.get())),
+        ),
     );
   }
-  floating_panel(dm, "board-icon-flyout", 12.0).w(px(312.0)).max_h(px(420.0)).p_3().gap_2()
-    .child(text("技术架构图标库（选后点击画布放置）").text_size(px(11.0)).text_color(move || bc::muted(dm.get())))
+  floating_panel(dm, "board-icon-flyout", 12.0)
+    .w(px(312.0))
+    .max_h(px(420.0))
+    .p_3()
+    .gap_2()
+    .child(
+      text("技术架构图标库（选后点击画布放置）")
+        .text_size(px(11.0))
+        .text_color(move || bc::muted(dm.get())),
+    )
     .child(scroll().w_full().max_h(px(368.0)).child(grid))
 }
 
@@ -1122,20 +1792,52 @@ fn build_tech_icon_flyout(ctx: &BoardCtx) -> impl IntoElement + use<> {
 // Top-Center Contextual Floating Inspector (Node Mode + Edge Mode)
 // ============================================================================
 
-fn build_contextual_inspector_for(ctx: &BoardCtx, state: &InspectorState, dark: bool) -> impl IntoElement + use<> {
+fn build_contextual_inspector_for(
+  ctx: &BoardCtx,
+  state: &InspectorState,
+  dark: bool,
+) -> impl IntoElement + use<> {
   let body = match state {
-    InspectorState::Node { fill, stroke, dashed, font_size_tenths } => {
-      build_node_inspector_row(ctx, fill, stroke, *dashed, (*font_size_tenths as f64) / 10.0, dark).into_element()
-    }
-    InspectorState::Edge { edge_id, routing, stroke, dashed, arrow_end, label } => {
-      build_edge_inspector_row(ctx, edge_id, routing, stroke, *dashed, arrow_end, label, dark).into_element()
-    }
+    InspectorState::Node {
+      fill,
+      stroke,
+      dashed,
+      font_size_tenths,
+    } => build_node_inspector_row(
+      ctx,
+      fill,
+      stroke,
+      *dashed,
+      (*font_size_tenths as f64) / 10.0,
+      dark,
+    )
+    .into_element(),
+    InspectorState::Edge {
+      edge_id,
+      routing,
+      stroke,
+      dashed,
+      arrow_end,
+      label,
+    } => build_edge_inspector_row(
+      ctx, edge_id, routing, stroke, *dashed, arrow_end, label, dark,
+    )
+    .into_element(),
   };
   view()
-    .test_id("board-inspector-wrap").absolute().top(px(14.0)).left(px(68.0)).right(px(68.0)).z_index(24)
-    .pointer_events(PointerEvents::BoxNone).flex_row().justify_center()
+    .test_id("board-inspector-wrap")
+    .absolute()
+    .top(px(14.0))
+    .left(px(68.0))
+    .right(px(68.0))
+    .z_index(24)
+    .pointer_events(PointerEvents::BoxNone)
+    .flex_row()
+    .justify_center()
     .child(
-      floating_panel(ctx.dark_mode, "board-inspector-card", 10.0).px(px(10.0)).py(px(6.0))
+      floating_panel(ctx.dark_mode, "board-inspector-card", 10.0)
+        .px(px(10.0))
+        .py(px(6.0))
         .child(body),
     )
 }
@@ -1153,16 +1855,30 @@ fn build_node_inspector_row(
 
   for &(hex, tid, col) in FILL_SWATCHES {
     let c = ctx.clone();
-    row = row.child(color_dot_btn(tid, hex, col, false, fill.eq_ignore_ascii_case(hex), move || {
-      c.style_nodes(Some(hex), None, None, None);
-    }));
+    row = row.child(color_dot_btn(
+      tid,
+      hex,
+      col,
+      false,
+      fill.eq_ignore_ascii_case(hex),
+      move || {
+        c.style_nodes(Some(hex), None, None, None);
+      },
+    ));
   }
   row = row.child(v_sep(bcol));
   for &(hex, tid, col) in STROKE_SWATCHES {
     let c = ctx.clone();
-    row = row.child(color_dot_btn(tid, hex, col, true, stroke.eq_ignore_ascii_case(hex), move || {
-      c.style_nodes(None, Some(hex), None, None);
-    }));
+    row = row.child(color_dot_btn(
+      tid,
+      hex,
+      col,
+      true,
+      stroke.eq_ignore_ascii_case(hex),
+      move || {
+        c.style_nodes(None, Some(hex), None, None);
+      },
+    ));
   }
 
   let (c_dash, c_fdec, c_finc) = (ctx.clone(), ctx.clone(), ctx.clone());
@@ -1171,24 +1887,112 @@ fn build_node_inspector_row(
 
   row
     .child(v_sep(bcol))
-    .child(insp_chip("board-node-dashed", if dashed { "实线" } else { "虚线" }, "切换虚线边框", dashed, false, dark, move || {
-      c_dash.style_nodes(None, None, Some(!dashed), None);
-    }))
-    .child(insp_chip("board-font-dec", "A-", "缩小字号", false, false, dark, move || {
-      c_fdec.style_nodes(None, None, None, Some((fs - 1.5).clamp(10.0, 28.0)));
-    }))
-    .child(insp_chip("board-font-inc", "A+", "增大字号", false, false, dark, move || {
-      c_finc.style_nodes(None, None, None, Some((fs + 1.5).clamp(10.0, 28.0)));
-    }))
+    .child(insp_chip(
+      "board-node-dashed",
+      if dashed { "实线" } else { "虚线" },
+      "切换虚线边框",
+      dashed,
+      false,
+      dark,
+      move || {
+        c_dash.style_nodes(None, None, Some(!dashed), None);
+      },
+    ))
+    .child(insp_chip(
+      "board-font-dec",
+      "A-",
+      "缩小字号",
+      false,
+      false,
+      dark,
+      move || {
+        c_fdec.style_nodes(None, None, None, Some((fs - 1.5).clamp(10.0, 28.0)));
+      },
+    ))
+    .child(insp_chip(
+      "board-font-inc",
+      "A+",
+      "增大字号",
+      false,
+      false,
+      dark,
+      move || {
+        c_finc.style_nodes(None, None, None, Some((fs + 1.5).clamp(10.0, 28.0)));
+      },
+    ))
     .child(v_sep(bcol))
-    .child(insp_chip("board-add-child", "+子", "添加子节点 (Tab)", false, false, dark, move || c_child.add_mind_child(false)))
-    .child(insp_chip("board-add-sibling", "+同级", "添加同级节点 (Enter)", false, false, dark, move || c_sib.add_mind_sibling(false)))
-    .child(insp_chip("board-edit-label", "编辑文字", "编辑选中节点文字", false, false, dark, move || c_edit.start_editing_selected()))
+    .child(insp_chip(
+      "board-add-child",
+      "+子",
+      "添加子节点 (Tab)",
+      false,
+      false,
+      dark,
+      move || c_child.add_mind_child(false),
+    ))
+    .child(insp_chip(
+      "board-add-sibling",
+      "+同级",
+      "添加同级节点 (Enter)",
+      false,
+      false,
+      dark,
+      move || c_sib.add_mind_sibling(false),
+    ))
+    .child(insp_chip(
+      "board-edit-label",
+      "编辑文字",
+      "编辑选中节点文字",
+      false,
+      false,
+      dark,
+      move || c_edit.start_editing_selected(),
+    ))
     .child(v_sep(bcol))
-    .child(insp_chip("board-front", "置顶", "置于顶层", false, false, dark, move || { c_front.dispatch_and_handle(BoardCommand::BringToFront); }))
-    .child(insp_chip("board-back", "置底", "置于底层", false, false, dark, move || { c_back.dispatch_and_handle(BoardCommand::SendToBack); }))
-    .child(insp_chip("board-duplicate", "克隆", "克隆 (Ctrl+D)", false, false, dark, move || { c_dup.dispatch_and_handle(BoardCommand::DuplicateSelection); }))
-    .child(insp_chip("board-delete", "删除", "删除 (Delete)", false, true, dark, move || { c_del.dispatch_and_handle(BoardCommand::DeleteSelection); }))
+    .child(insp_chip(
+      "board-front",
+      "置顶",
+      "置于顶层",
+      false,
+      false,
+      dark,
+      move || {
+        c_front.dispatch_and_handle(BoardCommand::BringToFront);
+      },
+    ))
+    .child(insp_chip(
+      "board-back",
+      "置底",
+      "置于底层",
+      false,
+      false,
+      dark,
+      move || {
+        c_back.dispatch_and_handle(BoardCommand::SendToBack);
+      },
+    ))
+    .child(insp_chip(
+      "board-duplicate",
+      "克隆",
+      "克隆 (Ctrl+D)",
+      false,
+      false,
+      dark,
+      move || {
+        c_dup.dispatch_and_handle(BoardCommand::DuplicateSelection);
+      },
+    ))
+    .child(insp_chip(
+      "board-delete",
+      "删除",
+      "删除 (Delete)",
+      false,
+      true,
+      dark,
+      move || {
+        c_del.dispatch_and_handle(BoardCommand::DeleteSelection);
+      },
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1205,21 +2009,41 @@ fn build_edge_inspector_row(
   let bcol = bc::border(dark);
   let mut row = view().flex_row().flex_wrap().items_center().gap(px(5.0));
 
-  for (rkey, rlabel, tid) in [("orthogonal", "折线", "board-edge-ortho"), ("curved", "曲线", "board-edge-curved"), ("straight", "直线", "board-edge-straight")] {
+  for (rkey, rlabel, tid) in [
+    ("orthogonal", "折线", "board-edge-ortho"),
+    ("curved", "曲线", "board-edge-curved"),
+    ("straight", "直线", "board-edge-straight"),
+  ] {
     let (c, active) = (ctx.clone(), routing == rkey);
     row = row.child(
-      button().test_id(tid).accessibility_label(rlabel).px_2().py(px(4.0)).rounded(px(6.0))
+      button()
+        .test_id(tid)
+        .accessibility_label(rlabel)
+        .px_2()
+        .py(px(4.0))
+        .rounded(px(6.0))
         .bg(if active { bc::BRAND } else { bc::chip(dark) })
         .on_press(move || c.style_edge(Some(rkey), None, None, None))
-        .child(text(rlabel).text_size(px(12.0)).text_color(if active { rgb_const(0xFFFFFF) } else { bc::ink(dark) })),
+        .child(text(rlabel).text_size(px(12.0)).text_color(if active {
+          rgb_const(0xFFFFFF)
+        } else {
+          bc::ink(dark)
+        })),
     );
   }
   row = row.child(v_sep(bcol));
   for &(hex, tid, col) in STROKE_SWATCHES {
     let c = ctx.clone();
-    row = row.child(color_dot_btn(tid, hex, col, false, stroke.eq_ignore_ascii_case(hex), move || {
-      c.style_edge(None, Some(hex), None, None);
-    }));
+    row = row.child(color_dot_btn(
+      tid,
+      hex,
+      col,
+      false,
+      stroke.eq_ignore_ascii_case(hex),
+      move || {
+        c.style_edge(None, Some(hex), None, None);
+      },
+    ));
   }
 
   let (has_arrow, eid, elbl) = (arrow_end == "arrow", edge_id.to_owned(), label.to_owned());
@@ -1227,36 +2051,125 @@ fn build_edge_inspector_row(
 
   row
     .child(v_sep(bcol))
-    .child(insp_chip("board-edge-dashed", if dashed { "实线" } else { "虚线" }, "切换虚线", dashed, false, dark, move || {
-      c_dash.style_edge(None, None, Some(!dashed), None);
-    }))
-    .child(insp_chip("board-edge-arrow", if has_arrow { "隐藏箭头" } else { "显示箭头" }, "切换终点箭头", has_arrow, false, dark, move || {
-      c_arr.style_edge(None, None, None, Some(if has_arrow { "none" } else { "arrow" }));
-    }))
-    .child(insp_chip("board-edge-edit-label", "编辑标签", "编辑连线标签", false, false, dark, move || {
-      c_lbl.editing_edge_draft.set(elbl.clone());
-      c_lbl.editing_edge_id.set(Some(eid.clone()));
-      c_lbl.sync_chrome();
-    }))
-    .child(insp_chip("board-edge-delete", "删除连线", "删除选中连线", false, true, dark, move || {
-      c_del.dispatch_and_handle(BoardCommand::DeleteSelection);
-    }))
+    .child(insp_chip(
+      "board-edge-dashed",
+      if dashed { "实线" } else { "虚线" },
+      "切换虚线",
+      dashed,
+      false,
+      dark,
+      move || {
+        c_dash.style_edge(None, None, Some(!dashed), None);
+      },
+    ))
+    .child(insp_chip(
+      "board-edge-arrow",
+      if has_arrow {
+        "隐藏箭头"
+      } else {
+        "显示箭头"
+      },
+      "切换终点箭头",
+      has_arrow,
+      false,
+      dark,
+      move || {
+        c_arr.style_edge(
+          None,
+          None,
+          None,
+          Some(if has_arrow { "none" } else { "arrow" }),
+        );
+      },
+    ))
+    .child(insp_chip(
+      "board-edge-edit-label",
+      "编辑标签",
+      "编辑连线标签",
+      false,
+      false,
+      dark,
+      move || {
+        c_lbl.editing_edge_draft.set(elbl.clone());
+        c_lbl.editing_edge_id.set(Some(eid.clone()));
+        c_lbl.sync_chrome();
+      },
+    ))
+    .child(insp_chip(
+      "board-edge-delete",
+      "删除连线",
+      "删除选中连线",
+      false,
+      true,
+      dark,
+      move || {
+        c_del.dispatch_and_handle(BoardCommand::DeleteSelection);
+      },
+    ))
 }
 
-fn color_dot_btn(tid: &'static str, a11y: &'static str, col: Rgba, outlined: bool, selected: bool, on_click: impl Fn() + 'static) -> impl IntoElement {
+fn color_dot_btn(
+  tid: &'static str,
+  a11y: &'static str,
+  col: Rgba,
+  outlined: bool,
+  selected: bool,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
-    .test_id(tid).accessibility_label(a11y).w(px(18.0)).h(px(18.0)).rounded_full()
-    .bg(if outlined { rgba_const(0x000000, 0.0) } else { col }).border_2()
-    .border_color(if selected { bc::BRAND } else if outlined { col } else { rgb_const(0xD0D5DD) })
+    .test_id(tid)
+    .accessibility_label(a11y)
+    .w(px(18.0))
+    .h(px(18.0))
+    .rounded_full()
+    .bg(if outlined {
+      rgba_const(0x000000, 0.0)
+    } else {
+      col
+    })
+    .border_2()
+    .border_color(if selected {
+      bc::BRAND
+    } else if outlined {
+      col
+    } else {
+      rgb_const(0xD0D5DD)
+    })
     .on_press(on_click)
 }
 
-fn insp_chip(tid: &'static str, label: &'static str, a11y: &'static str, active: bool, danger: bool, dark: bool, on_click: impl Fn() + 'static) -> impl IntoElement {
-  let fg = if danger { bc::DANGER } else if active { bc::BRAND } else { bc::ink(dark) };
-  let bg = if active { bc::brand_wash(dark) } else { rgba_const(0x000000, 0.0) };
+fn insp_chip(
+  tid: &'static str,
+  label: &'static str,
+  a11y: &'static str,
+  active: bool,
+  danger: bool,
+  dark: bool,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
+  let fg = if danger {
+    bc::DANGER
+  } else if active {
+    bc::BRAND
+  } else {
+    bc::ink(dark)
+  };
+  let bg = if active {
+    bc::brand_wash(dark)
+  } else {
+    rgba_const(0x000000, 0.0)
+  };
   button()
-    .test_id(tid).accessibility_label(a11y).px(px(6.0)).h(px(26.0)).items_center().justify_center().rounded(px(6.0))
-    .bg(bg).hover(move |s| s.bg(bc::chip(dark))).on_press(on_click)
+    .test_id(tid)
+    .accessibility_label(a11y)
+    .px(px(6.0))
+    .h(px(26.0))
+    .items_center()
+    .justify_center()
+    .rounded(px(6.0))
+    .bg(bg)
+    .hover(move |s| s.bg(bc::chip(dark)))
+    .on_press(on_click)
     .child(text(label).text_size(px(11.5)).text_color(fg))
 }
 
@@ -1269,8 +2182,15 @@ fn v_sep(col: Rgba) -> impl IntoElement {
 // ============================================================================
 
 fn build_world_inline_editor(ctx: &BoardCtx) -> impl IntoElement + use<> {
-  let (dm, rev, draft, vp, edit_id_sig) = (ctx.dark_mode, ctx.rev, ctx.editing_draft, ctx.viewport_size, ctx.editing_node_id);
-  let (s_pos, c_change, c_submit, c_done) = (ctx.session.clone(), ctx.clone(), ctx.clone(), ctx.clone());
+  let (dm, rev, draft, vp, edit_id_sig) = (
+    ctx.dark_mode,
+    ctx.rev,
+    ctx.editing_draft,
+    ctx.viewport_size,
+    ctx.editing_node_id,
+  );
+  let (s_pos, c_change, c_submit, c_done) =
+    (ctx.session.clone(), ctx.clone(), ctx.clone(), ctx.clone());
 
   let node_box = move || -> (f32, f32, f32, Rgba, Rgba) {
     rev.get();
@@ -1283,11 +2203,18 @@ fn build_world_inline_editor(ctx: &BoardCtx) -> impl IntoElement + use<> {
       let sw = (node.w as f32 * zoom).clamp(220.0, 420.0);
       let adapted_white = dark && node.style.fill.eq_ignore_ascii_case("#FFFFFF");
       let bg = if adapted_white || node.style.fill == "transparent" {
-        if dark { bc::SURFACE_DARK } else { bc::PANEL_LIGHT }
+        if dark {
+          bc::SURFACE_DARK
+        } else {
+          bc::PANEL_LIGHT
+        }
       } else {
         parse_hex_rgba(&node.style.fill).unwrap_or_else(|| bc::panel(dark))
       };
-      let fg = if dark && node.style.text_color.eq_ignore_ascii_case("#1F2329") && (adapted_white || node.style.fill == "transparent") {
+      let fg = if dark
+        && node.style.text_color.eq_ignore_ascii_case("#1F2329")
+        && (adapted_white || node.style.fill == "transparent")
+      {
         bc::INK_DARK
       } else {
         parse_hex_rgba(&node.style.text_color).unwrap_or_else(|| bc::ink(dark))
@@ -1297,33 +2224,75 @@ fn build_world_inline_editor(ctx: &BoardCtx) -> impl IntoElement + use<> {
       (80.0, 64.0, 280.0, bc::panel(dark), bc::ink(dark))
     }
   };
-  let (nb_l, nb_t, nb_w, nb_bg, nb_fg) = (node_box.clone(), node_box.clone(), node_box.clone(), node_box.clone(), node_box);
+  let (nb_l, nb_t, nb_w, nb_bg, nb_fg) = (
+    node_box.clone(),
+    node_box.clone(),
+    node_box.clone(),
+    node_box.clone(),
+    node_box,
+  );
 
   view()
-    .test_id("board-inline-edit-bar").absolute()
-    .left(move || px(nb_l().0)).top(move || px(nb_t().1)).w(move || px(nb_w().2)).z_index(30)
-    .flex_row().items_center().gap_2().px_2().py_1().rounded(px(8.0))
-    .border_2().border_color(bc::BRAND).bg(move || nb_bg().3).shadow_md()
+    .test_id("board-inline-edit-bar")
+    .absolute()
+    .left(move || px(nb_l().0))
+    .top(move || px(nb_t().1))
+    .w(move || px(nb_w().2))
+    .z_index(30)
+    .flex_row()
+    .items_center()
+    .gap_2()
+    .px_2()
+    .py_1()
+    .rounded(px(8.0))
+    .border_2()
+    .border_color(bc::BRAND)
+    .bg(move || nb_bg().3)
+    .shadow_md()
     .child(
       input()
-        .test_id("board-node-text-input").flex_1().px_2().py_1().rounded(px(4.0))
-        .bg(rgba_const(0x000000, 0.0)).text_size(px(13.5)).text_color(move || nb_fg().4)
-        .placeholder("输入节点文字...").auto_focus(true).value(move || draft.get())
+        .test_id("board-node-text-input")
+        .flex_1()
+        .px_2()
+        .py_1()
+        .rounded(px(4.0))
+        .bg(rgba_const(0x000000, 0.0))
+        .text_size(px(13.5))
+        .text_color(move || nb_fg().4)
+        .placeholder("输入节点文字...")
+        .auto_focus(true)
+        .value(move || draft.get())
         .on_change(move |v: &str| {
           draft.set(v.to_owned());
           if let Some(nid) = c_change.editing_node_id.get_untracked() {
-            c_change.session.borrow_mut().dispatch(BoardCommand::SetNodeText {
-              node_id: nid, text: v.to_owned(), measured_height: None,
-            });
+            c_change
+              .session
+              .borrow_mut()
+              .dispatch(BoardCommand::SetNodeText {
+                node_id: nid,
+                text: v.to_owned(),
+                measured_height: None,
+              });
             c_change.bump();
           }
         })
         .on_submit(move |_: &str| c_submit.finish_editing()),
     )
     .child(
-      button().test_id("board-edit-done").accessibility_label("完成节点文字编辑")
-        .px_2().py_1().rounded(px(6.0)).bg(bc::BRAND).on_press(move || c_done.finish_editing())
-        .child(text("完成").text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(rgb_const(0xFFFFFF))),
+      button()
+        .test_id("board-edit-done")
+        .accessibility_label("完成节点文字编辑")
+        .px_2()
+        .py_1()
+        .rounded(px(6.0))
+        .bg(bc::BRAND)
+        .on_press(move || c_done.finish_editing())
+        .child(
+          text("完成")
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb_const(0xFFFFFF)),
+        ),
     )
 }
 
@@ -1341,22 +2310,62 @@ fn modal_overlay(
   on_confirm: impl Fn() + 'static,
 ) -> impl IntoElement {
   view()
-    .test_id(tid).absolute().top(px(0.0)).left(px(0.0)).right(px(0.0)).bottom(px(0.0)).z_index(50)
-    .bg(rgba_const(0x000000, 0.35)).items_center().justify_center()
+    .test_id(tid)
+    .absolute()
+    .top(px(0.0))
+    .left(px(0.0))
+    .right(px(0.0))
+    .bottom(px(0.0))
+    .z_index(50)
+    .bg(rgba_const(0x000000, 0.35))
+    .items_center()
+    .justify_center()
     .child(
-      floating_panel(dm, "board-modal-card", 12.0).w(px(width)).p_4().gap_3()
-        .child(text(title).text_size(px(15.0)).font_weight(FontWeight::SEMIBOLD).text_color(move || bc::ink(dm.get())))
+      floating_panel(dm, "board-modal-card", 12.0)
+        .w(px(width))
+        .p_4()
+        .gap_3()
+        .child(
+          text(title)
+            .text_size(px(15.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || bc::ink(dm.get())),
+        )
         .child(body)
         .child(
-          view().w_full().flex_row().justify_end().gap_2()
+          view()
+            .w_full()
+            .flex_row()
+            .justify_end()
+            .gap_2()
             .child(
-              button().test_id(cancel_tid).px_3().py(px(6.0)).rounded(px(6.0))
-                .hover(move |s| s.bg(bc::chip(dm.get_untracked()))).on_press(on_cancel)
-                .child(text("取消").text_size(px(13.0)).text_color(move || bc::muted(dm.get()))),
+              button()
+                .test_id(cancel_tid)
+                .px_3()
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
+                .on_press(on_cancel)
+                .child(
+                  text("取消")
+                    .text_size(px(13.0))
+                    .text_color(move || bc::muted(dm.get())),
+                ),
             )
             .child(
-              button().test_id(confirm_tid).px_3().py(px(6.0)).rounded(px(6.0)).bg(bc::BRAND).on_press(on_confirm)
-                .child(text(confirm_label).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).text_color(rgb_const(0xFFFFFF))),
+              button()
+                .test_id(confirm_tid)
+                .px_3()
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .bg(bc::BRAND)
+                .on_press(on_confirm)
+                .child(
+                  text(confirm_label)
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb_const(0xFFFFFF)),
+                ),
             ),
         ),
     )
@@ -1373,16 +2382,31 @@ fn build_edge_label_modal(ctx: &BoardCtx) -> impl IntoElement + use<> {
     }
   };
   let field = input()
-    .test_id("board-edge-label-input").w_full().px_3().py_2().rounded(px(8.0)).border_1()
-    .border_color(move || bc::border(dm.get())).bg(move || bc::canvas(dm.get()))
-    .text_size(px(13.0)).text_color(move || bc::ink(dm.get()))
-    .placeholder("例如：是 / 否 / HTTP 请求").auto_focus(true)
-    .value(move || draft.get()).on_change(move |v: &str| draft.set(v.to_owned()))
+    .test_id("board-edge-label-input")
+    .w_full()
+    .px_3()
+    .py_2()
+    .rounded(px(8.0))
+    .border_1()
+    .border_color(move || bc::border(dm.get()))
+    .bg(move || bc::canvas(dm.get()))
+    .text_size(px(13.0))
+    .text_color(move || bc::ink(dm.get()))
+    .placeholder("例如：是 / 否 / HTTP 请求")
+    .auto_focus(true)
+    .value(move || draft.get())
+    .on_change(move |v: &str| draft.set(v.to_owned()))
     .on_submit(move |_: &str| commit(&c_sub));
 
   modal_overlay(
-    dm, "board-edge-label-modal", 360.0, "编辑连线文字", field,
-    "board-edge-label-cancel", "board-edge-label-confirm", "确定",
+    dm,
+    "board-edge-label-modal",
+    360.0,
+    "编辑连线文字",
+    field,
+    "board-edge-label-cancel",
+    "board-edge-label-confirm",
+    "确定",
     move || {
       c_cancel.editing_edge_id.set(None);
       c_cancel.sync_chrome();
@@ -1394,16 +2418,33 @@ fn build_edge_label_modal(ctx: &BoardCtx) -> impl IntoElement + use<> {
 fn build_md_import_modal(ctx: &BoardCtx) -> impl IntoElement + use<> {
   let (dm, draft, c_cancel, c_ok) = (ctx.dark_mode, ctx.md_import_draft, ctx.clone(), ctx.clone());
   let field = input()
-    .test_id("board-md-import-input").w_full().h(px(200.0)).p_3().multiline(true).rounded(px(8.0)).border_1()
-    .border_color(move || bc::border(dm.get())).bg(move || bc::canvas(dm.get()))
-    .text_size(px(13.0)).text_color(move || bc::ink(dm.get()))
-    .placeholder("粘贴 # 标题 或 - 缩进列表...").auto_focus(true)
-    .value(move || draft.get()).on_change(move |v: &str| draft.set(v.to_owned()));
+    .test_id("board-md-import-input")
+    .w_full()
+    .h(px(200.0))
+    .p_3()
+    .multiline(true)
+    .rounded(px(8.0))
+    .border_1()
+    .border_color(move || bc::border(dm.get()))
+    .bg(move || bc::canvas(dm.get()))
+    .text_size(px(13.0))
+    .text_color(move || bc::ink(dm.get()))
+    .placeholder("粘贴 # 标题 或 - 缩进列表...")
+    .auto_focus(true)
+    .value(move || draft.get())
+    .on_change(move |v: &str| draft.set(v.to_owned()));
 
   modal_overlay(
-    dm, "board-md-import-modal", 480.0, "从 Markdown 大纲生成思维导图", field,
-    "board-md-import-cancel", "board-md-import-confirm", "生成导图",
-    move || c_cancel.show_md_import_modal.set(false), move || c_ok.apply_markdown_outline(),
+    dm,
+    "board-md-import-modal",
+    480.0,
+    "从 Markdown 大纲生成思维导图",
+    field,
+    "board-md-import-cancel",
+    "board-md-import-confirm",
+    "生成导图",
+    move || c_cancel.show_md_import_modal.set(false),
+    move || c_ok.apply_markdown_outline(),
   )
 }
 
@@ -1416,43 +2457,104 @@ fn build_zoom_pill(ctx: &BoardCtx) -> impl IntoElement {
   let (c_out, c_reset, c_in, c_fit) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
 
   floating_panel(dm, "board-zoom-pill", 10.0)
-    .absolute().right(px(16.0)).bottom(px(16.0)).z_index(22)
-    .flex_row().items_center().gap(px(2.0)).px(px(6.0)).py(px(4.0))
-    .child(zoom_btn(dm, "board-zoom-out", "缩小", "-", move || c_out.zoom_by(1.0 / 1.15)))
+    .absolute()
+    .right(px(16.0))
+    .bottom(px(16.0))
+    .z_index(22)
+    .flex_row()
+    .items_center()
+    .gap(px(2.0))
+    .px(px(6.0))
+    .py(px(4.0))
+    .child(zoom_btn(dm, "board-zoom-out", "缩小", "-", move || {
+      c_out.zoom_by(1.0 / 1.15)
+    }))
     .child(
-      button().test_id("board-zoom-reset").accessibility_label("重置缩放为 100%")
-        .px(px(6.0)).h(px(28.0)).items_center().justify_center().rounded(px(6.0))
-        .hover(move |s| s.bg(bc::chip(dm.get_untracked()))).on_press(move || c_reset.reset_zoom())
+      button()
+        .test_id("board-zoom-reset")
+        .accessibility_label("重置缩放为 100%")
+        .px(px(6.0))
+        .h(px(28.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
+        .on_press(move || c_reset.reset_zoom())
         .child(
           text(move || format!("{}%", zoom_pct.get()))
-            .text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(move || bc::ink(dm.get())),
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || bc::ink(dm.get())),
         ),
     )
-    .child(zoom_btn(dm, "board-zoom-in", "放大", "+", move || c_in.zoom_by(1.15)))
+    .child(zoom_btn(dm, "board-zoom-in", "放大", "+", move || {
+      c_in.zoom_by(1.15)
+    }))
     .child(
-      button().test_id("board-fit").accessibility_label("自适应视图")
-        .px(px(6.0)).h(px(28.0)).items_center().justify_center().rounded(px(6.0))
-        .hover(move |s| s.bg(bc::chip(dm.get_untracked()))).on_press(move || c_fit.fit_to_content())
-        .child(text("Fit").text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(move || bc::ink(dm.get()))),
+      button()
+        .test_id("board-fit")
+        .accessibility_label("自适应视图")
+        .px(px(6.0))
+        .h(px(28.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
+        .on_press(move || c_fit.fit_to_content())
+        .child(
+          text("Fit")
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || bc::ink(dm.get())),
+        ),
     )
 }
 
-fn zoom_btn(dm: Signal<bool>, tid: &'static str, a11y: &'static str, glyph: &'static str, on_click: impl Fn() + 'static) -> impl IntoElement {
+fn zoom_btn(
+  dm: Signal<bool>,
+  tid: &'static str,
+  a11y: &'static str,
+  glyph: &'static str,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
-    .test_id(tid).accessibility_label(a11y).w(px(28.0)).h(px(28.0)).items_center().justify_center().rounded(px(6.0))
-    .hover(move |s| s.bg(bc::chip(dm.get_untracked()))).on_press(on_click)
-    .child(text(glyph).text_size(px(14.0)).font_weight(FontWeight::MEDIUM).text_color(move || bc::ink(dm.get())))
+    .test_id(tid)
+    .accessibility_label(a11y)
+    .w(px(28.0))
+    .h(px(28.0))
+    .items_center()
+    .justify_center()
+    .rounded(px(6.0))
+    .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
+    .on_press(on_click)
+    .child(
+      text(glyph)
+        .text_size(px(14.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(move || bc::ink(dm.get())),
+    )
 }
 
 fn build_shortcut_hint_pill(dm: Signal<bool>) -> impl IntoElement {
   view()
-    .test_id("board-shortcut-hint").absolute().left(px(16.0)).bottom(px(16.0)).z_index(20)
-    .px(px(10.0)).py(px(5.0)).rounded(px(8.0)).border_1()
+    .test_id("board-shortcut-hint")
+    .absolute()
+    .left(px(16.0))
+    .bottom(px(16.0))
+    .z_index(20)
+    .px(px(10.0))
+    .py(px(5.0))
+    .rounded(px(8.0))
+    .border_1()
     .border_color(move || bc::border(dm.get()))
-    .bg(move || Rgba { a: 0.92, ..bc::panel(dm.get()) })
+    .bg(move || Rgba {
+      a: 0.92,
+      ..bc::panel(dm.get())
+    })
     .child(
       text("双击编辑文字 · 导图 Tab 加子节点 / Enter 加同级 · 空格+拖拽平移 · 滚轮缩放")
-        .text_size(px(11.0)).text_color(move || bc::muted(dm.get())),
+        .text_size(px(11.0))
+        .text_color(move || bc::muted(dm.get())),
     )
 }
 
@@ -1525,7 +2627,9 @@ pub fn paint_board_preview(json_src: &str, dark: bool, viewport: (f32, f32)) -> 
     let pad = 20.0_f64;
     let avail_w = (vw - pad * 2.0).max(80.0);
     let avail_h = (vh - pad * 2.0).max(80.0);
-    let zoom = (avail_w / content_w).min(avail_h / content_h).clamp(0.15, 1.8);
+    let zoom = (avail_w / content_w)
+      .min(avail_h / content_h)
+      .clamp(0.15, 1.8);
     let cx = (min_x + max_x) * 0.5;
     let cy = (min_y + max_y) * 0.5;
     let pan = [vw * 0.5 - cx * zoom, vh * 0.5 - cy * zoom];
@@ -1543,26 +2647,42 @@ fn paint_board(s: &BoardSession, dark: bool, viewport: (f32, f32)) -> Painter {
   let inv_z = 1.0 / zoom;
   let (vw, vh) = (viewport.0.max(320.0), viewport.1.max(240.0));
 
-  let mut p = Painter::new()
-    .fill_color(bc::canvas(dark))
-    .fill_rect(px(0.0), px(0.0), px(vw), px(vh));
+  let mut p =
+    Painter::new()
+      .fill_color(bc::canvas(dark))
+      .fill_rect(px(0.0), px(0.0), px(vw), px(vh));
   p = paint_dot_grid(p, pan_x as f32, pan_y as f32, zoom, vw, vh, dark);
-  p = p.save().translate(px(pan_x as f32), px(pan_y as f32)).scale(zoom, zoom);
+  p = p
+    .save()
+    .translate(px(pan_x as f32), px(pan_y as f32))
+    .scale(zoom, zoom);
 
   let hidden = s.collapsed_descendants();
-  let mut visible_nodes: Vec<&BoardNode> = snap.nodes.iter().filter(|n| !hidden.contains(&n.id)).collect();
+  let mut visible_nodes: Vec<&BoardNode> = snap
+    .nodes
+    .iter()
+    .filter(|n| !hidden.contains(&n.id))
+    .collect();
   visible_nodes.sort_by_key(|n| (n.kind != "frame", n.z));
   let visible_ids: HashSet<&str> = visible_nodes.iter().map(|n| n.id.as_str()).collect();
 
-  for node in visible_nodes.iter().filter(|n| n.kind == "frame") { p = paint_node(p, node, dark); }
+  for node in visible_nodes.iter().filter(|n| n.kind == "frame") {
+    p = paint_node(p, node, dark);
+  }
   let sel_edge_id = s.selected_edge_id();
   for edge in &snap.edges {
-    if !visible_ids.contains(edge.from_id.as_str()) || !visible_ids.contains(edge.to_id.as_str()) { continue; }
-    if let Some(pts) = s.routed_edges().get(&edge.id) && pts.len() >= 2 {
+    if !visible_ids.contains(edge.from_id.as_str()) || !visible_ids.contains(edge.to_id.as_str()) {
+      continue;
+    }
+    if let Some(pts) = s.routed_edges().get(&edge.id)
+      && pts.len() >= 2
+    {
       p = paint_edge(p, edge, pts, sel_edge_id == Some(edge.id.as_str()), dark);
     }
   }
-  for node in visible_nodes.iter().filter(|n| n.kind != "frame") { p = paint_node(p, node, dark); }
+  for node in visible_nodes.iter().filter(|n| n.kind != "frame") {
+    p = paint_node(p, node, dark);
+  }
   p = paint_strokes(p, s);
   p = paint_collapse_badges(p, snap, hidden, dark);
   p = paint_overlays(p, s, &visible_nodes, inv_z);
@@ -1572,14 +2692,30 @@ fn paint_board(s: &BoardSession, dark: bool, viewport: (f32, f32)) -> Painter {
 /// Renders the infinite dot grid in a single batched dashed-stroke path
 /// (~30 horizontal dashed segments -> 1 Direct2D geometry + 1 brush per frame)
 /// instead of thousands of individual `fill_rect` COM geometries.
-fn paint_dot_grid(mut p: Painter, pan_x: f32, pan_y: f32, zoom: f32, vw: f32, vh: f32, dark: bool) -> Painter {
+fn paint_dot_grid(
+  mut p: Painter,
+  pan_x: f32,
+  pan_y: f32,
+  zoom: f32,
+  vw: f32,
+  vh: f32,
+  dark: bool,
+) -> Painter {
   let mut world_step = 28.0f32;
-  while world_step * zoom < 14.0 { world_step *= 2.0; }
+  while world_step * zoom < 14.0 {
+    world_step *= 2.0;
+  }
   let mut step = world_step * zoom;
-  if !step.is_finite() || step < 8.0 { return p; }
-  while (vh / step) > 120.0 { step *= 2.0; }
+  if !step.is_finite() || step < 8.0 {
+    return p;
+  }
+  while (vh / step) > 120.0 {
+    step *= 2.0;
+  }
   let (start_x, start_y) = (pan_x.rem_euclid(step), pan_y.rem_euclid(step));
-  if !start_x.is_finite() || !start_y.is_finite() { return p; }
+  if !start_x.is_finite() || !start_y.is_finite() {
+    return p;
+  }
   let dot_size = (1.6 * zoom).clamp(1.2, 2.4);
   let half = dot_size * 0.5;
   let gap = (step - dot_size).max(1.0);
@@ -1600,72 +2736,145 @@ fn paint_dot_grid(mut p: Painter, pan_x: f32, pan_y: f32, zoom: f32, vw: f32, vh
   p.stroke().restore()
 }
 
-fn paint_edge(mut p: Painter, edge: &BoardEdge, pts: &[[f64; 2]], selected: bool, dark: bool) -> Painter {
-  let stroke_col = if selected { bc::BRAND } else { parse_hex_rgba(&edge.style.stroke).unwrap_or(bc::MUTED_LIGHT) };
+fn paint_edge(
+  mut p: Painter,
+  edge: &BoardEdge,
+  pts: &[[f64; 2]],
+  selected: bool,
+  dark: bool,
+) -> Painter {
+  let stroke_col = if selected {
+    bc::BRAND
+  } else {
+    parse_hex_rgba(&edge.style.stroke).unwrap_or(bc::MUTED_LIGHT)
+  };
   let sw = (edge.style.stroke_width as f32).max(1.2) + if selected { 0.8 } else { 0.0 };
-  p = p.save().stroke_color(stroke_col).line_width(px(sw)).line_cap(LineCap::Round).line_join(LineJoin::Round);
-  if edge.style.dashed { p = p.line_dash(&[px(6.0), px(4.0)]); }
+  p = p
+    .save()
+    .stroke_color(stroke_col)
+    .line_width(px(sw))
+    .line_cap(LineCap::Round)
+    .line_join(LineJoin::Round);
+  if edge.style.dashed {
+    p = p.line_dash(&[px(6.0), px(4.0)]);
+  }
 
   let (mid, start_dir, end_dir) = if edge.routing == "curved" && pts.len() == 4 {
-    p = p.begin_path().move_to(px(pts[0][0] as f32), px(pts[0][1] as f32))
-      .bezier_curve_to(point(px(pts[1][0] as f32), px(pts[1][1] as f32)), point(px(pts[2][0] as f32), px(pts[2][1] as f32)), point(px(pts[3][0] as f32), px(pts[3][1] as f32)))
+    p = p
+      .begin_path()
+      .move_to(px(pts[0][0] as f32), px(pts[0][1] as f32))
+      .bezier_curve_to(
+        point(px(pts[1][0] as f32), px(pts[1][1] as f32)),
+        point(px(pts[2][0] as f32), px(pts[2][1] as f32)),
+        point(px(pts[3][0] as f32), px(pts[3][1] as f32)),
+      )
       .stroke();
     let mid = [
       0.125 * pts[0][0] + 0.375 * pts[1][0] + 0.375 * pts[2][0] + 0.125 * pts[3][0],
       0.125 * pts[0][1] + 0.375 * pts[1][1] + 0.375 * pts[2][1] + 0.125 * pts[3][1],
     ];
-    (mid, [pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]], [pts[3][0] - pts[2][0], pts[3][1] - pts[2][1]])
+    (
+      mid,
+      [pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]],
+      [pts[3][0] - pts[2][0], pts[3][1] - pts[2][1]],
+    )
   } else {
     p = if edge.routing == "orthogonal" && pts.len() >= 3 {
       paint_rounded_orthogonal(p, pts, 10.0)
     } else {
-      let mut q = p.begin_path().move_to(px(pts[0][0] as f32), px(pts[0][1] as f32));
-      for pt in &pts[1..] { q = q.line_to(px(pt[0] as f32), px(pt[1] as f32)); }
+      let mut q = p
+        .begin_path()
+        .move_to(px(pts[0][0] as f32), px(pts[0][1] as f32));
+      for pt in &pts[1..] {
+        q = q.line_to(px(pt[0] as f32), px(pt[1] as f32));
+      }
       q.stroke()
     };
     let n = pts.len();
-    (polyline_midpoint(pts), [pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]], [pts[n - 1][0] - pts[n - 2][0], pts[n - 1][1] - pts[n - 2][1]])
+    (
+      polyline_midpoint(pts),
+      [pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]],
+      [pts[n - 1][0] - pts[n - 2][0], pts[n - 1][1] - pts[n - 2][1]],
+    )
   };
 
   p = p.line_dash(&[]);
-  if let Some(&tip) = pts.last() { p = paint_edge_marker(p, &edge.arrow_end, tip, end_dir, stroke_col); }
+  if let Some(&tip) = pts.last() {
+    p = paint_edge_marker(p, &edge.arrow_end, tip, end_dir, stroke_col);
+  }
   p = paint_edge_marker(p, &edge.arrow_start, pts[0], start_dir, stroke_col);
-  if !edge.label.trim().is_empty() { p = paint_edge_label(p, edge.label.trim(), mid, stroke_col, dark); }
+  if !edge.label.trim().is_empty() {
+    p = paint_edge_label(p, edge.label.trim(), mid, stroke_col, dark);
+  }
   p.restore()
 }
 
 fn paint_rounded_orthogonal(mut p: Painter, pts: &[[f64; 2]], radius: f64) -> Painter {
-  p = p.begin_path().move_to(px(pts[0][0] as f32), px(pts[0][1] as f32));
+  p = p
+    .begin_path()
+    .move_to(px(pts[0][0] as f32), px(pts[0][1] as f32));
   for i in 1..pts.len() - 1 {
     let (prev, curr, next) = (pts[i - 1], pts[i], pts[i + 1]);
-    let (v1, v2) = ([prev[0] - curr[0], prev[1] - curr[1]], [next[0] - curr[0], next[1] - curr[1]]);
+    let (v1, v2) = (
+      [prev[0] - curr[0], prev[1] - curr[1]],
+      [next[0] - curr[0], next[1] - curr[1]],
+    );
     let (d1, d2) = (v1[0].hypot(v1[1]), v2[0].hypot(v2[1]));
-    if d1 < 1e-3 || d2 < 1e-3 { continue; }
+    if d1 < 1e-3 || d2 < 1e-3 {
+      continue;
+    }
     let r = radius.min(d1 * 0.5).min(d2 * 0.5);
     let before = [curr[0] + (v1[0] / d1) * r, curr[1] + (v1[1] / d1) * r];
     let after = [curr[0] + (v2[0] / d2) * r, curr[1] + (v2[1] / d2) * r];
-    p = p.line_to(px(before[0] as f32), px(before[1] as f32))
-      .quadratic_curve_to(point(px(curr[0] as f32), px(curr[1] as f32)), point(px(after[0] as f32), px(after[1] as f32)));
+    p = p
+      .line_to(px(before[0] as f32), px(before[1] as f32))
+      .quadratic_curve_to(
+        point(px(curr[0] as f32), px(curr[1] as f32)),
+        point(px(after[0] as f32), px(after[1] as f32)),
+      );
   }
   let last = pts[pts.len() - 1];
   p.line_to(px(last[0] as f32), px(last[1] as f32)).stroke()
 }
 
-fn paint_edge_marker(p: Painter, marker: &str, tip: [f64; 2], dir: [f64; 2], color: Rgba) -> Painter {
+fn paint_edge_marker(
+  p: Painter,
+  marker: &str,
+  tip: [f64; 2],
+  dir: [f64; 2],
+  color: Rgba,
+) -> Painter {
   match marker {
     "arrow" => paint_arrow_head(p, tip, dir, color),
-    "dot" => p.fill_color(color).begin_path().arc(px(tip[0] as f32), px(tip[1] as f32), px(3.5), radians(0.0), radians(TAU)).fill(),
+    "dot" => p
+      .fill_color(color)
+      .begin_path()
+      .arc(
+        px(tip[0] as f32),
+        px(tip[1] as f32),
+        px(3.5),
+        radians(0.0),
+        radians(TAU),
+      )
+      .fill(),
     "diamond" => {
       let len = dir[0].hypot(dir[1]);
-      if len < 1e-3 { return p; }
+      if len < 1e-3 {
+        return p;
+      }
       let (ux, uy) = (dir[0] / len, dir[1] / len);
       let (mx, my) = (tip[0] - ux * 5.0, tip[1] - uy * 5.0);
-      p.fill_color(color).begin_path()
+      p.fill_color(color)
+        .begin_path()
         .move_to(px(tip[0] as f32), px(tip[1] as f32))
         .line_to(px((mx - uy * 4.0) as f32), px((my + ux * 4.0) as f32))
-        .line_to(px((tip[0] - ux * 10.0) as f32), px((tip[1] - uy * 10.0) as f32))
+        .line_to(
+          px((tip[0] - ux * 10.0) as f32),
+          px((tip[1] - uy * 10.0) as f32),
+        )
         .line_to(px((mx + uy * 4.0) as f32), px((my - ux * 4.0) as f32))
-        .close_path().fill()
+        .close_path()
+        .fill()
     }
     _ => p,
   }
@@ -1673,29 +2882,56 @@ fn paint_edge_marker(p: Painter, marker: &str, tip: [f64; 2], dir: [f64; 2], col
 
 fn paint_arrow_head(p: Painter, tip: [f64; 2], dir: [f64; 2], color: Rgba) -> Painter {
   let len = dir[0].hypot(dir[1]);
-  if len < 1e-3 { return p; }
+  if len < 1e-3 {
+    return p;
+  }
   let (ux, uy) = (dir[0] / len, dir[1] / len);
   let (bx, by) = (tip[0] - ux * 9.0, tip[1] - uy * 9.0);
-  p.fill_color(color).begin_path()
+  p.fill_color(color)
+    .begin_path()
     .move_to(px(tip[0] as f32), px(tip[1] as f32))
     .line_to(px((bx - uy * 4.5) as f32), px((by + ux * 4.5) as f32))
     .line_to(px((bx + uy * 4.5) as f32), px((by - ux * 4.5) as f32))
-    .close_path().fill()
+    .close_path()
+    .fill()
 }
 
 fn paint_edge_label(p: Painter, label: &str, mid: [f64; 2], border: Rgba, dark: bool) -> Painter {
-  let est_w = (label.chars().map(|c| if c.is_ascii() { 7.2 } else { 13.0 }).sum::<f32>() + 12.0).max(28.0);
-  let rect = Bounds::new(point(px(mid[0] as f32 - est_w * 0.5), px(mid[1] as f32 - 10.0)), size(px(est_w), px(20.0)));
-  p.fill_color(if dark { bc::SURFACE_DARK } else { rgb_const(0xFFFFFF) })
-    .stroke_color(Rgba { a: 0.6, ..border }).line_width(px(0.8))
-    .begin_path().round_rect(rect, px(4.0)).fill().stroke()
-    .fill_color(bc::ink(dark)).font("12px system-ui")
-    .text_align(CanvasTextAlign::Center).text_baseline(CanvasTextBaseline::Middle)
-    .fill_text(label, px(mid[0] as f32), px(mid[1] as f32))
+  let est_w = (label
+    .chars()
+    .map(|c| if c.is_ascii() { 7.2 } else { 13.0 })
+    .sum::<f32>()
+    + 12.0)
+    .max(28.0);
+  let rect = Bounds::new(
+    point(px(mid[0] as f32 - est_w * 0.5), px(mid[1] as f32 - 10.0)),
+    size(px(est_w), px(20.0)),
+  );
+  p.fill_color(if dark {
+    bc::SURFACE_DARK
+  } else {
+    rgb_const(0xFFFFFF)
+  })
+  .stroke_color(Rgba { a: 0.6, ..border })
+  .line_width(px(0.8))
+  .begin_path()
+  .round_rect(rect, px(4.0))
+  .fill()
+  .stroke()
+  .fill_color(bc::ink(dark))
+  .font("12px system-ui")
+  .text_align(CanvasTextAlign::Center)
+  .text_baseline(CanvasTextBaseline::Middle)
+  .fill_text(label, px(mid[0] as f32), px(mid[1] as f32))
 }
 
 fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
-  let (x, y, w, h) = (node.x as f32, node.y as f32, node.w.max(8.0) as f32, node.h.max(8.0) as f32);
+  let (x, y, w, h) = (
+    node.x as f32,
+    node.y as f32,
+    node.w.max(8.0) as f32,
+    node.h.max(8.0) as f32,
+  );
   let (cx, cy) = (x + w * 0.5, y + h * 0.5);
   let adapted_white = dark && node.style.fill.eq_ignore_ascii_case("#FFFFFF");
   let fill_opt = if node.style.fill == "transparent" || node.style.fill == "none" {
@@ -1714,7 +2950,10 @@ fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
 
   p = p.save();
   if node.rot.abs() > 0.1 {
-    p = p.translate(px(cx), px(cy)).rotate(radians((node.rot as f32).to_radians())).translate(px(-cx), px(-cy));
+    p = p
+      .translate(px(cx), px(cy))
+      .rotate(radians((node.rot as f32).to_radians()))
+      .translate(px(-cx), px(-cy));
   }
 
   if node.kind == "cylinder" {
@@ -1722,15 +2961,36 @@ fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
   } else if node.kind == "frame" {
     let rect = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
     if let Some(fill) = fill_opt {
-      p = p.fill_color(Rgba { a: if dark { 0.18 } else { 0.70 }, ..fill }).begin_path().round_rect(rect, px(10.0)).fill();
+      p = p
+        .fill_color(Rgba {
+          a: if dark { 0.18 } else { 0.70 },
+          ..fill
+        })
+        .begin_path()
+        .round_rect(rect, px(10.0))
+        .fill();
     }
-    if let Some(stroke) = stroke_opt && sw > 0.0 {
-      p = p.stroke_color(stroke).line_width(px(sw)).line_join(LineJoin::Round);
-      if node.style.dashed { p = p.line_dash(&[px(6.0), px(4.0)]); }
-      p = p.begin_path().round_rect(rect, px(10.0)).stroke().line_dash(&[]);
+    if let Some(stroke) = stroke_opt
+      && sw > 0.0
+    {
+      p = p
+        .stroke_color(stroke)
+        .line_width(px(sw))
+        .line_join(LineJoin::Round);
+      if node.style.dashed {
+        p = p.line_dash(&[px(6.0), px(4.0)]);
+      }
+      p = p
+        .begin_path()
+        .round_rect(rect, px(10.0))
+        .stroke()
+        .line_dash(&[]);
     }
   } else {
-    let elevated = matches!(node.kind.as_str(), "sticky" | "rounded" | "mind_root" | "mind_node");
+    let elevated = matches!(
+      node.kind.as_str(),
+      "sticky" | "rounded" | "mind_root" | "mind_node"
+    );
     if let Some(fill) = fill_opt {
       if elevated {
         // Crisp lightweight offset drop shadow (avoids per-node Direct2D Gaussian
@@ -1742,31 +3002,71 @@ fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
           (false, true) => (2.0, 0.16),
           (false, false) => (1.8, 0.05),
         };
-        p = build_node_shape_path(p.fill_color(rgba_const(0x000000, alpha)), node, x, y + dy, w, h).fill();
+        p = build_node_shape_path(
+          p.fill_color(rgba_const(0x000000, alpha)),
+          node,
+          x,
+          y + dy,
+          w,
+          h,
+        )
+        .fill();
       }
       p = build_node_shape_path(p.fill_color(fill), node, x, y, w, h).fill();
     }
-    if let Some(stroke) = stroke_opt && sw > 0.0 {
-      p = p.stroke_color(stroke).line_width(px(sw)).line_join(LineJoin::Round);
-      if node.style.dashed { p = p.line_dash(&[px(6.0), px(4.0)]); }
-      p = build_node_shape_path(p, node, x, y, w, h).stroke().line_dash(&[]);
+    if let Some(stroke) = stroke_opt
+      && sw > 0.0
+    {
+      p = p
+        .stroke_color(stroke)
+        .line_width(px(sw))
+        .line_join(LineJoin::Round);
+      if node.style.dashed {
+        p = p.line_dash(&[px(6.0), px(4.0)]);
+      }
+      p = build_node_shape_path(p, node, x, y, w, h)
+        .stroke()
+        .line_dash(&[]);
       if node.kind == "sticky" {
         let fold = 14.0f32.min(w * 0.25).min(h * 0.35);
-        p = p.fill_color(rgba_const(0x000000, 0.06)).begin_path()
-          .move_to(px(x + w - fold), px(y + h)).line_to(px(x + w - fold), px(y + h - fold)).line_to(px(x + w), px(y + h - fold)).close_path().fill()
-          .stroke_color(stroke).line_width(px(1.0)).begin_path()
-          .move_to(px(x + w - fold), px(y + h)).line_to(px(x + w - fold), px(y + h - fold)).line_to(px(x + w), px(y + h - fold)).stroke();
+        p = p
+          .fill_color(rgba_const(0x000000, 0.06))
+          .begin_path()
+          .move_to(px(x + w - fold), px(y + h))
+          .line_to(px(x + w - fold), px(y + h - fold))
+          .line_to(px(x + w), px(y + h - fold))
+          .close_path()
+          .fill()
+          .stroke_color(stroke)
+          .line_width(px(1.0))
+          .begin_path()
+          .move_to(px(x + w - fold), px(y + h))
+          .line_to(px(x + w - fold), px(y + h - fold))
+          .line_to(px(x + w), px(y + h - fold))
+          .stroke();
       }
     }
   }
 
   let mut text_top_shift = 0.0f32;
-  if let Some(icon_id) = node.icon.as_deref() && !icon_id.is_empty() {
-    p = paint_tech_icon_on_canvas(p, icon_id, cx - 13.0, y + 11.0, 26.0, stroke_opt.unwrap_or(bc::BRAND));
+  if let Some(icon_id) = node.icon.as_deref()
+    && !icon_id.is_empty()
+  {
+    p = paint_tech_icon_on_canvas(
+      p,
+      icon_id,
+      cx - 13.0,
+      y + 11.0,
+      26.0,
+      stroke_opt.unwrap_or(bc::BRAND),
+    );
     text_top_shift = 15.0;
   }
   if !node.text.is_empty() {
-    let text_col = if dark && node.style.text_color.eq_ignore_ascii_case("#1F2329") && (adapted_white || fill_opt.is_none()) {
+    let text_col = if dark
+      && node.style.text_color.eq_ignore_ascii_case("#1F2329")
+      && (adapted_white || fill_opt.is_none())
+    {
       bc::INK_DARK
     } else {
       parse_hex_rgba(&node.style.text_color).unwrap_or_else(|| bc::ink(dark))
@@ -1777,29 +3077,86 @@ fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_cylinder(mut p: Painter, x: f32, y: f32, w: f32, h: f32, fill_opt: Option<Rgba>, stroke_opt: Option<Rgba>, sw: f32, dashed: bool) -> Painter {
+fn paint_cylinder(
+  mut p: Painter,
+  x: f32,
+  y: f32,
+  w: f32,
+  h: f32,
+  fill_opt: Option<Rgba>,
+  stroke_opt: Option<Rgba>,
+  sw: f32,
+  dashed: bool,
+) -> Painter {
   let (rx, ry) = (w * 0.5, (h * 0.16).clamp(6.0, 14.0));
   let (cx, top_y, bot_y) = (x + rx, y + ry, y + h - ry);
   let body = |q: Painter| {
-    q.begin_path().move_to(px(x), px(top_y))
-      .ellipse(point(px(cx), px(top_y)), size(px(rx), px(ry)), radians(0.0), radians(PI), radians(TAU), false)
+    q.begin_path()
+      .move_to(px(x), px(top_y))
+      .ellipse(
+        point(px(cx), px(top_y)),
+        size(px(rx), px(ry)),
+        radians(0.0),
+        radians(PI),
+        radians(TAU),
+        false,
+      )
       .line_to(px(x + w), px(bot_y))
-      .ellipse(point(px(cx), px(bot_y)), size(px(rx), px(ry)), radians(0.0), radians(0.0), radians(PI), false)
+      .ellipse(
+        point(px(cx), px(bot_y)),
+        size(px(rx), px(ry)),
+        radians(0.0),
+        radians(0.0),
+        radians(PI),
+        false,
+      )
       .close_path()
   };
-  if let Some(fill) = fill_opt { p = body(p.fill_color(fill)).fill(); }
-  if let Some(stroke) = stroke_opt && sw > 0.0 {
-    p = p.stroke_color(stroke).line_width(px(sw)).line_join(LineJoin::Round);
-    if dashed { p = p.line_dash(&[px(6.0), px(4.0)]); }
+  if let Some(fill) = fill_opt {
+    p = body(p.fill_color(fill)).fill();
+  }
+  if let Some(stroke) = stroke_opt
+    && sw > 0.0
+  {
+    p = p
+      .stroke_color(stroke)
+      .line_width(px(sw))
+      .line_join(LineJoin::Round);
+    if dashed {
+      p = p.line_dash(&[px(6.0), px(4.0)]);
+    }
     p = body(p).stroke().line_dash(&[]);
   }
   if let Some(fill) = fill_opt {
-    p = p.fill_color(fill).begin_path()
-      .ellipse(point(px(cx), px(top_y)), size(px(rx), px(ry)), radians(0.0), radians(0.0), radians(TAU), false).fill();
+    p = p
+      .fill_color(fill)
+      .begin_path()
+      .ellipse(
+        point(px(cx), px(top_y)),
+        size(px(rx), px(ry)),
+        radians(0.0),
+        radians(0.0),
+        radians(TAU),
+        false,
+      )
+      .fill();
   }
-  if let Some(stroke) = stroke_opt && sw > 0.0 {
-    p = p.stroke_color(stroke).line_width(px(sw)).begin_path()
-      .ellipse(point(px(cx), px(top_y)), size(px(rx), px(ry)), radians(0.0), radians(0.0), radians(TAU), false).stroke();
+  if let Some(stroke) = stroke_opt
+    && sw > 0.0
+  {
+    p = p
+      .stroke_color(stroke)
+      .line_width(px(sw))
+      .begin_path()
+      .ellipse(
+        point(px(cx), px(top_y)),
+        size(px(rx), px(ry)),
+        radians(0.0),
+        radians(0.0),
+        radians(TAU),
+        false,
+      )
+      .stroke();
   }
   p
 }
@@ -1810,61 +3167,140 @@ fn build_node_shape_path(p: Painter, node: &BoardNode, x: f32, y: f32, w: f32, h
   match node.kind.as_str() {
     "rect" => p.begin_path().rect(rect),
     "pill" => p.begin_path().round_rect(rect, px((h * 0.5).min(w * 0.5))),
-    "ellipse" => p.begin_path().ellipse(point(px(cx), px(cy)), size(px(w * 0.5), px(h * 0.5)), radians(0.0), radians(0.0), radians(TAU), false),
-    "diamond" => p.begin_path().move_to(px(cx), px(y)).line_to(px(x + w), px(cy)).line_to(px(cx), px(y + h)).line_to(px(x), px(cy)).close_path(),
+    "ellipse" => p.begin_path().ellipse(
+      point(px(cx), px(cy)),
+      size(px(w * 0.5), px(h * 0.5)),
+      radians(0.0),
+      radians(0.0),
+      radians(TAU),
+      false,
+    ),
+    "diamond" => p
+      .begin_path()
+      .move_to(px(cx), px(y))
+      .line_to(px(x + w), px(cy))
+      .line_to(px(cx), px(y + h))
+      .line_to(px(x), px(cy))
+      .close_path(),
     "parallelogram" => {
       let sk = (w * 0.14).min(24.0);
-      p.begin_path().move_to(px(x + sk), px(y)).line_to(px(x + w), px(y)).line_to(px(x + w - sk), px(y + h)).line_to(px(x), px(y + h)).close_path()
+      p.begin_path()
+        .move_to(px(x + sk), px(y))
+        .line_to(px(x + w), px(y))
+        .line_to(px(x + w - sk), px(y + h))
+        .line_to(px(x), px(y + h))
+        .close_path()
     }
     "hexagon" => {
       let sk = (w * 0.16).min(24.0);
-      p.begin_path().move_to(px(x + sk), px(y)).line_to(px(x + w - sk), px(y)).line_to(px(x + w), px(cy))
-        .line_to(px(x + w - sk), px(y + h)).line_to(px(x + sk), px(y + h)).line_to(px(x), px(cy)).close_path()
+      p.begin_path()
+        .move_to(px(x + sk), px(y))
+        .line_to(px(x + w - sk), px(y))
+        .line_to(px(x + w), px(cy))
+        .line_to(px(x + w - sk), px(y + h))
+        .line_to(px(x + sk), px(y + h))
+        .line_to(px(x), px(cy))
+        .close_path()
     }
-    "triangle" => p.begin_path().move_to(px(cx), px(y)).line_to(px(x + w), px(y + h)).line_to(px(x), px(y + h)).close_path(),
+    "triangle" => p
+      .begin_path()
+      .move_to(px(cx), px(y))
+      .line_to(px(x + w), px(y + h))
+      .line_to(px(x), px(y + h))
+      .close_path(),
     "sticky" => {
       let fold = 14.0f32.min(w * 0.25).min(h * 0.35);
-      p.begin_path().move_to(px(x), px(y)).line_to(px(x + w), px(y)).line_to(px(x + w), px(y + h - fold))
-        .line_to(px(x + w - fold), px(y + h)).line_to(px(x), px(y + h)).close_path()
+      p.begin_path()
+        .move_to(px(x), px(y))
+        .line_to(px(x + w), px(y))
+        .line_to(px(x + w), px(y + h - fold))
+        .line_to(px(x + w - fold), px(y + h))
+        .line_to(px(x), px(y + h))
+        .close_path()
     }
     "document" => {
       let wave = (h * 0.14).clamp(6.0, 14.0);
       let by = y + h - wave;
-      p.begin_path().move_to(px(x), px(y)).line_to(px(x + w), px(y)).line_to(px(x + w), px(by))
-        .quadratic_curve_to(point(px(x + w * 0.75), px(by - wave)), point(px(cx), px(by)))
-        .quadratic_curve_to(point(px(x + w * 0.25), px(by + wave)), point(px(x), px(by))).close_path()
+      p.begin_path()
+        .move_to(px(x), px(y))
+        .line_to(px(x + w), px(y))
+        .line_to(px(x + w), px(by))
+        .quadratic_curve_to(
+          point(px(x + w * 0.75), px(by - wave)),
+          point(px(cx), px(by)),
+        )
+        .quadratic_curve_to(point(px(x + w * 0.25), px(by + wave)), point(px(x), px(by)))
+        .close_path()
     }
-    "cloud" => p.begin_path().move_to(px(x + w * 0.25), px(y + h * 0.82))
-      .bezier_curve_to(point(px(x + w * 0.04), px(y + h * 0.82)), point(px(x + w * 0.04), px(y + h * 0.45)), point(px(x + w * 0.22), px(y + h * 0.42)))
-      .bezier_curve_to(point(px(x + w * 0.24), px(y + h * 0.12)), point(px(x + w * 0.58), px(y + h * 0.10)), point(px(x + w * 0.68), px(y + h * 0.30)))
-      .bezier_curve_to(point(px(x + w * 0.96), px(y + h * 0.30)), point(px(x + w * 0.98), px(y + h * 0.82)), point(px(x + w * 0.78), px(y + h * 0.82)))
+    "cloud" => p
+      .begin_path()
+      .move_to(px(x + w * 0.25), px(y + h * 0.82))
+      .bezier_curve_to(
+        point(px(x + w * 0.04), px(y + h * 0.82)),
+        point(px(x + w * 0.04), px(y + h * 0.45)),
+        point(px(x + w * 0.22), px(y + h * 0.42)),
+      )
+      .bezier_curve_to(
+        point(px(x + w * 0.24), px(y + h * 0.12)),
+        point(px(x + w * 0.58), px(y + h * 0.10)),
+        point(px(x + w * 0.68), px(y + h * 0.30)),
+      )
+      .bezier_curve_to(
+        point(px(x + w * 0.96), px(y + h * 0.30)),
+        point(px(x + w * 0.98), px(y + h * 0.82)),
+        point(px(x + w * 0.78), px(y + h * 0.82)),
+      )
       .close_path(),
     "text" => p.begin_path().round_rect(rect, px(4.0)),
-    _ => p.begin_path().round_rect(rect, px(if node.kind == "mind_root" { 10.0 } else { 8.0 })),
+    _ => p
+      .begin_path()
+      .round_rect(rect, px(if node.kind == "mind_root" { 10.0 } else { 8.0 })),
   }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_node_text(mut p: Painter, node: &BoardNode, x: f32, y: f32, w: f32, h: f32, top_shift: f32, text_col: Rgba) -> Painter {
+fn paint_node_text(
+  mut p: Painter,
+  node: &BoardNode,
+  x: f32,
+  y: f32,
+  w: f32,
+  h: f32,
+  top_shift: f32,
+  text_col: Rgba,
+) -> Painter {
   if node.kind == "frame" {
     let title = node.text.lines().next().unwrap_or("");
-    return p.fill_color(text_col).font("600 12.5px system-ui")
-      .text_align(CanvasTextAlign::Left).text_baseline(CanvasTextBaseline::Middle)
+    return p
+      .fill_color(text_col)
+      .font("600 12.5px system-ui")
+      .text_align(CanvasTextAlign::Left)
+      .text_baseline(CanvasTextBaseline::Middle)
       .fill_text_max_width(title, px(x + 12.0), px(y + 15.0), px((w - 24.0).max(24.0)));
   }
   let fs = (node.style.font_size as f32).clamp(9.0, 32.0);
-  let font_spec = if node.kind == "mind_root" { format!("600 {fs:.1}px system-ui") } else { format!("{fs:.1}px system-ui") };
+  let font_spec = if node.kind == "mind_root" {
+    format!("600 {fs:.1}px system-ui")
+  } else {
+    format!("{fs:.1}px system-ui")
+  };
   let pad_x = if node.kind == "diamond" { 22.0 } else { 10.0 };
   let max_w = (w - pad_x * 2.0).max(24.0);
   let lines = wrap_text_lines(&node.text, max_w, fs);
   let line_h = fs * 1.36;
-  let start_y = (y + h * 0.5 + top_shift - (lines.len() as f32) * line_h * 0.5).clamp(y + 8.0, (y + h - 8.0).max(y + 8.0)) + line_h * 0.5;
+  let start_y = (y + h * 0.5 + top_shift - (lines.len() as f32) * line_h * 0.5)
+    .clamp(y + 8.0, (y + h - 8.0).max(y + 8.0))
+    + line_h * 0.5;
   let (align, tx) = match node.style.align.as_str() {
     "left" => (CanvasTextAlign::Left, x + pad_x),
     "right" => (CanvasTextAlign::Right, x + w - pad_x),
     _ => (CanvasTextAlign::Center, x + w * 0.5),
   };
-  p = p.fill_color(text_col).font(&font_spec).text_align(align).text_baseline(CanvasTextBaseline::Middle);
+  p = p
+    .fill_color(text_col)
+    .font(&font_spec)
+    .text_align(align)
+    .text_baseline(CanvasTextBaseline::Middle);
   for (i, line) in lines.iter().enumerate() {
     p = p.fill_text_max_width(line, px(tx), px(start_y + (i as f32) * line_h), px(max_w));
   }
@@ -1875,59 +3311,125 @@ fn paint_node_text(mut p: Painter, node: &BoardNode, x: f32, y: f32, w: f32, h: 
 fn paint_strokes(mut p: Painter, s: &BoardSession) -> Painter {
   p = p.save().line_cap(LineCap::Round).line_join(LineJoin::Round);
   let draw_one = |pts: &[[f64; 2]], color: &str, width: f64, mut q: Painter| -> Painter {
-    if pts.len() < 2 { return q; }
-    q = q.stroke_color(parse_hex_rgba(color).unwrap_or(bc::BRAND)).line_width(px((width as f32).max(1.2)))
-      .begin_path().move_to(px(pts[0][0] as f32), px(pts[0][1] as f32));
+    if pts.len() < 2 {
+      return q;
+    }
+    q = q
+      .stroke_color(parse_hex_rgba(color).unwrap_or(bc::BRAND))
+      .line_width(px((width as f32).max(1.2)))
+      .begin_path()
+      .move_to(px(pts[0][0] as f32), px(pts[0][1] as f32));
     for i in 1..pts.len() - 1 {
       let (p0, p1) = (pts[i], pts[i + 1]);
       let mid = [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5];
-      q = q.quadratic_curve_to(point(px(p0[0] as f32), px(p0[1] as f32)), point(px(mid[0] as f32), px(mid[1] as f32)));
+      q = q.quadratic_curve_to(
+        point(px(p0[0] as f32), px(p0[1] as f32)),
+        point(px(mid[0] as f32), px(mid[1] as f32)),
+      );
     }
     let last = pts[pts.len() - 1];
     q.line_to(px(last[0] as f32), px(last[1] as f32)).stroke()
   };
-  for stroke in &s.snapshot().strokes { p = draw_one(&stroke.points, &stroke.color, stroke.width, p); }
+  for stroke in &s.snapshot().strokes {
+    p = draw_one(&stroke.points, &stroke.color, stroke.width, p);
+  }
   if let GestureState::Stroke(active) = s.gesture() {
-    p = draw_one(&active.stroke.points, &active.stroke.color, active.stroke.width, p);
+    p = draw_one(
+      &active.stroke.points,
+      &active.stroke.color,
+      active.stroke.width,
+      p,
+    );
   }
   p.restore()
 }
 
 /// Mind-map collapse/expand badges (`r=8` circle at `(x + w + 10, y + h / 2)`).
-fn paint_collapse_badges(mut p: Painter, snap: &BoardSnapshot, hidden: &HashSet<String>, dark: bool) -> Painter {
+fn paint_collapse_badges(
+  mut p: Painter,
+  snap: &BoardSnapshot,
+  hidden: &HashSet<String>,
+  dark: bool,
+) -> Painter {
   let mut child_count: HashMap<&str, usize> = HashMap::new();
   for n in &snap.nodes {
-    if let Some(pid) = n.parent_id.as_deref() { *child_count.entry(pid).or_insert(0) += 1; }
+    if let Some(pid) = n.parent_id.as_deref() {
+      *child_count.entry(pid).or_insert(0) += 1;
+    }
   }
   for n in &snap.nodes {
-    if hidden.contains(&n.id) || (n.kind != "mind_root" && n.kind != "mind_node") { continue; }
-    let Some(&count) = child_count.get(n.id.as_str()) else { continue; };
-    if count == 0 { continue; }
+    if hidden.contains(&n.id) || (n.kind != "mind_root" && n.kind != "mind_node") {
+      continue;
+    }
+    let Some(&count) = child_count.get(n.id.as_str()) else {
+      continue;
+    };
+    if count == 0 {
+      continue;
+    }
     let (cx, cy) = ((n.x + n.w + 10.0) as f32, (n.y + n.h * 0.5) as f32);
-    let bg = if n.collapsed { bc::BRAND } else if dark { bc::CHIP_DARK } else { rgb_const(0xFFFFFF) };
-    let fg = if n.collapsed { rgb_const(0xFFFFFF) } else { bc::BRAND };
-    let label = if n.collapsed { count.to_string() } else { "-".to_string() };
-    p = p.fill_color(bg).stroke_color(bc::BRAND).line_width(px(1.2))
-      .begin_path().arc(px(cx), px(cy), px(8.0), radians(0.0), radians(TAU)).fill().stroke()
-      .fill_color(fg).font("600 11px system-ui")
-      .text_align(CanvasTextAlign::Center).text_baseline(CanvasTextBaseline::Middle)
+    let bg = if n.collapsed {
+      bc::BRAND
+    } else if dark {
+      bc::CHIP_DARK
+    } else {
+      rgb_const(0xFFFFFF)
+    };
+    let fg = if n.collapsed {
+      rgb_const(0xFFFFFF)
+    } else {
+      bc::BRAND
+    };
+    let label = if n.collapsed {
+      count.to_string()
+    } else {
+      "-".to_string()
+    };
+    p = p
+      .fill_color(bg)
+      .stroke_color(bc::BRAND)
+      .line_width(px(1.2))
+      .begin_path()
+      .arc(px(cx), px(cy), px(8.0), radians(0.0), radians(TAU))
+      .fill()
+      .stroke()
+      .fill_color(fg)
+      .font("600 11px system-ui")
+      .text_align(CanvasTextAlign::Center)
+      .text_baseline(CanvasTextBaseline::Middle)
       .fill_text(&label, px(cx), px(cy));
   }
   p
 }
 
-fn paint_overlays(mut p: Painter, s: &BoardSession, visible_nodes: &[&BoardNode], inv_z: f32) -> Painter {
+fn paint_overlays(
+  mut p: Painter,
+  s: &BoardSession,
+  visible_nodes: &[&BoardNode],
+  inv_z: f32,
+) -> Painter {
   let (accent, selected_ids, editing_id) = (bc::BRAND, s.selected_node_ids(), s.editing_node_id());
 
   for node in visible_nodes {
-    if !selected_ids.contains(&node.id) || editing_id == Some(node.id.as_str()) { continue; }
+    if !selected_ids.contains(&node.id) || editing_id == Some(node.id.as_str()) {
+      continue;
+    }
     let pad = 2.0 * inv_z;
-    let halo = Bounds::new(point(px(node.x as f32 - pad), px(node.y as f32 - pad)), size(px(node.w as f32 + pad * 2.0), px(node.h as f32 + pad * 2.0)));
-    p = p.stroke_color(accent).line_width(px(1.8 * inv_z)).begin_path().rect(halo).stroke();
+    let halo = Bounds::new(
+      point(px(node.x as f32 - pad), px(node.y as f32 - pad)),
+      size(px(node.w as f32 + pad * 2.0), px(node.h as f32 + pad * 2.0)),
+    );
+    p = p
+      .stroke_color(accent)
+      .line_width(px(1.8 * inv_z))
+      .begin_path()
+      .rect(halo)
+      .stroke();
   }
 
   // All 8 resize handles ONLY on single selection & not editing
-  if selected_ids.len() == 1 && editing_id.is_none()
+  if selected_ids.len() == 1
+    && editing_id.is_none()
     && let Some(node) = visible_nodes.iter().find(|n| n.id == selected_ids[0])
   {
     p = paint_8_resize_handles(p, node, inv_z, accent);
@@ -1935,8 +3437,14 @@ fn paint_overlays(mut p: Painter, s: &BoardSession, visible_nodes: &[&BoardNode]
 
   // 4 anchor ports on single-selected AND hovered non-frame nodes
   let mut port_targets: Vec<&str> = Vec::with_capacity(2);
-  if selected_ids.len() == 1 { port_targets.push(selected_ids[0].as_str()); }
-  if let Some(hid) = s.hovered_node_id() && !port_targets.contains(&hid) { port_targets.push(hid); }
+  if selected_ids.len() == 1 {
+    port_targets.push(selected_ids[0].as_str());
+  }
+  if let Some(hid) = s.hovered_node_id()
+    && !port_targets.contains(&hid)
+  {
+    port_targets.push(hid);
+  }
   for tid in port_targets {
     if editing_id != Some(tid)
       && let Some(node) = visible_nodes.iter().find(|n| n.id == tid)
@@ -1946,12 +3454,27 @@ fn paint_overlays(mut p: Painter, s: &BoardSession, visible_nodes: &[&BoardNode]
     }
   }
 
-  for guide in s.snap_guides() { p = paint_snap_guide(p, guide, inv_z, bc::GUIDE); }
-  if let GestureState::Connector(pc) = s.gesture() { p = paint_pending_connector(p, pc, inv_z, accent); }
+  for guide in s.snap_guides() {
+    p = paint_snap_guide(p, guide, inv_z, bc::GUIDE);
+  }
+  if let GestureState::Connector(pc) = s.gesture() {
+    p = paint_pending_connector(p, pc, inv_z, accent);
+  }
   if let GestureState::Marquee(m) = s.gesture() {
-    let rect = Bounds::new(point(px(m.rect.x as f32), px(m.rect.y as f32)), size(px(m.rect.w as f32), px(m.rect.h as f32)));
-    p = p.save().fill_color(bc::BRAND_MARQUEE).stroke_color(accent).line_width(px(1.2 * inv_z))
-      .begin_path().rect(rect).fill().stroke().restore();
+    let rect = Bounds::new(
+      point(px(m.rect.x as f32), px(m.rect.y as f32)),
+      size(px(m.rect.w as f32), px(m.rect.h as f32)),
+    );
+    p = p
+      .save()
+      .fill_color(bc::BRAND_MARQUEE)
+      .stroke_color(accent)
+      .line_width(px(1.2 * inv_z))
+      .begin_path()
+      .rect(rect)
+      .fill()
+      .stroke()
+      .restore();
   }
   p
 }
@@ -1960,9 +3483,25 @@ fn paint_8_resize_handles(mut p: Painter, node: &BoardNode, inv_z: f32, accent: 
   let (hs, half) = (6.5 * inv_z, 3.25 * inv_z);
   let (x, y, w, h) = (node.x as f32, node.y as f32, node.w as f32, node.h as f32);
   let (cx, cy) = (x + w * 0.5, y + h * 0.5);
-  for (hx, hy) in [(x, y), (cx, y), (x + w, y), (x + w, cy), (x + w, y + h), (cx, y + h), (x, y + h), (x, cy)] {
+  for (hx, hy) in [
+    (x, y),
+    (cx, y),
+    (x + w, y),
+    (x + w, cy),
+    (x + w, y + h),
+    (cx, y + h),
+    (x, y + h),
+    (x, cy),
+  ] {
     let hr = Bounds::new(point(px(hx - half), px(hy - half)), size(px(hs), px(hs)));
-    p = p.fill_color(rgb_const(0xFFFFFF)).stroke_color(accent).line_width(px(1.4 * inv_z)).begin_path().rect(hr).fill().stroke();
+    p = p
+      .fill_color(rgb_const(0xFFFFFF))
+      .stroke_color(accent)
+      .line_width(px(1.4 * inv_z))
+      .begin_path()
+      .rect(hr)
+      .fill()
+      .stroke();
   }
   p
 }
@@ -1975,87 +3514,343 @@ fn paint_anchor_ports(mut p: Painter, node: &BoardNode, inv_z: f32, accent: Rgba
     ((node.x + node.w * 0.5) as f32, (node.y + node.h) as f32),
     (node.x as f32, (node.y + node.h * 0.5) as f32),
   ] {
-    p = p.fill_color(accent).stroke_color(rgb_const(0xFFFFFF)).line_width(px(1.5 * inv_z))
-      .begin_path().arc(px(ax), px(ay), px(r), radians(0.0), radians(TAU)).fill().stroke();
+    p = p
+      .fill_color(accent)
+      .stroke_color(rgb_const(0xFFFFFF))
+      .line_width(px(1.5 * inv_z))
+      .begin_path()
+      .arc(px(ax), px(ay), px(r), radians(0.0), radians(TAU))
+      .fill()
+      .stroke();
   }
   p
 }
 
 fn paint_snap_guide(p: Painter, g: &SnapGuide, inv_z: f32, color: Rgba) -> Painter {
-  let (x1, y1, x2, y2) = if g.vertical { (g.coord as f32, g.start as f32, g.coord as f32, g.end as f32) } else { (g.start as f32, g.coord as f32, g.end as f32, g.coord as f32) };
-  p.save().stroke_color(color).line_width(px(1.0 * inv_z)).line_dash(&[px(4.5 * inv_z), px(3.5 * inv_z)])
-    .begin_path().move_to(px(x1), px(y1)).line_to(px(x2), px(y2)).stroke().restore()
+  let (x1, y1, x2, y2) = if g.vertical {
+    (g.coord as f32, g.start as f32, g.coord as f32, g.end as f32)
+  } else {
+    (g.start as f32, g.coord as f32, g.end as f32, g.coord as f32)
+  };
+  p.save()
+    .stroke_color(color)
+    .line_width(px(1.0 * inv_z))
+    .line_dash(&[px(4.5 * inv_z), px(3.5 * inv_z)])
+    .begin_path()
+    .move_to(px(x1), px(y1))
+    .line_to(px(x2), px(y2))
+    .stroke()
+    .restore()
 }
 
 fn paint_pending_connector(p: Painter, pc: &PendingConnector, inv_z: f32, accent: Rgba) -> Painter {
   let (from, to) = (pc.from_world, pc.current_world);
-  let p = p.save().stroke_color(accent).line_width(px(2.0 * inv_z))
-    .begin_path().move_to(px(from[0] as f32), px(from[1] as f32)).line_to(px(to[0] as f32), px(to[1] as f32)).stroke();
+  let p = p
+    .save()
+    .stroke_color(accent)
+    .line_width(px(2.0 * inv_z))
+    .begin_path()
+    .move_to(px(from[0] as f32), px(from[1] as f32))
+    .line_to(px(to[0] as f32), px(to[1] as f32))
+    .stroke();
   paint_arrow_head(p, to, [to[0] - from[0], to[1] - from[1]], accent).restore()
 }
 
 /// Paint any of the 20 technical architecture vector icons directly onto `Painter` (24×24 space).
-fn paint_tech_icon_on_canvas(mut p: Painter, id: &str, left: f32, top: f32, box_size: f32, color: Rgba) -> Painter {
+fn paint_tech_icon_on_canvas(
+  mut p: Painter,
+  id: &str,
+  left: f32,
+  top: f32,
+  box_size: f32,
+  color: Rgba,
+) -> Painter {
   let scale = box_size / 24.0;
-  p = p.save().translate(px(left), px(top)).scale(scale, scale)
-    .stroke_color(color).fill_color(color).line_width(px(1.8)).line_cap(LineCap::Round).line_join(LineJoin::Round);
+  p = p
+    .save()
+    .translate(px(left), px(top))
+    .scale(scale, scale)
+    .stroke_color(color)
+    .fill_color(color)
+    .line_width(px(1.8))
+    .line_cap(LineCap::Round)
+    .line_join(LineJoin::Round);
   let rr = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
   p = match id {
-    "server" => p.begin_path().round_rect(rr(3.0, 4.0, 18.0, 6.0), px(1.5)).round_rect(rr(3.0, 14.0, 18.0, 6.0), px(1.5)).stroke()
-      .begin_path().arc(px(7.0), px(7.0), px(1.1), radians(0.0), radians(TAU)).arc(px(7.0), px(17.0), px(1.1), radians(0.0), radians(TAU)).fill(),
-    "database" => p.begin_path().ellipse(point(px(12.0), px(5.5)), size(px(7.5), px(2.7)), radians(0.0), radians(0.0), radians(TAU), false)
-      .move_to(px(4.5), px(5.5)).line_to(px(4.5), px(18.5)).move_to(px(19.5), px(5.5)).line_to(px(19.5), px(18.5)).stroke()
-      .begin_path().ellipse(point(px(12.0), px(18.5)), size(px(7.5), px(2.7)), radians(0.0), radians(0.0), radians(PI), false).stroke()
-      .begin_path().ellipse(point(px(12.0), px(12.0)), size(px(7.5), px(2.7)), radians(0.0), radians(0.0), radians(PI), false).stroke(),
-    "cache" => p.begin_path().move_to(px(13.0), px(2.0)).line_to(px(4.0), px(14.0)).line_to(px(11.0), px(14.0)).line_to(px(10.0), px(22.0)).line_to(px(20.0), px(10.0)).line_to(px(13.0), px(10.0)).close_path().stroke(),
-    "queue" => p.begin_path().round_rect(rr(3.0, 5.0, 4.0, 14.0), px(1.0)).round_rect(rr(10.0, 5.0, 4.0, 14.0), px(1.0)).round_rect(rr(17.0, 5.0, 4.0, 14.0), px(1.0)).stroke(),
-    "gateway" => p.begin_path().arc(px(12.0), px(12.0), px(8.0), radians(0.0), radians(TAU)).move_to(px(4.0), px(12.0)).line_to(px(20.0), px(12.0)).stroke()
-      .begin_path().ellipse(point(px(12.0), px(12.0)), size(px(4.0), px(8.0)), radians(0.0), radians(0.0), radians(TAU), false).stroke(),
-    "cloud" => p.begin_path().move_to(px(7.0), px(18.0)).line_to(px(17.5), px(18.0))
-      .bezier_curve_to(point(px(21.0), px(18.0)), point(px(21.5), px(11.0)), point(px(17.5), px(10.5)))
-      .bezier_curve_to(point(px(16.5), px(5.5)), point(px(9.0), px(5.5)), point(px(7.6), px(9.5)))
-      .bezier_curve_to(point(px(3.5), px(10.0)), point(px(3.5), px(18.0)), point(px(7.0), px(18.0))).close_path().stroke(),
-    "browser" => p.begin_path().round_rect(rr(3.0, 4.0, 18.0, 16.0), px(2.0)).move_to(px(3.0), px(9.0)).line_to(px(21.0), px(9.0)).stroke()
-      .begin_path().arc(px(6.5), px(6.5), px(0.9), radians(0.0), radians(TAU)).arc(px(9.5), px(6.5), px(0.9), radians(0.0), radians(TAU)).fill(),
-    "mobile" => p.begin_path().round_rect(rr(6.5, 2.5, 11.0, 19.0), px(2.0)).move_to(px(10.5), px(18.5)).line_to(px(13.5), px(18.5)).stroke(),
-    "user" => p.begin_path().arc(px(12.0), px(8.0), px(3.5), radians(0.0), radians(TAU)).stroke()
-      .begin_path().ellipse(point(px(12.0), px(20.0)), size(px(7.0), px(6.0)), radians(0.0), radians(PI), radians(TAU), false).stroke(),
-    "lock" => p.begin_path().round_rect(rr(5.0, 11.0, 14.0, 10.0), px(2.0)).stroke()
-      .begin_path().ellipse(point(px(12.0), px(11.0)), size(px(4.0), px(6.5)), radians(0.0), radians(PI), radians(TAU), false).stroke(),
-    "api" => p.begin_path().move_to(px(8.0), px(7.0)).line_to(px(4.0), px(12.0)).line_to(px(8.0), px(17.0))
-      .move_to(px(16.0), px(7.0)).line_to(px(20.0), px(12.0)).line_to(px(16.0), px(17.0)).move_to(px(13.5), px(5.0)).line_to(px(10.5), px(19.0)).stroke(),
-    "container" => p.begin_path().move_to(px(12.0), px(3.0)).line_to(px(20.0), px(7.5)).line_to(px(20.0), px(16.5)).line_to(px(12.0), px(21.0)).line_to(px(4.0), px(16.5)).line_to(px(4.0), px(7.5)).close_path()
-      .move_to(px(12.0), px(12.0)).line_to(px(20.0), px(7.5)).move_to(px(12.0), px(12.0)).line_to(px(4.0), px(7.5)).move_to(px(12.0), px(12.0)).line_to(px(12.0), px(21.0)).stroke(),
-    "storage" => p.begin_path().round_rect(rr(3.0, 5.0, 18.0, 14.0), px(2.0)).move_to(px(3.0), px(10.0)).line_to(px(21.0), px(10.0)).move_to(px(8.0), px(14.5)).line_to(px(11.5), px(14.5)).stroke(),
-    "ai" => p.begin_path().move_to(px(12.0), px(3.0)).line_to(px(14.2), px(8.8)).line_to(px(20.0), px(11.0)).line_to(px(14.2), px(13.2)).line_to(px(12.0), px(19.0)).line_to(px(9.8), px(13.2)).line_to(px(4.0), px(11.0)).line_to(px(9.8), px(8.8)).close_path().stroke(),
-    "monitor" => p.begin_path().round_rect(rr(3.0, 4.0, 18.0, 12.0), px(2.0))
-      .move_to(px(6.5), px(12.0)).line_to(px(9.5), px(9.0)).line_to(px(12.0), px(11.0)).line_to(px(15.0), px(7.0)).line_to(px(17.5), px(9.0))
-      .move_to(px(8.0), px(20.0)).line_to(px(16.0), px(20.0)).move_to(px(12.0), px(16.0)).line_to(px(12.0), px(20.0)).stroke(),
+    "server" => p
+      .begin_path()
+      .round_rect(rr(3.0, 4.0, 18.0, 6.0), px(1.5))
+      .round_rect(rr(3.0, 14.0, 18.0, 6.0), px(1.5))
+      .stroke()
+      .begin_path()
+      .arc(px(7.0), px(7.0), px(1.1), radians(0.0), radians(TAU))
+      .arc(px(7.0), px(17.0), px(1.1), radians(0.0), radians(TAU))
+      .fill(),
+    "database" => p
+      .begin_path()
+      .ellipse(
+        point(px(12.0), px(5.5)),
+        size(px(7.5), px(2.7)),
+        radians(0.0),
+        radians(0.0),
+        radians(TAU),
+        false,
+      )
+      .move_to(px(4.5), px(5.5))
+      .line_to(px(4.5), px(18.5))
+      .move_to(px(19.5), px(5.5))
+      .line_to(px(19.5), px(18.5))
+      .stroke()
+      .begin_path()
+      .ellipse(
+        point(px(12.0), px(18.5)),
+        size(px(7.5), px(2.7)),
+        radians(0.0),
+        radians(0.0),
+        radians(PI),
+        false,
+      )
+      .stroke()
+      .begin_path()
+      .ellipse(
+        point(px(12.0), px(12.0)),
+        size(px(7.5), px(2.7)),
+        radians(0.0),
+        radians(0.0),
+        radians(PI),
+        false,
+      )
+      .stroke(),
+    "cache" => p
+      .begin_path()
+      .move_to(px(13.0), px(2.0))
+      .line_to(px(4.0), px(14.0))
+      .line_to(px(11.0), px(14.0))
+      .line_to(px(10.0), px(22.0))
+      .line_to(px(20.0), px(10.0))
+      .line_to(px(13.0), px(10.0))
+      .close_path()
+      .stroke(),
+    "queue" => p
+      .begin_path()
+      .round_rect(rr(3.0, 5.0, 4.0, 14.0), px(1.0))
+      .round_rect(rr(10.0, 5.0, 4.0, 14.0), px(1.0))
+      .round_rect(rr(17.0, 5.0, 4.0, 14.0), px(1.0))
+      .stroke(),
+    "gateway" => p
+      .begin_path()
+      .arc(px(12.0), px(12.0), px(8.0), radians(0.0), radians(TAU))
+      .move_to(px(4.0), px(12.0))
+      .line_to(px(20.0), px(12.0))
+      .stroke()
+      .begin_path()
+      .ellipse(
+        point(px(12.0), px(12.0)),
+        size(px(4.0), px(8.0)),
+        radians(0.0),
+        radians(0.0),
+        radians(TAU),
+        false,
+      )
+      .stroke(),
+    "cloud" => p
+      .begin_path()
+      .move_to(px(7.0), px(18.0))
+      .line_to(px(17.5), px(18.0))
+      .bezier_curve_to(
+        point(px(21.0), px(18.0)),
+        point(px(21.5), px(11.0)),
+        point(px(17.5), px(10.5)),
+      )
+      .bezier_curve_to(
+        point(px(16.5), px(5.5)),
+        point(px(9.0), px(5.5)),
+        point(px(7.6), px(9.5)),
+      )
+      .bezier_curve_to(
+        point(px(3.5), px(10.0)),
+        point(px(3.5), px(18.0)),
+        point(px(7.0), px(18.0)),
+      )
+      .close_path()
+      .stroke(),
+    "browser" => p
+      .begin_path()
+      .round_rect(rr(3.0, 4.0, 18.0, 16.0), px(2.0))
+      .move_to(px(3.0), px(9.0))
+      .line_to(px(21.0), px(9.0))
+      .stroke()
+      .begin_path()
+      .arc(px(6.5), px(6.5), px(0.9), radians(0.0), radians(TAU))
+      .arc(px(9.5), px(6.5), px(0.9), radians(0.0), radians(TAU))
+      .fill(),
+    "mobile" => p
+      .begin_path()
+      .round_rect(rr(6.5, 2.5, 11.0, 19.0), px(2.0))
+      .move_to(px(10.5), px(18.5))
+      .line_to(px(13.5), px(18.5))
+      .stroke(),
+    "user" => p
+      .begin_path()
+      .arc(px(12.0), px(8.0), px(3.5), radians(0.0), radians(TAU))
+      .stroke()
+      .begin_path()
+      .ellipse(
+        point(px(12.0), px(20.0)),
+        size(px(7.0), px(6.0)),
+        radians(0.0),
+        radians(PI),
+        radians(TAU),
+        false,
+      )
+      .stroke(),
+    "lock" => p
+      .begin_path()
+      .round_rect(rr(5.0, 11.0, 14.0, 10.0), px(2.0))
+      .stroke()
+      .begin_path()
+      .ellipse(
+        point(px(12.0), px(11.0)),
+        size(px(4.0), px(6.5)),
+        radians(0.0),
+        radians(PI),
+        radians(TAU),
+        false,
+      )
+      .stroke(),
+    "api" => p
+      .begin_path()
+      .move_to(px(8.0), px(7.0))
+      .line_to(px(4.0), px(12.0))
+      .line_to(px(8.0), px(17.0))
+      .move_to(px(16.0), px(7.0))
+      .line_to(px(20.0), px(12.0))
+      .line_to(px(16.0), px(17.0))
+      .move_to(px(13.5), px(5.0))
+      .line_to(px(10.5), px(19.0))
+      .stroke(),
+    "container" => p
+      .begin_path()
+      .move_to(px(12.0), px(3.0))
+      .line_to(px(20.0), px(7.5))
+      .line_to(px(20.0), px(16.5))
+      .line_to(px(12.0), px(21.0))
+      .line_to(px(4.0), px(16.5))
+      .line_to(px(4.0), px(7.5))
+      .close_path()
+      .move_to(px(12.0), px(12.0))
+      .line_to(px(20.0), px(7.5))
+      .move_to(px(12.0), px(12.0))
+      .line_to(px(4.0), px(7.5))
+      .move_to(px(12.0), px(12.0))
+      .line_to(px(12.0), px(21.0))
+      .stroke(),
+    "storage" => p
+      .begin_path()
+      .round_rect(rr(3.0, 5.0, 18.0, 14.0), px(2.0))
+      .move_to(px(3.0), px(10.0))
+      .line_to(px(21.0), px(10.0))
+      .move_to(px(8.0), px(14.5))
+      .line_to(px(11.5), px(14.5))
+      .stroke(),
+    "ai" => p
+      .begin_path()
+      .move_to(px(12.0), px(3.0))
+      .line_to(px(14.2), px(8.8))
+      .line_to(px(20.0), px(11.0))
+      .line_to(px(14.2), px(13.2))
+      .line_to(px(12.0), px(19.0))
+      .line_to(px(9.8), px(13.2))
+      .line_to(px(4.0), px(11.0))
+      .line_to(px(9.8), px(8.8))
+      .close_path()
+      .stroke(),
+    "monitor" => p
+      .begin_path()
+      .round_rect(rr(3.0, 4.0, 18.0, 12.0), px(2.0))
+      .move_to(px(6.5), px(12.0))
+      .line_to(px(9.5), px(9.0))
+      .line_to(px(12.0), px(11.0))
+      .line_to(px(15.0), px(7.0))
+      .line_to(px(17.5), px(9.0))
+      .move_to(px(8.0), px(20.0))
+      .line_to(px(16.0), px(20.0))
+      .move_to(px(12.0), px(16.0))
+      .line_to(px(12.0), px(20.0))
+      .stroke(),
     "cdn" => {
-      let mut q = p.begin_path().arc(px(12.0), px(12.0), px(2.8), radians(0.0), radians(TAU)).stroke();
+      let mut q = p
+        .begin_path()
+        .arc(px(12.0), px(12.0), px(2.8), radians(0.0), radians(TAU))
+        .stroke();
       for (cx, cy) in [(5.0f32, 6.0), (19.0, 6.0), (5.0, 18.0), (19.0, 18.0)] {
-        q = q.begin_path().arc(px(cx), px(cy), px(1.8), radians(0.0), radians(TAU))
+        q = q
+          .begin_path()
+          .arc(px(cx), px(cy), px(1.8), radians(0.0), radians(TAU))
           .move_to(px(cx + (12.0 - cx) * 0.25), px(cy + (12.0 - cy) * 0.25))
-          .line_to(px(cx + (12.0 - cx) * 0.65), px(cy + (12.0 - cy) * 0.65)).stroke();
+          .line_to(px(cx + (12.0 - cx) * 0.65), px(cy + (12.0 - cy) * 0.65))
+          .stroke();
       }
       q
     }
     "lb" => {
-      let mut q = p.begin_path().arc(px(5.0), px(12.0), px(2.2), radians(0.0), radians(TAU)).stroke();
+      let mut q = p
+        .begin_path()
+        .arc(px(5.0), px(12.0), px(2.2), radians(0.0), radians(TAU))
+        .stroke();
       for ny in [6.0f32, 12.0, 18.0] {
-        q = q.begin_path().arc(px(19.0), px(ny), px(2.0), radians(0.0), radians(TAU)).move_to(px(7.2), px(12.0)).line_to(px(17.0), px(ny)).stroke();
+        q = q
+          .begin_path()
+          .arc(px(19.0), px(ny), px(2.0), radians(0.0), radians(TAU))
+          .move_to(px(7.2), px(12.0))
+          .line_to(px(17.0), px(ny))
+          .stroke();
       }
       q
     }
-    "firewall" => p.begin_path().move_to(px(12.0), px(3.0)).line_to(px(19.0), px(6.0)).line_to(px(19.0), px(11.5))
-      .bezier_curve_to(point(px(19.0), px(16.0)), point(px(16.0), px(19.5)), point(px(12.0), px(21.0)))
-      .bezier_curve_to(point(px(8.0), px(19.5)), point(px(5.0), px(16.0)), point(px(5.0), px(11.5)))
-      .line_to(px(5.0), px(6.0)).close_path().stroke(),
-    "worker" => p.begin_path().arc(px(12.0), px(12.0), px(3.4), radians(0.0), radians(TAU)).stroke()
-      .line_width(px(1.4)).begin_path().arc(px(12.0), px(12.0), px(7.2), radians(0.0), radians(TAU)).stroke(),
-    "doc" => p.begin_path().move_to(px(6.0), px(3.0)).line_to(px(14.0), px(3.0)).line_to(px(18.0), px(7.0)).line_to(px(18.0), px(21.0)).line_to(px(6.0), px(21.0)).close_path()
-      .move_to(px(9.0), px(11.5)).line_to(px(15.0), px(11.5)).move_to(px(9.0), px(15.5)).line_to(px(15.0), px(15.5)).stroke(),
-    _ => p.begin_path().round_rect(rr(4.0, 4.0, 16.0, 16.0), px(3.0)).stroke(),
+    "firewall" => p
+      .begin_path()
+      .move_to(px(12.0), px(3.0))
+      .line_to(px(19.0), px(6.0))
+      .line_to(px(19.0), px(11.5))
+      .bezier_curve_to(
+        point(px(19.0), px(16.0)),
+        point(px(16.0), px(19.5)),
+        point(px(12.0), px(21.0)),
+      )
+      .bezier_curve_to(
+        point(px(8.0), px(19.5)),
+        point(px(5.0), px(16.0)),
+        point(px(5.0), px(11.5)),
+      )
+      .line_to(px(5.0), px(6.0))
+      .close_path()
+      .stroke(),
+    "worker" => p
+      .begin_path()
+      .arc(px(12.0), px(12.0), px(3.4), radians(0.0), radians(TAU))
+      .stroke()
+      .line_width(px(1.4))
+      .begin_path()
+      .arc(px(12.0), px(12.0), px(7.2), radians(0.0), radians(TAU))
+      .stroke(),
+    "doc" => p
+      .begin_path()
+      .move_to(px(6.0), px(3.0))
+      .line_to(px(14.0), px(3.0))
+      .line_to(px(18.0), px(7.0))
+      .line_to(px(18.0), px(21.0))
+      .line_to(px(6.0), px(21.0))
+      .close_path()
+      .move_to(px(9.0), px(11.5))
+      .line_to(px(15.0), px(11.5))
+      .move_to(px(9.0), px(15.5))
+      .line_to(px(15.0), px(15.5))
+      .stroke(),
+    _ => p
+      .begin_path()
+      .round_rect(rr(4.0, 4.0, 16.0, 16.0), px(3.0))
+      .stroke(),
   };
   p.restore()
 }
@@ -2071,8 +3866,10 @@ const ICON_SERVER: &str = r##"<rect x="3" y="3.8" width="14" height="5" rx="1.2"
 const ICON_STICKY: &str = r##"<path d="M4 3.5H16V12.5L12.5 16H4Z"/><path d="M12.5 16V12.5H16"/>"##;
 const ICON_TEXT: &str = r##"<path d="M4.5 5.5H15.5M10 5.5V15.5M7.5 15.5H12.5"/>"##;
 const ICON_CONNECTOR: &str = r##"<circle cx="4.8" cy="15.2" r="1.8"/><circle cx="15.2" cy="4.8" r="1.8"/><path d="M6.2 13.8L13.8 6.2"/>"##;
-const ICON_PEN: &str = r##"<path d="M3.5 14.5C5.5 9.5 7.5 13.5 10 9.5C12.5 5.5 14.5 11.5 16.5 6.5"/>"##;
-const ICON_FRAME: &str = r##"<path d="M3.5 6.5V3.5H6.5M13.5 3.5H16.5V6.5M16.5 13.5V16.5H13.5M6.5 16.5H3.5V13.5"/>"##;
+const ICON_PEN: &str =
+  r##"<path d="M3.5 14.5C5.5 9.5 7.5 13.5 10 9.5C12.5 5.5 14.5 11.5 16.5 6.5"/>"##;
+const ICON_FRAME: &str =
+  r##"<path d="M3.5 6.5V3.5H6.5M13.5 3.5H16.5V6.5M16.5 13.5V16.5H13.5M6.5 16.5H3.5V13.5"/>"##;
 const ICON_MINDMAP: &str = r##"<rect x="2.5" y="7.8" width="4.8" height="4.4" rx="1"/><rect x="12.5" y="3.5" width="5" height="3.8" rx="1"/><rect x="12.5" y="12.7" width="5" height="3.8" rx="1"/><path d="M7.3 10H10V5.4H12.5M10 10V14.6H12.5"/>"##;
 const ICON_DRAW: &str = r##"<path d="M13.8 4.2L15.8 6.2L7.2 14.8L4.2 15.8L5.2 12.8Z"/>"##;
 const ICON_WAND: &str = r##"<path d="M4 16L13 7M12 4V6M16 8H14M14.8 5.2L13.4 6.6M8 4.5V6"/>"##;
@@ -2083,30 +3880,58 @@ fn dock_svg(size_px: f32, color: &str, inner: &str) -> Svg {
   let markup = format!(
     r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"##
   );
-  svg(ImageSrc::svg_markup(&markup)).w(px(size_px)).h(px(size_px))
+  svg(ImageSrc::svg_markup(&markup))
+    .w(px(size_px))
+    .h(px(size_px))
 }
 
 fn mini_shape_svg(kind: &str, fill: &str, stroke: &str) -> Svg {
   let body = match kind {
-    "rect" => format!(r#"<rect x="2" y="2" width="30" height="18" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#),
-    "ellipse" => format!(r#"<ellipse cx="17" cy="11" rx="15" ry="9" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#),
-    "diamond" => format!(r#"<polygon points="17,1.5 32.5,11 17,20.5 1.5,11" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#),
-    "pill" => format!(r#"<rect x="2" y="2" width="30" height="18" rx="9" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#),
-    "triangle" => format!(r#"<polygon points="17,2 32,20 2,20" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#),
-    "parallelogram" => format!(r#"<polygon points="7,2 32,2 27,20 2,20" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#),
-    "hexagon" => format!(r#"<polygon points="8,2 26,2 32,11 26,20 8,20 2,11" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#),
-    "cylinder" => format!(r#"<path d="M3,5 A14,3.5 0 0 1 31,5 L31,17 A14,3.5 0 0 1 3,17 Z" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/><ellipse cx="17" cy="5" rx="14" ry="3.5" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/>"#),
-    "document" => format!(r#"<path d="M2,2 H32 V17 Q24.5,14 17,17 Q9.5,20 2,17 Z" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/>"#),
-    "cloud" => format!(r#"<path d="M9,18 H26 C31,18 31,11 26,10 C25,5 15,5 13,9 C6,9 5,18 9,18 Z" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/>"#),
-    "sticky" => format!(r#"<path d="M3,2 H31 V15 L25,20 H3 Z" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/><path d="M25,20 V15 H31" fill="none" stroke="{stroke}" stroke-width="1.2"/>"#),
-    _ => format!(r#"<rect x="2" y="2" width="30" height="18" rx="4" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#),
+    "rect" => format!(
+      r#"<rect x="2" y="2" width="30" height="18" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#
+    ),
+    "ellipse" => format!(
+      r#"<ellipse cx="17" cy="11" rx="15" ry="9" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#
+    ),
+    "diamond" => format!(
+      r#"<polygon points="17,1.5 32.5,11 17,20.5 1.5,11" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#
+    ),
+    "pill" => format!(
+      r#"<rect x="2" y="2" width="30" height="18" rx="9" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#
+    ),
+    "triangle" => format!(
+      r#"<polygon points="17,2 32,20 2,20" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#
+    ),
+    "parallelogram" => format!(
+      r#"<polygon points="7,2 32,2 27,20 2,20" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#
+    ),
+    "hexagon" => format!(
+      r#"<polygon points="8,2 26,2 32,11 26,20 8,20 2,11" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#
+    ),
+    "cylinder" => format!(
+      r#"<path d="M3,5 A14,3.5 0 0 1 31,5 L31,17 A14,3.5 0 0 1 3,17 Z" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/><ellipse cx="17" cy="5" rx="14" ry="3.5" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/>"#
+    ),
+    "document" => format!(
+      r#"<path d="M2,2 H32 V17 Q24.5,14 17,17 Q9.5,20 2,17 Z" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/>"#
+    ),
+    "cloud" => format!(
+      r#"<path d="M9,18 H26 C31,18 31,11 26,10 C25,5 15,5 13,9 C6,9 5,18 9,18 Z" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/>"#
+    ),
+    "sticky" => format!(
+      r#"<path d="M3,2 H31 V15 L25,20 H3 Z" fill="{fill}" stroke="{stroke}" stroke-width="1.4"/><path d="M25,20 V15 H31" fill="none" stroke="{stroke}" stroke-width="1.2"/>"#
+    ),
+    _ => format!(
+      r#"<rect x="2" y="2" width="30" height="18" rx="4" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#
+    ),
   };
-  let markup = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34 22">{body}</svg>"#);
+  let markup =
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34 22">{body}</svg>"#);
   svg(ImageSrc::svg_markup(&markup)).w(px(34.0)).h(px(22.0))
 }
 
 fn mini_tech_icon_svg(id: &str, stroke: &str) -> Svg {
-  let inner = tech_icon_svg_inner(id).unwrap_or(r#"<rect x="4" y="4" width="16" height="16" rx="3"/>"#);
+  let inner =
+    tech_icon_svg_inner(id).unwrap_or(r#"<rect x="4" y="4" width="16" height="16" rx="3"/>"#);
   let markup = format!(
     r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"##
   );
@@ -2118,14 +3943,22 @@ fn mini_tech_icon_svg(id: &str, stroke: &str) -> Svg {
 // ============================================================================
 
 fn polyline_midpoint(pts: &[[f64; 2]]) -> [f64; 2] {
-  let total: f64 = pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
-  if total < 1e-3 { return pts[0]; }
+  let total: f64 = pts
+    .windows(2)
+    .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+    .sum();
+  if total < 1e-3 {
+    return pts[0];
+  }
   let (half, mut acc) = (total * 0.5, 0.0);
   for w in pts.windows(2) {
     let seg = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
     if acc + seg >= half && seg > 1e-3 {
       let r = (half - acc) / seg;
-      return [w[0][0] + (w[1][0] - w[0][0]) * r, w[0][1] + (w[1][1] - w[0][1]) * r];
+      return [
+        w[0][0] + (w[1][0] - w[0][0]) * r,
+        w[0][1] + (w[1][1] - w[0][1]) * r,
+      ];
     }
     acc += seg;
   }
@@ -2135,29 +3968,63 @@ fn polyline_midpoint(pts: &[[f64; 2]]) -> [f64; 2] {
 fn wrap_text_lines(text: &str, max_width: f32, font_size: f32) -> Vec<String> {
   let mut lines = Vec::new();
   for para in text.split('\n') {
-    if para.is_empty() { lines.push(String::new()); continue; }
+    if para.is_empty() {
+      lines.push(String::new());
+      continue;
+    }
     let (mut cur, mut cur_w) = (String::new(), 0.0f32);
     for ch in para.chars() {
-      let cw = if ch.is_ascii() { font_size * 0.56 } else { font_size * 1.02 };
-      if cur_w + cw > max_width && !cur.is_empty() { lines.push(std::mem::take(&mut cur)); cur_w = 0.0; }
+      let cw = if ch.is_ascii() {
+        font_size * 0.56
+      } else {
+        font_size * 1.02
+      };
+      if cur_w + cw > max_width && !cur.is_empty() {
+        lines.push(std::mem::take(&mut cur));
+        cur_w = 0.0;
+      }
       cur.push(ch);
       cur_w += cw;
     }
-    if !cur.is_empty() { lines.push(cur); }
+    if !cur.is_empty() {
+      lines.push(cur);
+    }
   }
-  if lines.is_empty() { lines.push(String::new()); }
+  if lines.is_empty() {
+    lines.push(String::new());
+  }
   lines
 }
 
 fn parse_hex_rgba(raw: &str) -> Option<Rgba> {
   let hex = raw.trim().strip_prefix('#')?;
   let (r, g, b, a) = match hex.len() {
-    3 => (u8::from_str_radix(&hex[0..1], 16).ok()? * 17, u8::from_str_radix(&hex[1..2], 16).ok()? * 17, u8::from_str_radix(&hex[2..3], 16).ok()? * 17, 255),
-    6 => (u8::from_str_radix(&hex[0..2], 16).ok()?, u8::from_str_radix(&hex[2..4], 16).ok()?, u8::from_str_radix(&hex[4..6], 16).ok()?, 255),
-    8 => (u8::from_str_radix(&hex[0..2], 16).ok()?, u8::from_str_radix(&hex[2..4], 16).ok()?, u8::from_str_radix(&hex[4..6], 16).ok()?, u8::from_str_radix(&hex[6..8], 16).ok()?),
+    3 => (
+      u8::from_str_radix(&hex[0..1], 16).ok()? * 17,
+      u8::from_str_radix(&hex[1..2], 16).ok()? * 17,
+      u8::from_str_radix(&hex[2..3], 16).ok()? * 17,
+      255,
+    ),
+    6 => (
+      u8::from_str_radix(&hex[0..2], 16).ok()?,
+      u8::from_str_radix(&hex[2..4], 16).ok()?,
+      u8::from_str_radix(&hex[4..6], 16).ok()?,
+      255,
+    ),
+    8 => (
+      u8::from_str_radix(&hex[0..2], 16).ok()?,
+      u8::from_str_radix(&hex[2..4], 16).ok()?,
+      u8::from_str_radix(&hex[4..6], 16).ok()?,
+      u8::from_str_radix(&hex[6..8], 16).ok()?,
+    ),
     _ => return None,
   };
-  Some(Rgba { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a: f32::from(a) / 255.0 })
+  Some(Rgba {
+    r: f32::from(r) / 255.0,
+    g: f32::from(g) / 255.0,
+    b: f32::from(b) / 255.0,
+    a: f32::from(a) / 255.0,
+  })
 }
 
 #[cfg(test)]
@@ -2171,11 +4038,17 @@ mod tests {
     let mut session = BoardSession::new(base.clone());
     let n0_id = base.nodes[0].id.clone();
     session.dispatch(BoardCommand::SetNodeText {
-      node_id: n0_id.clone(), text: "本地修改标题".into(), measured_height: None,
+      node_id: n0_id.clone(),
+      text: "本地修改标题".into(),
+      measured_height: None,
     });
     let mut remote = base.clone();
     remote.nodes[0].x = 420.0;
-    assert!(merge_session_with_remote(&mut session, &base_json, &remote.to_compact_json()));
+    assert!(merge_session_with_remote(
+      &mut session,
+      &base_json,
+      &remote.to_compact_json()
+    ));
     let n0 = session.node_by_id(&n0_id).unwrap();
     assert_eq!(n0.text, "本地修改标题");
     assert!((n0.x - 420.0).abs() < 1e-6);
@@ -2194,7 +4067,11 @@ mod tests {
     assert_eq!(BOARD_SHAPES.len(), 12);
     assert_eq!(BOARD_TECH_ICONS.len(), 20);
     for icon in BOARD_TECH_ICONS {
-      assert!(tech_icon_svg_inner(icon.id).is_some(), "missing svg for {}", icon.id);
+      assert!(
+        tech_icon_svg_inner(icon.id).is_some(),
+        "missing svg for {}",
+        icon.id
+      );
     }
   }
 
@@ -2202,17 +4079,35 @@ mod tests {
   fn paint_board_renders_all_node_kinds_and_overlays_without_panicking() {
     let mut session = BoardSession::new(BoardSnapshot::template_flowchart());
     session.dispatch(BoardCommand::AddNode {
-      world_x: 100.0, world_y: 100.0, kind: "icon_card".into(), icon: Some("database".into()),
-      text: Some("Postgres".into()), width: None, height: None,
-      fill: Some("#F5F0FF".into()), stroke: Some("#8250DF".into()), start_editing: false,
+      world_x: 100.0,
+      world_y: 100.0,
+      kind: "icon_card".into(),
+      icon: Some("database".into()),
+      text: Some("Postgres".into()),
+      width: None,
+      height: None,
+      fill: Some("#F5F0FF".into()),
+      stroke: Some("#8250DF".into()),
+      start_editing: false,
     });
     session.dispatch(BoardCommand::AddNode {
-      world_x: 200.0, world_y: 200.0, kind: "frame".into(), icon: None,
-      text: Some("分组".into()), width: None, height: None, fill: None, stroke: None, start_editing: false,
+      world_x: 200.0,
+      world_y: 200.0,
+      kind: "frame".into(),
+      icon: None,
+      text: Some("分组".into()),
+      width: None,
+      height: None,
+      fill: None,
+      stroke: None,
+      start_editing: false,
     });
     let mut mind_session = BoardSession::new(BoardSnapshot::template_mindmap());
     let root_id = mind_session.snapshot().nodes[0].id.clone();
-    mind_session.dispatch(BoardCommand::SelectNode { id: root_id.clone(), additive: false });
+    mind_session.dispatch(BoardCommand::SelectNode {
+      id: root_id.clone(),
+      additive: false,
+    });
     let _ = paint_board(&session, false, (1280.0, 800.0));
     let _ = paint_board(&session, true, (1280.0, 800.0));
     let _ = paint_board(&mind_session, false, (1280.0, 800.0));
@@ -2224,7 +4119,9 @@ mod tests {
   fn paint_board_uses_batched_dot_grid_and_no_gpu_shadow_blur() {
     use nsh_core::canvas::CanvasOp;
     let mut s = BoardSession::from_json(&mica_board::starter_board_json("whiteboard"));
-    s.dispatch(BoardCommand::FitToContent { viewport: Some([1920.0, 1080.0]) });
+    s.dispatch(BoardCommand::FitToContent {
+      viewport: Some([1920.0, 1080.0]),
+    });
     let drawing = paint_board(&s, false, (1920.0, 1080.0)).finish();
     assert!(
       drawing.ops.len() < 300,
@@ -2232,7 +4129,10 @@ mod tests {
       drawing.ops.len()
     );
     assert!(
-      !drawing.ops.iter().any(|op| matches!(op, CanvasOp::ShadowBlur(_))),
+      !drawing
+        .ops
+        .iter()
+        .any(|op| matches!(op, CanvasOp::ShadowBlur(_))),
       "paint_board must not emit Direct2D GPU ShadowBlur effect ops per frame"
     );
   }
@@ -2271,14 +4171,21 @@ mod tests {
       .items
       .iter()
       .find_map(|item| match item {
-        MountItem::Create { id, kind: ViewKind::Canvas, .. } => Some(*id),
+        MountItem::Create {
+          id,
+          kind: ViewKind::Canvas,
+          ..
+        } => Some(*id),
         _ => None,
       })
       .expect("board-canvas node id");
     core.component_event(
       canvas_id,
       EventKind::Layout,
-      &EventPayload::Layout(Bounds::new(point(px(0.0), px(50.0)), size(px(1280.0), px(770.0)))),
+      &EventPayload::Layout(Bounds::new(
+        point(px(0.0), px(50.0)),
+        size(px(1280.0), px(770.0)),
+      )),
     );
     let _ = core.commit();
 
@@ -2290,7 +4197,11 @@ mod tests {
       let p0 = s.world_to_screen([n0.x + n0.w * 0.5, n0.y + n0.h * 0.5]);
       let pb = s.world_to_screen([n0.x + n0.w * 0.5, n0.y + n0.h]);
       let p1 = s.world_to_screen([n1.x + n1.w * 0.5, n1.y + n1.h * 0.5]);
-      ((p0[0] as f32, p0[1] as f32), (pb[0] as f32, pb[1] as f32), (p1[0] as f32, p1[1] as f32))
+      (
+        (p0[0] as f32, p0[1] as f32),
+        (pb[0] as f32, pb[1] as f32),
+        (p1[0] as f32, p1[1] as f32),
+      )
     };
 
     // 1. Click node 0, then drag connector from bottom port to node 1 (selects new edge).
@@ -2343,8 +4254,15 @@ mod tests {
         )),
       );
       if let Some(b) = core.commit() {
-        let creates = b.items.iter().filter(|i| matches!(i, MountItem::Create { .. })).count();
-        assert_eq!(creates, 0, "PointerMove during connector drag must never rebuild UI chrome/inspector");
+        let creates = b
+          .items
+          .iter()
+          .filter(|i| matches!(i, MountItem::Create { .. }))
+          .count();
+        assert_eq!(
+          creates, 0,
+          "PointerMove during connector drag must never rebuild UI chrome/inspector"
+        );
       }
     }
     core.component_event(
@@ -2358,12 +4276,19 @@ mod tests {
       )),
     );
     let _ = core.commit();
-    assert!(sess.borrow().selected_edge_id().is_some(), "connector drag must select created edge");
+    assert!(
+      sess.borrow().selected_edge_id().is_some(),
+      "connector drag must select created edge"
+    );
 
     // 2. Repeatedly hover over and away from node 0 while edge inspector is open:
     //    must emit ZERO UI node creates/deletes (canvas repaint only).
     for round in 0..6 {
-      let (hx, hy) = if round % 2 == 0 { n0_screen } else { (5.0, 5.0) };
+      let (hx, hy) = if round % 2 == 0 {
+        n0_screen
+      } else {
+        (5.0, 5.0)
+      };
       core.component_event(
         canvas_id,
         EventKind::MouseMove,
@@ -2375,10 +4300,24 @@ mod tests {
         )),
       );
       let b = core.commit().expect("hover change repaints canvas");
-      let creates = b.items.iter().filter(|i| matches!(i, MountItem::Create { .. })).count();
-      let deletes = b.items.iter().filter(|i| matches!(i, MountItem::Delete { .. })).count();
-      assert_eq!(creates, 0, "hover round {round} must not recreate inspector/dock views");
-      assert_eq!(deletes, 0, "hover round {round} must not delete inspector/dock views");
+      let creates = b
+        .items
+        .iter()
+        .filter(|i| matches!(i, MountItem::Create { .. }))
+        .count();
+      let deletes = b
+        .items
+        .iter()
+        .filter(|i| matches!(i, MountItem::Delete { .. }))
+        .count();
+      assert_eq!(
+        creates, 0,
+        "hover round {round} must not recreate inspector/dock views"
+      );
+      assert_eq!(
+        deletes, 0,
+        "hover round {round} must not delete inspector/dock views"
+      );
     }
 
     // 3. Stale gesture auto-recovery: start drag on node 1 (avoids double-tap on node 0),

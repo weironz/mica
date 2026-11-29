@@ -44,7 +44,11 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.wait_for("从 Notion 导入").unwrap();
   app.wait_for("Markdown & CSV").unwrap();
   assert!(
-    !app.screen().texts().iter().any(|t| t.contains("从 ZIP 导入(") || t.contains("从 Notion 导入(")),
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("从 ZIP 导入(") || t.contains("从 Notion 导入(")),
     "workspace import items must not use cramped parenthesized labels: {:?}",
     app.screen().texts()
   );
@@ -54,20 +58,30 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.press("id:new-folder-btn").unwrap();
   app.wait_for("新文件夹").unwrap();
   assert!(
-    !app.screen().texts().iter().any(|t| t.starts_with("文件夹 ") || t.starts_with("新文件夹 ")),
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.starts_with("文件夹 ") || t.starts_with("新文件夹 ")),
     "new folder name must not include a numeric suffix: {:?}",
     app.screen().texts()
   );
   app.press("id:new-page-btn").unwrap();
   app.wait_for("新页面").unwrap();
   assert!(
-    !app.screen().texts().iter().any(|t| t.starts_with("新页面 ")),
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.starts_with("新页面 ")),
     "new page name must not include a numeric suffix: {:?}",
     app.screen().texts()
   );
 
   // 6. Rename active page via borderless large title (new page starts with empty input + gray placeholder)
-  app.type_text("id:page-title-input", "纯Rust架构设计").unwrap();
+  app
+    .type_text("id:page-title-input", "纯Rust架构设计")
+    .unwrap();
   app.wait_for("纯Rust架构设计").unwrap();
   assert!(
     !app.shows("新页面纯Rust架构设计"),
@@ -97,14 +111,18 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.press("id:board-add-sibling").unwrap();
   app.press("id:board-layout").unwrap();
   app.press("id:board-edit-label").unwrap();
-  app.type_text("id:board-node-text-input", "核心节点").unwrap();
+  app
+    .type_text("id:board-node-text-input", "核心节点")
+    .unwrap();
   app.press("id:board-edit-done").unwrap();
   app.press("id:board-export-svg").unwrap();
   app.press("id:board-undo").unwrap();
 
   // 10. Floating Search Modal opens over workspace, finds hit, and opens document
   app.press("id:open-search-btn").unwrap();
-  app.wait_for("输入关键词实时检索当前工作区全部文档").unwrap();
+  app
+    .wait_for("输入关键词实时检索当前工作区全部文档")
+    .unwrap();
   app.type_text("id:search-query-input", "纯Rust").unwrap();
   app.wait_for("找到 1 条与 \"纯Rust\" 相关的结果").unwrap();
   app.press("id:search-hit-0").unwrap();
@@ -142,7 +160,6 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.wait_for("回收站是空的").unwrap();
   app.press("id:settings-close-btn").unwrap();
 }
-
 
 #[test]
 fn flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips() {
@@ -222,7 +239,6 @@ fn flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips() {
   app.press("id:settings-close-btn").unwrap();
 }
 
-
 #[test]
 fn regression_capability_gaps_closed() {
   let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
@@ -233,7 +249,9 @@ fn regression_capability_gaps_closed() {
   // 1. Starter page's unfocused Rust code block renders syntax-highlighted preview cleanly (CAP-06-10).
   app.wait_for("欢迎使用 Mica").unwrap();
   app.wait_for("id:node-view-code-block").unwrap();
-  app.wait_for("fn main() {\n    println!(\"Hello from Mica Pure Rust!\");\n}").unwrap();
+  app
+    .wait_for("fn main() {\n    println!(\"Hello from Mica Pure Rust!\");\n}")
+    .unwrap();
 
   // 2. Focus code block -> `⋯` menu -> `编辑标题` -> inline bottom title input -> persists `code-block-caption` (CAP-06-06).
   app.press("id:code-block-editor").unwrap();
@@ -242,7 +260,9 @@ fn regression_capability_gaps_closed() {
   app.wait_for("id:code-menu-title").unwrap();
   app.press("id:code-menu-title").unwrap();
   app.wait_for("id:code-title-input").unwrap();
-  app.type_text("id:code-title-input", "main.rs 示例").unwrap();
+  app
+    .type_text("id:code-title-input", "main.rs 示例")
+    .unwrap();
   app.press("保存").unwrap();
   app.wait_for("id:code-block-caption").unwrap();
   app.wait_for("main.rs 示例").unwrap();
@@ -261,10 +281,12 @@ fn regression_capability_gaps_closed() {
   app.wait_for("id:table-cell-input-0-0-1").unwrap();
   app.press_key("escape").unwrap();
   app
-    .wait_for_gone("id:table-cell-input-0-0-1", std::time::Duration::from_millis(600))
+    .wait_for_gone(
+      "id:table-cell-input-0-0-1",
+      std::time::Duration::from_millis(600),
+    )
     .unwrap();
 }
-
 
 #[test]
 fn regression_board_inspector_never_collapses_empty_after_edit_and_drag() {
@@ -300,7 +322,12 @@ fn regression_board_inspector_never_collapses_empty_after_edit_and_drag() {
   app.wait_for("id:board-node-dashed").unwrap();
 
   // Drag on canvas and verify inspector remains valid (or cleanly absent if deselected)
-  app.drag("id:board-canvas", nsh_core::geometry::point(px(120.0), px(60.0))).unwrap();
+  app
+    .drag(
+      "id:board-canvas",
+      nsh_core::geometry::point(px(120.0), px(60.0)),
+    )
+    .unwrap();
   if let Some(after) = app
     .screen()
     .layout_nodes()
@@ -314,5 +341,3 @@ fn regression_board_inspector_never_collapses_empty_after_edit_and_drag() {
     );
   }
 }
-
-

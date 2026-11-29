@@ -6,10 +6,7 @@
 use std::rc::Rc;
 
 use nsh_base::{button, input};
-use nsh_core::{
-  geometry::px,
-  prelude::*,
-};
+use nsh_core::{geometry::px, prelude::*};
 
 use crate::{mica_icons, mica_theme::palette};
 
@@ -303,63 +300,61 @@ pub fn global_ai_dialog(state: GlobalAiState, dark_mode: Signal<bool>) -> impl I
                       .border_1()
                       .border_color(move || palette(dark_mode.get()).border_normal)
                       .bg(move || palette(dark_mode.get()).surface_raised)
-                      .child(
-                        scroll().flex_1().min_h(px(0.0)).child(dynamic(move || {
-                          let p = palette(dark_mode.get());
-                          let is_edit = st_box.edit_mode.get()
-                            && st_box.target.get() == AiTarget::CurrentPage;
-                          let diffs = st_box.edit_diffs.get();
-                          if is_edit && !diffs.is_empty() {
-                            let mut col = view().w_full().gap_3();
-                            for entry in diffs {
-                              col = col.child(
-                                view()
-                                  .w_full()
-                                  .gap_1()
-                                  .child(
-                                    text("原文")
-                                      .text_size(px(12.0))
-                                      .font_weight(FontWeight::MEDIUM)
-                                      .text_color(p.text_muted),
-                                  )
-                                  .child(
-                                    text(entry.before)
-                                      .text_size(px(12.5))
-                                      .text_color(p.text_primary),
-                                  )
-                                  .child(
-                                    text("修改后")
-                                      .text_size(px(12.0))
-                                      .font_weight(FontWeight::MEDIUM)
-                                      .text_color(p.text_muted),
-                                  )
-                                  .child(
-                                    text(entry.after)
-                                      .text_size(px(12.5))
-                                      .text_color(p.text_primary),
-                                  ),
-                              );
-                            }
-                            col.into_element()
-                          } else {
-                            let body = st_box.output.get();
-                            let display = if body.is_empty() {
-                              "…".to_string()
-                            } else {
-                              body
-                            };
-                            text(display)
-                              .text_size(px(13.0))
-                              .text_color(p.text_primary)
-                              .into_element()
+                      .child(scroll().flex_1().min_h(px(0.0)).child(dynamic(move || {
+                        let p = palette(dark_mode.get());
+                        let is_edit =
+                          st_box.edit_mode.get() && st_box.target.get() == AiTarget::CurrentPage;
+                        let diffs = st_box.edit_diffs.get();
+                        if is_edit && !diffs.is_empty() {
+                          let mut col = view().w_full().gap_3();
+                          for entry in diffs {
+                            col = col.child(
+                              view()
+                                .w_full()
+                                .gap_1()
+                                .child(
+                                  text("原文")
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text_muted),
+                                )
+                                .child(
+                                  text(entry.before)
+                                    .text_size(px(12.5))
+                                    .text_color(p.text_primary),
+                                )
+                                .child(
+                                  text("修改后")
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text_muted),
+                                )
+                                .child(
+                                  text(entry.after)
+                                    .text_size(px(12.5))
+                                    .text_color(p.text_primary),
+                                ),
+                            );
                           }
-                        })),
-                      ),
+                          col.into_element()
+                        } else {
+                          let body = st_box.output.get();
+                          let display = if body.is_empty() {
+                            "…".to_string()
+                          } else {
+                            body
+                          };
+                          text(display)
+                            .text_size(px(13.0))
+                            .text_color(p.text_primary)
+                            .into_element()
+                        }
+                      }))),
                   )
                   .child(dynamic(move || {
                     let p = palette(dark_mode.get());
-                    let is_edit = st_status.edit_mode.get()
-                      && st_status.target.get() == AiTarget::CurrentPage;
+                    let is_edit =
+                      st_status.edit_mode.get() && st_status.target.get() == AiTarget::CurrentPage;
                     if st_status.streaming.get() {
                       text("生成中…")
                         .text_size(px(12.0))
@@ -381,21 +376,24 @@ pub fn global_ai_dialog(state: GlobalAiState, dark_mode: Signal<bool>) -> impl I
                   }))
               },
             ))
-            .child(when(move || st_err_cond.error.get().is_some(), move || {
-              let err_sig = st_err_body.error;
-              view()
-                .test_id("global-ai-error")
-                .w_full()
-                .px_3()
-                .py_2()
-                .rounded(px(6.0))
-                .bg(move || palette(dark_mode.get()).danger_wash)
-                .child(
-                  text(move || err_sig.get().unwrap_or_default())
-                    .text_size(px(12.5))
-                    .text_color(move || palette(dark_mode.get()).danger),
-                )
-            }))
+            .child(when(
+              move || st_err_cond.error.get().is_some(),
+              move || {
+                let err_sig = st_err_body.error;
+                view()
+                  .test_id("global-ai-error")
+                  .w_full()
+                  .px_3()
+                  .py_2()
+                  .rounded(px(6.0))
+                  .bg(move || palette(dark_mode.get()).danger_wash)
+                  .child(
+                    text(move || err_sig.get().unwrap_or_default())
+                      .text_size(px(12.5))
+                      .text_color(move || palette(dark_mode.get()).danger),
+                  )
+              },
+            ))
             .child(
               // Footer actions
               dynamic(move || {
@@ -403,8 +401,8 @@ pub fn global_ai_dialog(state: GlobalAiState, dark_mode: Signal<bool>) -> impl I
                 let busy = st_actions.is_busy();
                 let done = st_actions.done.get();
                 let has_output = !st_actions.output.get().is_empty();
-                let is_edit = st_actions.edit_mode.get()
-                  && st_actions.target.get() == AiTarget::CurrentPage;
+                let is_edit =
+                  st_actions.edit_mode.get() && st_actions.target.get() == AiTarget::CurrentPage;
 
                 let st_cancel = st_actions.clone();
                 let mut row = view()
@@ -567,7 +565,11 @@ pub fn inline_ai_dialog(state: InlineAiState, dark_mode: Signal<bool>) -> impl I
                       .child(
                         text(preset.label)
                           .text_size(px(12.0))
-                          .text_color(if streaming { p.text_ghost } else { p.text_primary }),
+                          .text_color(if streaming {
+                            p.text_ghost
+                          } else {
+                            p.text_primary
+                          }),
                       ),
                   );
                 }
@@ -637,28 +639,34 @@ pub fn inline_ai_dialog(state: InlineAiState, dark_mode: Signal<bool>) -> impl I
                         ),
                       ),
                   )
-                  .child(when(move || phase_sig.get() == InlineAiPhase::Running, move || {
-                    text("生成中…")
-                      .text_size(px(12.0))
-                      .text_color(move || palette(dark_mode.get()).text_muted)
-                  }))
+                  .child(when(
+                    move || phase_sig.get() == InlineAiPhase::Running,
+                    move || {
+                      text("生成中…")
+                        .text_size(px(12.0))
+                        .text_color(move || palette(dark_mode.get()).text_muted)
+                    },
+                  ))
               },
             ))
-            .child(when(move || st_err_cond.error.get().is_some(), move || {
-              let err_sig = st_err_body.error;
-              view()
-                .test_id("inline-ai-error")
-                .w_full()
-                .px_3()
-                .py_2()
-                .rounded(px(6.0))
-                .bg(move || palette(dark_mode.get()).danger_wash)
-                .child(
-                  text(move || err_sig.get().unwrap_or_default())
-                    .text_size(px(12.5))
-                    .text_color(move || palette(dark_mode.get()).danger),
-                )
-            }))
+            .child(when(
+              move || st_err_cond.error.get().is_some(),
+              move || {
+                let err_sig = st_err_body.error;
+                view()
+                  .test_id("inline-ai-error")
+                  .w_full()
+                  .px_3()
+                  .py_2()
+                  .rounded(px(6.0))
+                  .bg(move || palette(dark_mode.get()).danger_wash)
+                  .child(
+                    text(move || err_sig.get().unwrap_or_default())
+                      .text_size(px(12.5))
+                      .text_color(move || palette(dark_mode.get()).danger),
+                  )
+              },
+            ))
             .child(
               // Footer actions
               dynamic(move || {
@@ -707,7 +715,11 @@ pub fn inline_ai_dialog(state: InlineAiState, dark_mode: Signal<bool>) -> impl I
                 } else {
                   let st_regen = st_actions.clone();
                   let st_below = st_actions.clone();
-                  let insert_label = if allow_replace { "插到下面" } else { "插入" };
+                  let insert_label = if allow_replace {
+                    "插到下面"
+                  } else {
+                    "插入"
+                  };
                   row = row
                     .child(ghost_action_btn(
                       "inline-ai-regenerate",
@@ -775,8 +787,16 @@ fn segment_choice_btn(
     .py_1()
     .rounded(px(6.0))
     .border_1()
-    .border_color(if selected { p.border_strong } else { p.border_normal })
-    .bg(if selected { p.surface_hover } else { p.surface_overlay })
+    .border_color(if selected {
+      p.border_strong
+    } else {
+      p.border_normal
+    })
+    .bg(if selected {
+      p.surface_hover
+    } else {
+      p.surface_overlay
+    })
     .hover(move |s| {
       if enabled {
         s.bg(palette(dark_mode.get_untracked()).surface_hover)
@@ -792,7 +812,11 @@ fn segment_choice_btn(
     .child(
       text(label)
         .text_size(px(12.5))
-        .font_weight(if selected { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+        .font_weight(if selected {
+          FontWeight::MEDIUM
+        } else {
+          FontWeight::NORMAL
+        })
         .text_color(if !enabled {
           p.text_ghost
         } else if selected {
@@ -829,11 +853,11 @@ fn ghost_action_btn(
         on_press();
       }
     })
-    .child(
-      text(label)
-        .text_size(px(13.0))
-        .text_color(if enabled { p.text_primary } else { p.text_ghost }),
-    )
+    .child(text(label).text_size(px(13.0)).text_color(if enabled {
+      p.text_primary
+    } else {
+      p.text_ghost
+    }))
 }
 
 fn primary_action_btn(
