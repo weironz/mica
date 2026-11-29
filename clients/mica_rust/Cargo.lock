@@ -3262,6 +3262,7 @@ name = "mica-board"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "mica-inflate",
  "percent-encoding",
  "roxmltree 0.20.0",
  "serde",
@@ -3322,10 +3323,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mica-inflate"
+version = "0.1.0"
+
+[[package]]
 name = "mica-interchange"
 version = "0.1.0"
 dependencies = [
  "mica-board",
+ "mica-inflate",
  "mica-markdown",
  "mica-md",
  "serde_json",

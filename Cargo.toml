@@ -5,6 +5,7 @@ members = [
   "crates/api-types",
   "crates/app-core",
   "crates/cli",
+  "crates/inflate",
   "crates/infra",
   "crates/interchange",
   "crates/markdown",

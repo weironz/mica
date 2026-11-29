@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::percent_decode_str;
 
-use crate::inflate::{inflate_raw, inflate_zlib};
+use mica_inflate::{inflate, inflate_zlib};
+
+/// Output cap for one compressed draw.io payload (bounds a decompression bomb).
+const MAX_INFLATED_BYTES: usize = 16 * 1024 * 1024;
 use crate::model::{
   BOARD_SCHEMA_VERSION, BoardEdge, BoardNode, BoardSnapshot, EdgeStyle, NodeStyle,
 };
@@ -176,8 +179,8 @@ fn extract_mxfile_from_png(bytes: &[u8]) -> Result<String, DrawioError> {
       && &data[..nul] == b"mxfile"
       && nul + 2 < data.len()
     {
-      let inflated =
-        inflate_zlib(&data[nul + 2..]).map_err(|e| DrawioError::Decode(e.to_string()))?;
+      let inflated = inflate_zlib(&data[nul + 2..], MAX_INFLATED_BYTES)
+        .map_err(|e| DrawioError::Decode(e.to_string()))?;
       let raw = String::from_utf8_lossy(&inflated);
       let decoded = percent_decode_str(&raw).decode_utf8_lossy().into_owned();
       return Ok(decoded);
@@ -195,7 +198,8 @@ fn decode_diagram_payload(encoded: &str) -> Result<String, DrawioError> {
   let compressed = STANDARD
     .decode(&compact)
     .map_err(|e| DrawioError::Decode(e.to_string()))?;
-  let inflated = inflate_raw(&compressed).map_err(|e| DrawioError::Decode(e.to_string()))?;
+  let inflated =
+    inflate(&compressed, 0, MAX_INFLATED_BYTES).map_err(|e| DrawioError::Decode(e.to_string()))?;
   let raw_str = String::from_utf8(inflated).map_err(|e| DrawioError::Decode(e.to_string()))?;
   let decoded = percent_decode_str(&raw_str)
     .decode_utf8()

@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+mica-inflate = { path = "../inflate" }
 serde_json.workspace = true
 # The authoritative Markdown engine — the export tree-zip builder emits each
 # page via `export_markdown_with_assets`. interchange already owns the IMPORT

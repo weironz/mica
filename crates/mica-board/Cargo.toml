@@ -14,6 +14,7 @@ default = []
 crdt = ["dep:yrs"]
 
 [dependencies]
+mica-inflate = { path = "../inflate" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

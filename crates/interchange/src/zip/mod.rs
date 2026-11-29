@@ -1,4 +1,5 @@
-pub mod inflate;
+/// The shared, bounded DEFLATE decoder (`crates/inflate`).
+pub use mica_inflate as inflate;
 pub mod names;
 pub mod reader;
 pub mod writer;

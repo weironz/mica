@@ -2,8 +2,12 @@
 //!
 //! Follows the classic puff.c structure: canonical Huffman decoding with
 //! per-length counts, the three block types (stored / fixed / dynamic), and
-//! LZ77 back-reference copying. Mirrors the (test-verified) Dart
-//! implementation this crate replaces.
+//! LZ77 back-reference copying.
+//!
+//! The repo's only DEFLATE decoder: `mica-interchange` uses [`inflate`] for zip
+//! entries and `mica-board` uses [`inflate_zlib`] / [`inflate`] for draw.io
+//! payloads. Every caller passes an output `limit`; that limit, not the input
+//! size, is what bounds a decompression bomb.
 
 #[derive(Debug)]
 pub struct InflateError(pub &'static str);
@@ -44,6 +48,24 @@ pub fn inflate(input: &[u8], size_hint: usize, limit: usize) -> Result<Vec<u8>, 
     bit_cnt: 0,
   }
   .run()
+}
+
+/// Inflate a zlib-wrapped stream (RFC 1950: 2-byte header, optional 4-byte
+/// preset-dictionary id, raw DEFLATE, 4-byte Adler-32 trailer), refusing to
+/// produce more than `limit` bytes. The trailer is not verified.
+pub fn inflate_zlib(input: &[u8], limit: usize) -> Result<Vec<u8>, InflateError> {
+  if input.len() < 6 {
+    return Err(InflateError("truncated zlib header"));
+  }
+  let (cmf, flg) = (input[0], input[1]);
+  if (cmf & 0x0F) != 8 || !((u16::from(cmf) << 8) | u16::from(flg)).is_multiple_of(31) {
+    return Err(InflateError("invalid zlib header"));
+  }
+  let start = if flg & 0x20 != 0 { 6 } else { 2 };
+  if start > input.len() {
+    return Err(InflateError("truncated zlib header"));
+  }
+  inflate(&input[start..], 0, limit)
 }
 
 struct Inflater<'a> {
@@ -266,5 +288,50 @@ impl Huffman {
       }
     }
     Huffman { count, symbol }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn stored(payload: &[u8]) -> Vec<u8> {
+    let len = payload.len() as u16;
+    let mut raw = vec![0x01]; // BFINAL=1, BTYPE=00 (stored)
+    raw.extend_from_slice(&len.to_le_bytes());
+    raw.extend_from_slice(&(!len).to_le_bytes());
+    raw.extend_from_slice(payload);
+    raw
+  }
+
+  #[test]
+  fn stored_block_round_trips() {
+    assert_eq!(
+      inflate(&stored(b"hello mica"), 10, 1024).unwrap(),
+      b"hello mica"
+    );
+  }
+
+  #[test]
+  fn zlib_wrapper_strips_header_and_honours_the_limit() {
+    let mut z = vec![0x78, 0x01];
+    z.extend_from_slice(&stored(b"hello mica"));
+    z.extend_from_slice(&[0, 0, 0, 0]); // Adler-32 trailer (not verified)
+    assert_eq!(inflate_zlib(&z, 1024).unwrap(), b"hello mica");
+    assert!(
+      inflate_zlib(&z, 4).is_err(),
+      "output above the limit must be refused"
+    );
+    assert!(
+      inflate_zlib(&[0x78, 0x02, 0, 0, 0, 0], 1024).is_err(),
+      "bad FCHECK"
+    );
+    assert!(inflate_zlib(&[0x78], 1024).is_err());
+  }
+
+  #[test]
+  fn a_huge_size_hint_is_not_preallocated() {
+    // An attacker-declared size must not become an allocation (abort, not panic).
+    assert_eq!(inflate(&stored(b"x"), usize::MAX, 1024).unwrap(), b"x");
   }
 }

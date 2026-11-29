@@ -8,7 +8,6 @@
 #[cfg(feature = "crdt")]
 pub mod crdt;
 pub mod drawio;
-pub mod inflate;
 pub mod layout;
 pub mod merge;
 pub mod model;
@@ -212,20 +211,6 @@ mod tests {
     let svg_wrap = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" content="{escaped}"></svg>"#);
     let snap2 = import_drawio_str(&svg_wrap).expect("import drawio.svg");
     assert_eq!(snap2.nodes.len(), 2);
-  }
-
-  #[test]
-  fn inflate_raw_fixed_huffman_and_stored_block() {
-    // Stored raw DEFLATE block containing "hello mica"
-    let payload = b"hello mica";
-    let len = payload.len() as u16;
-    let nlen = !len;
-    let mut raw = vec![0x01]; // BFINAL=1, BTYPE=00 (stored)
-    raw.extend_from_slice(&len.to_le_bytes());
-    raw.extend_from_slice(&nlen.to_le_bytes());
-    raw.extend_from_slice(payload);
-    let decoded = inflate::inflate_raw(&raw).expect("inflate stored");
-    assert_eq!(decoded, payload);
   }
 
   #[test]
