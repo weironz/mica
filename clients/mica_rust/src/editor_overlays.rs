@@ -17,7 +17,7 @@ use nsh_core::{
 
 use crate::{
   editor_bridge::MicaDocumentBridge,
-  editor_keys::{close_slash, execute_slash_item, toggle_block_type, write_rich_clipboard},
+  editor_keys::{close_slash, execute_slash_item, toggle_block_type},
   editor_slash::filter_slash_items,
   editor_view::{EditorHeaderProps, SLASH_MENU_MAX_H, SLASH_MENU_WIDTH, SlashMenuSignals},
   mica_icons,
@@ -1195,6 +1195,7 @@ pub(crate) fn editor_context_menu_overlay(
       };
       let has_sel = has_selection.get();
       let show_comment = has_sel && is_cloud.get();
+      let (img_cp, img_ct) = (header.image_ctx.clone(), header.image_ctx.clone());
       let (b_cp, b_ct, b_ps, b_pp, b_sa) = (
         bridge.clone(),
         bridge.clone(),
@@ -1250,8 +1251,7 @@ pub(crate) fn editor_context_menu_overlay(
           "复制",
           has_sel,
           Rc::new(move || {
-            if let Some(payload) = b_cp.copy_selection() {
-              write_rich_clipboard(payload);
+            if crate::editor_keys::copy_selection_to_clipboard(&b_cp, &img_cp) {
               b_cp.set_status_flash("已复制");
             }
             menu_pos.set(None);
@@ -1262,9 +1262,7 @@ pub(crate) fn editor_context_menu_overlay(
           "剪切",
           has_sel,
           Rc::new(move || {
-            if let Some(payload) = b_ct.copy_selection() {
-              write_rich_clipboard(payload);
-              b_ct.dispatch(EditorCommand::DeleteBackward);
+            if crate::editor_keys::cut_selection_to_clipboard(&b_ct, &img_ct) {
               b_ct.set_status_flash("已剪切");
             }
             menu_pos.set(None);

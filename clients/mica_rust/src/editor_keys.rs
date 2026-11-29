@@ -303,6 +303,52 @@ pub(crate) fn handle_clipboard_paste(
   }
 }
 
+/// The single copy action behind `Mod+C`, the body context menu and the touch
+/// selection bar: a lone selected image copies the bitmap; otherwise the
+/// selection goes out as Markdown + HTML + plain text with image URLs resolved.
+/// Returns whether anything was copied.
+pub(crate) fn copy_selection_to_clipboard(
+  bridge: &Rc<MicaDocumentBridge>,
+  image_ctx: &crate::image_blocks::ImageContext,
+) -> bool {
+  if let Some((_, _, resolved)) =
+    crate::image_blocks::selected_single_image_block(bridge, image_ctx)
+  {
+    crate::image_blocks::copy_image_from_user_action(resolved, image_ctx.clone());
+    return true;
+  }
+  let img_urls = crate::image_blocks::build_document_image_urls(bridge, image_ctx);
+  match bridge.copy_selection_with_images(img_urls) {
+    Some(payload) => {
+      write_rich_clipboard(payload);
+      true
+    }
+    None => false,
+  }
+}
+
+/// The single cut action (same entry points as [`copy_selection_to_clipboard`]):
+/// one undoable `CutSelection`, never copy-then-`DeleteBackward`.
+pub(crate) fn cut_selection_to_clipboard(
+  bridge: &Rc<MicaDocumentBridge>,
+  image_ctx: &crate::image_blocks::ImageContext,
+) -> bool {
+  if let Some((_, bid, resolved)) =
+    crate::image_blocks::selected_single_image_block(bridge, image_ctx)
+  {
+    crate::image_blocks::cut_image_block(bridge.clone(), bid, resolved, image_ctx.clone());
+    return true;
+  }
+  let img_urls = crate::image_blocks::build_document_image_urls(bridge, image_ctx);
+  match bridge.cut_selection_with_images(img_urls) {
+    Some(payload) => {
+      write_rich_clipboard(payload);
+      true
+    }
+    None => false,
+  }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_editor_key(
   action: EditorKeyAction,
@@ -448,28 +494,10 @@ pub(crate) fn handle_editor_key(
       bridge.select_all();
     }
     EditorKeyAction::Copy => {
-      if let Some((_, _, resolved)) =
-        crate::image_blocks::selected_single_image_block(bridge, image_ctx)
-      {
-        crate::image_blocks::copy_image_from_user_action(resolved, image_ctx.clone());
-        return;
-      }
-      let img_urls = crate::image_blocks::build_document_image_urls(bridge, image_ctx);
-      if let Some(payload) = bridge.copy_selection_with_images(img_urls) {
-        write_rich_clipboard(payload);
-      }
+      copy_selection_to_clipboard(bridge, image_ctx);
     }
     EditorKeyAction::Cut => {
-      if let Some((_, bid, resolved)) =
-        crate::image_blocks::selected_single_image_block(bridge, image_ctx)
-      {
-        crate::image_blocks::cut_image_block(bridge.clone(), bid, resolved, image_ctx.clone());
-        return;
-      }
-      let img_urls = crate::image_blocks::build_document_image_urls(bridge, image_ctx);
-      if let Some(payload) = bridge.cut_selection_with_images(img_urls) {
-        write_rich_clipboard(payload);
-      }
+      cut_selection_to_clipboard(bridge, image_ctx);
     }
     EditorKeyAction::PastePlain => {
       let br_plain = bridge.clone();

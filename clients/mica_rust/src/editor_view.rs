@@ -1154,6 +1154,7 @@ pub fn editor_view(
   let image_ctx_paste = header.image_ctx.clone();
   let image_ctx_menu = header.image_ctx.clone();
   let image_ctx_cap = header.image_ctx.clone();
+  let image_ctx_touch = header.image_ctx.clone();
   let block_env = BlockRenderEnv {
     bridge: bridge.clone(),
     dark_mode,
@@ -2002,7 +2003,12 @@ pub fn editor_view(
                 .top(move || px(bubble_anchor.get().1))
                 .z_index(34)
                 .child(if narrow_sel {
-                  crate::touch_selection::touch_selection_bar_view(br_c, dark_mode).into_element()
+                  crate::touch_selection::touch_selection_bar_view(
+                    br_c,
+                    image_ctx_touch.clone(),
+                    dark_mode,
+                  )
+                  .into_element()
                 } else {
                   bubble_menu_view(
                     br_c,

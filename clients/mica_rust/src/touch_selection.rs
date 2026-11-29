@@ -11,12 +11,10 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use mica_editor::{DocPosition, DocSelection, EditorCommand, utf16::utf16_len};
+use mica_editor::{DocPosition, DocSelection, utf16::utf16_len};
 use nsh_base::button;
 use nsh_core::{
-  element::{
-    ElementRef, ResponderEvent, TouchClaim, clipboard_string, set_clipboard, text_measurer,
-  },
+  element::{ElementRef, ResponderEvent, TouchClaim, clipboard_string, text_measurer},
   geometry::px,
   prelude::*,
 };
@@ -646,8 +644,10 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
 /// without triggering accidental drag or horizontal overflow.
 pub fn touch_selection_bar_view(
   bridge: Rc<MicaDocumentBridge>,
+  image_ctx: crate::image_blocks::ImageContext,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
+  let (img_cut, img_copy) = (image_ctx.clone(), image_ctx);
   let b_cut = bridge.clone();
   let b_copy = bridge.clone();
   let b_paste = bridge.clone();
@@ -686,9 +686,7 @@ pub fn touch_selection_bar_view(
       "touch-sel-cut",
       "剪切",
       Rc::new(move || {
-        if let Some(payload) = b_cut.copy_selection() {
-          set_clipboard(payload.plain);
-          b_cut.dispatch(EditorCommand::DeleteBackward);
+        if crate::editor_keys::cut_selection_to_clipboard(&b_cut, &img_cut) {
           b_cut.set_status_flash("已剪切所选内容");
         }
       }),
@@ -697,8 +695,8 @@ pub fn touch_selection_bar_view(
       "touch-sel-copy",
       "复制",
       Rc::new(move || {
-        if let Some(payload) = b_copy.copy_selection() {
-          set_clipboard(payload.plain);
+        if crate::editor_keys::copy_selection_to_clipboard(&b_copy, &img_copy) {
+          // Touch: drop the selection so the bar and handles collapse (CAP-16).
           b_copy.clear_selection();
           b_copy.set_status_flash("已复制所选内容");
         }

@@ -1135,6 +1135,59 @@ fn regression_editor_body_context_menu_opens_and_selects_all() {
     .unwrap();
 }
 
+// The context-menu 剪切 runs the same CutSelection as Ctrl+X: the text leaves
+// in one step and a single undo brings it back (it used to be copy +
+// DeleteBackward, a different command with its own clipboard flavour).
+#[test]
+fn regression_context_menu_cut_matches_keyboard_cut_and_undoes_in_one_step() {
+  use nsh_core::{EventKind, EventPayload, PointerType, geometry::point, keymap::Modifiers};
+
+  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app
+    .type_text("id:mica-rich-editor", "Cut me please")
+    .unwrap();
+  app.wait_for("Cut me please").unwrap();
+  app.press_key("ctrl+a").unwrap();
+
+  let editor_node = app
+    .screen()
+    .layout_nodes()
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("mica-rich-editor"))
+    .cloned()
+    .expect("mica-rich-editor missing");
+  let pos = point(px(120.0), px(60.0));
+  let page = point(
+    editor_node.bounds.origin.x + pos.x,
+    editor_node.bounds.origin.y + pos.y,
+  );
+  app.engine().control().dispatch_event(
+    editor_node.id,
+    EventKind::ContextMenu,
+    EventPayload::ContextMenu(nsh_core::ContextMenuEvent::new(
+      pos,
+      page,
+      Modifiers::default(),
+      Some(PointerType::Mouse),
+    )),
+  );
+  app.settle();
+  app.wait_for("id:ed-ctx-cut").unwrap();
+  app.press("id:ed-ctx-cut").unwrap();
+  app
+    .wait_for_gone("Cut me please", std::time::Duration::from_millis(800))
+    .unwrap();
+
+  app.press_key("ctrl+z").unwrap();
+  app.wait_for("Cut me please").unwrap();
+}
+
 #[test]
 fn regression_divider_click_selects_without_scroll_jump_and_deletes() {
   let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
