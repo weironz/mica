@@ -642,19 +642,10 @@ pub(crate) fn list_continuation_inset_px(block: &EditorBlock) -> f32 {
 
 fn render_block_body(env: &BlockRenderEnv, at: Position, block: EditorBlock) -> AnyElement {
   let li_inset = list_continuation_inset_px(&block);
-  let inner = match effective_block_kind(&block) {
-    "code_block" => {
-      let rev_sig = env.bridge.block_rev_signal(&block.id);
-      render_code_block_view(env, at, block.id, rev_sig).into_element()
-    }
-    "board" => render_board_block_view(env, at, block).into_element(),
-    "mermaid" => render_mermaid_block_view(env, at, block).into_element(),
-    "math" | "math_block" => render_math_block_view(env, at, block).into_element(),
-    "image" => render_image_block_view(env, at, block).into_element(),
-    "table" => crate::table_view::render_table_block_view(env, at, block).into_element(),
-    "divider" => render_divider_block_view(env, at).into_element(),
-    _ => render_prose_block_view(env, at, block).into_element(),
-  };
+  let kind = effective_block_kind(&block).to_owned();
+  let inner = crate::atomic_blocks::render_atomic_block(env, at, &kind, block, |prose| {
+    render_prose_block_view(env, at, prose).into_element()
+  });
   if li_inset > 0.0 {
     view()
       .test_id("list-nested-block")
@@ -1901,21 +1892,8 @@ pub(crate) fn render_inline_span(
 }
 
 pub use crate::block_atomic_views::{parse_svg_aspect_size, render_mermaid_svg_for_theme};
-use crate::block_atomic_views::{
-  render_board_block_view, render_math_block_view, render_mermaid_block_view,
-};
 use crate::block_code::render_code_block_view;
 pub use crate::block_code::resolve_code_block_language_display;
-
-// ── 6. Image Block (Delegated to `crate::image_blocks`) ──────────────────────
-
-fn render_image_block_view(
-  env: &BlockRenderEnv,
-  at: Position,
-  block: EditorBlock,
-) -> impl IntoElement {
-  crate::image_blocks::render_image_block_view(env, at, block)
-}
 
 pub(crate) fn mini_chip(
   label: &'static str,
@@ -1939,7 +1917,7 @@ pub(crate) fn mini_chip(
 
 // ── 8. Divider Block ─────────────────────────────────────────────────────────
 
-fn render_divider_block_view(env: &BlockRenderEnv, at: Position) -> impl IntoElement {
+pub(crate) fn render_divider_block_view(env: &BlockRenderEnv, at: Position) -> impl IntoElement {
   let dark_mode = env.dark_mode;
   let br = env.bridge.clone();
   let sel_sig = env.bridge.selection_signal();
