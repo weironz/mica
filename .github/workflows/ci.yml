@@ -132,7 +132,10 @@ jobs:
           bash scripts/nginx-limit-check.sh
       - uses: ./.github/actions/setup-rust
       - name: rustfmt (deny drift)
-        run: cargo fmt --all --check
+        run: |
+          cargo fmt --all --check
+          # clients/mica_rust is its own workspace; `--all` never reaches it.
+          cargo fmt --manifest-path clients/mica_rust/Cargo.toml --check
 
   rust:
     name: Rust Workspace (build + clippy + Postgres tests + SQLite store)

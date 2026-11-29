@@ -40,6 +40,7 @@ bash scripts/nginx-limit-check.sh
 if [ "$part" = all ] || [ "$part" = rust ]; then
   note "rust: fmt (--check, as CI)"
   cargo fmt --all --check
+  cargo fmt --manifest-path clients/mica_rust/Cargo.toml --check
 
   db=$(resolve_database_url)
   [ -n "$db" ] || fail "no reachable Postgres, so the DB-backed tests would SKIP. Start one with 'just dev' or export DATABASE_URL."
