@@ -34,6 +34,7 @@
  */
 import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.mjs';
+import { mobileEditorGestures } from './mobile_editor_gestures.mjs';
 
 function parseArgs(argv) {
   const out = { base: 'http://127.0.0.1:8090', email: '', password: '', register: false };
@@ -452,6 +453,7 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
       `mobile touch selection + handle drag must copy selected prose; got: ${JSON.stringify(mobileCopied)}`,
     );
     console.log(`    Mobile touch long-press + handle drag copied: ${JSON.stringify(mobileCopied)}`);
+    await mobileEditorGestures(page, cdp, touchDrag);
   } finally {
     await mobCtx.close();
   }

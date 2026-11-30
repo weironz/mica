@@ -685,6 +685,7 @@ pub(crate) fn render_table_block_view(
         bridge: bridge.clone(),
         dark_mode,
         live_col_pxs,
+        last_pointer_is_touch: env.last_pointer_is_touch,
         focused_cell,
         table_selection,
         table_drag_anchor,
@@ -847,6 +848,8 @@ pub(crate) fn render_table_block_view(
             } else {
               (final_grid_w / avail).clamp(0.15, MAX_TABLE_WIDTH_FACTOR) as f64
             };
+          // The CRDT commit can synchronously unmount this table and dispose its signals.
+          live_drag.set(None);
           br_r.table_op(
             live_index(at),
             TableOp::SetLayout {
@@ -854,7 +857,6 @@ pub(crate) fn render_table_block_view(
               width: next_table_width,
             },
           );
-          live_drag.set(None);
         })
         .on_responder_terminate(move |_: &ResponderEvent| {
           live_drag.set(None);
@@ -1544,6 +1546,7 @@ struct TableCellCtx {
   bridge: Rc<MicaDocumentBridge>,
   dark_mode: Signal<bool>,
   live_col_pxs: Memo<Vec<f32>>,
+  last_pointer_is_touch: Signal<bool>,
   focused_cell: Signal<Option<(String, usize, usize)>>,
   table_selection: Signal<Option<crate::block_views::TableCellSelection>>,
   table_drag_anchor: Signal<Option<(String, usize, usize)>>,
@@ -1569,6 +1572,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
     bridge,
     dark_mode,
     live_col_pxs,
+    last_pointer_is_touch,
     focused_cell,
     table_selection,
     table_drag_anchor,
@@ -2001,6 +2005,42 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   let handled_down_flag = handled_pointer_down.clone();
   let handled_press_flag = handled_pointer_down;
 
+  let place_cell_caret = Rc::new(move |e: &PressEvent, mouse_drag: bool| {
+    *pending_link_down.borrow_mut() = None;
+    drag_anchor.set(None);
+    marquee_selected.set(None);
+    br_down.clear_selection();
+    editor_focused.set(false);
+    table_selection.set(None);
+    table_drag_anchor.set(mouse_drag.then(|| (bid_down.clone(), r, c)));
+
+    let off = hit_down(e.position.x.0, e.position.y.0);
+    let txt = live_text.get_untracked();
+    let max_off = utf16_len(&txt);
+    let clicks = e.clicks.clamp(1, 3);
+    if clicks == 1
+      && !e.modifiers.alt
+      && let Some(href) = hit_link_down(e.position.x.0, e.position.y.0)
+    {
+      *pending_link_down.borrow_mut() = Some((href, e.page_position.x.0, e.page_position.y.0));
+    }
+    let (sel_start, sel_end, anchor) = if clicks == 3 {
+      (0, max_off, None)
+    } else if clicks == 2 {
+      let (ws, we) = crate::touch_selection::touch_word_bounds(&txt, off);
+      (ws, we, Some(ws))
+    } else {
+      (off, off, Some(off))
+    };
+    cell_text_drag_anchor.set(if mouse_drag { anchor } else { None });
+    desired_sel.set((sel_start, sel_end));
+    visual_sel.set((sel_start, sel_end));
+    sel_push_rev.update(|v| *v = v.wrapping_add(1));
+    blink_reset_rev.update(|v| *v = v.wrapping_add(1));
+    focused_cell.set(Some((bid_down.clone(), r, c)));
+  });
+  let place_on_down = place_cell_caret.clone();
+
   let mut cell_box = view()
     .test_id(&format!("table-cell-{init_idx}-{r}-{c}"))
     .w(move || px(live_col_pxs.get().get(c).copied().unwrap_or(80.0)))
@@ -2027,39 +2067,11 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       }
     })
     .on_press_down(move |e: &PressEvent| {
-      *pending_link_down.borrow_mut() = None;
-      handled_down_flag.set(true);
-      drag_anchor.set(None);
-      marquee_selected.set(None);
-      br_down.clear_selection();
-      editor_focused.set(false);
-      table_selection.set(None);
-      table_drag_anchor.set(Some((bid_down.clone(), r, c)));
-
-      let off = hit_down(e.position.x.0, e.position.y.0);
-      let txt = live_text.get_untracked();
-      let max_off = utf16_len(&txt);
-      let clicks = e.clicks.clamp(1, 3);
-      if clicks == 1
-        && !e.modifiers.alt
-        && let Some(href) = hit_link_down(e.position.x.0, e.position.y.0)
-      {
-        *pending_link_down.borrow_mut() = Some((href, e.page_position.x.0, e.page_position.y.0));
+      handled_down_flag.set(false);
+      if !last_pointer_is_touch.get_untracked() {
+        handled_down_flag.set(true);
+        place_on_down(e, true);
       }
-      let (sel_start, sel_end, anchor) = if clicks == 3 {
-        (0, max_off, None)
-      } else if clicks == 2 {
-        let (ws, we) = crate::touch_selection::touch_word_bounds(&txt, off);
-        (ws, we, Some(ws))
-      } else {
-        (off, off, Some(off))
-      };
-      cell_text_drag_anchor.set(anchor);
-      desired_sel.set((sel_start, sel_end));
-      visual_sel.set((sel_start, sel_end));
-      sel_push_rev.update(|v| *v = v.wrapping_add(1));
-      blink_reset_rev.update(|v| *v = v.wrapping_add(1));
-      focused_cell.set(Some((bid_down.clone(), r, c)));
     })
     .on_mouse_move(move |e: &MouseEvent| {
       if e.pressed_button != Some(MouseButton::Left) {
@@ -2114,17 +2126,20 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       table_drag_anchor.set(None);
       cell_text_drag_anchor.set(None);
     })
-    .on_press(move || {
+    .on_press(move |e: &PressEvent| {
+      // A scroll cancels the press. Only a completed touch tap opens the cell IME.
+      let touch_tap = e.clicks > 0 && last_pointer_is_touch.get_untracked();
+      if touch_tap {
+        place_cell_caret(e, false);
+      }
       if let Some((href, _, _)) = pending_link_press.borrow_mut().take() {
         let (vs, ve) = visual_sel.get_untracked();
         if vs == ve && table_selection.get_untracked().is_none() {
           open_editor_link(&href, open_page_cb.as_ref());
         }
       }
-      // Only handle non-pointer activation (e.g. keyboard/accessibility press);
-      // real pointer clicks/drags were already placed accurately by `on_press_down`
-      // and must NOT snap the caret back to the end of the cell on mouse-up!
-      if handled_press_flag.replace(false) {
+      // Keep the clicked offset; only keyboard/accessibility activation falls back to the end.
+      if handled_press_flag.replace(false) || touch_tap {
         return;
       }
       if table_selection.get_untracked().is_none() {
