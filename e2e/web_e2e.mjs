@@ -524,8 +524,9 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     await page.keyboard.press('Tab');
     await page.waitForTimeout(250);
     await page.getByText('ItemOne', { exact: false }).waitFor({ state: 'visible', timeout: 5000 });
-    await verifyInternalPageLink(page, opts.base);
-    console.log('    Public share (/s/ 200 -> 404), workspace settings, list Tab and internal page links passed!');
+    const targetPage = await verifyInternalPageLink(page, opts.base);
+    await verifyReadingMode(page, targetPage);
+    console.log('    Public share, workspace settings, list Tab, internal page links and reading mode passed!');
   } finally {
     await shareCtx.close();
   }
@@ -565,6 +566,53 @@ async function verifyInternalPageLink(page, base) {
   await page.getByTestId('block-text-1').filter({ hasText: 'Missing' }).click({ position: { x: 8, y: 10 } });
   await page.getByText('当前工作区中找不到链接的页面', { exact: true }).waitFor({ state: 'visible' });
   assert(await page.getByTestId('block-text-0').filter({ hasText: targetBody }).isVisible());
+  return { name: view.name, body: targetBody, markdownUrl: `${base}${docPath}` };
+}
+
+async function verifyReadingMode(page, { name, body, markdownUrl }) {
+  const row = page.getByTestId('block-text-0').filter({ hasText: body });
+  const exit = page.getByTestId('exit-reading-mode');
+  const readMarkdown = async () => {
+    const response = await page.request.get(markdownUrl);
+    assert(response.ok(), 'read the isolated test document from the server');
+    return (await response.json()).markdown;
+  };
+  const waitForSavedText = text => page.waitForFunction(async ([url, text]) => {
+    const response = await fetch(url, { cache: 'no-store' });
+    return response.ok && (await response.json()).markdown.includes(text);
+  }, [markdownUrl, text], { polling: 250, timeout: 15000 });
+  const typeAtEnd = async text => {
+    await row.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(text);
+  };
+
+  await typeAtEnd(' BEFORELOCK');
+  await waitForSavedText('BEFORELOCK');
+  const baseline = await readMarkdown();
+  const rowText = await row.innerText();
+  await page.getByTestId('ed-more').click();
+  await page.getByTestId('page-menu-reading-mode').click();
+  await exit.waitFor({ state: 'visible' });
+  await typeAtEnd(' BLOCKED');
+  await page.keyboard.press('Backspace');
+  assert.equal(await row.innerText(), rowText, 'reading mode preserves visible text');
+  assert.equal(await readMarkdown(), baseline, 'reading mode preserves cloud Markdown');
+
+  await page.reload();
+  await waitForSyncBadge(page);
+  await exit.waitFor({ state: 'visible' });
+  await page.getByText(name, { exact: true }).first().click();
+  await row.waitFor({ state: 'visible' });
+  await typeAtEnd(' STILLLOCKED');
+  assert.equal(await row.innerText(), rowText, 'reading mode still blocks typing after reload');
+  await exit.click();
+  await exit.waitFor({ state: 'hidden' });
+  await typeAtEnd(' AFTERUNLOCK');
+  await waitForSavedText('AFTERUNLOCK');
+  const finalMarkdown = await readMarkdown();
+  assert(finalMarkdown.includes('BEFORELOCK'));
+  assert(!finalMarkdown.includes('BLOCKED') && !finalMarkdown.includes('STILLLOCKED'));
 }
 
 async function main() {
