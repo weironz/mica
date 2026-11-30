@@ -577,10 +577,15 @@ async function verifyReadingMode(page, { name, body, markdownUrl }) {
     assert(response.ok(), 'read the isolated test document from the server');
     return (await response.json()).markdown;
   };
-  const waitForSavedText = text => page.waitForFunction(async ([url, text]) => {
-    const response = await fetch(url, { cache: 'no-store' });
-    return response.ok && (await response.json()).markdown.includes(text);
-  }, [markdownUrl, text], { polling: 250, timeout: 15000 });
+  const waitForSavedText = async text => {
+    const deadline = Date.now() + 15000;
+    do {
+      const markdown = await readMarkdown();
+      if (markdown.includes(text)) return markdown;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    } while (Date.now() < deadline);
+    assert.fail(`cloud Markdown did not contain ${text} within 15 seconds`);
+  };
   const typeAtEnd = async text => {
     await row.click();
     await page.keyboard.press('End');
@@ -588,8 +593,7 @@ async function verifyReadingMode(page, { name, body, markdownUrl }) {
   };
 
   await typeAtEnd(' BEFORELOCK');
-  await waitForSavedText('BEFORELOCK');
-  const baseline = await readMarkdown();
+  const baseline = await waitForSavedText('BEFORELOCK');
   const rowText = await row.innerText();
   await page.getByTestId('ed-more').click();
   await page.getByTestId('page-menu-reading-mode').click();
@@ -609,8 +613,7 @@ async function verifyReadingMode(page, { name, body, markdownUrl }) {
   await exit.click();
   await exit.waitFor({ state: 'hidden' });
   await typeAtEnd(' AFTERUNLOCK');
-  await waitForSavedText('AFTERUNLOCK');
-  const finalMarkdown = await readMarkdown();
+  const finalMarkdown = await waitForSavedText('AFTERUNLOCK');
   assert(finalMarkdown.includes('BEFORELOCK'));
   assert(!finalMarkdown.includes('BLOCKED') && !finalMarkdown.includes('STILLLOCKED'));
 }
