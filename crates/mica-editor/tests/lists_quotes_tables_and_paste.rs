@@ -590,15 +590,20 @@ fn backspace_at_first_empty_visual_line_removes_only_the_line_break() {
   });
   session.dispatch(EditorCommand::DeleteBackward);
   assert_eq!(session.blocks()[0].text, "\\\n保留正文");
-  session.dispatch(EditorCommand::DeleteBackward);
-  assert_eq!(session.blocks().len(), 1);
-  assert_eq!(session.blocks()[0].text, "保留正文");
-  assert_eq!(
-    session.export_markdown(&Default::default()).trim(),
-    "**保留正文**"
-  );
-  session.dispatch(EditorCommand::Undo);
-  assert_eq!(session.blocks()[0].text, "\\\n保留正文");
+  for offset in 0..=2 {
+    session.dispatch(EditorCommand::SetSelection {
+      selection: Some(DocSelection::caret(0, offset)),
+    });
+    session.dispatch(EditorCommand::DeleteBackward);
+    assert_eq!(session.blocks().len(), 1);
+    assert_eq!(session.blocks()[0].text, "保留正文");
+    assert_eq!(
+      session.export_markdown(&Default::default()).trim(),
+      "**保留正文**"
+    );
+    session.dispatch(EditorCommand::Undo);
+    assert_eq!(session.blocks()[0].text, "\\\n保留正文");
+  }
 }
 
 #[test]

@@ -39,7 +39,7 @@ fn backspace_at_start_of_multiline_first_paragraph_removes_its_blank_line() {
   app
     .type_text("id:mica-rich-editor", "保留同段正文")
     .unwrap();
-  app.press_at("id:block-text-0", start).unwrap();
+  app.press_key("home").unwrap();
   app.press_key("shift+enter").unwrap();
   app.settle();
   assert!(

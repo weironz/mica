@@ -1433,6 +1433,21 @@ impl EditorSession {
     }
 
     let caret = sel.focus_pos().offset.min(self.blocks[idx].utf16_len());
+    // A visual first line can end inside a paragraph. Hit testing may place
+    // the caret on either side of the escape in the two-unit hard break.
+    if idx == 0 && self.blocks[0].kind == "paragraph" {
+      let end = match self.blocks[0].text.as_bytes() {
+        [b'\\', b'\n', ..] => 2,
+        [b'\n', ..] => 1,
+        _ => 0,
+      };
+      if end > 0 && caret <= end {
+        let range = DocSelection::from_positions(DocPosition::new(0, 0), DocPosition::new(0, end));
+        self.splice_range(&range, "", &[], true, true, ctx);
+        ctx.typing_block = None;
+        return;
+      }
+    }
     // Atomic math run ending at caret deletes the whole formula.
     if let Some(run) = math_run_ending_at(&self.blocks[idx].marks(), caret).cloned() {
       self.cmd_set_inline_math(idx, run.start, run.end, "", ctx);
@@ -1487,22 +1502,6 @@ impl EditorSession {
 
     // Empty first line drops when there is a block below (2026-08-28 fix).
     if idx == 0 {
-      // A visual first line can also end inside a paragraph (Shift+Enter).
-      // Remove its separator as one edit and let the normal splice rebase marks.
-      if cur.kind == "paragraph" {
-        let end = match cur.text.as_bytes() {
-          [b'\\', b'\n', ..] => 2,
-          [b'\n', ..] => 1,
-          _ => 0,
-        };
-        if end > 0 {
-          let range =
-            DocSelection::from_positions(DocPosition::new(0, 0), DocPosition::new(0, end));
-          self.splice_range(&range, "", &[], true, true, ctx);
-          ctx.typing_block = None;
-          return;
-        }
-      }
       if self.blocks.len() >= 2 && cur.text.is_empty() && !cur.is_atomic() {
         let removed_id = self.blocks.remove(0).id;
         ctx.ops.push(DocOp::DeleteBlock {
