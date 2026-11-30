@@ -1,6 +1,6 @@
 use nsh_core::geometry::{px, size};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_testing::{DragOptions, Headless};
 
 #[test]
 fn regression_table_wysiwyg_chrome_handles_expand_bars_and_hscroll() {
@@ -360,7 +360,11 @@ fn regression_table_default_fits_page_live_column_drag_and_right_edge_resize() {
   let col1_before = bounds_of(&app, "table-cell-0-0-1").size.width.0;
   let col2_before = bounds_of(&app, "table-cell-0-0-2").size.width.0;
   app
-    .drag_and_hold("id:table-col-resize-0-2", point(px(45.0), px(0.0)))
+    .drag_and_hold(
+      "id:table-col-resize-0-2",
+      point(px(45.0), px(0.0)),
+      DragOptions::default(),
+    )
     .unwrap();
   let col1_mid = bounds_of(&app, "table-cell-0-0-1").size.width.0;
   let col2_mid = bounds_of(&app, "table-cell-0-0-2").size.width.0;
@@ -383,7 +387,11 @@ fn regression_table_default_fits_page_live_column_drag_and_right_edge_resize() {
   let col4_before_right = bounds_of(&app, "table-cell-0-0-4").size.width.0;
   let total_before_right = total_cols_w(&app);
   app
-    .drag_and_hold("id:table-col-resize-0-5", point(px(180.0), px(0.0)))
+    .drag_and_hold(
+      "id:table-col-resize-0-5",
+      point(px(180.0), px(0.0)),
+      DragOptions::default(),
+    )
     .unwrap();
   let col0_mid_right = bounds_of(&app, "table-cell-0-0-0").size.width.0;
   let col4_mid_right = bounds_of(&app, "table-cell-0-0-4").size.width.0;
@@ -423,7 +431,11 @@ fn regression_table_default_fits_page_live_column_drag_and_right_edge_resize() {
 
   // 4. Dragging the rightmost edge back left shrinks the table back within page width.
   app
-    .drag_and_hold("id:table-col-resize-0-5", point(px(-220.0), px(0.0)))
+    .drag_and_hold(
+      "id:table-col-resize-0-5",
+      point(px(-220.0), px(0.0)),
+      DragOptions::default(),
+    )
     .unwrap();
   let total_mid_narrow = total_cols_w(&app);
   assert!(

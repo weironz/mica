@@ -1,6 +1,6 @@
 use nsh_core::geometry::{px, size};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_testing::{DragOptions, Headless};
 
 #[test]
 fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
@@ -326,6 +326,7 @@ fn regression_board_inspector_never_collapses_empty_after_edit_and_drag() {
     .drag(
       "id:board-canvas",
       nsh_core::geometry::point(px(120.0), px(60.0)),
+      DragOptions::default(),
     )
     .unwrap();
   if let Some(after) = app
