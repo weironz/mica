@@ -112,6 +112,7 @@ fn TableCellMidCaretHarness() -> impl nsh_core::prelude::IntoElement {
   let dark_mode = signal(false);
   let page_width = signal(880.0_f32);
   let env = mica_rust::block_views::BlockRenderEnv {
+    presence_users: signal(Vec::new()),
     bridge: bridge.clone(),
     dark_mode,
     page_width,

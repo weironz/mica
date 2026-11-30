@@ -10,8 +10,8 @@
  *      WebSocket CRDT sync (`已实时同步`) + `#111` account-scoped IndexedDB
  *      mirror persistence (`mica_sync_v1` / `docs` object store).
  *   3. New page creation, typing, persistence across reload without re-login.
- *   4. Two-browser real-time CRDT collaboration over `/ws/` (Peer B edits appear
- *      live in Peer A without reloading Peer A).
+ *   4. Two browser contexts show live document edits and the peer caret over
+ *      WebSocket, then synchronize a standalone board title via its REST room.
  *   5. Offline edit recovery via IndexedDB (`mica_sync_v1` outbox survives
  *      reload and reconciles once back online — P0-2).
  *   6. Lazy `mica_preview/math` WASM fetch & render on `/math` block (P0-3 W4),
@@ -27,6 +27,7 @@
  *      teardrop handles (`touch-handle-start` / `touch-handle-end`), dragging
  *      the end handle expands the selection, and Copy puts selected text on the
  *      clipboard (`CAP-16-06`).
+ *  10. Public share creation and revocation, workspace settings, and list Tab.
  *
  * Usage:
  *   node web_e2e.mjs --base http://127.0.0.1:8090 --email demo@mica.dev --password password123
@@ -653,7 +654,41 @@ async function main() {
 
       // Must appear live in Page A via /ws/ CRDT sync WITHOUT reloading Page A!
       await pageA.getByText(markerB.trim()).waitFor({ state: 'visible', timeout: 15000 });
-      console.log('    Two-browser live /ws/ CRDT sync converged without reload!');
+      await pageA.locator('[data-testid^="peer-caret-"]').first().waitFor({ state: 'visible', timeout: 15000 });
+      console.log('    Peer document edit and peer caret visible without reload.');
+
+      // Both signed-in browsers open the standalone workspace board.
+      // Read the peer's actual editable title so a successful POST alone
+      // cannot mask a missing client-side redraw.
+      let boardPath;
+      for (const page of [pageA, pageB]) {
+        const [opened] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === 'GET' && /^\/api\/workspaces\/[^/]+\/board$/.test(new URL(r.url()).pathname)),
+          page.getByTestId('ed-open-board').click(),
+        ]);
+        assert.equal(opened.status(), 200, 'workspace board GET must succeed');
+        assert.equal((await opened.json()).can_write, true, 'the test workspace owner can edit');
+        const path = new URL(opened.url()).pathname;
+        if (boardPath) assert.equal(path, boardPath, 'both peers must open the same workspace board');
+        boardPath = path;
+        await page.locator('[data-testid="board-title-input"]').waitFor();
+      }
+      const boardTitle = `Shared board ${Date.now()}`;
+      await fillTestInput(pageA, 'board-title-input', boardTitle);
+      const [saved] = await Promise.all([
+        pageA.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === boardPath),
+        pageA.keyboard.press('Enter'),
+      ]);
+      assert.equal(saved.status(), 200, 'workspace board POST must persist the local edit');
+      await pageB.waitForFunction((expected) => {
+        const host = document.querySelector('[data-testid="board-title-input"]');
+        const field = host?.matches('input, textarea') ? host : host?.querySelector('input, textarea');
+        return field?.value === expected;
+      }, boardTitle, { timeout: 25000 });
+      for (const page of [pageA, pageB]) {
+        await page.locator('[data-testid="board-done-btn"]').click();
+      }
+      console.log('    Standalone workspace board title synchronized to the other browser.');
     } finally {
       await contextB.close();
     }

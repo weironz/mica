@@ -503,6 +503,10 @@ impl SyncEngine {
     self.socket_open = false;
     self.lag_debounce_active = false;
     self.lag_trailing_pending = false;
+    if !self.presence.is_empty() {
+      self.presence.clear();
+      self.emit_presence(effects);
+    }
     effects.push(SyncEffect::CancelTimer {
       kind: TimerKind::Heartbeat,
     });

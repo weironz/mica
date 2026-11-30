@@ -23,7 +23,8 @@ pub(crate) fn render_atomic_block(
   block: EditorBlock,
   prose: impl FnOnce(EditorBlock) -> AnyElement,
 ) -> AnyElement {
-  match kind {
+  let block_id = block.id.clone();
+  let body = match kind {
     "code_block" => {
       let rev_sig = env.bridge.block_rev_signal(&block.id);
       crate::block_code::render_code_block_view(env, at, block.id, rev_sig).into_element()
@@ -38,8 +39,19 @@ pub(crate) fn render_atomic_block(
     "image" => crate::image_blocks::render_image_block_view(env, at, block).into_element(),
     "table" => crate::table_view::render_table_block_view(env, at, block).into_element(),
     "divider" => crate::block_views::render_divider_block_view(env, at).into_element(),
-    _ => prose(block),
-  }
+    _ => return prose(block),
+  };
+  view()
+    .relative()
+    .w_full()
+    .child(body)
+    .child(crate::peer_cursors::layer(
+      env.presence_users,
+      block_id,
+      env.dark_mode,
+      |_, i| (0.0, i as f32 * 16.0, 16.0),
+    ))
+    .into_element()
 }
 
 /// 3-way semantic merge for embedded whiteboard JSON blocks (preserves concurrent

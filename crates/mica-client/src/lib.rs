@@ -21,6 +21,7 @@ pub mod storage;
 pub mod tree;
 pub mod web_idb;
 pub mod web_runtime;
+pub mod workspace_board;
 pub mod ws_transport;
 
 pub use cache_origin::{

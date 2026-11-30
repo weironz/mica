@@ -456,7 +456,9 @@ cloudinit文件\n";
   ));
   let dark_mode = signal(false);
   let page_width = signal(820.0_f32);
+  let presence_users = signal(Vec::new());
   let env = mica_rust::block_views::BlockRenderEnv {
+    presence_users,
     bridge: bridge.clone(),
     dark_mode,
     page_width,
@@ -488,11 +490,34 @@ cloudinit文件\n";
   let br_keys = bridge.clone();
   let br_sel = bridge.clone();
   let layouts_wipe = layouts.clone();
+  let peer_blocks = bridge.block_ids();
+  let next_peer_update = signal(0u32);
 
   view()
     .flex_1()
     .w_full()
     .h_full()
+    .child(
+      nsh_base::button()
+        .test_id("peer-update")
+        .child(text("peer"))
+        .on_press(move || {
+          let step = next_peer_update.get_untracked();
+          let peers = if step < 3 {
+            vec![mica_sync::PresenceUser {
+              connection_id: "bob".into(),
+              user_id: "bob".into(),
+              name: "Bob".into(),
+              cursor_block_id: Some(peer_blocks[usize::from(step == 2)].clone()),
+              cursor_offset: Some(if step == 1 { 5 } else { 0 }),
+            }]
+          } else {
+            Vec::new()
+          };
+          presence_users.set(peers);
+          next_peer_update.set(step + 1);
+        }),
+    )
     .child(
       nsh_base::button()
         .test_id("wipe-lines-and-select-all")
@@ -610,6 +635,7 @@ fn EditorLinkClickHarness() -> impl nsh_core::prelude::IntoElement {
     },
   )));
   let env = mica_rust::block_views::BlockRenderEnv {
+    presence_users: signal(Vec::new()),
     bridge: bridge.clone(),
     dark_mode,
     page_width,
@@ -1314,4 +1340,39 @@ fn regression_header_sync_status_fixed_width_and_floating_toast() {
     (bold_x_after - bold_x_before).abs() < 0.5,
     "inline format toolbar jumped horizontally: {bold_x_before} -> {bold_x_after}"
   );
+}
+
+#[test]
+fn remote_cursor_moves_between_prose_blocks_and_leaves() {
+  let mut config = EngineConfig::new(Root::of::<MissingTextLayoutSelectionHarness>());
+  config.viewport = size(px(1024.0), px(720.0));
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("cloudinit文件").unwrap();
+  let marker = |app: &mut Headless| {
+    let nodes = app.screen().layout_nodes();
+    let mut markers = nodes
+      .iter()
+      .filter(|n| n.test_id.as_deref() == Some("peer-caret-bob"));
+    let pos = markers.next().map(|n| n.bounds.origin);
+    assert!(
+      markers.next().is_none(),
+      "old row kept a duplicate peer caret"
+    );
+    pos
+  };
+  assert!(marker(&mut app).is_none());
+  app.press("id:peer-update").unwrap();
+  app.wait_for("Bob").unwrap();
+  let start = marker(&mut app).unwrap();
+  app.press("id:peer-update").unwrap();
+  app.settle();
+  let moved = marker(&mut app).unwrap();
+  assert!(moved.x > start.x && moved.y == start.y);
+  app.press("id:peer-update").unwrap();
+  app.settle();
+  assert!(marker(&mut app).unwrap().y > start.y);
+  app.press("id:peer-update").unwrap();
+  app.settle();
+  assert!(marker(&mut app).is_none());
+  assert!(!app.shows("Bob"));
 }

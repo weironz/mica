@@ -46,6 +46,7 @@ pub struct EditorHeaderProps {
   pub is_cloud_signed_in: Signal<bool>,
   pub sync_phase: Signal<mica_sync::SyncPhase>,
   pub sync_badge: Signal<String>,
+  pub presence_users: Signal<Vec<mica_sync::PresenceUser>>,
   pub show_format_bar: Signal<bool>,
   pub show_page_title: Signal<bool>,
   pub show_properties: Signal<bool>,

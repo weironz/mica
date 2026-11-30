@@ -2163,6 +2163,7 @@ dependencies = [
  "jsonwebtoken",
  "mica-api-types",
  "mica-app-core",
+ "mica-board",
  "mica-core",
  "mica-infra",
  "mica-interchange",
@@ -2270,6 +2271,7 @@ dependencies = [
 name = "mica-client"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs-next",
  "js-sys",

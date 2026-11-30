@@ -69,6 +69,7 @@ pub struct SidebarCallbacks {
   pub on_toggle_workspace_menu: Rc<dyn Fn()>,
   pub on_toggle_account_menu: Rc<dyn Fn()>,
   // Domain 2 1:1 parity callbacks
+  pub on_open_workspace_board: Rc<dyn Fn()>,
   pub on_open_graph: Rc<dyn Fn()>,
   pub on_open_workspace_settings: Rc<dyn Fn()>,
   pub on_remove_favorite: Rc<dyn Fn(Uuid)>,
@@ -109,6 +110,7 @@ impl Default for SidebarCallbacks {
       on_open_settings: noop0(),
       on_toggle_workspace_menu: noop0(),
       on_toggle_account_menu: noop0(),
+      on_open_workspace_board: noop0(),
       on_open_graph: noop0(),
       on_open_workspace_settings: noop0(),
       on_remove_favorite: noop_u(),
@@ -618,6 +620,7 @@ fn workspace_header(
   cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
   let cb_ws = cb.clone();
+  let cb_board = cb.clone();
   let cb_graph = cb.clone();
   let cb_ws_set = cb;
 
@@ -673,6 +676,25 @@ fn workspace_header(
         .items_center()
         .gap_1()
         .flex_shrink_0()
+        .child(crate::tooltip::with_tooltip(
+          button()
+            .test_id("open-workspace-board-btn")
+            .accessibility_label("工作区白板")
+            .w(px(28.0))
+            .h(px(28.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+            .on_press(move || {
+              crate::tooltip::hide_tooltip();
+              (cb_board.on_open_workspace_board)();
+            })
+            .child(dynamic(move || {
+              mica_icons::whiteboard(palette(dark_mode.get()).text_muted_hex)
+            })),
+          "工作区白板",
+        ))
         .child(crate::tooltip::with_tooltip(
           button()
             .test_id("open-graph-btn")

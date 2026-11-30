@@ -359,6 +359,78 @@ mod imp {
       .unwrap_or_else(|| Err("web lock callback did not complete".to_string()))
   }
 
+  /// Board data shares the account-scoped IndexedDB store with document replicas.
+  /// Queue put inside the get success callback while the readwrite transaction
+  /// is active. This serializes sibling tabs even without navigator.locks.
+  pub async fn workspace_board_checkpoint(
+    origin: &str,
+    board_key: &str,
+    incoming: Option<crate::workspace_board::BoardCache>,
+  ) -> Result<Option<crate::workspace_board::BoardCache>, String> {
+    use crate::workspace_board::{BoardCache, merge_checkpoint};
+    let key = JsValue::from_str(&idb_doc_key(origin, board_key));
+    let db = open_db().await?;
+    let mode = if incoming.is_some() {
+      IdbTransactionMode::Readwrite
+    } else {
+      IdbTransactionMode::Readonly
+    };
+    let tx = db
+      .transaction_with_str_and_mode(STORE_DOCS, mode)
+      .map_err(|e| format!("board cache transaction: {e:?}"))?;
+    let done = js_sys::Promise::new(&mut |ok, err| {
+      tx.set_oncomplete(Some(&ok));
+      tx.set_onabort(Some(&err));
+    });
+    let store = tx
+      .object_store(STORE_DOCS)
+      .map_err(|e| format!("board object store: {e:?}"))?;
+    let req = store.get(&key).map_err(|e| format!("read board: {e:?}"))?;
+    let result = Rc::new(RefCell::new(None));
+    let output = result.clone();
+    let get = req.clone();
+    let transaction = tx.clone();
+    let callback = Closure::once(move |_: Event| {
+      let write = || -> Result<Option<BoardCache>, String> {
+        let raw = get.result().map_err(|e| format!("read board: {e:?}"))?;
+        let current: Option<BoardCache> = raw
+          .as_string()
+          .map(|s| serde_json::from_str(&s).map_err(|e| format!("invalid board cache: {e}")))
+          .transpose()?;
+        let Some(incoming) = incoming else {
+          return Ok(current);
+        };
+        let next = if let Some(old) = current {
+          merge_checkpoint(incoming, old)?
+        } else {
+          incoming
+        };
+        let value = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        store
+          .put_with_key(&JsValue::from_str(&value), &key)
+          .map_err(|e| format!("write board: {e:?}"))?;
+        Ok(None)
+      };
+      let value = write();
+      if value.is_err() {
+        let _ = transaction.abort();
+      }
+      *output.borrow_mut() = Some(value);
+    });
+    req.set_onsuccess(Some(callback.as_ref().unchecked_ref()));
+    let completed = JsFuture::from(done).await;
+    req.set_onsuccess(None);
+    tx.set_oncomplete(None);
+    tx.set_onabort(None);
+    db.close();
+    let out = result
+      .borrow_mut()
+      .take()
+      .unwrap_or_else(|| Err("board cache read failed".into()))?;
+    completed.map_err(|e| format!("board cache transaction failed: {e:?}"))?;
+    Ok(out)
+  }
+
   /// Load a persisted [`IdbHydrateSnapshot`] for `(cache_origin, doc_id)` from
   /// IndexedDB under an exclusive Web Lock.
   pub async fn load_doc_snapshot(
@@ -715,7 +787,7 @@ mod legacy {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use imp::{commit_mirror_ops, load_doc_snapshot};
+pub use imp::{commit_mirror_ops, load_doc_snapshot, workspace_board_checkpoint};
 #[cfg(target_arch = "wasm32")]
 pub use legacy::migrate_legacy_flutter_doc;
 

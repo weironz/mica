@@ -1595,11 +1595,25 @@ fn presence_roster_filters_self_tracks_cursors_and_reannounces_on_reconnect() {
   });
   assert!(e4.contains(&SyncEffect::PresenceChanged(vec![])));
 
-  // Reconnect re-announces saved cursor on new document.bootstrap.
-  engine.handle_event(SyncEvent::SocketClosed {
+  // A peer may still be present when the socket drops without a leave frame.
+  let joined = engine.handle_event(SyncEvent::SocketFrame {
+    epoch: 1,
+    json: json!({ "type": "presence.update", "connection_id": "conn-new", "user_id": "u3",
+      "data": { "cursor": { "block": "p1", "offset": 0 } } })
+    .to_string(),
+  });
+  assert!(
+    joined
+      .iter()
+      .any(|e| matches!(e, SyncEffect::PresenceChanged(users) if users.len() == 1))
+  );
+
+  // Reconnect clears remote cursors and re-announces our own on bootstrap.
+  let closed = engine.handle_event(SyncEvent::SocketClosed {
     epoch: 1,
     reason: "drop".into(),
   });
+  assert!(closed.contains(&SyncEffect::PresenceChanged(vec![])));
   engine.handle_event(SyncEvent::Connect);
   engine.handle_event(SyncEvent::SocketOpened { epoch: 2 });
   let e5 = engine.handle_event(SyncEvent::SocketFrame {

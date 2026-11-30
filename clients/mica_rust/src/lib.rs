@@ -50,6 +50,7 @@ pub mod image_blocks;
 pub mod mica_icons;
 pub mod mica_theme;
 pub mod page_width;
+mod peer_cursors;
 pub mod preview_render;
 pub mod property_panel;
 pub mod responsive_shell;
@@ -72,6 +73,7 @@ pub mod updater;
 pub mod usage_stats_view;
 pub mod user_avatar;
 pub mod version_history;
+mod workspace_board;
 pub mod workspace_views;
 pub mod world_switcher;
 pub mod zoom_controller;
@@ -1087,19 +1089,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     })
   };
   refresh_favorite_pages();
-
-  let initial_board_json = vault
-    .load_board_json(&initial_origin, DEFAULT_BOARD_ID)
-    .unwrap_or_else(|| mica_board::starter_board_json("mindmap"));
-  let board_session = Rc::new(RefCell::new(BoardSession::from_json(&initial_board_json)));
-  let board_rev = signal(0u64);
-  let on_persist_board: Rc<dyn Fn(String)> = {
-    let v = vault.clone();
-    Rc::new(move |json: String| {
-      let orig = active_origin.get_untracked();
-      let _ = v.save_board_json(&orig, DEFAULT_BOARD_ID, &json);
-    })
-  };
 
   let close_all_popovers: Rc<dyn Fn()> = Rc::new(move || {
     app_menu_open.set(false);
@@ -2682,6 +2671,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       account_menu_open.set(!account_menu_open.get_untracked());
     }),
     on_open_graph: on_open_graph.clone(),
+    on_open_workspace_board: Rc::new(move || active_mode.set(MODE_BOARD)),
     on_open_workspace_settings: Rc::new(move || workspace_settings_open.set(true)),
     on_remove_favorite,
     on_open_in_new_tab: on_open_in_new_tab.clone(),
@@ -2864,6 +2854,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     is_cloud_signed_in,
     sync_phase: doc_sync_phase,
     sync_badge: doc_sync_badge,
+    presence_users: doc_presence_users,
     show_format_bar,
     show_page_title,
     show_properties,
@@ -3887,19 +3878,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                     )
                   }
                 }))
-                .child(when(move || active_mode.get() == MODE_BOARD, {
-                  let bs = board_session.clone();
-                  let pb = on_persist_board.clone();
-                  move || {
-                    board_view::board_view_with_rev_and_close(
-                      bs.clone(),
-                      board_rev,
-                      dark_mode,
-                      pb.clone(),
-                      Some(Rc::new(move || active_mode.set(MODE_DOC))),
-                    )
-                  }
-                })),
+                .child(workspace_board::panel(
+                  cloud_session.clone(),
+                  dark_mode,
+                  ws_id,
+                )),
             ),
         )
         .child(when(move || !is_narrow.get() && right_panel_open.get(), {

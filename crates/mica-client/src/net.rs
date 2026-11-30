@@ -1267,6 +1267,24 @@ impl CloudConnector {
     parse_share_state(&body, self.endpoints.base_url())
   }
 
+  /// Read the workspace's shared default board, or merge an idempotent full update.
+  pub async fn sync_workspace_board(
+    &self,
+    workspace_id: Uuid,
+    update: Option<String>,
+  ) -> Result<mica_api_types::WorkspaceBoardState, String> {
+    let path = format!("/api/workspaces/{workspace_id}/board");
+    let raw = match update {
+      None => self.authed_get(&path, API_TIMEOUT_SECS).await?,
+      Some(update) => {
+        self
+          .authed_post_json(&path, &json!({ "update": update }), API_TIMEOUT_SECS)
+          .await?
+      }
+    };
+    serde_json::from_str(&raw).map_err(|err| format!("invalid workspace board response: {err}"))
+  }
+
   // ── Document Comments ───────────────────────────────────────────────────
 
   /// List comment threads for a cloud document.

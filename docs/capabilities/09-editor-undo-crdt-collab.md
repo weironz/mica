@@ -22,10 +22,13 @@
   - 远端在光标所在块之前插入/删除块，或在光标所在块内修改文字时，按 `block_id` 与文本 diff 自动重映射本地选区起止偏移。
   - 若远端删除了本地光标所在的块，按旧文档邻接关系优先跳到后继存活块开头，再回退到前驱存活块末尾（不机械停留在已移位的旧数字下标）。
 - **`CAP-09-05` 离线优先与失败重试**：断网时所有本地编辑照常写入本地 SQLite / IndexedDB 持久化与同步 outbox；网络恢复后按指数退避自动重连重放，写队列失败必须明确向用户报错而非静默吞掉编辑。
+- **`CAP-09-06` 同页协作光标**：正文按块 ID 和 UTF-16 偏移，在实际排版行上显示远端连接的光标和名称。表格、代码等独立编辑控件只收到块级位置，标记显示在块边。移到其他块、离开房间、切页或连接断开时移除旧标记。
 
 ---
 
 ## 历史踩坑与反例
+
+- 本机连接出现在房间的全量成员列表时须过滤自身连接。另一台设备即使登录同一账号，也可以有独立的光标。远端光标仅作显示，不能移动本地选区或拦截编辑手势。
 
 - **反例 1（双撤销栈互相打架）**：当 L3 编辑器控件自带一套本地撤销栈、L2 `EditorSession` 又维护一套 CRDT 撤销栈时，`Mod+Z` 会出现回退不同步甚至文档错乱。必须在单栈 `EditorSession` 统一管理。
 - **反例 2（文本留本地、marks 用远端导致格式错位）**：远端合并时保留了本地文本却无条件采纳了远端 `data.marks`，因为 marks 是字符偏移，导致加粗和链接凭空漂移到错误文字上。
@@ -41,11 +44,14 @@
 | `CAP-09-01` / `02` 单栈 Undo/Redo 与全操作覆盖 | P0 | 全端 | ✅ | `mica-editor::insert_text_split_and_backspace_merge_with_undo_redo` + `ai_block_edits_apply_atomically_and_reject_stale_snapshot` |
 | `CAP-09-03` 增量 yrs 合并与无回声 | P0 | 全端 | ✅ | `mica-editor::crdt_two_peer_remote_merge_preserves_local_caret_and_undo` + `mica-core::root_invariant` + `mica-editor::ensure_root_in_doc_never_wipes_existing_blocks_when_root_missing` + `mica_rust::doc_sync_session::tests::synthetic_markdown_session_suppresses_crdt_diff_until_load_crdt_doc_binds_lineage` |
 | `CAP-09-04` 远端合并选区重定位 | P0 | 全端 | ✅ | `mica-editor::reconcile_selection_tracks_remote_insert_and_block_shift` |
+| `CAP-09-06` 同页协作光标 | P1 | 桌面/Web | 🟡 | `remote_cursor_moves_between_prose_blocks_and_leaves`、`presence_roster_filters_self_tracks_cursors_and_reannounces_on_reconnect`；双端真机联机验收待完成 |
 | `CAP-09-05` 本地 SQLite 离线存储与云同步重试 | P0 | 桌面/Web | 🟡 | `storage_and_sync`（含 `cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence` 多轮断连/重启 SQLite outbox/退避与并发合并回归），真实弱网环境长时间连接仍建议端到端专项复测 |
 
 ---
 
 ## 演进记录
+
+- **2026-11-30**：将当前文档房间的远端位置接入虚拟列表行，使用本地正文光标的排版坐标绘制。
 
 - **2026-11-23**：沉淀单栈 CRDT 撤销、本地脏块保护与 `SelectionReconcile` 契约。
 - **2026-11-27**：根治云端 CRDT 因果断层导致页面变空事故（`PCIe-Switch`）：① `open_doc_internal` 对已由 `doc_sync` 接管的同页重开不再调用 `load_markdown`，AI 插入当前页改为 CRDT 原地追加；② `MicaDocumentBridge` 增加 `crdt_synced` / `pre_sync_dirty` 血缘守卫，禁止合成 Markdown 会话发射 `on_crdt_diff`，并在 `Ready` 到达时自动重放新建空白页的早期编辑；③ `DocSyncController::push_local_diff` 拒绝引入 `has_pending_updates()` 因果断层的本地 diff，且 Web 端与 `SyncEngine` 共享同一 53-bit `client_id`；④ 新增非破坏性 `MicaDoc::ensure_root_block`，彻底移除 `EditorSession::ensure_root_in_doc` 中的整文档 `set_blocks` 清空隐患。

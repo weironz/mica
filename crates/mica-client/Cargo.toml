@@ -13,7 +13,8 @@ sqlite = ["mica-core/store", "mica-sync/sqlite"]
 [dependencies]
 chrono.workspace = true
 mica-api-types = { path = "../api-types" }
-mica-board = { path = "../mica-board" }
+base64 = "0.22"
+mica-board = { path = "../mica-board", features = ["crdt"] }
 mica-core = { path = "../mica-core" }
 mica-editor = { path = "../mica-editor" }
 mica-md = { path = "../md-core" }

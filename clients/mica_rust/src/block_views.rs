@@ -209,6 +209,7 @@ pub type TableCellSelection = (String, (usize, usize), (usize, usize));
 /// Shared reactive environment passed into every recycled `virtual_list` block cell.
 #[derive(Clone)]
 pub struct BlockRenderEnv {
+  pub presence_users: Signal<Vec<mica_sync::PresenceUser>>,
   pub bridge: Rc<MicaDocumentBridge>,
   pub dark_mode: Signal<bool>,
   pub layouts: Rc<RefCell<VisibleLayoutCache>>,
@@ -577,36 +578,17 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
             Some((block_id, is_code, li_bits, if is_code { 0 } else { rev }))
           });
           dynamic(move || {
-            let Some((block_id, is_code, _, _)) = cell_render_key.get() else {
+            let Some((block_id, _, _, _)) = cell_render_key.get() else {
               return view().h(px(1.0)).into_element();
             };
             let idx_now = live_index(at);
             layouts_reg
               .borrow_mut()
               .register_row_ref(&block_id, idx_now, row_ref);
-            if is_code {
-              let rev_sig = bridge.block_rev_signal(&block_id);
-              let li_inset = bridge
-                .block_by_id(&block_id)
-                .map(|b| list_continuation_inset_px(&b))
-                .unwrap_or(0.0);
-              let inner = render_code_block_view(&env, at, block_id, rev_sig).into_element();
-              if li_inset > 0.0 {
-                view()
-                  .test_id("list-nested-block")
-                  .w_full()
-                  .pl(px(li_inset))
-                  .child(inner)
-                  .into_element()
-              } else {
-                inner
-              }
-            } else {
-              let Some(block) = bridge.block_by_id(&block_id) else {
-                return view().h(px(1.0)).into_element();
-              };
-              render_block_body(&env, at, block)
-            }
+            let Some(block) = bridge.block_by_id(&block_id) else {
+              return view().h(px(1.0)).into_element();
+            };
+            render_block_body(&env, at, block)
           })
         })
         // Scoped non-interactive selection highlight for marquee block selection
@@ -822,6 +804,7 @@ fn render_prose_block_view(
     let layout_rev = signal(0u64);
     let kind_color = kind.clone();
     let measure: TextMeasureFn = Rc::new(text_measurer());
+    let measure_peer = measure.clone();
     let measure_sel = measure.clone();
     let measure_click = measure.clone();
     let measure_lp = measure.clone();
@@ -830,6 +813,11 @@ fn render_prose_block_view(
 
     let hit_page_w = env.page_width;
     let sel_text = text_str.clone();
+    let peer_text = text_str.clone();
+    let peer_block = block_id.clone();
+    let peer_layouts = layouts.clone();
+    let peer_font = css_font.clone();
+    let peer_page_w = env.page_width;
     let sel_page_w = env.page_width;
     let text_move = text_str.clone();
     let hit_offset = move |layouts_ref: &Rc<RefCell<VisibleLayoutCache>>,
@@ -1458,6 +1446,36 @@ fn render_prose_block_view(
         }
         t
       })
+      .child(crate::peer_cursors::layer(
+        env.presence_users,
+        block_id.clone(),
+        dark_mode,
+        move |offset, _| {
+          layout_rev.get();
+          let page_w = peer_page_w.get();
+          let fallback_w = if crate::page_width::is_full_width(page_w) {
+            820.0
+          } else {
+            (page_w - 48.0).max(200.0)
+          };
+          let cache = peer_layouts.borrow();
+          let lines = cache.resolve_lines_cached(
+            &peer_block,
+            &peer_text,
+            fallback_w,
+            &peer_font,
+            line_h,
+            &|f, t| measure_peer(f, t),
+          );
+          caret_rect_for_offset(
+            &lines,
+            offset.min(utf16_len(&peer_text)),
+            &peer_font,
+            line_h,
+            &|f, t| measure_peer(f, t),
+          )
+        },
+      ))
   };
 
   // Optional block prefix gutter (bullet dot, ordered number, todo checkbox)
@@ -1892,7 +1910,6 @@ pub(crate) fn render_inline_span(
 }
 
 pub use crate::block_atomic_views::{parse_svg_aspect_size, render_mermaid_svg_for_theme};
-use crate::block_code::render_code_block_view;
 pub use crate::block_code::resolve_code_block_language_display;
 
 pub(crate) fn mini_chip(

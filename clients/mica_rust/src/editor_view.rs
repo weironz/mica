@@ -1156,6 +1156,7 @@ pub fn editor_view(
   let image_ctx_cap = header.image_ctx.clone();
   let image_ctx_touch = header.image_ctx.clone();
   let block_env = BlockRenderEnv {
+    presence_users: header.presence_users,
     bridge: bridge.clone(),
     dark_mode,
     layouts: layouts.clone(),
