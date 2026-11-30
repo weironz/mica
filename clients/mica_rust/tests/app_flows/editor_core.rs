@@ -1205,13 +1205,26 @@ fn regression_context_menu_cut_matches_keyboard_cut_and_undoes_in_one_step() {
   );
   app.settle();
   app.wait_for("id:ed-ctx-cut").unwrap();
-  // Native menu interaction takes keyboard focus off the editor. Headless
-  // press alone can leave the IME sink focused, masking the missing restore.
-  app.press_key("tab").unwrap();
+  // Headless can retain focus when pressing a menu item. Verify the focus
+  // command that the Windows host needs before the next keyboard shortcut.
+  let ime_sink = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|node| node.test_id.as_deref() == Some("mica-editor-ime-sink"))
+    .expect("editor IME sink missing");
+  app.clear_commands();
   app.press("id:ed-ctx-cut").unwrap();
   app
     .wait_for_gone("Cut me please", std::time::Duration::from_millis(800))
     .unwrap();
+  assert!(
+    app
+      .screen()
+      .commands()
+      .contains(&(ime_sink.id, nsh_core::Command::Focus)),
+    "context-menu Cut must return native keyboard focus to the editor IME sink"
+  );
 
   app.press_key("ctrl+z").unwrap();
   app.wait_for("Cut me please").unwrap();
