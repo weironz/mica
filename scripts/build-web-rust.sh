@@ -25,27 +25,19 @@ if [[ ! -f "$wasm_path" ]]; then
   exit 1
 fi
 
-# Locate nsh.js shipped inside the locked nsh-platform-web crate.
-nsh_web_manifest=$(cargo metadata --manifest-path clients/mica_rust/Cargo.toml --format-version 1 --locked | python3 -c '
+# Copy the runtime from the same source Cargo resolved for the Web build.
+nsh_js=$(cargo metadata --manifest-path clients/mica_rust/Cargo.toml --format-version 1 --filter-platform wasm32-unknown-unknown --locked | python3 -c '
 import json, sys
-meta = json.load(sys.stdin)
-for p in meta["packages"]:
-    if p["name"] == "nsh-platform-web":
-        print(p["manifest_path"])
-        break
-' 2>/dev/null || true)
+from pathlib import Path
 
-nsh_js=""
-if [[ -n "$nsh_web_manifest" ]]; then
-  cand="$(dirname "$nsh_web_manifest")/web/nsh.js"
-  [[ -f "$cand" ]] && nsh_js="$cand"
-fi
-if [[ -z "$nsh_js" ]]; then
-  cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-  nsh_js=$(find "$cargo_home/registry/src" -path "*/nsh-platform-web-0.6.1/web/nsh.js" 2>/dev/null | head -n 1 || true)
-fi
-if [[ -z "$nsh_js" || ! -f "$nsh_js" ]]; then
-  echo "FAIL: could not locate nsh-platform-web web/nsh.js" >&2
+meta = json.load(sys.stdin)
+root = next(node for node in meta["resolve"]["nodes"] if node["id"] == meta["resolve"]["root"])
+dep = next(item["pkg"] for item in root["deps"] if item["name"] == "nsh_platform_web")
+manifest = next(p["manifest_path"] for p in meta["packages"] if p["id"] == dep)
+print((Path(manifest.replace("\\", "/")).parent / "web" / "nsh.js").as_posix())
+')
+if [[ ! -s "$nsh_js" ]]; then
+  echo "FAIL: resolved nsh-platform-web runtime missing: $nsh_js" >&2
   exit 1
 fi
 
@@ -183,9 +175,9 @@ fi
 
 # Stamp content hashes ONLY onto <link> preload tags and <meta> tags so the
 # inline <script type="module"> remains byte-identical to source (CSP sha256 invariant).
-wasm_hash=$(sha256sum "$out/mica_rust_bg.wasm" | cut -c1-10)
+shell_hash=$(cat "$out/mica_rust_bg.wasm" "$out/mica_rust.js" "$out/nsh.js" | sha256sum | cut -c1-10)
 preview_hash=$(cat "$out/mica_preview/math_bg.wasm" "$out/mica_preview/mermaid_bg.wasm" | sha256sum | cut -c1-10)
-python3 - "$out/index.html" "$out/sw.js" "$wasm_hash" "$preview_hash" <<'PY'
+python3 - "$out/index.html" "$out/sw.js" "$shell_hash" "$preview_hash" <<'PY'
 import sys
 html_path, sw_path, wh, ph = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 src = open(html_path, "r", encoding="utf-8").read()
