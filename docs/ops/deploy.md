@@ -325,6 +325,15 @@ database still expects the old value. Changing it later requires an
 
 ## Who administers the instance
 
+两套生产 Compose 都支持通过节点环境配置 `AUTH_RATE_BURST`（每 IP 登录突发量）、
+`AUTH_RATE_PER_MIN`（每分钟补充量）、`AUTH_ARGON2_MAX_CONCURRENCY`（并发密码运算上限）
+和 `MICA_AI_HTTP_TIMEOUT_SECS`（AI 请求或流式读取超时秒数）。留空时 API 使用内置默认值。
+
+内置 RustFS 的地址为 `rustfs:9000`，外部入口使用主机 IP 或固定 S3 域名。
+这两套拓扑使用路径式寻址；切换 `S3_FORCE_PATH_STYLE=false` 还需要支持桶子域名的内外部 DNS 和路由。
+两套 Compose 的 AI 提供商都由管理员在实例设置中保存，包括每次生成的 token 上限。
+`AI_MAX_TOKENS` 属于独立运行 API 时的环境提供商配置，已保存的提供商配置优先。
+
 The AI provider settings (endpoint, model, API key) are **instance-wide** — one
 config shared by everyone, holding the operator's provider key — so only an
 admin may change them. Everyone else sees the section read-only.

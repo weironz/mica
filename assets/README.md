@@ -23,14 +23,13 @@ assets/mica-logo.svg
 
 ```bash
 cp assets/mica-logo.svg clients/mica_rust/web/favicon.svg
+pipx run scripts/build-app-icon.py
 ```
 
 `cargo test --manifest-path clients/mica_rust/Cargo.toml` 会在 favicon 没跟上时失败。
 
-`app_icon.ico` **没有生成器,也没有与 SVG 的自动比对**:仓库里没有光栅化工具链,它是手工
-从 SVG 导出 16/24/32/48/64/128/256 七帧后打包提交的。改标志时必须同步重导,否则任务栏
-会继续显示旧标志。每一档都要各自从矢量光栅,不要把大图缩小 —— 16px 下 M 中间的 V 形缺口
-会被糊掉。
+脚本用固定版本的 resvg 从矢量源分别绘制 16、24、32、48、64、128、256 像素七帧，再打包成 ICO。
+光栅器仅用于品牌资产生成和核对。CI 执行 `pipx run scripts/build-app-icon.py --check` 检查提交的图标。
 
 ## 渲染边界
 

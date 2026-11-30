@@ -114,7 +114,7 @@ build-cli:
 [doc("2/4  Pure-Rust Windows desktop installer -> clients/mica_rust/installer/Output/ (needs Inno Setup)")]
 build-installer version:
     cargo build --manifest-path clients/mica_rust/Cargo.toml --bin mica-rust --release
-    "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //DAppVersion={{version}} 'clients\mica_rust\installer\mica.iss'
+    source scripts/lib-local.sh; iscc=$(find_iscc) || fail "Inno Setup 6 compiler not found — install it or set ISCC"; "$iscc" //DAppVersion={{version}} 'clients\mica_rust\installer\mica.iss'
     @echo "-> clients/mica_rust/installer/Output/Mica-Setup-{{version}}.exe"
 
 [doc("3/4  Pure-Rust WebAssembly bundle -> deploy/web (staged for the web image)")]

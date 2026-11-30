@@ -130,6 +130,15 @@ jobs:
           python3 scripts/test-compose-api-env.py
           python3 scripts/test-release-cli-matrix.py
           bash scripts/nginx-limit-check.sh
+      - name: Exercise Ansible database preflight and deployment recovery on localhost
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mica-ansible"
+          source "$RUNNER_TEMP/mica-ansible/bin/activate"
+          python -m pip install ansible-core
+          python ansible/tests/test_database_host_pin.py
+          python ansible/tests/test_deploy_recovery.py
+      - name: Verify Windows icon against its SVG source
+        run: pipx run scripts/build-app-icon.py --check
       - uses: ./.github/actions/setup-rust
       - name: rustfmt (deny drift)
         run: |

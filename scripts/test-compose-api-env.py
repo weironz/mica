@@ -20,6 +20,10 @@ PROBES = {
     "CORS_ALLOWED_ORIGINS": "https://app.example.test",
     "ACCESS_TOKEN_TTL_SECONDS": "321",
     "REFRESH_TOKEN_TTL_SECONDS": "654",
+    "AUTH_RATE_BURST": "18",
+    "AUTH_RATE_PER_MIN": "9.5",
+    "AUTH_ARGON2_MAX_CONCURRENCY": "3",
+    "MICA_AI_HTTP_TIMEOUT_SECS": "42",
     "DATABASE_MAX_CONNECTIONS": "7",
     "MICA_APP_BASE_URL": "https://custom.example.test",
     "MICA_MAIL_BACKEND": "directmail",
@@ -187,6 +191,17 @@ def main() -> None:
     check_backup_service(env)
     for compose in ("docker-compose.yml", "docker-compose.single.yml"):
         default_database_env = env.copy()
+        for value in (None, "", "invalid"):
+            raw_env = default_database_env.copy()
+            knobs = ("AUTH_RATE_BURST", "AUTH_RATE_PER_MIN", "AUTH_ARGON2_MAX_CONCURRENCY", "MICA_AI_HTTP_TIMEOUT_SECS")
+            for key in knobs:
+                if value is None:
+                    del raw_env[key]
+                else:
+                    raw_env[key] = value
+            resolved = api_environment(compose, raw_env)
+            if any(resolved.get(key) != (value or "") for key in knobs):
+                raise AssertionError(f"{compose}: unexpected interpolation for {value!r}")
         default_database_env["MICA_DATABASE_HOST"] = ""
         default_url = urlsplit(api_environment(compose, default_database_env)["DATABASE_URL"])
         if default_url.hostname != "postgres":

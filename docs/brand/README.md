@@ -20,15 +20,14 @@ M 没有这个问题:16px 上轮廓和中间那个 V 形缺口都还在(实测�
 | --- | --- | --- |
 | **源** | `assets/mica-logo.svg` | 1024×1024 矢量,透明底 |
 | 应用内(登录页 / 关于 / 工作区切换器) | `clients/mica_rust/src/mica_icons.rs` | `include_str!` 直接编译进客户端 |
-| 任务栏 / exe / 安装包 | `clients/mica_rust/assets/app_icon.ico` | 七帧,手工从 SVG 光栅后打包;`build.rs` 嵌入为资源 ID 1 |
+| 任务栏 / exe / 安装包 | `clients/mica_rust/assets/app_icon.ico` | `scripts/build-app-icon.py` 从 SVG 生成七帧，`build.rs` 嵌入为资源 ID 1 |
 | 浏览器标签 | `clients/mica_rust/web/favicon.svg` | 源 SVG 的**逐字节拷贝** |
 
 **为什么 favicon 只能是拷贝**:标签页图标必须在 wasm 应用启动之前就存在,没法由应用生成。
 拷贝可以被机器检查:`mica_icons::tests::web_favicon_is_a_byte_copy_of_the_logo_source`
 比对两者,不一致就红。
 
-**`app_icon.ico` 没有自动守护**:仓库里没有光栅化工具,改标志时要手工重导并提交,
-详见 `assets/README.md`。
+CI 从 SVG 重新生成 Windows 图标并与仓库中的 ICO 比较，具体命令见 `assets/README.md`。
 
 ## 改动流程
 

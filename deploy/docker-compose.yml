@@ -274,6 +274,10 @@ services:
       # (default 10).
       ACCESS_TOKEN_TTL_SECONDS: "${ACCESS_TOKEN_TTL_SECONDS:-}"
       REFRESH_TOKEN_TTL_SECONDS: "${REFRESH_TOKEN_TTL_SECONDS:-}"
+      AUTH_RATE_BURST: "${AUTH_RATE_BURST:-}"
+      AUTH_RATE_PER_MIN: "${AUTH_RATE_PER_MIN:-}"
+      AUTH_ARGON2_MAX_CONCURRENCY: "${AUTH_ARGON2_MAX_CONCURRENCY:-}"
+      MICA_AI_HTTP_TIMEOUT_SECS: "${MICA_AI_HTTP_TIMEOUT_SECS:-}"
       DATABASE_MAX_CONNECTIONS: "${DATABASE_MAX_CONNECTIONS:-}"
       # Public origin used to build the emailed password-reset link
       # ({base}/reset-password?token=…). Defaults to https://<DOMAIN>.
