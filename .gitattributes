@@ -18,6 +18,10 @@ crates/markdown/tests/fixtures/** text eol=lf
 # API contract goldens are also compared byte for byte against LF output.
 contracts/*.json text eol=lf
 
+# The favicon must match the source logo byte for byte on every platform.
+assets/mica-logo.svg text eol=lf
+clients/mica_rust/web/favicon.svg text eol=lf
+
 # WASM source fingerprints hash raw bytes, so checkouts must agree across OSes.
 crates/md-wasm/Cargo.toml text eol=lf
 crates/md-wasm/build.rs text eol=lf
