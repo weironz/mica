@@ -584,7 +584,7 @@ impl DocSyncController {
             if let Some(pending_md) = pre_sync_md
               && self.bridge.is_effectively_empty()
             {
-              self.bridge.append_markdown_preserving_crdt(&pending_md);
+              self.bridge.replay_pending_markdown(&pending_md);
             }
             self
               .docs_store
@@ -1123,6 +1123,7 @@ mod tests {
       // Cross-apply remote updates (must NOT echo back to on_crdt_diff!).
       let diff_from_a = diffs_a.borrow()[0].clone();
       let diff_from_b = diffs_b.borrow()[0].clone();
+      bridge_b.reading_mode().set(true);
       bridge_b.apply_remote_update(&diff_from_a).unwrap();
       bridge_a.apply_remote_update(&diff_from_b).unwrap();
 

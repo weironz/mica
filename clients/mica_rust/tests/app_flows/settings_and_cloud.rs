@@ -538,3 +538,20 @@ mod wave2_settings_tests {
     }
   }
 }
+
+#[test]
+fn reading_mode_locks_and_unlocks_from_the_page_menu() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:ed-more").unwrap();
+  app.press("id:page-menu-reading-mode").unwrap();
+  app.wait_for("id:exit-reading-mode").unwrap();
+  app
+    .wait_for_gone("id:ed-undo", std::time::Duration::from_millis(800))
+    .unwrap();
+  app.press("id:exit-reading-mode").unwrap();
+  app.wait_for("id:ed-undo").unwrap();
+}

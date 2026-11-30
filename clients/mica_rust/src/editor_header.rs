@@ -127,6 +127,7 @@ pub(crate) fn editor_header_view(
   let is_fav = header.is_favorite;
   let right_open = header.right_panel_open;
   let show_format_bar = header.show_format_bar;
+  let reading_mode = bridge.reading_mode();
   let is_cloud = header.is_cloud_signed_in;
   let sync_phase = header.sync_phase;
   let sync_badge = header.sync_badge;
@@ -563,7 +564,7 @@ pub(crate) fn editor_header_view(
             })),
         )
         .child(when(
-          move || show_format_bar.get() && header_single_row.get(),
+          move || !reading_mode.get() && show_format_bar.get() && header_single_row.get(),
           {
             let fb = fmt_bar_inline.clone();
             move || fb()
@@ -624,6 +625,23 @@ pub(crate) fn editor_header_view(
                     })),
                   move || format_sync_status_tooltip(&sync_badge.get(), &last_edited.get()),
                 )
+              },
+            ))
+            .child(when(
+              move || reading_mode.get(),
+              move || {
+                button()
+                  .test_id("exit-reading-mode")
+                  .accessibility_label("退出阅读模式")
+                  .h(px(26.0))
+                  .px_2()
+                  .justify_center()
+                  .on_press(move || reading_mode.set(false))
+                  .child(
+                    text("退出阅读")
+                      .text_size(px(12.0))
+                      .text_color(move || palette(dark_mode.get()).text_primary),
+                  )
               },
             ))
             .child(toolbar_btn(
@@ -761,7 +779,7 @@ pub(crate) fn editor_header_view(
         ),
     )
     .child(when(
-      move || show_format_bar.get() && !header_single_row.get(),
+      move || !reading_mode.get() && show_format_bar.get() && !header_single_row.get(),
       {
         let fb = fmt_bar_second.clone();
         move || {

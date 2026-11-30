@@ -450,6 +450,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let page_width_sig = signal(init_page_width);
   let page_width_px_sig = signal(init_page_width.round() as u32);
   let show_format_bar = signal(init_show_format_bar);
+  let reading_mode = signal(vault.bool_pref("readingMode", false));
   let show_page_title = signal(init_show_page_title);
   let show_properties = signal(false);
   let ai_enabled = signal(vault.bool_pref("aiEnabled", true));
@@ -550,6 +551,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   // silently reset to their defaults on every launch.
   for (key, sig) in [
     ("showFormatBar", show_format_bar),
+    ("readingMode", reading_mode),
     ("showPageTitle", show_page_title),
     ("aiEnabled", ai_enabled),
     ("rehostImages", rehost_images_sig),
@@ -718,7 +720,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let initial_md = initial_doc_id
     .and_then(|id| docs_store.borrow().get(&id).cloned())
     .unwrap_or_default();
-  let bridge = MicaDocumentBridge::from_markdown(&initial_md);
+  let bridge = MicaDocumentBridge::with_reading_mode(&initial_md, reading_mode);
 
   // Backlinks signal below editor
   let backlinks_sig: Signal<Vec<BacklinkEntry>> = signal(compute_backlinks_for(
@@ -2342,6 +2344,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let docs = docs_store.clone();
     let ref_snaps = refresh_snapshots.clone();
     Rc::new(move |ver_id: String| {
+      if reading_mode.get_untracked() {
+        br.set_status_flash("请先退出阅读模式再恢复版本");
+        return;
+      }
       let Some(doc_id) = active_doc.get_untracked() else {
         return;
       };

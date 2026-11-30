@@ -258,12 +258,14 @@ pub enum EditorCommand {
   /// content moves down (or collapse onto the sole empty paragraph on a blank
   /// document). Used when pressing Enter in the page title.
   PrependEmptyParagraph,
+  /// Insert a paragraph directly after this block and move the caret into it.
+  InsertEmptyParagraphAfter { block_index: usize },
   /// Explicitly close any open typing-coalescing history batch (e.g. on 400ms timer).
   FlushHistoryBatch,
 }
 
 /// Unified result returned by every [`crate::EditorSession::dispatch`] call.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct EditorPatch {
   pub content_revision: u64,
   pub content_changed: bool,

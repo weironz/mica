@@ -99,6 +99,7 @@ pub fn editor_view(
   // Allow embedded `board` views to open the full whiteboard.
   provide_context(OpenBoardCallback(header.on_open_board.clone()));
 
+  let reading_mode = bridge.reading_mode();
   let page_menu_open = signal(false);
   let page_more_btn_ref: ElementRef = element_ref();
   let has_text_selection = signal(false);
@@ -500,7 +501,14 @@ pub fn editor_view(
     let st_focus = sink_state.clone();
     effect(move || {
       let rev = focus_rev.get();
-      if rev > 0 {
+      if reading_mode.get() {
+        focused_code_block.set(None);
+        focused_table_cell.set(None);
+        st_focus.borrow_mut().held = None;
+        slash.open.set(false);
+        editor_focused.set(false);
+        sref.blur();
+      } else if rev > 0 {
         focused_code_block.set(None);
         focused_table_cell.set(None);
         empty_ime_sink(&st_focus, sink_value);
@@ -1630,6 +1638,7 @@ pub fn editor_view(
           input()
             .element_ref(&sink_ref)
             .test_id("mica-editor-ime-sink")
+            .disabled(move || reading_mode.get())
             .label("文档正文输入代理")
             .absolute()
             .left(move || px(ime_sink_pos.get().0))
@@ -1812,6 +1821,7 @@ pub fn editor_view(
                       input()
                         .element_ref(&title_ref)
                         .test_id("page-title-input")
+                        .disabled(move || reading_mode.get())
                         .placeholder("新页面")
                         .submit_behavior(SubmitBehavior::Submit)
                         .w_full()
@@ -1838,7 +1848,11 @@ pub fn editor_view(
                             cb(false);
                           }
                         })
-                        .on_change(move |v: &str| (h_chg.on_rename_title)(v.to_owned()))
+                        .on_change(move |v: &str| {
+                          if !reading_mode.get_untracked() {
+                            (h_chg.on_rename_title)(v.to_owned());
+                          }
+                        })
                         .on_submit(move |_: &str| {
                           if let Some(cb) = &h_sub {
                             cb(false);
@@ -1986,7 +2000,10 @@ pub fn editor_view(
         }))
         .child(when(
           move || {
-            has_text_selection.get() && drag_anchor.get().is_none() && !touch_handle_dragging.get()
+            !reading_mode.get()
+              && has_text_selection.get()
+              && drag_anchor.get().is_none()
+              && !touch_handle_dragging.get()
           },
           {
             let br_b = br_bubble.clone();

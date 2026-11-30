@@ -148,6 +148,7 @@ pub(crate) fn page_more_menu_view(
   anchor_ref: &ElementRef,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement + use<> {
+  let reading_mode = bridge.reading_mode();
   let comments_vis = header.comments_visible;
   let props_vis = header.show_properties;
   let on_board = header.on_open_board.clone();
@@ -238,6 +239,16 @@ pub(crate) fn page_more_menu_view(
     .on_cancel(move || page_menu_open.set(false))
     .child(
       menu
+        .child(menu_check_row(
+          "page-menu-reading-mode",
+          "阅读模式",
+          reading_mode,
+          dark_mode,
+          move || {
+            reading_mode.update(|locked| *locked = !*locked);
+            page_menu_open.set(false);
+          },
+        ))
         .child(menu_check_row(
           "page-menu-comments",
           "评论",

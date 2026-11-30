@@ -61,6 +61,7 @@ pub struct MicaDocumentBridge {
   /// Root reactive owner that outlives all `virtual_list` recycled cells & `dynamic` runs.
   owner: Owner,
   session: RefCell<EditorSession>,
+  reading_mode: Signal<bool>,
   /// Cached ordered block IDs for detecting structural diffs without cloning blocks.
   cached_ids: RefCell<Vec<String>>,
   /// O(1) `block_id -> index` map rebuilt only when `structure_rev` changes.
@@ -127,10 +128,11 @@ pub struct MicaDocumentBridge {
 impl MicaDocumentBridge {
   /// Constructs a live [`MicaDocumentBridge`] initialized from `markdown`.
   pub fn from_markdown(markdown: &str) -> Rc<Self> {
-    Self::from_session(session_from_markdown(markdown))
+    Self::with_reading_mode(markdown, signal(false))
   }
 
-  fn from_session(session: EditorSession) -> Rc<Self> {
+  pub(crate) fn with_reading_mode(markdown: &str, reading_mode: Signal<bool>) -> Rc<Self> {
+    let session = session_from_markdown(markdown);
     let ids: Vec<String> = session.blocks().iter().map(|b| b.id.clone()).collect();
     let id_to_index: HashMap<String, usize> = ids
       .iter()
@@ -151,6 +153,7 @@ impl MicaDocumentBridge {
     Rc::new(Self {
       owner: Owner::current(),
       session: RefCell::new(session),
+      reading_mode,
       cached_ids: RefCell::new(ids),
       id_to_index: RefCell::new(id_to_index),
       block_word_counts: RefCell::new(per_block_wc),
@@ -322,7 +325,14 @@ impl MicaDocumentBridge {
     self.focus_sink_rev
   }
 
+  pub fn reading_mode(&self) -> Signal<bool> {
+    self.reading_mode
+  }
+
   pub fn request_focus(&self) {
+    if self.reading_mode.get_untracked() {
+      return;
+    }
     self
       .focus_sink_rev
       .set(self.focus_sink_rev.get_untracked().wrapping_add(1));
@@ -424,6 +434,13 @@ impl MicaDocumentBridge {
   /// Append Markdown at the end of the document using live CRDT editor operations
   /// (never replacing the underlying `MicaDoc`), safe for real-time cloud sync.
   pub fn append_markdown_preserving_crdt(&self, markdown: &str) {
+    if !self.reading_mode.get_untracked() {
+      self.replay_pending_markdown(markdown);
+    }
+  }
+
+  /// Also used after hydration to commit local edits made before the reader was locked.
+  pub(crate) fn replay_pending_markdown(&self, markdown: &str) {
     let trimmed = markdown.trim();
     if trimmed.is_empty() {
       return;
@@ -433,13 +450,14 @@ impl MicaDocumentBridge {
       .block_at(last_idx)
       .map(|b| mica_editor::utf16_len(&b.text))
       .unwrap_or(0);
-    self.dispatch(EditorCommand::SetSelection {
+    let apply = |cmd| self.apply_command(cmd, true, Some(ScrollMode::KeepVisible), false);
+    apply(EditorCommand::SetSelection {
       selection: Some(DocSelection::caret(last_idx, last_len)),
     });
     if !self.is_effectively_empty() && last_len > 0 {
-      self.dispatch(EditorCommand::SplitBlock);
+      apply(EditorCommand::SplitBlock);
     }
-    let _ = self.paste_clipboard(trimmed, "", false);
+    paste_text_or_markdown(trimmed, normalize_pasted_text(trimmed), apply);
   }
 
   fn replace_session(&self, next_session: EditorSession, scroll_to_top: bool) {
@@ -548,6 +566,43 @@ impl MicaDocumentBridge {
   }
 
   fn dispatch_inner_opts(
+    &self,
+    cmd: EditorCommand,
+    emit_persist: bool,
+    scroll_mode: Option<ScrollMode>,
+    suppress_block_revs: bool,
+  ) -> EditorPatch {
+    if self.reading_mode.get_untracked()
+      && !matches!(
+        &cmd,
+        EditorCommand::SetSelection { .. }
+          | EditorCommand::FindReplace {
+            op: FindReplaceOp::FindAll { .. }
+          }
+          | EditorCommand::TableOp {
+            op: TableOp::CopyWhole | TableOp::CopyArea { .. },
+            ..
+          }
+          | EditorCommand::CopySelection { .. }
+          | EditorCommand::ExportMarkdown { .. }
+          | EditorCommand::ApplyRemoteUpdate { .. }
+          | EditorCommand::FlushHistoryBatch
+      )
+    {
+      let s = self.session.borrow();
+      return EditorPatch {
+        content_revision: s.content_revision(),
+        selection: s.selection().cloned(),
+        active_marks: s.active_marks(),
+        can_undo: s.can_undo(),
+        can_redo: s.can_redo(),
+        ..EditorPatch::default()
+      };
+    }
+    self.apply_command(cmd, emit_persist, scroll_mode, suppress_block_revs)
+  }
+
+  fn apply_command(
     &self,
     cmd: EditorCommand,
     emit_persist: bool,
@@ -1417,7 +1472,6 @@ impl MicaDocumentBridge {
     }
 
     let normalized = normalize_pasted_text(text);
-    let text_is_md = looks_like_mica_markdown(&normalized);
     let text_has_explicit_fence = normalized.lines().any(|l| {
       let t = l.trim_start();
       t.starts_with("```") || t.starts_with("~~~")
@@ -1455,29 +1509,7 @@ impl MicaDocumentBridge {
       }
     }
 
-    // 2. Canonical Markdown plain text (copied from Mica Rust, VS Code, Typora
-    // source mode, Obsidian, or Notepad where no semantic HTML is present).
-    if text_is_md {
-      let patch = self.dispatch(EditorCommand::Paste {
-        input: PasteInput::Markdown {
-          markdown: normalized.clone(),
-          plain: text.to_owned(),
-          rich: true,
-        },
-      });
-      if patch.content_changed {
-        return true;
-      }
-    }
-
-    // 3. Plain-text fallback: preserve literal text cleanly without corrupting
-    // shell `~` / `*` characters when no Markdown syntax was detected.
-    let patch = self.dispatch(EditorCommand::Paste {
-      input: PasteInput::Plain {
-        text: text.to_owned(),
-      },
-    });
-    patch.content_changed
+    paste_text_or_markdown(text, normalized, |cmd| self.dispatch(cmd))
   }
 
   pub fn copy_selection(&self) -> Option<ClipboardPayload> {
@@ -1647,6 +1679,9 @@ impl MicaDocumentBridge {
   }
 
   pub fn set_front_matter(&self, yaml: &str) {
+    if self.reading_mode.get_untracked() {
+      return;
+    }
     let trimmed = yaml.trim();
     let (crdt_bytes, changed) = {
       let mut s = self.session.borrow_mut();
@@ -1989,6 +2024,31 @@ fn is_bare_image_url(line: &str) -> bool {
   .any(|ext| without_query.ends_with(ext))
 }
 
+fn paste_text_or_markdown(
+  text: &str,
+  normalized: String,
+  apply: impl Fn(EditorCommand) -> EditorPatch,
+) -> bool {
+  if looks_like_mica_markdown(&normalized)
+    && apply(EditorCommand::Paste {
+      input: PasteInput::Markdown {
+        markdown: normalized,
+        plain: text.to_owned(),
+        rich: true,
+      },
+    })
+    .content_changed
+  {
+    return true;
+  }
+  apply(EditorCommand::Paste {
+    input: PasteInput::Plain {
+      text: text.to_owned(),
+    },
+  })
+  .content_changed
+}
+
 fn normalize_pasted_text(raw: &str) -> String {
   let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
   let mut out = Vec::new();
@@ -2290,6 +2350,31 @@ mod tests {
     let rt = nsh_core::element::Runtime::default();
     let _g = rt.enter();
     f();
+  }
+
+  #[test]
+  fn reading_mode_blocks_local_writes_without_losing_selection_or_pending_edits() {
+    with_runtime(|| {
+      let b = MicaDocumentBridge::from_markdown("original");
+      b.focus_block(0, 8);
+      b.dispatch(EditorCommand::InsertText { text: "!".into() });
+      let original = b.export_markdown();
+      b.reading_mode().set(true);
+      b.select_all();
+      assert!(b.copy_selection().is_some());
+      b.undo();
+      b.delete_block_at(0);
+      b.append_empty_paragraph_and_focus();
+      b.set_front_matter("field: value");
+      assert!(!b.paste_clipboard("changed", "", true));
+      assert_eq!(b.export_markdown(), original);
+      // An edit made before the lock still reaches the server during hydration.
+      b.replay_pending_markdown("pending edit");
+      assert!(b.export_markdown().contains("pending edit"));
+      b.reading_mode().set(false);
+      assert!(b.paste_clipboard("editable", "", true));
+      assert!(b.export_markdown().contains("editable"));
+    });
   }
 
   #[test]

@@ -41,7 +41,15 @@ pub(crate) fn render_atomic_block(
     "divider" => crate::block_views::render_divider_block_view(env, at).into_element(),
     _ => return prose(block),
   };
+  let reading = env.bridge.reading_mode();
   view()
+    .pointer_events(move || {
+      if reading.get() {
+        nsh_core::PointerEvents::None
+      } else {
+        nsh_core::PointerEvents::Auto
+      }
+    })
     .relative()
     .w_full()
     .child(body)
