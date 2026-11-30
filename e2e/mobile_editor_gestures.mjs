@@ -7,10 +7,8 @@ async function scrollWithoutIme(page, cdp, drag, target) {
   // Record even transient IME focus while the finger moves, including inputs
   // unmounted again before release. The actual mobile OS keyboard is outside CDP.
   const probe = await target.evaluateHandle((el) => {
-    const state = { inputs: [], scroller: null, hitTarget: false };
     const intended = el.closest('[data-testid]') ?? el;
-    state.onDown = (e) => { state.hitTarget = intended.contains(e.target); };
-    document.addEventListener('pointerdown', state.onDown, { capture: true, once: true });
+    const state = { inputs: [], scroller: null, intended: intended.dataset.testid, down: null };
     for (let node = el.parentElement; node; node = node.parentElement) {
       if (/auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 50) {
         state.scroller = node;
@@ -18,6 +16,14 @@ async function scrollWithoutIme(page, cdp, drag, target) {
       }
     }
     document.activeElement?.blur();
+    state.onDown = (e) => {
+      state.down = {
+        hitTarget: intended.contains(e.target),
+        hit: e.target.closest('[data-testid]')?.dataset.testid,
+        x: e.clientX, y: e.clientY, top: state.scroller.scrollTop,
+      };
+    };
+    document.addEventListener('pointerdown', state.onDown, { capture: true, once: true });
     state.onFocus = (e) => {
       if (e.target.matches('input,textarea,[contenteditable="true"]')) state.inputs.push(e.target.tagName);
     };
@@ -25,13 +31,36 @@ async function scrollWithoutIme(page, cdp, drag, target) {
     return state;
   });
   try {
-    const start = await probe.evaluate((p) => p.scroller?.scrollTop);
-    assert.equal(typeof start, 'number', 'expected a scrollable editor around the touch target');
+    const before = await probe.evaluate((p) => ({
+      intended: p.intended, top: p.scroller?.scrollTop,
+      max: p.scroller ? p.scroller.scrollHeight - p.scroller.clientHeight : 0,
+    }));
+    assert.ok(before.max > 20, `expected a scrollable editor: ${JSON.stringify(before)}`);
     const box = await target.boundingBox();
-    await drag(cdp, box.x + box.width / 2, box.y + box.height / 2, box.x + box.width / 2, box.y + box.height / 2 - 110);
-    await page.waitForFunction(({ p, start }) => p.scroller.scrollTop > start + 20, { p: probe, start });
-    assert.ok(await probe.evaluate((p) => p.hitTarget), 'the touch must start on the intended editor surface');
-    assert.deepEqual(await probe.evaluate((p) => p.inputs), [], 'a reading swipe must never focus the IME');
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    // Centering a target can land at either scroll limit. Pick a direction
+    // with room for both the content and the finger to travel.
+    const towardEnd = Math.min(before.max - before.top, y - 1);
+    const towardStart = Math.min(before.top, page.viewportSize().height - y - 1);
+    const direction = towardEnd >= towardStart ? 1 : -1;
+    const distance = Math.min(110, Math.max(towardEnd, towardStart));
+    assert.ok(distance > 40, `insufficient swipe room: ${JSON.stringify({ before, x, y, distance })}`);
+    await drag(cdp, x, y, x, y - direction * distance);
+    const sample = () => probe.evaluate((p) => ({
+      down: p.down, top: p.scroller.scrollTop, max: p.scroller.scrollHeight - p.scroller.clientHeight, inputs: p.inputs,
+    }));
+    const after = await sample();
+    assert.ok(after.down?.hitTarget, `swipe missed: ${JSON.stringify({ before, after })}`);
+    try {
+      await page.waitForFunction(({ p, direction }) => direction * (p.scroller.scrollTop - p.down.top) > 20,
+        { p: probe, direction }, { timeout: 3000 });
+    } catch (cause) {
+      throw new Error(`swipe did not scroll: ${JSON.stringify({ before, direction, distance, after: await sample() })}`, { cause });
+    }
+    const result = await sample();
+    assert.deepEqual(result.inputs, [], `${before.intended}: a reading swipe must never focus the IME`);
+    console.log(`    Touch ${before.intended}: scrollTop ${result.down.top} -> ${result.top} (max ${result.max}); no IME focus.`);
   } finally {
     await probe.evaluate((p) => {
       document.removeEventListener('pointerdown', p.onDown, true);
