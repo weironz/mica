@@ -1979,6 +1979,7 @@ pub(crate) fn render_divider_block_view(env: &BlockRenderEnv, at: Position) -> i
       br_sel.request_focus();
     })
   };
+  let last_pointer_is_touch = env.last_pointer_is_touch;
   let select_on_down = select_divider.clone();
   let select_on_press = select_divider;
 
@@ -2006,7 +2007,11 @@ pub(crate) fn render_divider_block_view(env: &BlockRenderEnv, at: Position) -> i
     })
     .cursor(nsh_core::Cursor::Pointer)
     .justify_center()
-    .on_press_down(move |_: &nsh_core::PressEvent| select_on_down())
+    .on_press_down(move |_: &nsh_core::PressEvent| {
+      if !last_pointer_is_touch.get_untracked() {
+        select_on_down();
+      }
+    })
     .on_press(move |_: &nsh_core::PressEvent| select_on_press())
     .child(view().w_full().h(px(1.5)).bg(move || {
       let p = palette(dark_mode.get());
