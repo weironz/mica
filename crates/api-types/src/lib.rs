@@ -92,6 +92,18 @@ pub struct WorkspaceListResponse {
   pub workspaces: Vec<Workspace>,
 }
 
+/// State of the workspace's independent board: a standard-base64 Yrs v1 full update.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceBoardState {
+  pub update: String,
+  pub can_write: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceBoardUpdate {
+  pub update: String,
+}
+
 /// One node of a workspace's page tree.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]

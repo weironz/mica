@@ -247,6 +247,36 @@ mod tests {
 
   #[cfg(feature = "crdt")]
   #[test]
+  fn snapshot_edits_preserve_concurrent_node_fields_and_optional_removals() {
+    let mut initial = BoardSnapshot::template_whiteboard();
+    initial.nodes[0].icon = Some("star".into());
+    let a = crdt::BoardDoc::from_snapshot(&initial, Some(1));
+    let b = crdt::BoardDoc::new(Some(2));
+    assert!(b.validate_shared_state().is_err());
+    b.apply_update(&a.encode_state_as_update()).unwrap();
+    b.validate_shared_state().unwrap();
+    let mut local = a.to_snapshot();
+    let existing = a.encode_state_as_update();
+    a.replace_from_snapshot(&local);
+    assert_eq!(a.encode_state_as_update(), existing);
+    local.nodes[0].x += 123.0;
+    local.nodes[0].icon = None;
+    a.replace_from_snapshot(&local);
+    let mut remote = b.to_snapshot();
+    remote.nodes[0].text = "Peer edit".into();
+    b.replace_from_snapshot(&remote);
+    let update = b.encode_state_as_update();
+    b.apply_update(&a.encode_state_as_update()).unwrap();
+    a.apply_update(&update).unwrap();
+    let merged = a.to_snapshot();
+    assert_eq!(merged, b.to_snapshot());
+    assert_eq!(merged.nodes[0].text, "Peer edit");
+    assert_eq!(merged.nodes[0].x, local.nodes[0].x);
+    assert_eq!(merged.nodes[0].icon, None);
+  }
+
+  #[cfg(feature = "crdt")]
+  #[test]
   fn yrs_board_doc_merges_concurrent_move_and_text_edit() {
     let snap = BoardSnapshot::template_whiteboard();
     let doc_a = crdt::BoardDoc::from_snapshot(&snap, Some(101));

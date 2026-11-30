@@ -1916,6 +1916,27 @@ fn undo_redo_restores_collapsed_descendants_and_routes() {
 }
 
 #[test]
+fn independent_peers_allocate_distinct_ids_and_only_remote_changes_reset_history() {
+  let mut a = two_node_session();
+  let mut b = a.clone();
+  a.set_replica_id(71);
+  b.set_replica_id(72);
+  assert_ne!(a.next_id("n"), b.next_id("n"));
+  let mut edited = a.snapshot().clone();
+  edited.title = "local".into();
+  a.dispatch(BoardCommand::ReplaceSnapshot {
+    snapshot: edited.clone(),
+    record_undo: true,
+  });
+  a.apply_remote_snapshot(edited.clone());
+  assert!(a.can_undo());
+  edited.title = "peer".into();
+  a.apply_remote_snapshot(edited);
+  a.dispatch(BoardCommand::Undo);
+  assert_eq!(a.snapshot().title, "peer");
+}
+
+#[test]
 fn replace_snapshot_with_and_without_undo() {
   let mut s = two_node_session();
   let next = BoardSnapshot::template_flowchart();

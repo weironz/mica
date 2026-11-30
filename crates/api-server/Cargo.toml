@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 mica-api-types = { path = "../api-types", features = ["sqlx"] }
+mica-board = { path = "../mica-board", features = ["crdt"] }
 # The page-tree decisions shared with the local store (`tree_rules`), and the
 # yrs bases the P4-3 sv-reconciliation tests build. Already in the build via
 # app-core; no store feature, so no SQLite.

@@ -9,6 +9,7 @@ mod ai_edits;
 mod ai_ws;
 pub mod auth;
 mod avatar;
+mod boards;
 mod comments;
 mod csp_report;
 mod documents;
@@ -237,6 +238,12 @@ pub fn api_router() -> Router<AppState> {
       get(workspaces::list).post(workspaces::create),
     )
     .route("/workspaces/reorder", post(workspaces::reorder))
+    .route(
+      "/workspaces/{workspace_id}/board",
+      get(boards::get)
+        .post(boards::merge)
+        .layer(axum::extract::DefaultBodyLimit::max(boards::MAX_JSON_BYTES)),
+    )
     .route(
       "/workspaces/{workspace_id}",
       get(workspaces::get)

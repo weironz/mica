@@ -11,6 +11,7 @@ use yrs::{
 use crate::model::{
   BOARD_SCHEMA_VERSION, BoardEdge, BoardNode, BoardSnapshot, BoardStroke, EdgeStyle, NodeStyle,
 };
+use std::collections::HashSet;
 
 const BOARD_META: &str = "board_meta";
 const BOARD_NODES: &str = "board_nodes";
@@ -55,6 +56,7 @@ impl BoardDoc {
     board
   }
 
+  /// Write only changed fields, preserving the shared identity of existing node maps.
   pub fn replace_from_snapshot(&self, snap: &BoardSnapshot) {
     let meta = self.doc.get_or_insert_map(BOARD_META);
     let nodes = self.doc.get_or_insert_map(BOARD_NODES);
@@ -62,60 +64,56 @@ impl BoardDoc {
     let strokes = self.doc.get_or_insert_map(BOARD_STROKES);
 
     let mut txn = self.doc.transact_mut();
-    meta.insert(&mut txn, "version", snap.version as i64);
-    meta.insert(&mut txn, "title", snap.title.as_str());
-    meta.insert(&mut txn, "mode", snap.mode.as_str());
+    meta.try_update(&mut txn, "version", snap.version as i64);
+    meta.try_update(&mut txn, "title", snap.title.as_str());
+    meta.try_update(&mut txn, "mode", snap.mode.as_str());
 
-    let existing_node_keys: Vec<String> = nodes.keys(&txn).map(str::to_string).collect();
-    for k in existing_node_keys {
-      if !snap.nodes.iter().any(|n| n.id == k) {
-        nodes.remove(&mut txn, &k);
-      }
-    }
+    retain_keys(&nodes, &mut txn, snap.nodes.iter().map(|n| n.id.as_str()));
     for n in &snap.nodes {
-      let nm: MapRef = nodes.insert(&mut txn, n.id.as_str(), MapPrelim::default());
-      nm.insert(&mut txn, "kind", n.kind.as_str());
-      nm.insert(&mut txn, "x", n.x);
-      nm.insert(&mut txn, "y", n.y);
-      nm.insert(&mut txn, "w", n.w);
-      nm.insert(&mut txn, "h", n.h);
-      nm.insert(&mut txn, "rot", n.rot);
-      nm.insert(&mut txn, "z", n.z as i64);
-      nm.insert(&mut txn, "rank", n.rank as i64);
-      nm.insert(&mut txn, "collapsed", n.collapsed);
-      nm.insert(&mut txn, "text", n.text.as_str());
+      let nm = match nodes.get(&txn, &n.id) {
+        Some(Out::YMap(map)) => map,
+        _ => nodes.insert(&mut txn, n.id.as_str(), MapPrelim::default()),
+      };
+      nm.try_update(&mut txn, "kind", n.kind.as_str());
+      nm.try_update(&mut txn, "x", n.x);
+      nm.try_update(&mut txn, "y", n.y);
+      nm.try_update(&mut txn, "w", n.w);
+      nm.try_update(&mut txn, "h", n.h);
+      nm.try_update(&mut txn, "rot", n.rot);
+      nm.try_update(&mut txn, "z", n.z as i64);
+      nm.try_update(&mut txn, "rank", n.rank as i64);
+      nm.try_update(&mut txn, "collapsed", n.collapsed);
+      nm.try_update(&mut txn, "text", n.text.as_str());
       if let Some(pid) = &n.parent_id {
-        nm.insert(&mut txn, "parentId", pid.as_str());
+        nm.try_update(&mut txn, "parentId", pid.as_str());
+      } else {
+        nm.remove(&mut txn, "parentId");
       }
       if let Some(icon) = &n.icon {
-        nm.insert(&mut txn, "icon", icon.as_str());
+        nm.try_update(&mut txn, "icon", icon.as_str());
+      } else {
+        nm.remove(&mut txn, "icon");
       }
       if let Ok(style_json) = serde_json::to_string(&n.style) {
-        nm.insert(&mut txn, "style", style_json);
+        nm.try_update(&mut txn, "style", style_json);
       }
     }
 
-    let existing_edge_keys: Vec<String> = edges.keys(&txn).map(str::to_string).collect();
-    for k in existing_edge_keys {
-      if !snap.edges.iter().any(|e| e.id == k) {
-        edges.remove(&mut txn, &k);
-      }
-    }
+    retain_keys(&edges, &mut txn, snap.edges.iter().map(|e| e.id.as_str()));
     for e in &snap.edges {
       if let Ok(json) = serde_json::to_string(e) {
-        edges.insert(&mut txn, e.id.as_str(), json);
+        edges.try_update(&mut txn, e.id.as_str(), json);
       }
     }
 
-    let existing_stroke_keys: Vec<String> = strokes.keys(&txn).map(str::to_string).collect();
-    for k in existing_stroke_keys {
-      if !snap.strokes.iter().any(|s| s.id == k) {
-        strokes.remove(&mut txn, &k);
-      }
-    }
+    retain_keys(
+      &strokes,
+      &mut txn,
+      snap.strokes.iter().map(|s| s.id.as_str()),
+    );
     for s in &snap.strokes {
       if let Ok(json) = serde_json::to_string(s) {
-        strokes.insert(&mut txn, s.id.as_str(), json);
+        strokes.try_update(&mut txn, s.id.as_str(), json);
       }
     }
   }
@@ -227,6 +225,46 @@ impl BoardDoc {
       edges,
       strokes,
     }
+  }
+
+  /// The workspace endpoint exchanges complete, initialized boards. A partial
+  /// update with unresolved dependencies cannot serve as its durable base.
+  pub fn validate_shared_state(&self) -> Result<(), BoardCrdtError> {
+    let txn = self.doc.transact();
+    if txn.store().pending_update().is_some() || txn.store().pending_ds().is_some() {
+      return Err(BoardCrdtError::Apply("incomplete board state".into()));
+    }
+    if txn
+      .root_refs()
+      .any(|(key, _)| !matches!(key, BOARD_META | BOARD_NODES | BOARD_EDGES | BOARD_STROKES))
+    {
+      return Err(BoardCrdtError::Apply("unknown board root".into()));
+    }
+    let metadata = txn.get_map(BOARD_META);
+    if !metadata.is_some_and(|m| {
+      read_i64(&txn, &m, "version") == Some(i64::from(BOARD_SCHEMA_VERSION))
+        && read_str(&txn, &m, "title").is_some()
+        && read_str(&txn, &m, "mode").is_some()
+    }) {
+      return Err(BoardCrdtError::Apply("invalid board metadata".into()));
+    }
+    Ok(())
+  }
+}
+
+fn retain_keys<'a>(
+  map: &MapRef,
+  txn: &mut yrs::TransactionMut<'_>,
+  keys: impl Iterator<Item = &'a str>,
+) {
+  let keep: HashSet<_> = keys.collect();
+  let removed: Vec<_> = map
+    .keys(txn)
+    .filter(|k| !keep.contains(*k))
+    .map(str::to_owned)
+    .collect();
+  for key in removed {
+    map.remove(txn, &key);
   }
 }
 

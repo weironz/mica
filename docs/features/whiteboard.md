@@ -118,7 +118,10 @@
   ]
 }
 ```
-- **并发编辑防 JSON 破坏**：多端同时编辑同一篇文档里的 `mica-board` 块时，通过 `mica_board::merge_board_json(base, local, remote)` 按 `node.id` / `edge.id` / `stroke.id` 做**字段级三路语义合并**（同时 `BoardDoc` 提供完整 `yrs::Doc` 二进制 CRDT 支持后续独立画板协同）。
+- 同一文档内的 `mica-board` 块继续通过 `mica_board::merge_board_json(base, local, remote)` 按对象 ID 做三路合并。
+- 每个云工作区有一张独立画板。`GET /api/workspaces/{workspace_id}/board` 返回 `update`（标准 Base64 编码的完整 Yrs v1 状态）和 `can_write`（当前成员角色的编辑权限）。首次打开时，所有成员取得同一份初始状态。
+- 客户端向同一路径 POST `{"update":"…"}` 提交完整状态。服务端在同一事务中检查写权限并锁定画板行，使用 `BoardDoc` 合并后返回权威状态。单次提交和合并后的二进制状态上限均为 4 MiB。重复提交可安全重试。
+- 独立画板存储在 `workspace_boards`，随所属工作区删除。数据库备份包含画板，文档 Markdown 导出覆盖文档内嵌的画板。
 
 ### 4.2 WebSocket 房间双通道（`crates/app-core/src/rooms.rs` + `crates/api-server/src/routes/ws.rs`）
 - 保持 `WS_PROTOCOL_VERSION = 1` 完全向后兼容；

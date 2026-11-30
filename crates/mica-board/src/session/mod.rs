@@ -36,6 +36,7 @@ pub struct BoardSession {
   pub(crate) collapsed_descendants: HashSet<String>,
   pub(crate) routed_edges: HashMap<String, Vec<[f64; 2]>>,
   pub(crate) id_counter: u64,
+  replica_id: Option<u128>,
 
   // Viewport state.
   pub(crate) zoom: f64,
@@ -87,6 +88,7 @@ impl BoardSession {
       collapsed_descendants: HashSet::new(),
       routed_edges: HashMap::new(),
       id_counter: 1000,
+      replica_id: None,
       zoom: 1.0,
       pan: DEFAULT_PAN,
       viewport: DEFAULT_VIEWPORT,
@@ -191,6 +193,25 @@ impl BoardSession {
 
   pub fn snapshot(&self) -> &BoardSnapshot {
     &self.snapshot
+  }
+
+  /// Give new elements a session-specific namespace on a shared board.
+  pub fn set_replica_id(&mut self, replica: u128) {
+    self.replica_id = Some(replica);
+  }
+
+  /// History entries contain whole snapshots. Invalidate them on a peer edit
+  /// so undo cannot revert the peer's work; retain them on a plain acknowledgement.
+  pub fn apply_remote_snapshot(&mut self, next: BoardSnapshot) -> BoardPatch {
+    if self.snapshot == next {
+      return self.noop_patch();
+    }
+    self.undo_stack.clear();
+    self.redo_stack.clear();
+    self.dispatch(BoardCommand::ReplaceSnapshot {
+      snapshot: next,
+      record_undo: false,
+    })
   }
 
   pub fn routed_edges(&self) -> &HashMap<String, Vec<[f64; 2]>> {
@@ -305,7 +326,10 @@ impl BoardSession {
   pub(crate) fn next_id(&mut self, prefix: &str) -> String {
     loop {
       self.id_counter += 1;
-      let cand = format!("{prefix}{}", self.id_counter);
+      let cand = match self.replica_id {
+        Some(replica) => format!("{prefix}{replica:032x}-{}", self.id_counter),
+        None => format!("{prefix}{}", self.id_counter),
+      };
       let taken = self.node_index.contains_key(&cand)
         || self.snapshot.edges.iter().any(|e| e.id == cand)
         || self.snapshot.strokes.iter().any(|s| s.id == cand);
