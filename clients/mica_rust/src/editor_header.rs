@@ -30,7 +30,7 @@ pub struct EditorHeaderProps {
   pub workspace_name: Signal<String>,
   pub folder_name: Signal<String>,
   pub page_title: Signal<String>,
-  pub page_id_str: Signal<String>,
+  pub page_link_view_id: Signal<Option<uuid::Uuid>>,
   pub is_favorite: Signal<bool>,
   pub right_panel_open: Signal<bool>,
   pub on_rename_title: Rc<dyn Fn(String)>,
@@ -700,7 +700,9 @@ pub(crate) fn editor_header_view(
                     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                     .on_press(move || {
                       crate::tooltip::hide_tooltip();
-                      let id = hl.page_id_str.get_untracked();
+                      let Some(id) = hl.page_link_view_id.get_untracked() else {
+                        return;
+                      };
                       drop(set_clipboard(format!("mica://page/{id}")));
                       copied_link.set(true);
                       bl.set_status_flash("已复制链接");

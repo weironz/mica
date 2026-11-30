@@ -771,7 +771,7 @@ pub(crate) struct CloudSessionHandles {
   pub root_focused: Signal<bool>,
   pub focus_title_rev: Signal<u64>,
   pub sidebar_inline_rename: Signal<Option<Uuid>>,
-  pub active_doc_id_str: Signal<String>,
+  pub page_link_view_id: Signal<Option<Uuid>>,
   pub active_title: Signal<String>,
   pub title_input_focused: Signal<bool>,
   pub active_is_favorite: Signal<bool>,
@@ -1102,7 +1102,7 @@ impl CloudSessionHandles {
       let is_cloud_signed = is_cloud && self.is_cloud_signed_in.get_untracked() && !ws_id.is_nil();
       let active_md = cached_md.clone().unwrap_or_default();
       self.active_doc.set(Some(doc_id));
-      self.active_doc_id_str.set(doc_id.to_string());
+      self.page_link_view_id.set(Some(page.id));
       self.active_title.set(title.clone());
       self
         .active_is_favorite
@@ -1155,7 +1155,7 @@ impl CloudSessionHandles {
     self.doc_loading.set(false);
     self.doc_load_error.set(None);
     self.active_doc.set(None);
-    self.active_doc_id_str.set(String::new());
+    self.page_link_view_id.set(None);
     self.active_title.set("暂无页面".to_string());
     self.active_is_favorite.set(false);
     self.bridge.load_markdown("");
@@ -1292,7 +1292,7 @@ impl CloudSessionHandles {
     self.root_focused.set(false);
     self.focused_nav_id.set(None);
     self.active_doc.set(None);
-    self.active_doc_id_str.set(String::new());
+    self.page_link_view_id.set(None);
     self.active_title.set(format!("正在加载 {ws_name}…"));
     self.active_is_favorite.set(false);
     self.doc_load_error.set(None);

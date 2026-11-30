@@ -522,10 +522,47 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     await page.keyboard.press('Tab');
     await page.waitForTimeout(250);
     await page.getByText('ItemOne', { exact: false }).waitFor({ state: 'visible', timeout: 5000 });
-    console.log('    Public share (/s/ 200 -> 404), workspace settings, and list Tab passed!');
+    await verifyInternalPageLink(page, opts.base);
+    console.log('    Public share (/s/ 200 -> 404), workspace settings, list Tab and internal page links passed!');
   } finally {
     await shareCtx.close();
   }
+}
+
+async function verifyInternalPageLink(page, base) {
+  const workspaces = await page.request.get(`${base}/api/workspaces`);
+  assert(workspaces.ok(), 'load signed-in workspaces for the link test');
+  const { workspaces: [workspace] } = await workspaces.json();
+  const importUrl = `${base}/api/workspaces/${workspace.id}/documents/import/markdown`;
+  const stamp = Date.now();
+  const targetBody = `Target content ${stamp}`;
+  const target = await page.request.post(importUrl, {
+    data: { name: `Target ${stamp}`, markdown: `${targetBody}\n\n[Missing](mica://page/00000000-0000-4000-8000-000000000000)` },
+  });
+  assert(target.ok(), 'import target page');
+  const { view } = await target.json();
+  assert.notEqual(view.id, view.object_id, 'regression requires distinct view and document IDs');
+  const sourceName = `Source ${stamp}`;
+  const source = await page.request.post(importUrl, {
+    data: { name: sourceName, markdown: `[W6940-TAN-L01](mica://page/${view.id})` },
+  });
+  assert(source.ok(), 'import Markdown with a view-ID link');
+  await page.reload();
+  await waitForSyncBadge(page);
+  await page.getByText(sourceName, { exact: true }).first().click();
+  const link = page.getByTestId('block-text-0').filter({ hasText: 'W6940-TAN-L01' });
+  const docPath = `/api/workspaces/${workspace.id}/documents/${view.object_id}/markdown`;
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname === docPath),
+    link.click({ position: { x: 8, y: 10 } }),
+  ]);
+  assert.equal(response.status(), 200, 'page link must request Markdown by document ID');
+  await page.getByTestId('block-text-0').filter({ hasText: targetBody }).waitFor({ state: 'visible' });
+  await page.getByTestId('ed-copy-link').click();
+  await page.waitForFunction(async expected => (await navigator.clipboard.readText()) === expected, `mica://page/${view.id}`);
+  await page.getByTestId('block-text-1').filter({ hasText: 'Missing' }).click({ position: { x: 8, y: 10 } });
+  await page.getByText('当前工作区中找不到链接的页面', { exact: true }).waitFor({ state: 'visible' });
+  assert(await page.getByTestId('block-text-0').filter({ hasText: targetBody }).isVisible());
 }
 
 async function main() {

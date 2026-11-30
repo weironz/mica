@@ -369,7 +369,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   });
   let focused_nav_id: Signal<Option<Uuid>> = signal(initial_focused_nav_id);
   let root_focused: Signal<bool> = signal(false);
-  let active_doc_id_str = signal(initial_doc_id.map(|id| id.to_string()).unwrap_or_default());
+  let page_link_view_id = signal(initial_focused_nav_id);
   let active_title = signal(initial_title.clone());
   let active_folder_name = signal(initial_folder_name);
   let workspace_name = signal(initial_ws_name);
@@ -1152,7 +1152,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         if let Some(vid) = nav_vid {
           focused_nav_id.set(Some(vid));
         }
-        active_doc_id_str.set(doc_id.to_string());
+        page_link_view_id.set(nav_vid);
         active_title.set(title.clone());
         active_is_favorite.set(favs.borrow().contains(&doc_id));
         ref_snaps(doc_id);
@@ -1409,7 +1409,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     root_focused,
     focus_title_rev,
     sidebar_inline_rename,
-    active_doc_id_str,
+    page_link_view_id,
     active_title,
     title_input_focused: signal(false),
     active_is_favorite,
@@ -2823,15 +2823,16 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   {
     let sel = on_select_doc.clone();
     let tree_ref = tree.clone();
-    provide_context(OpenMicaPageCallback(Rc::new(move |doc_id: Uuid| {
-      let title = tree_ref
+    provide_context(OpenMicaPageCallback(Rc::new(move |link_id: Uuid| {
+      let target = tree_ref
         .borrow()
-        .all_live_rows()
-        .into_iter()
-        .find(|r| !r.is_folder && r.object_id == doc_id)
-        .map(|r| r.name)
-        .unwrap_or_else(|| "新页面".to_string());
-      sel(doc_id, title);
+        .resolve_page_link(active_workspace_id.get_untracked(), link_id)
+        .map(|v| (v.object_id, v.name.clone()));
+      if let Some((doc_id, title)) = target {
+        sel(doc_id, title);
+      } else {
+        toast_host.show("当前工作区中找不到链接的页面");
+      }
     })));
   }
 
@@ -2848,7 +2849,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     workspace_name,
     folder_name: active_folder_name,
     page_title: active_title,
-    page_id_str: active_doc_id_str,
+    page_link_view_id,
     is_favorite: active_is_favorite,
     right_panel_open,
     is_cloud_signed_in,

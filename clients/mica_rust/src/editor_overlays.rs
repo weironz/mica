@@ -160,7 +160,7 @@ pub(crate) fn page_more_menu_view(
   let on_ver = header.on_open_version_history.clone();
   let on_snap = header.on_save_snapshot.clone();
   let on_trash = header.on_trash_page.clone();
-  let page_id_sig = header.page_id_str;
+  let page_link_view_id = header.page_link_view_id;
   let ws_name_sig = header.workspace_name;
   let folder_name_sig = header.folder_name;
   let is_compact = compact.get_untracked();
@@ -194,7 +194,9 @@ pub(crate) fn page_more_menu_view(
         "复制页面链接",
         dark_mode,
         move || {
-          let id = page_id_sig.get_untracked();
+          let Some(id) = page_link_view_id.get_untracked() else {
+            return;
+          };
           drop(set_clipboard(format!("mica://page/{id}")));
           br_link.set_status_flash("已复制链接");
           page_menu_open.set(false);

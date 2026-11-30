@@ -769,24 +769,12 @@ fn backlinks_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
       let cur_id = props.active_doc.get();
       let cur_title = props.page_title.get();
       let p = palette(dark_mode.get());
-      let mut hits: Vec<(Uuid, String)> = Vec::new();
-      if let Some(cid) = cur_id {
-        let needle_link = format!("mica://page/{cid}");
-        let needle_wiki = format!("[[{}]]", cur_title.trim());
-        let tree = props.tree.borrow();
-        let docs = props.docs.borrow();
-        for row in tree.all_live_rows() {
-          if row.is_folder || row.object_id == cid {
-            continue;
-          }
-          if let Some(md) = docs.get(&row.object_id)
-            && (md.contains(&needle_link)
-              || (!cur_title.trim().is_empty() && md.contains(&needle_wiki)))
-          {
-            hits.push((row.object_id, row.name));
-          }
-        }
-      }
+      let hits = crate::app_modals::compute_backlinks_for(
+        &props.tree.borrow(),
+        &props.docs.borrow(),
+        cur_id,
+        &cur_title,
+      );
 
       let mut box_el = view().w_full().gap_1();
       if hits.is_empty() {
@@ -796,7 +784,9 @@ fn backlinks_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
             .text_color(p.text_ghost),
         );
       } else {
-        for (i, (doc_id, name)) in hits.into_iter().enumerate() {
+        for (i, entry) in hits.into_iter().enumerate() {
+          let doc_id = entry.doc_id;
+          let name = entry.title;
           let open = props.on_open_doc.clone();
           let open_name = name.clone();
           box_el = box_el.child(

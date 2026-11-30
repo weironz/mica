@@ -56,6 +56,20 @@ impl PageTreeModel {
     self.views.get(&view_id)
   }
 
+  /// Page links normally name a view. Older clients copied the document ID.
+  pub fn resolve_page_link(&self, workspace_id: Uuid, link_id: Uuid) -> Option<&View> {
+    let live_page =
+      |v: &&View| v.workspace_id == workspace_id && !v.is_deleted && v.object_type != "folder";
+    match self.views.get(&link_id) {
+      Some(view) => Some(view).filter(live_page),
+      None => self
+        .views
+        .values()
+        .filter(live_page)
+        .find(|v| v.object_id == link_id),
+    }
+  }
+
   pub fn set_expanded(&mut self, folder_id: Uuid, expanded: bool) {
     if expanded {
       self.expanded_folders.insert(folder_id);
@@ -280,6 +294,36 @@ mod tests {
       created_at: now,
       updated_at: now,
       state_bytes: None,
+    }
+  }
+
+  #[test]
+  fn page_links_resolve_view_and_legacy_document_ids_in_the_current_workspace() {
+    let mut page = mk_view("W6940-TAN-L01", "document", None, "a");
+    page.id = Uuid::parse_str("10891fcf-e172-4be5-a9af-5545b14c7b51").unwrap();
+    let ws = page.workspace_id;
+    let mut folder = mk_view("Servers", "folder", None, "b");
+    folder.workspace_id = ws;
+    page.parent_view_id = Some(folder.id);
+    let mut trash = mk_view("Old", "page", None, "c");
+    trash.workspace_id = ws;
+    trash.is_deleted = true;
+    let tree = PageTreeModel::new(vec![page.clone(), folder.clone(), trash.clone()]);
+    for link_id in [page.id, page.object_id] {
+      assert_eq!(
+        tree.resolve_page_link(ws, link_id).unwrap().object_id,
+        page.object_id
+      );
+      assert!(tree.resolve_page_link(Uuid::new_v4(), link_id).is_none());
+    }
+    for id in [
+      folder.id,
+      folder.object_id,
+      trash.id,
+      trash.object_id,
+      Uuid::new_v4(),
+    ] {
+      assert!(tree.resolve_page_link(ws, id).is_none());
     }
   }
 

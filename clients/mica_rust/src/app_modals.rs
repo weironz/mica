@@ -131,19 +131,25 @@ pub(crate) fn compute_backlinks_for(
   let Some(target_id) = target_doc else {
     return Vec::new();
   };
-  let id_needle = format!("mica://page/{target_id}");
+  let rows = tree.all_live_rows();
+  let view_link = rows
+    .iter()
+    .find(|r| !r.is_folder && r.object_id == target_id)
+    .map(|r| format!("mica://page/{}", r.view_id));
+  let doc_link = format!("mica://page/{target_id}");
   let wiki_needle = if target_title.trim().is_empty() {
     None
   } else {
     Some(format!("[[{}]]", target_title.trim()))
   };
   let mut out = Vec::new();
-  for row in tree.all_live_rows() {
+  for row in rows {
     if row.is_folder || row.object_id == target_id {
       continue;
     }
     if let Some(body) = docs.get(&row.object_id) {
-      let matches_id = body.contains(&id_needle);
+      let matches_id =
+        body.contains(&doc_link) || view_link.as_ref().is_some_and(|link| body.contains(link));
       let matches_wiki = wiki_needle
         .as_ref()
         .is_some_and(|w| body.contains(w.as_str()));
