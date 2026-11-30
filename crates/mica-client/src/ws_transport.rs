@@ -24,6 +24,17 @@ pub enum WsEvent {
   Error(String),
 }
 
+impl WsEvent {
+  /// A rejected HTTP upgrade and an expired open socket both require fresh credentials.
+  pub fn requires_session_refresh(&self) -> bool {
+    match self {
+      Self::Closed(code, _) => *code == mica_api_types::WS_CLOSE_TOKEN_EXPIRED,
+      Self::Error(reason) => crate::net::CloudConnector::is_unauthorized_error(reason),
+      _ => false,
+    }
+  }
+}
+
 /// Convert an `http://` or `https://` origin + relative path into a `ws://` or
 /// `wss://` WebSocket URL.
 pub fn http_to_ws_url(base_origin: &str, path_and_query: &str) -> String {
@@ -243,7 +254,13 @@ mod imp {
           Ok((sock, _resp)) => sock,
           Err(err) => {
             let mut q = q_worker.lock().unwrap_or_else(|e| e.into_inner());
-            q.push(WsEvent::Error(err.to_string()));
+            let reason = match err {
+              tungstenite::HandshakeError::Failure(WsErr::Http(response)) => {
+                format!("HTTP {}", response.status().as_u16())
+              }
+              other => other.to_string(),
+            };
+            q.push(WsEvent::Error(reason));
             q.mark_closed();
             return;
           }

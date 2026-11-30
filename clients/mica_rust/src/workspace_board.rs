@@ -292,7 +292,7 @@ impl Room {
       return Ok(());
     }
     let (state, _) = match res {
-      Err(err) if err.contains("403") || err.contains("404") => {
+      Err(err) if matches!(CloudConnector::error_http_status(&err), Some(403 | 404)) => {
         self.access(Access::Loading);
         return Err(err);
       }
@@ -344,6 +344,70 @@ impl Room {
     });
     Ok(())
   }
+  fn board_view(self: &Rc<Self>, dark: Signal<bool>) -> AnyElement {
+    let access = self.access;
+    let status = self.status;
+    let r = self.clone();
+    let mode = self.cs.active_mode;
+    view()
+      .flex_1()
+      .w_full()
+      .h_full()
+      .child(when(
+        move || !status.get().is_empty(),
+        move || text(move || status.get()),
+      ))
+      .child(when(
+        move || access.get() != Access::Edit,
+        move || {
+          nsh_base::button()
+            .test_id("workspace-board-back")
+            .on_press(move || mode.set(MODE_DOC))
+            .child(text("返回"))
+        },
+      ))
+      .child(dynamic(move || match access.get() {
+        Access::Loading => text("等待工作区画板").into_element(),
+        Access::Read => {
+          let rev = r.rev;
+          let session = r.session.clone();
+          let size = signal((800.0, 600.0));
+          canvas(move || {
+            rev.get();
+            board_view::paint_board_preview(
+              &session.borrow().export_compact_json(),
+              dark.get(),
+              size.get(),
+            )
+          })
+          .w_full()
+          .h_full()
+          .on_layout(
+            move |b: &nsh_core::geometry::Bounds<nsh_core::geometry::Points>| {
+              size.set((b.size.width.0, b.size.height.0))
+            },
+          )
+          .into_element()
+        }
+        Access::Edit => {
+          provide_context(r.remote_title);
+          let save = r.clone();
+          board_view::board_view_with_rev_and_close(
+            r.session.clone(),
+            r.rev,
+            dark,
+            Rc::new(move |json| {
+              if let Err(err) = save.edit(json) {
+                save.status.set(format!("保存画板失败：{err}"));
+              }
+            }),
+            Some(Rc::new(move || mode.set(MODE_DOC))),
+          )
+          .into_element()
+        }
+      }))
+      .into_element()
+  }
 }
 
 pub(crate) fn panel(
@@ -387,68 +451,141 @@ pub(crate) fn panel(
         } else {
           room.status.set("请先打开工作区".into());
         }
-        let access = room.access;
-        let status = room.status;
         let r = room.clone();
-        view()
-          .flex_1()
-          .w_full()
-          .h_full()
-          .child(when(
-            move || !status.get().is_empty(),
-            move || text(move || status.get()),
-          ))
-          .child(when(
-            move || access.get() != Access::Edit,
-            move || {
-              nsh_base::button()
-                .test_id("workspace-board-back")
-                .on_press(move || mode.set(MODE_DOC))
-                .child(text("返回"))
-            },
-          ))
-          .child(dynamic(move || match access.get() {
-            Access::Loading => text("等待工作区画板").into_element(),
-            Access::Read => {
-              let rev = r.rev;
-              let session = r.session.clone();
-              let size = signal((800.0, 600.0));
-              canvas(move || {
-                rev.get();
-                board_view::paint_board_preview(
-                  &session.borrow().export_compact_json(),
-                  dark.get(),
-                  size.get(),
-                )
-              })
-              .w_full()
-              .h_full()
-              .on_layout(
-                move |b: &nsh_core::geometry::Bounds<nsh_core::geometry::Points>| {
-                  size.set((b.size.width.0, b.size.height.0))
-                },
-              )
-              .into_element()
-            }
-            Access::Edit => {
-              provide_context(r.remote_title);
-              let save = r.clone();
-              board_view::board_view_with_rev_and_close(
-                r.session.clone(),
-                r.rev,
-                dark,
-                Rc::new(move |json| {
-                  if let Err(err) = save.edit(json) {
-                    save.status.set(format!("保存画板失败：{err}"));
-                  }
-                }),
-                Some(Rc::new(move || mode.set(MODE_DOC))),
-              )
-              .into_element()
-            }
-          }))
+        if room.target.cloud() && room.target.available() {
+          with_legacy_board(
+            room.cs.vault.clone(),
+            room.target.origin.clone(),
+            dark,
+            move || r.board_view(dark),
+          )
+        } else {
+          room.board_view(dark)
+        }
       },
     )
     .into_element()
   })
+}
+
+/// The previous standalone board was local to an origin. Its workspace is
+/// unknown; keep its original key and editor/export surface available.
+fn with_legacy_board(
+  vault: Rc<crate::storage::VaultStore>,
+  origin: String,
+  dark: Signal<bool>,
+  primary: impl Fn() -> AnyElement + 'static,
+) -> AnyElement {
+  if vault
+    .load_board_json(&origin, crate::DEFAULT_BOARD_ID)
+    .is_none()
+  {
+    return primary();
+  }
+  let old_open = signal(false);
+  dynamic(move || {
+    if old_open.get() {
+      let raw = vault
+        .load_board_json(&origin, crate::DEFAULT_BOARD_ID)
+        .unwrap_or_default();
+      let Ok(old) = BoardSnapshot::parse_json(&raw) else {
+        return view()
+          .child(text("旧本机白板读取失败"))
+          .child(
+            nsh_base::button()
+              .on_press(move || old_open.set(false))
+              .child(text("返回")),
+          )
+          .into_element();
+      };
+      let save = vault.clone();
+      let key = origin.clone();
+      let status = signal(String::new());
+      view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .child(text("旧本机白板 · 仅保存在此设备"))
+        .child(when(
+          move || !status.get().is_empty(),
+          move || text(move || status.get()),
+        ))
+        .child(board_view::board_view_with_rev_and_close(
+          Rc::new(RefCell::new(BoardSession::new(old))),
+          signal(0),
+          dark,
+          Rc::new(move |json| {
+            if let Err(err) = save.save_board_json(&key, crate::DEFAULT_BOARD_ID, &json) {
+              status.set(format!("旧本机白板保存失败：{err}"));
+            }
+          }),
+          Some(Rc::new(move || old_open.set(false))),
+        ))
+        .into_element()
+    } else {
+      view()
+        .flex_1()
+        .h_full()
+        .w_full()
+        .child(
+          nsh_base::button()
+            .test_id("open-legacy-board")
+            .on_press(move || old_open.set(true))
+            .child(text("查看旧本机白板")),
+        )
+        .child(primary())
+        .into_element()
+    }
+  })
+  .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use nsh_engine::{EngineConfig, Root};
+  use nsh_testing::Headless;
+
+  #[nsh_core::prelude::component]
+  fn LegacyHarness() -> impl IntoElement {
+    let vault = Rc::new(crate::storage::VaultStore::in_memory());
+    let origin = "https://board.example/account/a";
+    let b = BoardSnapshot::template_mindmap();
+    vault
+      .save_board_json(origin, crate::DEFAULT_BOARD_ID, &b.to_compact_json())
+      .unwrap();
+    let v = vault.clone();
+    with_legacy_board(vault, origin.into(), signal(false), move || {
+      let old =
+        BoardSnapshot::parse_json(&v.load_board_json(origin, crate::DEFAULT_BOARD_ID).unwrap())
+          .unwrap();
+      text(format!("旧键：{}", old.title)).into_element()
+    })
+  }
+
+  #[test]
+  fn legacy_board_can_open_export_and_save_only_to_its_original_key() {
+    let mut config = EngineConfig::new(Root::of::<LegacyHarness>());
+    config.viewport = nsh_core::geometry::size(
+      nsh_core::geometry::px(1280.0),
+      nsh_core::geometry::px(820.0),
+    );
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:open-legacy-board").unwrap();
+    app.press("id:open-legacy-board").unwrap();
+    app.wait_for("旧本机白板 · 仅保存在此设备").unwrap();
+    app.press("id:board-export-btn").unwrap();
+    app.wait_for("id:board-export-json").unwrap();
+    app.press("id:board-export-btn").unwrap();
+    app.type_text("id:board-title-input", "LegacyEdit").unwrap();
+    app.press("id:board-done-btn").unwrap();
+    app.wait_for("id:open-legacy-board").unwrap();
+    assert!(
+      app
+        .screen()
+        .texts()
+        .iter()
+        .any(|s| s.starts_with("旧键：") && s.contains("LegacyEdit"))
+    );
+  }
 }

@@ -25,6 +25,15 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Close code for "the token this socket was opened with has expired".
+///
+/// 4401 rather than 1008 (policy violation): 4000–4999 is the application's own
+/// range, and the client has to tell this apart from every other close to know
+/// that reconnecting with a FRESH token is the fix. A generic code would send it
+/// into the same backoff as an unreachable server, where waiting longer is
+/// exactly the wrong move — the token does not come back on its own.
+pub const WS_CLOSE_TOKEN_EXPIRED: u16 = 4401;
+
 /// The signed-in account, as `/auth/*` and `/me` describe it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct User {

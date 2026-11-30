@@ -25,6 +25,7 @@
 - **`CAP-10-06` 三方向可拖拽调尺寸手柄**：提供底边、右边、右下角三个拖拽手柄，拖拽时显示 `{W} × {H}` 实时读数，双击手柄或点击「自适应」恢复自然比例；尺寸持久化在块 `data.{width,height}`。
 - **`CAP-10-07` 宿主机主题联动**：浅/深色主题切换时，画板网格、底色、默认连线和文字对比度自动同步适配。
 - **`CAP-10-08` 工作区独立画板协同**：同一云工作区的成员打开同一张独立画板。只读成员可以查看，具备写权限的成员可以编辑。两人分别移动一个节点和修改它的文字后，双方都应看到新的位置和文字。重新打开后，两处修改应同时保留。
+  - 旧版桌面客户端按云账号保存在本机的独立画板没有工作区 ID。在同一账号的工作区白板打开「查看旧本机白板」，可继续编辑或导出 JSON 和 SVG，操作只写回原本机记录。旧版 Web 的这类数据仅在当前浏览器会话内存中可用。
 
 ---
 
@@ -44,6 +45,7 @@
 | `CAP-10-01` / `02` / `03` / `04` 飞书式全屏白板全套能力 | P0 | 桌面/Web | ✅ | `board_view::tests` + `app_flows::fullstack_rust_end_to_end_workspace_editor_and_board_flows` |
 | `CAP-10-05` / `06` 内嵌单层卡片与三手柄调尺寸 | P0 | 桌面/Web | ✅ | `app_flows::regression_recycle_bin_hidden_copy_path_appearance_and_board_click_edit` |
 | `CAP-10-07` 主题联动与三路合并写回 | P0 | 全端 | ✅ | `atomic_blocks::tests::merge_embedded_board_json_preserves_concurrent_edits` |
+| `CAP-10-08` 独立画板跨会话同步 | P0 | Web ✅ / 桌面 🟡 | Chromium 双会话实测标题同步，节点字段合并与权限通过真 PostgreSQL 回归 | `e2e/web_e2e.mjs` 场景 4、`workspace_board_pg` |
 
 ---
 

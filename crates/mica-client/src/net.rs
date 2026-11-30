@@ -527,10 +527,32 @@ impl CloudConnector {
     }
   }
 
+  /// Native ureq and browser fetch both include an explicit HTTP status.
+  /// Endpoint paths may contain the same digits inside a document/workspace ID.
+  pub fn error_http_status(err: &str) -> Option<u16> {
+    let err = err.strip_prefix("AI request unavailable: ").unwrap_or(err);
+    let detail = match err.split_once(": ") {
+      Some((context, detail))
+        if context.ends_with(" failed") || context.starts_with("health check failed for ") =>
+      {
+        detail
+      }
+      _ => err,
+    };
+    let raw = detail
+      .strip_prefix("http status: ")
+      .or_else(|| detail.strip_prefix("HTTP error: "))
+      .or_else(|| detail.strip_prefix("HTTP "))?;
+    let code = raw.split([':', ' ']).next()?.parse().ok()?;
+    (100..=599).contains(&code).then_some(code)
+  }
+
   /// Return `true` when an error string indicates an HTTP 401 / missing auth
   /// condition where session refresh or re-authentication is required.
   pub fn is_unauthorized_error(err: &str) -> bool {
-    err.contains("401") || err.contains("Unauthorized") || err.contains("authentication required")
+    Self::error_http_status(err) == Some(401)
+      || err == "Unauthorized"
+      || err == "authentication required"
   }
 
   /// Probe `GET /api/health` on the configured server.
@@ -2196,6 +2218,14 @@ async fn send_http(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn http_error(err: ureq::Error) -> String {
+  match err {
+    ureq::Error::StatusCode(code) => format!("HTTP {code}"),
+    other => other.to_string(),
+  }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn send_http_blocking(
   method: &str,
   url: &str,
@@ -2215,7 +2245,7 @@ fn send_http_blocking(
       if let Some(ref h) = auth_header {
         req = req.header("Authorization", h);
       }
-      req.call().map_err(|e| e.to_string())?
+      req.call().map_err(http_error)?
     }
     "DELETE" => {
       let mut req = agent.delete(url).config().timeout_global(timeout).build();
@@ -2226,8 +2256,8 @@ fn send_http_blocking(
         Some(payload) => req
           .force_send_body()
           .send_json(payload)
-          .map_err(|e| e.to_string())?,
-        None => req.call().map_err(|e| e.to_string())?,
+          .map_err(http_error)?,
+        None => req.call().map_err(http_error)?,
       }
     }
     "POST" => {
@@ -2236,8 +2266,8 @@ fn send_http_blocking(
         req = req.header("Authorization", h);
       }
       match json_body {
-        Some(payload) => req.send_json(payload).map_err(|e| e.to_string())?,
-        None => req.send_empty().map_err(|e| e.to_string())?,
+        Some(payload) => req.send_json(payload).map_err(http_error)?,
+        None => req.send_empty().map_err(http_error)?,
       }
     }
     "PATCH" => {
@@ -2246,8 +2276,8 @@ fn send_http_blocking(
         req = req.header("Authorization", h);
       }
       match json_body {
-        Some(payload) => req.send_json(payload).map_err(|e| e.to_string())?,
-        None => req.send_empty().map_err(|e| e.to_string())?,
+        Some(payload) => req.send_json(payload).map_err(http_error)?,
+        None => req.send_empty().map_err(http_error)?,
       }
     }
     other => return Err(format!("unsupported HTTP method {other}")),
@@ -2308,7 +2338,7 @@ async fn send_put_bytes(
       req = req.header("Authorization", &format!("Bearer {tok}"));
     }
     req = req.header("Content-Type", &ct_owned);
-    let mut resp = req.send(body_owned.as_slice()).map_err(|e| e.to_string())?;
+    let mut resp = req.send(body_owned.as_slice()).map_err(http_error)?;
     Ok(resp.body_mut().read_to_string().unwrap_or_default())
   })
   .await
@@ -2931,6 +2961,74 @@ mod tests {
       email: authed.then(|| "a@mica.dev".to_string()),
     });
     (conn, url, handle)
+  }
+
+  #[test]
+  fn auth_status_is_read_from_the_transport_error_and_not_the_request_path() {
+    let path = "GET /api/workspaces/401abc-403bad/board failed: ";
+    assert!(!CloudConnector::is_unauthorized_error(&format!(
+      "{path}connection reset"
+    )));
+    assert!(CloudConnector::is_unauthorized_error(&format!(
+      "{path}http status: 401"
+    )));
+    assert!(CloudConnector::is_unauthorized_error(&format!(
+      "{path}HTTP 401: login required"
+    )));
+    assert_eq!(
+      CloudConnector::error_http_status(&format!("{path}HTTP 403: request failed: HTTP 401")),
+      Some(403)
+    );
+    assert!(CloudConnector::is_unauthorized_error(
+      "HTTP error: 401 Unauthorized"
+    ));
+    assert!(!CloudConnector::is_unauthorized_error("HTTP 4010"));
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn ws_upgrade_and_expiry_close_refresh_only_the_mica_session() {
+    use crate::ws_transport::{self, WsEvent};
+
+    for (status, should_refresh) in [("401 Unauthorized", true), ("403 Forbidden", false)] {
+      let (_, origin, server) = mock_conn(status, "", false);
+      let (_socket, mut rx) = ws_transport::connect(
+        &ws_transport::http_to_ws_url(&origin, "/ws/workspaces/401abc/views"),
+        Some("expired"),
+      );
+      let event = block_on_test(rx.recv()).expect("upgrade response");
+      assert!(matches!(event, WsEvent::Error(_)), "{event:?}");
+      assert_eq!(
+        event.requires_session_refresh(),
+        should_refresh,
+        "{event:?}"
+      );
+      server.join().unwrap();
+    }
+    assert!(WsEvent::Closed(4401, "token expired".into()).requires_session_refresh());
+    assert!(!WsEvent::Closed(4403, "no longer a member".into()).requires_session_refresh());
+    assert!(!WsEvent::Closed(1006, "network error".into()).requires_session_refresh());
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn ai_endpoint_auth_response_is_distinct_from_upstream_provider_auth_errors() {
+    for (status, should_refresh) in [("401 Unauthorized", true), ("502 Bad Gateway", false)] {
+      let (conn, _, server) = mock_conn(status, r#"{"error":"AI provider error: HTTP 401"}"#, true);
+      let err = block_on_test(conn.stream_ai_prompt("", "test")).unwrap_err();
+      assert_eq!(
+        CloudConnector::is_unauthorized_error(&err),
+        should_refresh,
+        "{err}"
+      );
+      server.join().unwrap();
+    }
+    assert!(!CloudConnector::is_unauthorized_error(
+      "AI request unavailable: POST /api/ai/complete failed: HTTP 502: AI provider error: HTTP 401 Unauthorized"
+    ));
+    assert!(!CloudConnector::is_unauthorized_error(
+      "AI provider error: HTTP 401 Unauthorized"
+    ));
   }
 
   #[test]

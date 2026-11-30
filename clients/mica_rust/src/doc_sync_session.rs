@@ -754,6 +754,7 @@ impl DocSyncController {
           if !still_owner {
             return;
           }
+          let is_unauth = ev.requires_session_refresh();
           match ev {
             WsEvent::Opened => {
               ctrl.dispatch_engine_event(sgen, SyncEvent::SocketOpened { epoch });
@@ -761,18 +762,8 @@ impl DocSyncController {
             WsEvent::Text(json) => {
               ctrl.dispatch_engine_event(sgen, SyncEvent::SocketFrame { epoch, json });
             }
-            WsEvent::Closed(_code, reason) => {
+            WsEvent::Closed(_, reason) | WsEvent::Error(reason) => {
               closed_reported = true;
-              let is_unauth = CloudConnector::is_unauthorized_error(&reason);
-              ctrl.dispatch_engine_event(sgen, SyncEvent::SocketClosed { epoch, reason });
-              if is_unauth {
-                ctrl.refresh_after_ws_unauthorized(sgen, target.server_url.clone());
-              }
-              break;
-            }
-            WsEvent::Error(reason) => {
-              closed_reported = true;
-              let is_unauth = CloudConnector::is_unauthorized_error(&reason);
               ctrl.dispatch_engine_event(sgen, SyncEvent::SocketClosed { epoch, reason });
               if is_unauth {
                 ctrl.refresh_after_ws_unauthorized(sgen, target.server_url.clone());
@@ -976,8 +967,8 @@ impl ViewsWsWatcher {
                 watcher.schedule_refresh(sgen, server_url.clone(), cache_origin.clone(), ws_id);
               }
             }
-            WsEvent::Closed(_, reason) | WsEvent::Error(reason) => {
-              saw_unauthorized = CloudConnector::is_unauthorized_error(&reason);
+            WsEvent::Closed(..) | WsEvent::Error(_) => {
+              saw_unauthorized = ev.requires_session_refresh();
               break;
             }
           }
