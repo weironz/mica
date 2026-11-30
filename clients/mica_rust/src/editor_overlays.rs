@@ -1255,6 +1255,7 @@ pub(crate) fn editor_context_menu_overlay(
               b_cp.set_status_flash("已复制");
             }
             menu_pos.set(None);
+            b_cp.request_focus();
           }),
         ))
         .child(ctx_btn(
@@ -1266,6 +1267,7 @@ pub(crate) fn editor_context_menu_overlay(
               b_ct.set_status_flash("已剪切");
             }
             menu_pos.set(None);
+            b_ct.request_focus();
           }),
         ));
       if show_comment {

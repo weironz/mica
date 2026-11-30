@@ -1205,6 +1205,9 @@ fn regression_context_menu_cut_matches_keyboard_cut_and_undoes_in_one_step() {
   );
   app.settle();
   app.wait_for("id:ed-ctx-cut").unwrap();
+  // Native menu interaction takes keyboard focus off the editor. Headless
+  // press alone can leave the IME sink focused, masking the missing restore.
+  app.press_key("tab").unwrap();
   app.press("id:ed-ctx-cut").unwrap();
   app
     .wait_for_gone("Cut me please", std::time::Duration::from_millis(800))

@@ -13,6 +13,8 @@
 ## 能力与交互规格
 
 ### 复制与剪切
+
+- 正文右键菜单的复制、剪切应在菜单关闭时将键盘焦点交还编辑器。单次剪切后直接按 `Mod+Z` 应恢复原文。
 - **`CAP-03-01` 同应用复制/剪切粘贴 100% 保留 Markdown 结构（单代码块内选区除外）**：在页面内选中任意单块或多块（含标题、加粗/斜体/行内代码/删除线/链接、嵌套列表、待办勾选状态、引用与 GFM Callout、表格、带语言标签的代码块、Mermaid、公式、内嵌白板），执行 `Mod+C` / `Mod+X` 后粘贴到同页面或其他页面，所有块类型与行内格式完整保留；**特例**：当选区完全位于单个代码块内部时，复制/剪切仅输出纯代码文本（不附带 ```` ```lang ... ``` ```` Markdown 围栏语法或 `<pre><code>` HTML），便于直接粘贴到终端或 IDE；跨块选区仍完整保留带围栏的 Markdown 与 HTML。
 - **`CAP-03-02` 整页复制 Markdown**：页面右上角 `⋯` 菜单「复制页面内容」将整页导出为规范 Markdown 写入剪贴板，并给出状态提示。
 - **`CAP-03-03` 跨应用导出 HTML 兼容**：复制内容粘贴到外部富文本编辑器（Word、飞书、浏览器编辑器）时，通过 `HtmlProfile::Clipboard` 输出干净语义 HTML。
@@ -37,6 +39,7 @@
 
 ## 历史踩坑与反例
 
+- Windows 上，菜单按钮可以在执行剪切后取走键盘焦点。仅通过点击工具栏的撤销验收，会遗漏紧接着按 `Ctrl+Z` 无响应的问题。
 - **反例 1（`nsh-platform-windows v0.6.1` 未读 `CF_HTML`）**：底层框架在 `Ctrl+V` 时只填充了 `PasteEvent.text`、`files`、`uris`，`PasteEvent.html` 永远为空，导致从 v0.14.11、浏览器、Word 粘贴全部丢失格式。已在 [clipboard_platform.rs](file:///c:/data/codes/mica-will-laptop/clients/mica_rust/src/clipboard_platform.rs) 通过 Win32 FFI 补读 `"HTML Format"`。
 - **反例 2（复制写 `plain` 丢失 Markdown）**：`Copy` 时将剥离语法的 `payload.plain` 写入纯文本通道，遇到只读纯文本通道的场景就会把全部 Markdown 结构丢光。
 - **反例 3（忽略 `PasteEvent.files` / `uris`）**：只判断 `!p.text.is_empty() || !p.html.is_empty()`，导致纯图片截图 `Ctrl+V` 彻底无响应。
@@ -62,6 +65,7 @@
 
 ## 演进记录
 
+- **2026-11-30（右键剪切后的键盘焦点，`CAP-03-01`）**：右键复制或剪切后，菜单关闭时焦点回到正文。剪切后可立即按 `Mod+Z` 恢复原选区内容，省去再次点击正文的步骤。
 - **2026-11-23**：完整沉淀剪贴板双通道、`CF_HTML` 字节偏移切片、v0.14.11 互操作、截图/文件图片粘贴与表格/图片仲裁规则（对应 `ff104b87`）。
 - **2026-11-23（补齐迭代）**：在 `editor_view.rs` 补齐 `Mod+Shift+V` 纯文本字面粘贴快捷键绑定（`CAP-03-07`）。
 - **2026-11-27（单代码块复制去围栏修复）**：在 `crates/mica-editor/src/paste.rs` 的 `build_clipboard_payload` 中对单代码块内部文本选区仅写入 `plain` 通道（清空 `markdown`/`html`），避免复制代码时携带 ```` ```lang ... ``` ```` 围栏语法；跨块复制仍保留围栏与富文本（`CAP-03-01`）。
