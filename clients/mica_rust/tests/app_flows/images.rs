@@ -1,6 +1,6 @@
 use nsh_core::geometry::{px, size};
-use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, windowed_root};
 
 #[test]
 fn regression_image_context_menu_actions_survive_menu_close() {
@@ -33,7 +33,7 @@ fn regression_image_context_menu_actions_survive_menu_close() {
   });
   let test_url = format!("http://{addr}/fortigate.png");
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -190,7 +190,7 @@ fn regression_image_compact_hover_toolbar_and_frameless_lightbox() {
   });
   let test_url = format!("http://{addr}/ocp-demo.png");
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();

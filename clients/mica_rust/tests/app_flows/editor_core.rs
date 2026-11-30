@@ -1,10 +1,10 @@
 use nsh_core::geometry::{px, size};
-use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, windowed_root};
 
 #[test]
 fn rich_editor_keyboard_enter_ctrl_a_and_editable_code_block() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -78,7 +78,7 @@ fn rich_editor_keyboard_enter_ctrl_a_and_editable_code_block() {
 
 #[test]
 fn virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -133,7 +133,7 @@ fn virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch() {
 
 #[test]
 fn regression_typing_backtick_caret_focus_and_code_block_backspace() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -216,7 +216,7 @@ fn regression_typing_backtick_caret_focus_and_code_block_backspace() {
 
 #[test]
 fn regression_fifteen_editor_ux_fixes() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -295,7 +295,7 @@ fn regression_fifteen_editor_ux_fixes() {
 
 #[test]
 fn regression_code_block_backspace_and_delete_after_live_focus() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -377,7 +377,7 @@ fn regression_code_block_backspace_and_delete_after_live_focus() {
 
 #[test]
 fn regression_code_block_progressive_ctrl_a_expands_to_page() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -561,7 +561,7 @@ cloudinit文件\n";
 
 #[test]
 fn regression_cross_block_selection_never_collapses_to_8px_stub_when_text_layout_missing() {
-  let mut config = EngineConfig::new(Root::of::<MissingTextLayoutSelectionHarness>());
+  let mut config = EngineConfig::new(windowed_root::<MissingTextLayoutSelectionHarness>());
   config.viewport = size(px(1024.0), px(720.0));
   let mut app = Headless::start(config).unwrap();
 
@@ -698,7 +698,7 @@ fn regression_editor_and_table_links_open_on_click_without_breaking_drag_or_alt_
     keymap::Modifiers,
   };
 
-  let mut config = EngineConfig::new(Root::of::<EditorLinkClickHarness>());
+  let mut config = EngineConfig::new(windowed_root::<EditorLinkClickHarness>());
   config.viewport = size(px(1100.0), px(720.0));
   let mut app = Headless::start(config).unwrap();
 
@@ -831,7 +831,7 @@ fn regression_editor_and_table_links_open_on_click_without_breaking_drag_or_alt_
 fn regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons() {
   use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -970,7 +970,7 @@ fn regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons() {
 
 #[test]
 fn regression_list_tab_code_paste_and_backspace() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1040,7 +1040,7 @@ fn regression_list_tab_code_paste_and_backspace() {
 
 #[test]
 fn regression_ime_sink_single_line_width_and_title_enter_no_extra_blank_line() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1093,7 +1093,7 @@ fn regression_ime_sink_single_line_width_and_title_enter_no_extra_blank_line() {
 fn regression_editor_body_context_menu_opens_and_selects_all() {
   use nsh_core::{EventKind, EventPayload, PointerType, geometry::point, keymap::Modifiers};
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1168,7 +1168,7 @@ fn regression_editor_body_context_menu_opens_and_selects_all() {
 fn regression_context_menu_cut_matches_keyboard_cut_and_undoes_in_one_step() {
   use nsh_core::{EventKind, EventPayload, PointerType, geometry::point, keymap::Modifiers};
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1232,7 +1232,7 @@ fn regression_context_menu_cut_matches_keyboard_cut_and_undoes_in_one_step() {
 
 #[test]
 fn regression_divider_click_selects_without_scroll_jump_and_deletes() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1302,7 +1302,7 @@ fn regression_divider_click_selects_without_scroll_jump_and_deletes() {
 
 #[test]
 fn regression_header_sync_status_fixed_width_and_floating_toast() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   // Wide enough for `header_single_row` (>= 1240px inside the editor panel).
   config.viewport = size(px(1600.0), px(900.0));
   config.environment.os = nsh_core::platform::Os::Windows;
@@ -1360,7 +1360,7 @@ fn regression_header_sync_status_fixed_width_and_floating_toast() {
 
 #[test]
 fn remote_cursor_moves_between_prose_blocks_and_leaves() {
-  let mut config = EngineConfig::new(Root::of::<MissingTextLayoutSelectionHarness>());
+  let mut config = EngineConfig::new(windowed_root::<MissingTextLayoutSelectionHarness>());
   config.viewport = size(px(1024.0), px(720.0));
   let mut app = Headless::start(config).unwrap();
   app.wait_for("cloudinit文件").unwrap();

@@ -1,10 +1,10 @@
 use nsh_core::geometry::{px, size};
-use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, windowed_root};
 
 #[test]
 fn regression_recycle_bin_hidden_copy_path_appearance_and_board_click_edit() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -48,7 +48,7 @@ fn regression_recycle_bin_hidden_copy_path_appearance_and_board_click_edit() {
 
 #[test]
 fn regression_narrow_viewport_drawers_and_touch_bar() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(420.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -105,7 +105,7 @@ fn regression_narrow_viewport_drawers_and_touch_bar() {
 
 #[test]
 fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -193,7 +193,7 @@ fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports
 
 #[test]
 fn regression_sidebar_folders_collapse_on_workspace_open_and_table_spacing_is_compact() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -296,7 +296,7 @@ fn regression_sidebar_folders_collapse_on_workspace_open_and_table_spacing_is_co
 fn regression_sidebar_multi_select_preserves_blue_bg_on_hover() {
   use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -416,7 +416,7 @@ fn regression_sidebar_multi_select_preserves_blue_bg_on_hover() {
 fn regression_sidebar_located_creation_placement() {
   use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -594,7 +594,7 @@ fn regression_sidebar_located_creation_placement() {
 fn regression_untitled_placeholder_folder_rename_and_batch_delete() {
   use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -723,7 +723,7 @@ fn regression_untitled_placeholder_folder_rename_and_batch_delete() {
 
 #[test]
 fn regression_page_more_menu_dismisses_on_outside_click_anchor_and_escape() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -766,7 +766,7 @@ fn regression_page_more_menu_dismisses_on_outside_click_anchor_and_escape() {
 
 #[test]
 fn regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_more_menu() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(390.0), px(844.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -804,7 +804,7 @@ fn regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_mor
 
 #[test]
 fn regression_workspace_row_menu_floats_in_overlay_without_pushing_rows() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -863,7 +863,7 @@ fn regression_workspace_row_menu_floats_in_overlay_without_pushing_rows() {
 fn regression_ctrl_wheel_and_shortcuts_zoom_within_bounds() {
   use nsh_core::geometry::point;
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -892,7 +892,7 @@ fn regression_ctrl_wheel_and_shortcuts_zoom_within_bounds() {
 
 #[test]
 fn regression_escape_closes_settings_and_layered_about_modal() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1022,7 +1022,7 @@ mod sidebar_update_tests {
 
 #[test]
 fn regression_sidebar_update_button_shows_when_update_available_and_triggers_action() {
-  let mut config = EngineConfig::new(Root::of::<sidebar_update_tests::SidebarUpdateHarness>());
+  let mut config = EngineConfig::new(windowed_root::<sidebar_update_tests::SidebarUpdateHarness>());
   config.viewport = size(px(900.0), px(720.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1049,7 +1049,7 @@ fn regression_sidebar_update_button_shows_when_update_available_and_triggers_act
 
 #[test]
 fn regression_new_page_focuses_title_and_new_folder_starts_inline_rename() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1154,7 +1154,7 @@ fn regression_new_page_focuses_title_and_new_folder_starts_inline_rename() {
 // on_move_view used to be passed in and never called).
 #[test]
 fn regression_sidebar_context_menu_move_up_reorders_row() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1232,7 +1232,7 @@ fn regression_sidebar_context_menu_move_up_reorders_row() {
 // pane instead of an editable blank page; 新建页面 there opens a page.
 #[test]
 fn regression_empty_workspace_shows_home_screen_and_creates_page() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -1263,7 +1263,7 @@ fn regression_empty_workspace_shows_home_screen_and_creates_page() {
 fn regression_folder_double_click_opens_overview_pane() {
   use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();

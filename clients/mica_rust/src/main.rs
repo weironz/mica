@@ -10,6 +10,18 @@ use nsh_platform_macos as platform;
 use nsh_platform_windows as platform;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[nsh_core::prelude::component]
+fn DesktopApp() -> impl nsh_core::prelude::IntoElement {
+  use nsh_core::{element::desktop, prelude::*};
+
+  desktop::window()
+    .id("main")
+    .title("Mica")
+    .default_size(size(px(1280.0), px(820.0)))
+    .content(|| mica_rust::MicaApp::element(()))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn install_panic_log_hook() {
   let prev = std::panic::take_hook();
   std::panic::set_hook(Box::new(move |info| {
@@ -45,12 +57,15 @@ fn main() -> impl std::process::Termination {
   };
 
   platform::run_app(
-    platform::AppSource::Rust(platform::Root::of::<mica_rust::MicaApp>()),
+    platform::AppSource::Rust(platform::Root::of::<DesktopApp>()),
     platform::AppOptions {
+      // Windows single-instance activation looks up the visible window by title.
+      #[cfg(target_os = "windows")]
+      title: "Mica Host".to_owned(),
+      #[cfg(not(target_os = "windows"))]
       title: "Mica".to_owned(),
       #[cfg(any(target_os = "linux", target_os = "windows"))]
       app_id: "com.mica.rust.client".to_owned(),
-      size: (1280, 820),
       ..Default::default()
     },
   )

@@ -2891,8 +2891,8 @@ mod tests {
   #[test]
   fn cloud_rename_and_batch_trash_survive_disposed_when_scope_owner() {
     use nsh_core::geometry::{px, size};
-    use nsh_engine::{EngineConfig, Root};
-    use nsh_testing::Headless;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::{Headless, windowed_root};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
@@ -3017,7 +3017,7 @@ mod tests {
         ))
     }
 
-    let mut config = EngineConfig::new(Root::of::<DisposedModalCloudOpHarness>());
+    let mut config = EngineConfig::new(windowed_root::<DisposedModalCloudOpHarness>());
     config.viewport = size(px(400.0), px(300.0));
     let mut app = Headless::start(config).unwrap();
     app.wait_for("id:trigger-modal-cloud-ops").unwrap();

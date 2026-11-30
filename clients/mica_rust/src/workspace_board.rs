@@ -543,8 +543,8 @@ fn with_legacy_board(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use nsh_engine::{EngineConfig, Root};
-  use nsh_testing::Headless;
+  use nsh_engine::EngineConfig;
+  use nsh_testing::{Headless, windowed_root};
 
   #[nsh_core::prelude::component]
   fn LegacyHarness() -> impl IntoElement {
@@ -565,7 +565,7 @@ mod tests {
 
   #[test]
   fn legacy_board_can_open_export_and_save_only_to_its_original_key() {
-    let mut config = EngineConfig::new(Root::of::<LegacyHarness>());
+    let mut config = EngineConfig::new(windowed_root::<LegacyHarness>());
     config.viewport = nsh_core::geometry::size(
       nsh_core::geometry::px(1280.0),
       nsh_core::geometry::px(820.0),

@@ -1,10 +1,10 @@
 use nsh_core::geometry::{px, size};
-use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{DragOptions, Headless};
+use nsh_engine::EngineConfig;
+use nsh_testing::{DragOptions, Headless, windowed_root};
 
 #[test]
 fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -163,7 +163,7 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
 
 #[test]
 fn flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -241,7 +241,7 @@ fn flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips() {
 
 #[test]
 fn regression_capability_gaps_closed() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -290,7 +290,7 @@ fn regression_capability_gaps_closed() {
 
 #[test]
 fn regression_board_inspector_never_collapses_empty_after_edit_and_drag() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();

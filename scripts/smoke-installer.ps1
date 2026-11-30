@@ -102,6 +102,21 @@ function Assert-InstalledVersion {
   Write-Host "$Label product version: $actualVersion"
 }
 
+# MainWindowHandle identifies a visible, unowned top-level window in this
+# process. The Windows compositor can still cloak it (e.g. a framework host).
+if (-not ('Mica.SmokeWindow' -as [type])) {
+  Add-Type -Namespace Mica -Name SmokeWindow -MemberDefinition @'
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(System.IntPtr hwnd, int attribute, out int value, int size);
+    public static bool IsPresented(System.IntPtr hwnd) {
+      const int DWMWA_CLOAKED = 14;
+      int cloaked;
+      return hwnd != System.IntPtr.Zero &&
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked == 0;
+    }
+'@
+}
+
 function Invoke-MicaIsolatedLaunch {
   param(
     [string]$Executable,
@@ -125,7 +140,7 @@ function Invoke-MicaIsolatedLaunch {
       foreach ($name in $IsolatedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $IsolatedEnv[$name], 'Process')
       }
-      $proc = Start-Process -FilePath $Executable -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru
+      $proc = Start-Process -FilePath $Executable -WorkingDirectory $InstallDir -WindowStyle Normal -PassThru
     } finally {
       foreach ($name in $IsolatedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
@@ -137,14 +152,14 @@ function Invoke-MicaIsolatedLaunch {
     $flatStoreDb = Join-Path $isolatedProfile 'store.db'
     $readyByLegacyProfile = $false
     $firstFrameDeadline = (Get-Date).AddSeconds(30)
-    while (-not (Test-Path -LiteralPath $ProbePath) -and (Get-Date) -lt $firstFrameDeadline) {
+    while ((Get-Date) -lt $firstFrameDeadline) {
       $proc.Refresh()
       if ($proc.HasExited) {
         Write-MicaLoaderDiagnostics -Directory $InstallDir -ExitCode $proc.ExitCode
         throw "$Label exited before its first frame (exit code 0x$('{0:X8}' -f $proc.ExitCode))"
       }
-      if ($AllowLegacyProfileReady -and ((Test-Path -LiteralPath $legacyStoreDb) -or (Test-Path -LiteralPath $flatStoreDb))) {
-        $readyByLegacyProfile = $true
+      $readyByLegacyProfile = $AllowLegacyProfileReady -and ((Test-Path -LiteralPath $legacyStoreDb) -or (Test-Path -LiteralPath $flatStoreDb))
+      if (((Test-Path -LiteralPath $ProbePath) -or $readyByLegacyProfile) -and [Mica.SmokeWindow]::IsPresented($proc.MainWindowHandle)) {
         break
       }
       Start-Sleep -Milliseconds 250
@@ -152,12 +167,18 @@ function Invoke-MicaIsolatedLaunch {
     if (-not (Test-Path -LiteralPath $ProbePath) -and -not $readyByLegacyProfile) {
       throw "$Label did not produce its first native frame within 30s"
     }
+    if (-not [Mica.SmokeWindow]::IsPresented($proc.MainWindowHandle)) {
+      throw "$Label produced a startup receipt but has no visible main window within 30s"
+    }
     if ($SurviveSeconds -gt 0) {
       Start-Sleep -Seconds $SurviveSeconds
       $proc.Refresh()
       if ($proc.HasExited) {
         Write-MicaLoaderDiagnostics -Directory $InstallDir -ExitCode $proc.ExitCode
         throw "$Label exited within ${SurviveSeconds}s after its first frame (exit code 0x$('{0:X8}' -f $proc.ExitCode)) - install/launch smoke FAILED"
+      }
+      if (-not [Mica.SmokeWindow]::IsPresented($proc.MainWindowHandle)) {
+        throw "$Label lost its visible main window within ${SurviveSeconds}s after its first frame"
       }
     }
     # Proves the isolation took effect: the app created its profile under the
@@ -168,7 +189,7 @@ function Invoke-MicaIsolatedLaunch {
     if ($readyByLegacyProfile) {
       Write-Host "$Label initialized isolated profile store.db and stayed alive for ${SurviveSeconds}s (pid $($proc.Id)) - baseline OK"
     } else {
-      Write-Host "$Label rendered its first frame and stayed alive for ${SurviveSeconds}s (pid $($proc.Id)) - OK"
+      Write-Host "$Label rendered its first frame and kept a visible main window for ${SurviveSeconds}s (pid $($proc.Id)) - OK"
     }
   } finally {
     if ($proc -and -not $proc.HasExited) {

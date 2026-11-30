@@ -1,10 +1,10 @@
 use nsh_core::geometry::{px, size};
-use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{DragOptions, Headless};
+use nsh_engine::EngineConfig;
+use nsh_testing::{DragOptions, Headless, windowed_root};
 
 #[test]
 fn regression_table_wysiwyg_chrome_handles_expand_bars_and_hscroll() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -175,7 +175,7 @@ fn regression_table_cell_mid_click_places_caret_in_middle_and_drag_selects_subst
     keymap::Modifiers,
   };
 
-  let mut config = EngineConfig::new(Root::of::<TableCellMidCaretHarness>());
+  let mut config = EngineConfig::new(windowed_root::<TableCellMidCaretHarness>());
   config.viewport = size(px(1100.0), px(700.0));
   let mut app = Headless::start(config).unwrap();
 
@@ -302,7 +302,7 @@ fn regression_table_cell_mid_click_places_caret_in_middle_and_drag_selects_subst
 fn regression_table_default_fits_page_live_column_drag_and_right_edge_resize() {
   use nsh_core::geometry::point;
 
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();

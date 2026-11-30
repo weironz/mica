@@ -1,10 +1,10 @@
 use nsh_core::geometry::{px, size};
-use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, windowed_root};
 
 #[test]
 fn regression_workspace_settings_modal_body_is_visible() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -28,7 +28,7 @@ fn regression_workspace_settings_modal_body_is_visible() {
 
 #[test]
 fn regression_usage_statistics_dashboard_and_live_updates() {
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
@@ -124,7 +124,7 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
     }
   }
 
-  let mut config = EngineConfig::new(Root::of::<WebOnlySignInRoot>());
+  let mut config = EngineConfig::new(windowed_root::<WebOnlySignInRoot>());
   config.viewport = size(px(1280.0), px(820.0));
   let mut app = Headless::start(config).unwrap();
 
@@ -203,7 +203,7 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
     }
   }
 
-  let mut menu_cfg = EngineConfig::new(Root::of::<WebOnlyAccountMenuRoot>());
+  let mut menu_cfg = EngineConfig::new(windowed_root::<WebOnlyAccountMenuRoot>());
   menu_cfg.viewport = size(px(1280.0), px(820.0));
   let mut menu_app = Headless::start(menu_cfg).unwrap();
   menu_app.wait_for("id:account-menu-popover").unwrap();
@@ -278,7 +278,7 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
     }
   }
 
-  let mut web_menu_cfg = EngineConfig::new(Root::of::<WebOnlyAppMenuAndAboutRoot>());
+  let mut web_menu_cfg = EngineConfig::new(windowed_root::<WebOnlyAppMenuAndAboutRoot>());
   web_menu_cfg.viewport = size(px(1280.0), px(820.0));
   let mut web_menu_app = Headless::start(web_menu_cfg).unwrap();
   web_menu_app.wait_for("id:app-menu-popover").unwrap();
@@ -360,7 +360,7 @@ fn ShareToggleRegressionHarness() -> impl nsh_core::prelude::IntoElement {
 
 #[test]
 fn regression_share_dialog_public_toggle_survives_busy_rebuild_and_reveals_url() {
-  let mut config = EngineConfig::new(Root::of::<ShareToggleRegressionHarness>());
+  let mut config = EngineConfig::new(windowed_root::<ShareToggleRegressionHarness>());
   config.viewport = size(px(800.0), px(600.0));
   let mut app = Headless::start(config).unwrap();
 
@@ -388,8 +388,8 @@ mod wave2_settings_tests {
 
   use nsh_core::geometry::{px, size};
   use nsh_core::prelude::*;
-  use nsh_engine::{EngineConfig, Root};
-  use nsh_testing::Headless;
+  use nsh_engine::EngineConfig;
+  use nsh_testing::{Headless, windowed_root};
 
   fn build_settings_view(signed_in: bool) -> impl IntoElement {
     let dark = signal(false);
@@ -452,7 +452,7 @@ mod wave2_settings_tests {
 
   #[test]
   fn regression_settings_mobile_responsive_layout_shows_full_width_detail_pane() {
-    let mut config = EngineConfig::new(Root::of::<Wave2SettingsSignedOut>());
+    let mut config = EngineConfig::new(windowed_root::<Wave2SettingsSignedOut>());
     config.viewport = size(px(390.0), px(844.0));
     config.environment.os = nsh_core::platform::Os::Windows;
     let mut app = Headless::start(config).unwrap();
@@ -494,7 +494,7 @@ mod wave2_settings_tests {
 
   #[test]
   fn regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions() {
-    let mut config = EngineConfig::new(Root::of::<Wave2SettingsSignedIn>());
+    let mut config = EngineConfig::new(windowed_root::<Wave2SettingsSignedIn>());
     config.viewport = size(px(1200.0), px(840.0));
     config.environment.os = nsh_core::platform::Os::Windows;
     let mut app = Headless::start(config).unwrap();

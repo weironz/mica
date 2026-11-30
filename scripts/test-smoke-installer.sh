@@ -35,6 +35,10 @@ assert '$UpgradeFrom' in smoke and '$UpgradeFromVersion' in smoke, \
     'smoke-installer.ps1 must support in-place upgrade smoke parameters'
 assert 'upgrade-sentinel.txt' in smoke and 'Remove-Item -LiteralPath $ProbePath' in smoke, \
     'smoke-installer.ps1 must reset probe and verify profile data survives in-place upgrade'
+assert re.search(r'Start-Process -FilePath \$Executable [^\n]*-WindowStyle Normal', smoke), \
+    'the installed GUI must be allowed to open its window'
+assert smoke.count('[Mica.SmokeWindow]::IsPresented($proc.MainWindowHandle)') >= 2 and 'DWMWA_CLOAKED' in smoke, \
+    'startup and survival checks must require a visible, uncloaked window belonging to the installed process'
 assert 'find_previous_windows_release' in canary and '-UpgradeFrom' in canary, \
     'release-canary.sh must run in-place upgrade smoke from the previous published Windows release'
 print('smoke-installer isolation & in-place upgrade contract (pure Rust): passed')

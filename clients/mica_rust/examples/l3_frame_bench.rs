@@ -11,8 +11,8 @@
 use std::time::{Duration, Instant};
 
 use nsh_core::geometry::{px, size};
-use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, windowed_root};
 
 fn summarize_ms(mut samples: Vec<Duration>) -> (f64, f64, f64, f64) {
   samples.sort_unstable();
@@ -33,7 +33,7 @@ fn main() {
 
   // 1. Shell mount + first frame
   let t0 = Instant::now();
-  let mut config = EngineConfig::new(Root::of::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).expect("start headless NSH app");
