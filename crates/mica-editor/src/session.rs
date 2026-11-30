@@ -445,12 +445,7 @@ impl EditorSession {
           let last = self.blocks.len() - 1;
           self.collapse_to(DocPosition::new(last, 0));
         } else {
-          let at = self.blocks.len();
-          let created = EditorBlock::new(self.gen_block_id(), "paragraph", "");
-          ctx.ops.push(self.insert_op(&created, at));
-          self.blocks.push(created);
-          self.collapse_to(DocPosition::new(at, 0));
-          ctx.typing_block = None;
+          self.insert_empty_paragraph_at(self.blocks.len(), &mut ctx);
         }
       }
       EditorCommand::PrependEmptyParagraph => {
@@ -461,11 +456,13 @@ impl EditorSession {
         if sole_empty_para {
           self.collapse_to(DocPosition::new(0, 0));
         } else {
-          let created = EditorBlock::new(self.gen_block_id(), "paragraph", "");
-          ctx.ops.push(self.insert_op(&created, 0));
-          self.blocks.insert(0, created);
-          self.collapse_to(DocPosition::new(0, 0));
-          ctx.typing_block = None;
+          self.insert_empty_paragraph_at(0, &mut ctx);
+        }
+      }
+      EditorCommand::InsertEmptyParagraphAfter { block_index } => {
+        if block_index < self.blocks.len() {
+          self.prose_input.reset();
+          self.insert_empty_paragraph_at(block_index + 1, &mut ctx);
         }
       }
       EditorCommand::FlushHistoryBatch => {
@@ -1348,6 +1345,14 @@ impl EditorSession {
     self.collapse_to(DocPosition::new(idx + 1, 0));
   }
 
+  fn insert_empty_paragraph_at(&mut self, at: usize, ctx: &mut DispatchCtx) {
+    let created = EditorBlock::new(self.gen_block_id(), "paragraph", "");
+    ctx.ops.push(self.insert_op(&created, at));
+    self.blocks.insert(at, created);
+    self.collapse_to(DocPosition::new(at, 0));
+    ctx.typing_block = None;
+  }
+
   fn insert_code_newline(&mut self, caret_after_nl: u32, ctx: &mut DispatchCtx) {
     let Some(sel) = self.selection.clone() else {
       return;
@@ -1482,6 +1487,22 @@ impl EditorSession {
 
     // Empty first line drops when there is a block below (2026-08-28 fix).
     if idx == 0 {
+      // A visual first line can also end inside a paragraph (Shift+Enter).
+      // Remove its separator as one edit and let the normal splice rebase marks.
+      if cur.kind == "paragraph" {
+        let end = match cur.text.as_bytes() {
+          [b'\\', b'\n', ..] => 2,
+          [b'\n', ..] => 1,
+          _ => 0,
+        };
+        if end > 0 {
+          let range =
+            DocSelection::from_positions(DocPosition::new(0, 0), DocPosition::new(0, end));
+          self.splice_range(&range, "", &[], true, true, ctx);
+          ctx.typing_block = None;
+          return;
+        }
+      }
       if self.blocks.len() >= 2 && cur.text.is_empty() && !cur.is_atomic() {
         let removed_id = self.blocks.remove(0).id;
         ctx.ops.push(DocOp::DeleteBlock {

@@ -34,7 +34,7 @@
   - 普通段落偏移 `0` 按 `Backspace`：与上一段落合并（若上一块是原子块如图片/分割线，空行先删空行并选中原子块，防止一键误删图片）。
 - **`CAP-01-09` 页面标题与首行双向切换（回车下移 / 回退聚焦标题末尾）**：
   - 在页面标题按 `Enter`：若正文首行已有内容（或为非普通段落块），在索引 `0` 插入一个新空普通段落并将原首行下移至索引 `1`，光标落在新空行 `(0, 0)`；若文档本身为空白页（仅 1 个空段落），直接聚焦 `(0, 0)`；同时须具备单 tick 回车去重守卫，阻止 Web 端同一次 `keydown(Enter)` 冒泡到正文触发 `SplitBlock` 插入多余空行。
-  - 光标折叠在正文第 0 块普通段落偏移 `0` 按 `Backspace`（Windows 空代理下含 `Delete`）：若第 0 块为空且下方有块，先清理该首行空行让正文上移，随后将焦点交给页面标题并将光标定位到**标题末尾**（`set_selection(end, end)`）；若第 0 块非空或为唯一块，直接跳至标题末尾。
+  - 光标位于正文首段开头时，按 `Backspace`（Windows 空输入代理也接受 `Delete`）会移除下方仍有正文的首个空行，再将光标移到**标题末尾**。首个空行既可以是独立段落，也可以由同段的 `Shift+Enter` 换行产生。后续文字和行内格式保留。若首行已有文字或整页仅剩一个空段落，则直接跳至标题末尾。
 - **`CAP-01-10` 点击正文底部空白自动新建下一行**：点击正文最后一块下方的空白区域时，若末块已是空段落则直接聚焦它；若末块非空或为非文本块（表格、代码块、图片、分割线、公式等），自动在文档末尾追加一个新空段落并聚焦。
 - **`CAP-01-11` 空白文档无占位提示文案**：新建空白页面直接呈现干净编辑画布，不显示「输入正文，或输入 / 唤出命令...」类冗余占位文字。
 
@@ -66,7 +66,7 @@
 | `CAP-01-06` 跨块选中后直接中文输入 | P1 | 桌面/Web | ✅ | `mica-editor` 内核测试 + 2026-11-28 实机跨块选区中文 IME 原位替换验收通过 |
 | `CAP-01-07` Enter / Shift+Enter 规则 | P0 | 全端 | ✅ | `mica-editor::insert_text_split_and_backspace_merge_with_undo_redo` |
 | `CAP-01-08` Backspace 阶梯退化 | P0 | 全端 | ✅ | `mica-editor::list_indent_outdent_and_todo_toggle` |
-| `CAP-01-09` 标题回车下移与首行回退标题 | P1 | 桌面/Web | ✅ | `editor_view.rs::try_backspace_to_title` + `app_flows::regression_ime_sink_single_line_width_and_title_enter_no_extra_blank_line` |
+| `CAP-01-09` 标题回车下移与首行回退标题 | P1 | 桌面/Web | ✅ | `editor_keys.rs::try_backspace_to_title`、`app_flows::regression_ime_sink_single_line_width_and_title_enter_no_extra_blank_line`、`app_flows::block_boundaries::leading_empty_body_paragraph_is_removed_by_backspace` |
 | `CAP-01-10` 底部点击自动新建空行 | P0 | 全端 | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-01-11` 无冗余空页占位提示 | P1 | 全端 | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-01-12` / `13` Markdown 输入规则 | P0 | 全端 | ✅ | `mica-editor::input_rules_match_headings_lists_quotes_code_and_inline_marks` |
@@ -74,6 +74,8 @@
 ---
 
 ## 演进记录
+
+- **2026-12-01**：补齐同一段落以硬换行开头时的退格行为，添加独立空段、段内空行与撤销回归用例（#196）。
 
 - **2026-11-23**：基于 `main:clients/mica_flutter/lib/editor/` 与 `clients/mica_rust`（`ff104b87`）初版沉淀，纳入首行回退标题、底部新建行、移除占位提示、修复 `ttest`/吞反引号及光标闪烁规则。
 - **2026-11-23（补齐迭代）**：新增 `editor_positioning.rs`，补齐跨块 `preferred_x` 垂直方向键保持列（`CAP-01-03`）与隐藏原生 IME 代理实时跟随光标定位（`CAP-01-05`）。

@@ -580,6 +580,28 @@ fn caret_tracks_cleanly_after_typing_and_splitting_chinese_text() {
 }
 
 #[test]
+fn backspace_at_first_empty_visual_line_removes_only_the_line_break() {
+  let mut session = EditorSession::from_markdown("top\\\n**保留正文**");
+  session.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::from_positions(
+      DocPosition::new(0, 0),
+      DocPosition::new(0, 3),
+    )),
+  });
+  session.dispatch(EditorCommand::DeleteBackward);
+  assert_eq!(session.blocks()[0].text, "\\\n保留正文");
+  session.dispatch(EditorCommand::DeleteBackward);
+  assert_eq!(session.blocks().len(), 1);
+  assert_eq!(session.blocks()[0].text, "保留正文");
+  assert_eq!(
+    session.export_markdown(&Default::default()).trim(),
+    "**保留正文**"
+  );
+  session.dispatch(EditorCommand::Undo);
+  assert_eq!(session.blocks()[0].text, "\\\n保留正文");
+}
+
+#[test]
 fn empty_first_line_dropped_by_backspace_and_delete_preserving_next_block_kind() {
   // 1. Backspace on an empty first paragraph above a bold paragraph drops line 0.
   let mut s = EditorSession::from_markdown("**Spectrum-X** 平台");

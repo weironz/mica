@@ -1,0 +1,102 @@
+use nsh_core::geometry::{px, size};
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, windowed_root};
+
+fn blank_page() -> Headless {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app
+}
+
+#[test]
+fn leading_empty_body_paragraph_is_removed_by_backspace() {
+  let mut app = blank_page();
+  app
+    .type_text("id:mica-rich-editor", "保留下方正文")
+    .unwrap();
+  app.wait_for("保留下方正文").unwrap();
+  app.type_text("id:page-title-input", "测试标题").unwrap();
+  app.press_key("enter").unwrap();
+  // Blank prose is rendered with a zero-width space. A retained virtual row
+  // keeps the test ID assigned at mount even after moving down one position.
+  app.wait_for("\u{200b}").unwrap();
+  app.press_key("backspace").unwrap();
+  app
+    .wait_for_gone("\u{200b}", std::time::Duration::from_secs(1))
+    .unwrap();
+  app.wait_for("保留下方正文").unwrap();
+}
+
+#[test]
+fn backspace_at_start_of_multiline_first_paragraph_removes_its_blank_line() {
+  let mut app = blank_page();
+  let start = nsh_core::geometry::point(px(1.0), px(4.0));
+  app
+    .type_text("id:mica-rich-editor", "保留同段正文")
+    .unwrap();
+  app.press_at("id:block-text-0", start).unwrap();
+  app.press_key("shift+enter").unwrap();
+  app.settle();
+  assert!(
+    app
+      .screen()
+      .texts()
+      .iter()
+      .any(|line| line.contains("\n保留同段正文"))
+  );
+  app.press_at("id:block-text-0", start).unwrap();
+  app.press_key("backspace").unwrap();
+  app.settle();
+  assert!(
+    app.screen().texts().contains(&"保留同段正文"),
+    "{:?}",
+    app.screen().texts()
+  );
+}
+
+#[test]
+fn adjacent_code_blocks_accept_a_paragraph_between_them() {
+  let mut app = blank_page();
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "```text\nfirst sample\n```\n\n```text\nsecond sample\n```".into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("first sample").unwrap();
+  app.wait_for("second sample").unwrap();
+  app.press("id:insert-between-code-blocks").unwrap();
+  app
+    .wait_for_gone(
+      "id:insert-between-code-blocks",
+      std::time::Duration::from_secs(1),
+    )
+    .unwrap();
+  app.press_key("ctrl+z").unwrap();
+  app.wait_for("id:insert-between-code-blocks").unwrap();
+  app.press("id:insert-between-code-blocks").unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "两段代码之间的说明")
+    .unwrap();
+  app.wait_for("两段代码之间的说明").unwrap();
+  app.wait_for("first sample").unwrap();
+  app.wait_for("second sample").unwrap();
+  let nodes = app.screen().layout_nodes();
+  let paragraph_y = nodes
+    .iter()
+    .find(|node| node.test_id.as_deref() == Some("block-row-1"))
+    .expect("inserted prose row at index 1")
+    .bounds
+    .origin
+    .y
+    .0;
+  let cards: Vec<_> = nodes
+    .iter()
+    .filter(|node| node.test_id.as_deref() == Some("node-view-code-block"))
+    .map(|node| node.bounds.origin.y.0)
+    .collect();
+  assert_eq!(cards.len(), 2);
+  assert!(cards.iter().any(|&y| y < paragraph_y) && cards.iter().any(|&y| y > paragraph_y));
+}

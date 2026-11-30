@@ -27,6 +27,7 @@
 - **`CAP-06-08` 完整代码编辑能力**：代码块内支持自由输入、多行编辑、正常 `Backspace`/`Delete` 删字、`Tab`/`Shift+Tab` 缩进、自动缩进与括号闭合、选区复制粘贴。
 - **`CAP-06-09` 空代码块或光标在最左侧 `(0, 0)` 按 `Backspace` / `Delete` 删除代码块**：当光标折叠位于代码块第 0 行第 0 列（最左侧）时按 `Backspace`，或代码块内容为空时按 `Backspace` / `Delete`，直接删除该代码块并将焦点平滑交回相邻正文块（支持 `Mod+Z` 一键撤销恢复）；当代码块非空时，`Delete` 保持代码内向前删字语义。
 - **`CAP-06-10` 语法高亮单一真相源**：语言识别与高亮配色遵循主题 Token（浅/深色自动切换），粘贴误标语言的修复仅作用于粘贴不覆盖用户手动选定的语言。
+- **`CAP-06-11` 相邻代码块之间插入正文**：点击两张代码卡片之间的「＋ 插入段落」，即可在中间输入说明。两侧代码保持原样。插入空段后立即按一次撤销，两块代码恢复相邻。
 
 ---
 
@@ -53,10 +54,13 @@
 | `CAP-06-08` 代码块内输入与 Backspace/Delete | P0 | 全端 | ✅ | `app_flows::regression_typing_backtick_caret_focus_and_code_block_backspace` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_list_tab_code_paste_and_backspace` + `text_geometry::tests::lines_usable_for_text_rejects_stale_longer_layout_after_backspace` |
 | `CAP-06-09` 光标在 `(0,0)` 或空块按 Backspace/Delete 删除代码块 | P0 | 桌面/Web | ✅ | `app_flows::regression_code_block_backspace_and_delete_after_live_focus` + `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-06-10` 语法高亮主题适配与自动语言识别 | P1 | 全端 | ✅ | `block_views::tests::resolve_code_block_language_display_detects_bash_and_hides_auto` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_capability_gaps_closed` |
+| `CAP-06-11` 在相邻代码块之间插入和撤销正文段落 | P1 | 桌面/Web | ✅ | `app_flows::block_boundaries::adjacent_code_blocks_accept_a_paragraph_between_them` |
 
 ---
 
 ## 演进记录
+
+- **2026-12-01**：为相邻代码块提供插入正文的直接入口，保留代码块内回车换行的行为（#201）。
 
 - **2026-11-23**：沉淀顶层 `overlay()` 防遮挡、非受控编辑器修复 Backspace、懒挂载与 `(0,0)` 按 Backspace 删除代码块规则（对应 `3f033c30` / `72d84877` / `ff104b87`）。
 - **2026-11-23（补齐迭代）**：补齐非聚焦预览态基于 L1 `md-core` 的 6 色语法高亮与底部居中标题内联编辑（`CAP-06-06` / `10`）。

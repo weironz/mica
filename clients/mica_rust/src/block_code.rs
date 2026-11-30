@@ -5,7 +5,7 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use mica_editor::{
-  DocPosition, DocSelection,
+  DocPosition, DocSelection, EditorCommand,
   utf16::{utf16_len, utf16_slice},
 };
 use nsh_base::{button, input};
@@ -777,6 +777,16 @@ pub(crate) fn render_code_block_view(
     .child(code_text_box);
 
   let layouts_row = layouts;
+  let gap_bridge = bridge.clone();
+  let followed_by_code = computed(move || {
+    gap_bridge.structure_rev_signal().get();
+    gap_bridge.with_blocks(|blocks| {
+      blocks.get(at.index() + 1).is_some_and(|next| {
+        gap_bridge.block_rev_signal(&next.id).get();
+        next.is_code()
+      })
+    })
+  });
   let bid_row = block_id;
 
   view()
@@ -1357,6 +1367,32 @@ pub(crate) fn render_code_block_view(
           .child(
             text(move || live_title.get())
               .text_size(px(12.0))
+              .text_color(move || palette(dark_mode.get()).text_muted),
+          )
+      },
+    ))
+    .child(when(
+      move || followed_by_code.get(),
+      move || {
+        let bridge = bridge.clone();
+        button()
+          .test_id("insert-between-code-blocks")
+          .accessibility_label("在代码块之间插入段落")
+          .w_full()
+          .h(px(24.0))
+          .items_center()
+          .justify_center()
+          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+          .on_press(move || {
+            bridge.dispatch(EditorCommand::InsertEmptyParagraphAfter {
+              block_index: live_index(at),
+            });
+            focused_code.set(None);
+            bridge.request_focus();
+          })
+          .child(
+            text("＋ 插入段落")
+              .text_size(px(11.5))
               .text_color(move || palette(dark_mode.get()).text_muted),
           )
       },

@@ -181,15 +181,9 @@ pub(crate) fn try_backspace_to_title(
   ) {
     return false;
   }
-  // Exact inverse of Title Enter (aligned with `origin/main` 2026-08-28 fix):
-  // when line 0 is an empty paragraph with following blocks, remove that empty
-  // first line so the body rises up, AND place the caret at the END of the
-  // page title.
-  if first.as_ref().is_some_and(|b| b.text.is_empty())
-    && bridge.block_count_signal().get_untracked() >= 2
-  {
-    bridge.dispatch(EditorCommand::DeleteBackward);
-  }
+  // The session removes a leading empty paragraph or in-paragraph line break.
+  // Ordinary text at the start stays intact before focus moves to the title.
+  bridge.dispatch(EditorCommand::DeleteBackward);
   let end = page_title.get_untracked().encode_utf16().count() as u32;
   sink_ref.blur();
   editor_focused.set(false);
