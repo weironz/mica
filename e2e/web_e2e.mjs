@@ -52,6 +52,18 @@ function parseArgs(argv) {
   return out;
 }
 
+async function loginApiHeaders(base, email, password) {
+  const response = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  assert(response.ok, `test API login failed: HTTP ${response.status}`);
+  const { access_token } = await response.json();
+  assert(access_token, 'test API login must issue an access token');
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${access_token}` };
+}
+
 async function ensureUserRegistered(base, email, password) {
   const resp = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
@@ -74,21 +86,7 @@ async function ensureUserRegistered(base, email, password) {
 
   // Ensure the test user has at least one workspace and one page on a fresh DB
   // so the browser client opens directly into a live `/ws/` synced page.
-  const loginResp = await fetch(`${base}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-  if (!loginResp.ok) {
-    const txt = await loginResp.text().catch(() => '');
-    throw new Error(`seed login failed: HTTP ${loginResp.status} ${txt}`);
-  }
-  const loginData = await loginResp.json();
-  const token = loginData.access_token;
-  const authHeaders = {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${token}`,
-  };
+  const authHeaders = await loginApiHeaders(base, email, password);
 
   const wsListResp = await fetch(`${base}/api/workspaces`, { headers: authHeaders });
   if (!wsListResp.ok) {
@@ -524,32 +522,37 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     await page.keyboard.press('Tab');
     await page.waitForTimeout(250);
     await page.getByText('ItemOne', { exact: false }).waitFor({ state: 'visible', timeout: 5000 });
-    const targetPage = await verifyInternalPageLink(page, opts.base);
-    await verifyReadingMode(page, targetPage);
+    // Keep fixture setup and the cloud read-back in their own authenticated API session.
+    // The browser exercises its usual HttpOnly cookie session for every user action.
+    const authHeaders = await loginApiHeaders(opts.base, opts.email, opts.password);
+    const targetPage = await verifyInternalPageLink(page, opts.base, authHeaders);
+    await verifyReadingMode(page, targetPage, authHeaders);
     console.log('    Public share, workspace settings, list Tab, internal page links and reading mode passed!');
   } finally {
     await shareCtx.close();
   }
 }
 
-async function verifyInternalPageLink(page, base) {
-  const workspaces = await page.request.get(`${base}/api/workspaces`);
-  assert(workspaces.ok(), 'load signed-in workspaces for the link test');
+async function verifyInternalPageLink(page, base, headers) {
+  const workspaces = await fetch(`${base}/api/workspaces`, { headers });
+  assert(workspaces.ok, `load signed-in workspaces: HTTP ${workspaces.status}`);
   const { workspaces: [workspace] } = await workspaces.json();
   const importUrl = `${base}/api/workspaces/${workspace.id}/documents/import/markdown`;
   const stamp = Date.now();
   const targetBody = `Target content ${stamp}`;
-  const target = await page.request.post(importUrl, {
-    data: { name: `Target ${stamp}`, markdown: `${targetBody}\n\n[Missing](mica://page/00000000-0000-4000-8000-000000000000)` },
+  const target = await fetch(importUrl, {
+    method: 'POST', headers,
+    body: JSON.stringify({ name: `Target ${stamp}`, markdown: `${targetBody}\n\n[Missing](mica://page/00000000-0000-4000-8000-000000000000)` }),
   });
-  assert(target.ok(), 'import target page');
+  assert(target.ok, `import target page: HTTP ${target.status}`);
   const { view } = await target.json();
   assert.notEqual(view.id, view.object_id, 'regression requires distinct view and document IDs');
   const sourceName = `Source ${stamp}`;
-  const source = await page.request.post(importUrl, {
-    data: { name: sourceName, markdown: `[W6940-TAN-L01](mica://page/${view.id})` },
+  const source = await fetch(importUrl, {
+    method: 'POST', headers,
+    body: JSON.stringify({ name: sourceName, markdown: `[W6940-TAN-L01](mica://page/${view.id})` }),
   });
-  assert(source.ok(), 'import Markdown with a view-ID link');
+  assert(source.ok, `import Markdown with a view-ID link: HTTP ${source.status}`);
   await page.reload();
   await waitForSyncBadge(page);
   await page.getByText(sourceName, { exact: true }).first().click();
@@ -569,12 +572,12 @@ async function verifyInternalPageLink(page, base) {
   return { name: view.name, body: targetBody, markdownUrl: `${base}${docPath}` };
 }
 
-async function verifyReadingMode(page, { name, body, markdownUrl }) {
+async function verifyReadingMode(page, { name, body, markdownUrl }, headers) {
   const row = page.getByTestId('block-text-0').filter({ hasText: body });
   const exit = page.getByTestId('exit-reading-mode');
   const readMarkdown = async () => {
-    const response = await page.request.get(markdownUrl);
-    assert(response.ok(), 'read the isolated test document from the server');
+    const response = await fetch(markdownUrl, { headers });
+    assert(response.ok, `read the test document from the server: HTTP ${response.status}`);
     return (await response.json()).markdown;
   };
   const waitForSavedText = async text => {
