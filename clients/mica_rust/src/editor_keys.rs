@@ -135,7 +135,7 @@ pub(crate) fn write_rich_clipboard(payload: mica_editor::ClipboardPayload) {
   if !payload.html.is_empty() {
     item.html = Some(payload.html);
   }
-  set_clipboard_item(item);
+  drop(set_clipboard_item(item));
 }
 
 /// If the caret is collapsed at `(block 0, offset 0)` of a plain paragraph and

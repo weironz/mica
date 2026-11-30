@@ -240,7 +240,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                           .flex_shrink_0()
                           .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                           .on_press(move || {
-                            set_clipboard(url_for_copy.clone());
+                            drop(set_clipboard(url_for_copy.clone()));
                             let next_gen = copy_gen.get_untracked().wrapping_add(1);
                             copy_gen.set(next_gen);
                             copied.set(true);

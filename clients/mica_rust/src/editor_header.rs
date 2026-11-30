@@ -536,7 +536,7 @@ pub(crate) fn editor_header_view(
                       }
                       let path = segs.join("/");
                       if !path.is_empty() {
-                        set_clipboard(path);
+                        drop(set_clipboard(path));
                         copied_path.set(true);
                         let next_gen = copied_path_gen.get_untracked().wrapping_add(1);
                         copied_path_gen.set(next_gen);
@@ -701,7 +701,7 @@ pub(crate) fn editor_header_view(
                     .on_press(move || {
                       crate::tooltip::hide_tooltip();
                       let id = hl.page_id_str.get_untracked();
-                      set_clipboard(format!("mica://page/{id}"));
+                      drop(set_clipboard(format!("mica://page/{id}")));
                       copied_link.set(true);
                       bl.set_status_flash("已复制链接");
                     })

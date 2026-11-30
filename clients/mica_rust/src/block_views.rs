@@ -2675,7 +2675,7 @@ impl CalloutKind {
 }
 
 pub(crate) fn copy_with_reset(text: String, copied: Signal<bool>, copy_gen: Signal<u64>) {
-  set_clipboard(text);
+  drop(set_clipboard(text));
   copied.set(true);
   let next_gen = copy_gen.get_untracked().wrapping_add(1);
   copy_gen.set(next_gen);

@@ -1231,7 +1231,7 @@ pub(crate) fn render_table_block_view(
                     } else {
                       payload.plain
                     };
-                    set_clipboard(text_out);
+                    drop(set_clipboard(text_out));
                   }
                 },
               ))

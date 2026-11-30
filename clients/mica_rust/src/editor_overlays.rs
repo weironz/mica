@@ -195,7 +195,7 @@ pub(crate) fn page_more_menu_view(
         dark_mode,
         move || {
           let id = page_id_sig.get_untracked();
-          set_clipboard(format!("mica://page/{id}"));
+          drop(set_clipboard(format!("mica://page/{id}")));
           br_link.set_status_flash("已复制链接");
           page_menu_open.set(false);
         },
@@ -217,7 +217,7 @@ pub(crate) fn page_more_menu_view(
             }
           }
           if !segs.is_empty() {
-            set_clipboard(segs.join("/"));
+            drop(set_clipboard(segs.join("/")));
             br_path.set_status_flash("已复制页面路径");
           }
           page_menu_open.set(false);
@@ -262,7 +262,7 @@ pub(crate) fn page_more_menu_view(
           "复制页面内容",
           dark_mode,
           move || {
-            set_clipboard(bridge.export_markdown());
+            drop(set_clipboard(bridge.export_markdown()));
             bridge.set_status_flash("已复制页面内容");
             page_menu_open.set(false);
           },
