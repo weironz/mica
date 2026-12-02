@@ -18,12 +18,12 @@
 - **`CAP-07-03` 单击选中、右侧点击光标换行、无框灯箱、位图复制与菜单**：单击图片或其右侧空白区域选中整块并获得编辑器焦点（蓝框高亮并在图片最右侧显示闪烁光标 `image-trailing-caret`，按 `Enter` 直接在下方插入新段落换行，支持 `Mod+C` 复制位图、`Mod+X` 剪切、`Backspace`/`Delete` 删除）；双击图片或点击「全屏查看」直接以无边框、无多余背景填充的全视口暗色聚光灯箱展示图片（小图保持 1:1 清晰尺寸、大图等比贴合视口，底部极简缩放胶囊 + 右上角悬浮关闭按钮，点击图片外暗色遮罩可关闭）；`⋯` 浮条按钮与右键菜单共享完整操作项（存储位置提示、全屏查看、编辑图注、左/中/右三段对齐选择、替换图片、转存到 Mica、复制图片、剪切图片、粘贴替换、复制公开链接、在浏览器打开、下载/另存为与删除）；多块/选区复制时将 `file_id` 解析为永久 `/blob` 链接写入 Markdown 与 HTML。
 
 ### 数学公式（LaTeX / RaTeX）
-- **`CAP-07-04` 块级数学公式（`math_block`）**：使用 `mica_md::render::render_math_svg` 渲染高清矢量公式，支持点击展开 LaTeX 源码输入框实时预览编辑，回车收起；浅/深色主题自动切换前景色与柔和底色。
+- **`CAP-07-04` 块级数学公式（`math_block`）**：使用 `mica_md::render::render_math_svg` 渲染高清矢量公式，正文按卡片可用宽度等比显示。点击公式展开 LaTeX 源码输入框，回车收起。点击常驻的「放大」可进入与 Mermaid 相同的缩放灯箱。浅/深色主题自动切换前景色与柔和底色。
 - **`CAP-07-05` 行内数学公式与原子选区保护**：行内 `$...$` 公式作为原子 run 渲染；左右方向键跨过整个公式，禁止光标落入公式隐藏源码内部盲打；光标紧贴公式右侧按 `Backspace` 删除整段公式。
 
 ### Mermaid 图表
 - **`CAP-07-06` 主题同步矢量渲染**：语言为 `mermaid` 的代码块渲染为 Mermaid SVG 预览卡片，实时注入当前宿主机浅/深色 `MermaidHostTheme`；语法错误时优雅降级显示源码而不崩溃。
-- **`CAP-07-07` 点击全屏放大与缩放查看**：点击 Mermaid 图表卡片（或悬停工具条「放大」）打开全屏缩放灯箱，支持 `40%–400%` 缩放、滚动平移与灯箱内展开源码实时同步修改。
+- **`CAP-07-07` 点击全屏放大与缩放查看**：点击 Mermaid 图表卡片（或悬停工具条「放大」）打开全屏缩放灯箱，图表在正文内按卡片可用宽度等比显示。灯箱打开和重置时按舞台宽高居中适配。手机可点「＋」「−」或双指捏合缩放、单指平移，桌面也可用滚轮缩放。缩放范围为适配尺寸的 `25%–600%`，灯箱内可展开源码实时修改。
 - **`CAP-07-08` 卡片内联源码切换与复制**：悬停显示「放大」「复制」「源码 / 收起源码」按钮；展开源码使用非受控代码编辑器并互斥正文焦点，编辑实时刷新图表。
 
 ---
@@ -38,6 +38,8 @@
 - **反例 6（悬停文字栏遮挡图片且切换对齐时浮条闪烁消失）**：早期悬停工具条采用 7 个中文文字胶囊横向排列，宽度超过 `250px` 遮挡图片右上角内容；且 `hovered` 存放在行内局部 `signal` 中，点击对齐触发 `block_rev` 重建后 `hovered` 重置为 `false`，用户无法连续点击切换左/中/右对齐。根治方案：改用紧凑深色半透明 5 图标胶囊 + Tooltip，并将 `hovered_block` 状态上移至 `ImageContext` 跨块重建保持稳定。
 - **反例 7（放大图片套用固定灰白弹窗外壳导致四周大量空白边距）**：早期图片与 Mermaid 共用 `86%×82%` `surface_overlay` + 46px 顶栏弹窗，导致图片放大后四周出现大块无用灰白背景。根治方案：图片灯箱改为全编辑区无框透明舞台直接浮于暗色聚光遮罩之上，小图保持 1:1 清晰尺寸、大图按视口余量等比例贴合居中。
 
+- **反例 8（宽图两端被裁切）**：横向 Mermaid 和长公式按桌面固定宽度绘制时，会超出手机编辑卡片。正文和灯箱均按实际布局宽度缩小，保持图形比例。放大后可在灯箱内平移查看细节。
+
 ---
 
 ## 验收清单
@@ -47,7 +49,7 @@
 | `CAP-07-01` 多入口插入与云端/本地上传 | P0 | 桌面/Web | ✅ | `mica_client::net::tests::build_and_parse_file_blob_url_round_trip` + `image_blocks.rs` |
 | `CAP-07-02` `file_id` 解析、自然宽高比、紧凑浮条、对齐与拖拽缩放 | P0 | 全端 | ✅ | `image_blocks::tests::{resolve_cloud_file_id_builds_permanent_blob_url,resolve_server_relative_blob_path_prepends_origin_and_recognizes_file_id,set_image_source_by_id_preserves_width_align_and_caption}` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` |
 | `CAP-07-03` 选中/右侧光标换行/无框灯箱/位图复制/选区复制与菜单 | P0 | 全端 | ✅ | `block_views::tests::compute_image_lightbox_fit_preserves_small_images_and_fits_large_without_card_margin` + `image_blocks::tests::build_document_image_urls_maps_file_ids_for_selection_copy` + `clipboard_platform::tests::windows_clipboard_image_prepares_both_png_and_dib` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_image_context_menu_actions_survive_menu_close` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` |
-| `CAP-07-04` 块级公式渲染与点击编辑 | P1 | 全端 | ✅ | `block_views.rs::render_math_block_view` |
+| `CAP-07-04` 块级公式渲染与点击编辑 | P1 | 全端 | ✅ | `app_flows::formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone` |
 | `CAP-07-05` 行内公式原子渲染与光标保护 | P1 | 全端 | ✅ | L2 内核 `math_atom_run_detection_and_caret_snapping` + L3 点击行内 `$...$` 弹出 `editor_positioning::inline_math_popover_view` 实时 RaTeX SVG 预览与 `SetInlineMath` 编辑/删除（正文行内流式胶囊展示） |
 | `CAP-07-06` / `07` / `08` Mermaid 主题渲染、灯箱缩放与源码编辑 | P0 | 全端 | ✅ | `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` |
 
@@ -61,3 +63,5 @@
 - **2026-11-27（图片右侧点击显示光标并回车换行）**：在 `image_blocks.rs` 为图片外层容器补充 `Cursor::Text` 与 `on_press_down` 聚焦选中、在图片右侧渲染闪烁尾随光标 `image-trailing-caret`，点击图片或图片右侧空白后即可按 `Enter` 在下方插入新段落（`CAP-07-03`）。
 - **2026-11-27（图片右键菜单异步任务存活根治）**：`ImageContext` 捕获根级 `Owner` 并将全部异步任务（复制/剪切/下载/替换/粘贴替换/转存/Toast 自动消失及 `Ctrl+C`）统一经由 `ctx.spawn` 执行，根治关闭右键菜单或移出悬停条时异步任务被取消导致「复制图片」无法粘贴到 Mica/Word 及其他菜单项失效的问题；同步补齐 Windows `CF_DIB` 白底合成、桌面「粘贴替换」`CF_HDROP` 支持、Web 手势内同步复制与图注弹窗自动聚焦（`CAP-07-03`）。
 - **2026-11-28（图片悬停浮条紧凑图标化与无框放大灯箱）**：参考 AppFlowy / AFFiNE / Notion，将 `image_blocks.rs` 图片右上角悬停浮条由 7 个宽文字按钮替换为深色半透明纯图标胶囊（全屏放大 / 复制图片 / 循环切换对齐 / 编辑图注 / `⋯` 更多菜单，配合悬浮 Tooltip），并在菜单中补齐三段式对齐切换（`CAP-07-02`）；重构 `block_views.rs` 图片放大灯箱，去掉 `86%×82%` 灰白大弹窗外壳与顶栏空白边距，改为全视口透明舞台直接浮于暗色聚光遮罩之上（小图 1:1、大图等比贴合视口、点击空白遮罩关闭、顶部悬浮 `×` 与底部极简缩放胶囊，`CAP-07-03`）。
+
+- **2026-12-02**（`CAP-07-04/07`）宽图和长公式按手机或桌面正文栏宽等比排版。公式增加独立放大入口，两个灯箱共用缩放、平移和恢复适配。

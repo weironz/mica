@@ -132,6 +132,51 @@ fn virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch() {
 }
 
 #[test]
+fn formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.press("id:ed-slash-open").unwrap();
+  app.press("id:slash-math").unwrap();
+  app.press("id:math-preview-btn").unwrap();
+  app.wait_for("id:math-latex-input").unwrap();
+  app.press("id:math-preview-btn").unwrap();
+  app.set_viewport(size(px(390.0), px(844.0))).unwrap();
+  app.press("id:math-zoom-btn").unwrap();
+  app.wait_for("id:lightbox-graphic-image").unwrap();
+  let graphic_width = |app: &Headless| {
+    app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .find(|node| node.test_id.as_deref() == Some("lightbox-graphic-image"))
+      .unwrap()
+      .bounds
+      .size
+      .width
+      .0
+  };
+  let fitted = graphic_width(&app);
+  assert!(fitted > 1.0 && fitted <= 390.0);
+  app.press("id:lightbox-zoom-in").unwrap();
+  app.wait_for("125%").unwrap();
+  assert!((graphic_width(&app) - fitted * 1.25).abs() < 2.0);
+  app.press("id:lightbox-zoom-reset").unwrap();
+  app.wait_for("100%").unwrap();
+  assert!((graphic_width(&app) - fitted).abs() < 2.0);
+  app.press("id:lightbox-close-btn").unwrap();
+  app
+    .wait_for_gone(
+      "id:mica-lightbox-modal",
+      std::time::Duration::from_millis(500),
+    )
+    .unwrap();
+}
+
+#[test]
 fn regression_typing_backtick_caret_focus_and_code_block_backspace() {
   let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));

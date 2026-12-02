@@ -196,6 +196,10 @@ pub enum LightboxContent {
     block_index: usize,
     source: String,
   },
+  Math {
+    block_index: usize,
+    source: String,
+  },
   Image {
     url: String,
     alt: String,
@@ -2077,6 +2081,7 @@ pub fn render_lightbox_modal(
       };
       let br_s = br.clone();
       let is_image = matches!(content, LightboxContent::Image { .. });
+      let is_math = matches!(content, LightboxContent::Math { .. });
       let base_size = signal((780.0_f32, 500.0_f32));
       let apply_zoom = move |target: f32| {
         let old_z = zoom.get_untracked().max(0.01);
@@ -2426,28 +2431,31 @@ pub fn render_lightbox_modal(
         LightboxContent::Mermaid {
           block_index,
           source,
+        }
+        | LightboxContent::Math {
+          block_index,
+          source,
         } => {
-          let live_source = signal(source.clone());
-          let init_svg = render_mermaid_svg_for_theme(&source, dark_mode.get_untracked());
-          let (init_w, init_h) = init_svg
-            .as_deref()
-            .map(|s| parse_svg_aspect_size(s, 960.0, 520.0))
-            .unwrap_or((680.0, 320.0));
-          base_size.set((init_w, init_h));
-
+          use crate::block_atomic_views::{GraphicKind, fit_graphic};
+          let kind = if is_math {
+            GraphicKind::Math
+          } else {
+            GraphicKind::Mermaid
+          };
+          let live_source = signal(source);
           let diagram_el = dynamic(move || {
             let _ = crate::preview_render::preview_rev().get();
             let current_src = live_source.get();
-            if let Some(svg_markup) = render_mermaid_svg_for_theme(&current_src, dark_mode.get()) {
-              let (w0, h0) = parse_svg_aspect_size(&svg_markup, 960.0, 520.0);
-              let (pw, ph) = base_size.get_untracked();
-              if (pw - w0).abs() > 1.0 || (ph - h0).abs() > 1.0 {
-                base_size.set((w0, h0));
+            if let Some((markup, natural)) = kind.render(&current_src, dark_mode.get()) {
+              let (w, h) = canvas_size.get();
+              let fitted = fit_graphic(natural, (w - 16.0, h - 16.0));
+              if base_size.get_untracked() != fitted {
+                base_size.set(fitted);
               }
-              image(ImageSrc::svg_markup(&svg_markup))
-                .w(move || px(w0 * zoom.get()))
-                .h(move || px(h0 * zoom.get()))
-                .into_element()
+              kind.image(&markup, "lightbox-graphic-image", move || {
+                let z = zoom.get();
+                (fitted.0 * z, fitted.1 * z)
+              })
             } else {
               text(current_src)
                 .text_size(px(13.0))
@@ -2460,7 +2468,7 @@ pub fn render_lightbox_modal(
           let close_btn_fn = close_dialog.clone();
           view()
             .test_id("mica-lightbox-modal")
-            .w(relative(0.86))
+            .w(relative(0.96))
             .max_w(px(1080.0))
             .h(relative(0.82))
             .max_h(px(740.0))
@@ -2474,28 +2482,38 @@ pub fn render_lightbox_modal(
             .child(
               view()
                 .w_full()
-                .h(px(46.0))
+                .min_h(px(46.0))
                 .flex_shrink_0()
-                .px_4()
+                .px_2()
+                .py_1()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .border_b_1()
                 .border_color(move || palette(dark_mode.get()).border_subtle)
                 .child(
-                  text("Mermaid 图表预览")
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || palette(dark_mode.get()).text_primary),
+                  text(if is_math {
+                    "公式预览"
+                  } else {
+                    "Mermaid 图表预览"
+                  })
+                  .text_size(px(14.0))
+                  .font_weight(FontWeight::SEMIBOLD)
+                  .text_color(move || palette(dark_mode.get()).text_primary),
                 )
                 .child(
                   view()
                     .flex_row()
                     .items_center()
-                    .gap_2()
+                    .gap(px(4.0))
+                    .flex_wrap()
                     .child(
                       button()
                         .test_id("lightbox-zoom-out")
+                        .accessibility_label("缩小")
+                        .min_h(px(32.0))
+                        .justify_center()
                         .px_2()
                         .py_1()
                         .rounded(px(4.0))
@@ -2515,6 +2533,9 @@ pub fn render_lightbox_modal(
                     .child(
                       button()
                         .test_id("lightbox-zoom-in")
+                        .accessibility_label("放大")
+                        .min_h(px(32.0))
+                        .justify_center()
                         .px_2()
                         .py_1()
                         .rounded(px(4.0))
@@ -2529,6 +2550,9 @@ pub fn render_lightbox_modal(
                     .child(
                       button()
                         .test_id("lightbox-zoom-reset")
+                        .accessibility_label("恢复适配")
+                        .min_h(px(32.0))
+                        .justify_center()
                         .px_2()
                         .py_1()
                         .rounded(px(4.0))
@@ -2550,6 +2574,9 @@ pub fn render_lightbox_modal(
                     .child(
                       button()
                         .test_id("lightbox-close-btn")
+                        .accessibility_label("关闭预览")
+                        .min_h(px(32.0))
+                        .justify_center()
                         .px_3()
                         .py_1()
                         .rounded(px(6.0))

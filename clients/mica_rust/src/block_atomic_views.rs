@@ -501,7 +501,6 @@ pub(crate) fn render_mermaid_block_view(
   let hovered = signal(false);
   let copied = signal(false);
   let copy_gen = signal(0u64);
-  let preview_rev = crate::preview_render::preview_rev();
 
   view()
     .test_id("node-view-mermaid")
@@ -533,21 +532,7 @@ pub(crate) fn render_mermaid_block_view(
             source: src_zoom.clone(),
           }));
         })
-        .child(dynamic(move || {
-          let _ = preview_rev.get();
-          if let Some(svg_markup) = render_mermaid_svg_for_theme(&source, dark_mode.get()) {
-            let (svg_w, svg_h) = parse_svg_aspect_size(&svg_markup, 860.0, 460.0);
-            image(ImageSrc::svg_markup(&svg_markup))
-              .w(px(svg_w))
-              .h(px(svg_h))
-              .into_element()
-          } else {
-            text(source.clone())
-              .text_size(px(12.5))
-              .text_color(move || palette(dark_mode.get()).text_muted)
-              .into_element()
-          }
-        })),
+        .child(inline_graphic(GraphicKind::Mermaid, source, dark_mode)),
     )
     .child(when(
       move || hovered.get() || editing.get() || copied.get(),
@@ -697,11 +682,106 @@ pub fn parse_svg_aspect_size(svg_markup: &str, max_w: f32, max_h: f32) -> (f32, 
         let (vw, vh) = (nums[2], nums[3]);
         // Preserve exact aspect ratio so rasterized SVG text is never stretched.
         let scale = (max_w / vw).min(max_h / vh).min(1.5);
-        return ((vw * scale).max(60.0), (vh * scale).max(36.0));
+        return (vw * scale, vh * scale);
       }
     }
   }
   (max_w.min(580.0), max_h.min(240.0))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GraphicKind {
+  Mermaid,
+  Math,
+}
+
+/// Fit both axes with one scale, including diagrams much wider or taller than the card.
+pub(crate) fn fit_graphic((w, h): (f32, f32), bounds: (f32, f32)) -> (f32, f32) {
+  let scale = (bounds.0.max(1.0) / w).min(bounds.1.max(1.0) / h).min(1.0);
+  (w * scale, h * scale)
+}
+
+impl GraphicKind {
+  pub(crate) fn render(self, source: &str, dark: bool) -> Option<(String, (f32, f32))> {
+    match self {
+      Self::Mermaid => {
+        let markup = render_mermaid_svg_for_theme(source, dark)?;
+        let size = parse_svg_aspect_size(&markup, 960.0, 520.0);
+        Some((markup, size))
+      }
+      Self::Math => {
+        let latex = if source.trim().is_empty() {
+          "E = mc^2"
+        } else {
+          source.trim()
+        };
+        let fg = if dark { "#f4f4f5" } else { "#18181b" };
+        let formula = crate::preview_render::render_math_cached(latex, true, fg)?;
+        Some((
+          formula.svg,
+          (
+            (formula.width * 22.0).max(1.0) as f32,
+            (formula.height * 22.0).max(1.0) as f32,
+          ),
+        ))
+      }
+    }
+  }
+
+  pub(crate) fn image(
+    self,
+    markup: &str,
+    id: &'static str,
+    size: impl Fn() -> (f32, f32) + Copy + 'static,
+  ) -> AnyElement {
+    let src = ImageSrc::svg_markup(markup);
+    match self {
+      // The NSH vector path omits Mermaid's SVG text. Rasterize it with system fonts.
+      Self::Mermaid => image(src)
+        .test_id(id)
+        .w(move || px(size().0))
+        .h(move || px(size().1))
+        .into_element(),
+      Self::Math => svg(src)
+        .test_id(id)
+        .w(move || px(size().0))
+        .h(move || px(size().1))
+        .into_element(),
+    }
+  }
+}
+
+fn inline_graphic(kind: GraphicKind, source: String, dark_mode: Signal<bool>) -> impl IntoElement {
+  // Measure the content box inside the preview button, after its padding and editor gutters.
+  let width = signal(1.0_f32);
+  let (id, max_w, max_h) = match kind {
+    GraphicKind::Mermaid => ("mermaid-preview-image", 860.0, 460.0),
+    GraphicKind::Math => ("math-preview-image", 560.0, 160.0),
+  };
+  view()
+    .w_full()
+    .min_w(px(0.0))
+    .items_center()
+    .on_layout(move |b: &Bounds<Points>| {
+      let w = b.size.width.0;
+      if w > 0.0 && (width.get_untracked() - w).abs() > 0.1 {
+        width.set(w);
+      }
+    })
+    .child(dynamic(move || {
+      let _ = crate::preview_render::preview_rev().get();
+      if let Some((markup, natural)) = kind.render(&source, dark_mode.get()) {
+        kind.image(&markup, id, move || {
+          fit_graphic(natural, (width.get().min(max_w), max_h))
+        })
+      } else {
+        text(source.clone())
+          .max_w(relative(1.0))
+          .text_size(px(13.0))
+          .text_color(move || palette(dark_mode.get()).text_muted)
+          .into_element()
+      }
+    }))
 }
 
 // ── 5. Math Block (RaTeX SVG + Click-to-Edit LaTeX) ──────────────────────────
@@ -714,6 +794,7 @@ pub(crate) fn render_math_block_view(
   let dark_mode = env.dark_mode;
   let bridge = env.bridge.clone();
   let source = block.text.clone();
+  let lightbox = env.lightbox;
   let editing = signal(false);
   let draft = signal(source.clone());
 
@@ -737,32 +818,31 @@ pub(crate) fn render_math_block_view(
         .items_center()
         .justify_center()
         .on_press(move || editing.set(!editing.get_untracked()))
-        .child(dynamic(move || {
-          let _ = crate::preview_render::preview_rev().get();
-          let latex = if source.trim().is_empty() {
-            r"E = mc^2"
-          } else {
-            source.trim()
-          };
-          let fg = if dark_mode.get() {
-            "#f4f4f5"
-          } else {
-            "#18181b"
-          };
-          if let Some(m) = crate::preview_render::render_math_cached(latex, true, fg) {
-            let w = (m.width * 22.0).clamp(60.0, 560.0) as f32;
-            let h = (m.height * 22.0).clamp(28.0, 160.0) as f32;
-            svg(ImageSrc::svg_markup(&m.svg))
-              .w(px(w))
-              .h(px(h))
-              .into_element()
-          } else {
-            text(latex.to_string())
-              .text_size(px(14.0))
-              .text_color(move || palette(dark_mode.get()).text_primary)
-              .into_element()
-          }
-        })),
+        .accessibility_label("编辑 LaTeX 公式")
+        .child(inline_graphic(GraphicKind::Math, source, dark_mode)),
+    )
+    .child(
+      view().w_full().items_end().child(
+        button()
+          .test_id("math-zoom-btn")
+          .accessibility_label("放大查看公式")
+          .px_2()
+          .min_h(px(28.0))
+          .justify_center()
+          .rounded(px(5.0))
+          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+          .on_press(move || {
+            lightbox.set(Some(LightboxContent::Math {
+              block_index: live_index(at),
+              source: draft.get_untracked(),
+            }))
+          })
+          .child(
+            text("放大")
+              .text_size(px(12.0))
+              .text_color(move || palette(dark_mode.get()).text_muted),
+          ),
+      ),
     )
     .child(when(move || editing.get(), {
       let br_m = bridge.clone();
@@ -791,4 +871,23 @@ pub(crate) fn render_math_block_view(
         )
       }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn wide_and_tall_graphics_fit_the_measured_area_without_stretching() {
+    let mermaid = parse_svg_aspect_size(r#"<svg viewBox="0 0 1400 14"/>"#, 960.0, 520.0);
+    for natural in [mermaid, (1400.0, 14.0), (14.0, 1400.0)] {
+      for bounds in [(224.0, 160.0), (350.0, 580.0), (860.0, 460.0)] {
+        let (w, h) = fit_graphic(natural, bounds);
+        assert!(w > 0.0 && h > 0.0 && w <= bounds.0 + 0.01 && h <= bounds.1 + 0.01);
+        assert!((w / h - natural.0 / natural.1).abs() < 0.001);
+      }
+    }
+    assert!((mermaid.0 / mermaid.1 - 100.0).abs() < 0.001);
+    assert_eq!(fit_graphic((40.0, 12.0), (230.0, 160.0)), (40.0, 12.0));
+  }
 }
