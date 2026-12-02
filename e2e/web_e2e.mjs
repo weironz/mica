@@ -35,6 +35,7 @@
  */
 import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.mjs';
+import { verifyPageTitleDrag } from './page_title_drag.mjs';
 import { mobileEditorGestures } from './mobile_editor_gestures.mjs';
 import { verifyResponsiveGraphics } from './responsive_graphics.mjs';
 
@@ -400,6 +401,8 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
       `cross-code-block drag selection must capture full head + code + tail without stalling; got: ${JSON.stringify(copied)}`,
     );
     console.log('    Desktop cross-code-block drag copied full head + code + tail!');
+    const headers = await loginApiHeaders(opts.base, opts.email, opts.password);
+    await verifyPageTitleDrag(page, opts.base, headers);
   } finally {
     await deskCtx.close();
   }

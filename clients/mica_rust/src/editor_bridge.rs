@@ -100,6 +100,8 @@ pub struct MicaDocumentBridge {
   structure_rev: Signal<u64>,
   /// Current selection / caret (`DocSelection`), paint-only.
   selection_sig: Signal<Option<DocSelection>>,
+  selection_title: std::cell::Cell<Option<Signal<String>>>,
+  title_selection_start: Signal<Option<u32>>,
   /// Monotonic counter bumped when the editor body IME sink should focus & sync.
   focus_sink_rev: Signal<u64>,
   /// Scroll-to-block request `(block_index, mode, seq)` consumed by `virtual_list`.
@@ -169,6 +171,8 @@ impl MicaDocumentBridge {
       pre_sync_dirty: std::cell::Cell::new(false),
       structure_rev: signal(0u64),
       selection_sig: signal(sel),
+      selection_title: std::cell::Cell::new(None),
+      title_selection_start: signal(None),
       focus_sink_rev: signal(0u64),
       scroll_request: signal(None),
       ime_preedit: signal(None),
@@ -317,6 +321,41 @@ impl MicaDocumentBridge {
     self.selection_sig
   }
 
+  pub(crate) fn bind_selection_title(&self, title: Signal<String>) {
+    self.selection_title.set(Some(title));
+  }
+
+  pub(crate) fn title_selection_start(&self) -> Signal<Option<u32>> {
+    self.title_selection_start
+  }
+
+  pub(crate) fn protect_title_selection(&self) -> bool {
+    if self.title_selection_start.get_untracked().is_none() {
+      return false;
+    }
+    self.set_status_flash("选区跨越标题和正文，可复制。编辑请在标题或正文内重新选择。");
+    true
+  }
+
+  fn page_clipboard(
+    &self,
+    title_start: u32,
+    images: &BTreeMap<String, String>,
+  ) -> Option<ClipboardPayload> {
+    let title = self.selection_title.get()?.get_untracked();
+    let sel = self.selection()?;
+    let end = sel.anchor_pos().max(sel.focus_pos());
+    self.with_blocks(|body| {
+      let mut blocks = vec![EditorBlock::new("", "paragraph", title)];
+      blocks.extend_from_slice(body.get(..=end.node)?);
+      let range = DocSelection::from_positions(
+        DocPosition::new(0, title_start),
+        DocPosition::new(end.node + 1, end.offset),
+      );
+      mica_editor::build_clipboard_payload(&blocks, &range, images)
+    })
+  }
+
   pub fn selection(&self) -> Option<DocSelection> {
     self.session.borrow().selection().cloned()
   }
@@ -461,6 +500,7 @@ impl MicaDocumentBridge {
   }
 
   fn replace_session(&self, next_session: EditorSession, scroll_to_top: bool) {
+    self.title_selection_start.set(None);
     let ids: Vec<String> = next_session.blocks().iter().map(|b| b.id.clone()).collect();
     let fm = read_root_front_matter(next_session.doc(), next_session.root_block_id());
     let sel = next_session.selection().cloned();
@@ -572,7 +612,11 @@ impl MicaDocumentBridge {
     scroll_mode: Option<ScrollMode>,
     suppress_block_revs: bool,
   ) -> EditorPatch {
-    if self.reading_mode.get_untracked()
+    if matches!(&cmd, EditorCommand::SetSelection { .. }) {
+      self.title_selection_start.set(None);
+    }
+    let title_start = self.title_selection_start.get_untracked();
+    if (self.reading_mode.get_untracked() || title_start.is_some())
       && !matches!(
         &cmd,
         EditorCommand::SetSelection { .. }
@@ -589,17 +633,30 @@ impl MicaDocumentBridge {
           | EditorCommand::FlushHistoryBatch
       )
     {
-      let s = self.session.borrow();
+      self.protect_title_selection();
+      return self.unchanged_patch();
+    }
+    if let Some(start) = title_start
+      && let EditorCommand::CopySelection { image_urls } = &cmd
+    {
       return EditorPatch {
-        content_revision: s.content_revision(),
-        selection: s.selection().cloned(),
-        active_marks: s.active_marks(),
-        can_undo: s.can_undo(),
-        can_redo: s.can_redo(),
-        ..EditorPatch::default()
+        clipboard_out: self.page_clipboard(start, image_urls),
+        ..self.unchanged_patch()
       };
     }
     self.apply_command(cmd, emit_persist, scroll_mode, suppress_block_revs)
+  }
+
+  fn unchanged_patch(&self) -> EditorPatch {
+    let s = self.session.borrow();
+    EditorPatch {
+      content_revision: s.content_revision(),
+      selection: s.selection().cloned(),
+      active_marks: s.active_marks(),
+      can_undo: s.can_undo(),
+      can_redo: s.can_redo(),
+      ..EditorPatch::default()
+    }
   }
 
   fn apply_command(
@@ -1433,6 +1490,7 @@ impl MicaDocumentBridge {
 
   /// Clears any active document selection / caret (e.g. clicking outside prose).
   pub fn clear_selection(&self) {
+    self.title_selection_start.set(None);
     if self.selection().is_some() {
       self.dispatch_inner(EditorCommand::SetSelection { selection: None }, false, None);
     }
@@ -1459,6 +1517,9 @@ impl MicaDocumentBridge {
   /// Pastes clipboard `text` and/or `html` through `crates/mica-editor::paste`
   /// and `crates/md-core` (single Markdown source of truth).
   pub fn paste_clipboard(&self, text: &str, html: &str, plain_literal: bool) -> bool {
+    if self.protect_title_selection() {
+      return false;
+    }
     if text.is_empty() && html.is_empty() {
       return false;
     }
@@ -2350,6 +2411,57 @@ mod tests {
     let rt = nsh_core::element::Runtime::default();
     let _g = rt.enter();
     f();
+  }
+
+  #[test]
+  fn page_selection_copies_title_suffix_and_styled_body_in_page_order() {
+    with_runtime(|| {
+      let b = MicaDocumentBridge::from_markdown("**bold** sentence\n\nlast word");
+      b.bind_selection_title(signal("😀Title".into()));
+      for (a, z) in [
+        (DocPosition::new(0, 0), DocPosition::new(1, 4)),
+        (DocPosition::new(1, 4), DocPosition::new(0, 0)),
+      ] {
+        b.set_selection(DocSelection::from_positions(a, z));
+        b.title_selection_start().set(Some(2));
+        let copied = b.copy_selection().unwrap();
+        assert_eq!(
+          copied.plain.split_whitespace().collect::<Vec<_>>(),
+          ["Title", "bold", "sentence", "last"]
+        );
+        assert!(copied.markdown.starts_with("Title") && copied.markdown.contains("**bold**"));
+        assert!(copied.html.contains("Title") && copied.html.contains("<strong>bold</strong>"));
+      }
+    });
+  }
+
+  #[test]
+  fn page_selection_cannot_partially_edit_or_leak_into_the_next_page() {
+    with_runtime(|| {
+      let b = MicaDocumentBridge::from_markdown("body unchanged");
+      let title = signal("title unchanged".to_owned());
+      b.bind_selection_title(title);
+      b.set_selection(DocSelection::from_positions(
+        DocPosition::new(0, 0),
+        DocPosition::new(0, 4),
+      ));
+      b.title_selection_start().set(Some(0));
+      let original = b.export_markdown();
+      assert!(b.cut_selection_with_images(BTreeMap::new()).is_none());
+      assert!(
+        !b.dispatch(EditorCommand::InsertText { text: "x".into() })
+          .content_changed
+      );
+      assert!(!b.paste_clipboard("replacement", "", true));
+      assert_eq!(b.export_markdown(), original);
+      assert_eq!(title.get_untracked(), "title unchanged");
+      assert_eq!(b.title_selection_start().get_untracked(), Some(0));
+      b.focus_block(0, 0);
+      assert_eq!(b.title_selection_start().get_untracked(), None);
+      b.title_selection_start().set(Some(0));
+      b.load_markdown("another");
+      assert_eq!(b.title_selection_start().get_untracked(), None);
+    });
   }
 
   #[test]

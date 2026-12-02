@@ -218,6 +218,7 @@ pub struct BlockRenderEnv {
   pub dark_mode: Signal<bool>,
   pub layouts: Rc<RefCell<VisibleLayoutCache>>,
   pub drag_anchor: Signal<Option<DocPosition>>,
+  pub title_drag_anchor: Signal<Option<u32>>,
   pub lightbox: Signal<Option<LightboxContent>>,
   pub image_ctx: crate::image_blocks::ImageContext,
   pub focused_code_block: Signal<Option<String>>,
@@ -327,6 +328,7 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
   let bridge_sel = env.bridge.clone();
   let layouts_reg = env.layouts.clone();
   let layouts_drag = env.layouts.clone();
+  let title_drag_anchor = env.title_drag_anchor;
   let drag_anchor = env.drag_anchor;
   let table_drag_guard = env.table_drag_anchor;
   let blank_marquee_guard = env.body_blank_marquee_ready;
@@ -549,9 +551,7 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
         DocPosition::new(idx, off)
       };
       let next = DocSelection::from_positions(anchor, focus_pos);
-      if bridge_drag.selection().as_ref() != Some(&next) {
-        bridge_drag.set_selection(next);
-      }
+      crate::page_title_selection::drag_into_body(&bridge_drag, title_drag_anchor, next);
     })
     .child(
       view()
@@ -749,6 +749,7 @@ fn render_prose_block_view(
     let br_find = bridge.clone();
     let preedit_overlay_sig = bridge.ime_preedit_signal();
     let drag_anchor_d = env.drag_anchor;
+    let title_drag_anchor = env.title_drag_anchor;
     let drag_anchor_m = env.drag_anchor;
     let last_click = env.last_click;
     let focused_code = env.focused_code_block;
@@ -1178,9 +1179,7 @@ fn render_prose_block_view(
           e.position.y.0,
         );
         let next = DocSelection::from_positions(anchor, DocPosition::new(idx, off));
-        if br_move.selection().as_ref() != Some(&next) {
-          br_move.set_selection(next);
-        }
+        crate::page_title_selection::drag_into_body(&br_move, title_drag_anchor, next);
       })
       .on_mouse_leave(move |_: &MouseEvent| {
         if hovering_link.get_untracked() {

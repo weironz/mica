@@ -110,6 +110,7 @@ pub(crate) fn render_code_block_view(
   let bridge = env.bridge.clone();
   let layouts = env.layouts.clone();
   let focused_code = env.focused_code_block;
+  let title_drag_anchor = env.title_drag_anchor;
   let drag_anchor = env.drag_anchor;
   let marquee_selected = env.marquee_selected;
   let table_sel = env.table_selection;
@@ -466,9 +467,7 @@ pub(crate) fn render_code_block_view(
           e.position.y.0,
         );
         let next = DocSelection::from_positions(anchor, DocPosition::new(idx, off));
-        if br_move.selection().as_ref() != Some(&next) {
-          br_move.set_selection(next);
-        }
+        crate::page_title_selection::drag_into_body(&br_move, title_drag_anchor, next);
       })
       // 1. Scoped selection highlight, find matches, IME preedit, and blinking caret
       .child({

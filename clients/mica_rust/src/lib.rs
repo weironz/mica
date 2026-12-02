@@ -49,6 +49,7 @@ pub mod graph_dialog;
 pub mod image_blocks;
 pub mod mica_icons;
 pub mod mica_theme;
+mod page_title_selection;
 pub mod page_width;
 mod peer_cursors;
 pub mod preview_render;

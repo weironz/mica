@@ -96,6 +96,10 @@ pub(crate) fn apply_sink_text_diff(
     (deleted, inserted)
   };
   sink_value.set(text.to_owned());
+  if (deleted > 0 || !inserted.is_empty()) && bridge.protect_title_selection() {
+    empty_ime_sink(sink_state, sink_value);
+    return;
+  }
 
   // Never drop keystrokes if the bridge somehow had no active selection yet.
   if deleted > 0 || !inserted.is_empty() {
@@ -174,6 +178,9 @@ pub(crate) fn try_backspace_to_title(
 ) -> bool {
   let sel = bridge.selection();
   let first = bridge.block_at(0);
+  if bridge.title_selection_start().get_untracked().is_some() {
+    return false;
+  }
   if !should_backspace_to_title(
     show_page_title.get_untracked(),
     sel.as_ref(),
@@ -205,6 +212,9 @@ pub(crate) fn handle_clipboard_paste(
   slash: SlashMenuSignals,
   ai_enabled: Signal<bool>,
 ) {
+  if bridge.protect_title_selection() {
+    return;
+  }
   ensure_active_caret(bridge);
   let html = if p.html.is_empty() {
     crate::clipboard_platform::read_windows_cf_html(&p.text).unwrap_or_default()
@@ -305,8 +315,9 @@ pub(crate) fn copy_selection_to_clipboard(
   bridge: &Rc<MicaDocumentBridge>,
   image_ctx: &crate::image_blocks::ImageContext,
 ) -> bool {
-  if let Some((_, _, resolved)) =
-    crate::image_blocks::selected_single_image_block(bridge, image_ctx)
+  if bridge.title_selection_start().get_untracked().is_none()
+    && let Some((_, _, resolved)) =
+      crate::image_blocks::selected_single_image_block(bridge, image_ctx)
   {
     crate::image_blocks::copy_image_from_user_action(resolved, image_ctx.clone());
     return true;
@@ -327,6 +338,9 @@ pub(crate) fn cut_selection_to_clipboard(
   bridge: &Rc<MicaDocumentBridge>,
   image_ctx: &crate::image_blocks::ImageContext,
 ) -> bool {
+  if bridge.protect_title_selection() {
+    return false;
+  }
   if let Some((_, bid, resolved)) =
     crate::image_blocks::selected_single_image_block(bridge, image_ctx)
   {
@@ -362,6 +376,22 @@ pub(crate) fn handle_editor_key(
   sink_ref: ElementRef,
   editor_focused: Signal<bool>,
 ) {
+  if matches!(
+    action,
+    EditorKeyAction::Enter
+      | EditorKeyAction::SoftBreak
+      | EditorKeyAction::Backspace
+      | EditorKeyAction::Delete
+      | EditorKeyAction::Indent(_)
+      | EditorKeyAction::PastePlain
+      | EditorKeyAction::OpenLink
+  ) && bridge.protect_title_selection()
+  {
+    return;
+  }
+  if matches!(action, EditorKeyAction::Escape) {
+    bridge.title_selection_start().set(None);
+  }
   // Any action other than Up/Down clears the remembered vertical visual column.
   if !matches!(
     action,

@@ -1217,7 +1217,8 @@ pub(crate) fn editor_context_menu_overlay(
         return view().into_element();
       };
       let has_sel = has_selection.get();
-      let show_comment = has_sel && is_cloud.get();
+      let includes_title = bridge.title_selection_start().get().is_some();
+      let show_comment = has_sel && !includes_title && is_cloud.get();
       let (img_cp, img_ct) = (header.image_ctx.clone(), header.image_ctx.clone());
       let (b_cp, b_ct, b_ps, b_pp, b_sa) = (
         bridge.clone(),
@@ -1272,7 +1273,7 @@ pub(crate) fn editor_context_menu_overlay(
         .child(ctx_btn(
           "ed-ctx-copy",
           "复制",
-          has_sel,
+          has_sel || includes_title,
           Rc::new(move || {
             if crate::editor_keys::copy_selection_to_clipboard(&b_cp, &img_cp) {
               b_cp.set_status_flash("已复制");
@@ -1284,7 +1285,7 @@ pub(crate) fn editor_context_menu_overlay(
         .child(ctx_btn(
           "ed-ctx-cut",
           "剪切",
-          has_sel,
+          has_sel && !includes_title,
           Rc::new(move || {
             if crate::editor_keys::cut_selection_to_clipboard(&b_ct, &img_ct) {
               b_ct.set_status_flash("已剪切");

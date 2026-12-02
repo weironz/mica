@@ -17,6 +17,7 @@
   - 单击放置折叠光标；双击选中光标所在单词/中文词段；三击选中整段（`0..len`）。
   - 支持 `Shift+Click` 扩展选区、`Shift+方向键`/`Mod+Shift+方向键` 键盘扩选、`Mod+A` 全选文档。
 - **`CAP-02-02` 跨块自由上下拖选不卡元素**：
+  - 用鼠标可从页首标题的任意字符拖到正文，也可从正文向上拖进标题。复制按页面阅读顺序包含所选标题片段与正文。单击标题仍可编辑标题，单独在标题内拖动沿用输入框原生选区。
   - 拖选监听必须覆盖整行全宽容器（含左右页边距），鼠标滑出正文列左侧时自动贴齐该行行首，滑出右侧贴齐行尾。
   - 跨越非纯文本块（表格、代码块、分割线、图片、公式、Mermaid、白板）时，按方向将其纳入选区并渲染统一半透明选区底色，继续向上/向下拖动到相邻正文块时无缝续接字符级选区。
 - **`CAP-02-03` 拖选边缘自动滚动**：按住左键拖选接近视口顶部或底部安全带（约 `44px`）时，以受控节流速率自动向上/向下滚动视口并同步延伸选区。
@@ -54,7 +55,7 @@
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
 | `CAP-02-01` 单/双/三击与键盘扩选 | P0 | 桌面/Web | ✅ | `mica-editor::word_range_selects_latin_identifiers_and_cjk_segments` |
-| `CAP-02-02` 跨块向上/下拖选不卡元素 | P0 | 桌面/Web | ✅ | `app_flows::regression_typing_backtick_caret_focus_and_code_block_backspace` |
+| `CAP-02-02` 跨块向上/下拖选不卡元素 | P0 | 桌面/Web | ✅ | `e2e/page_title_drag.mjs` + `app_flows::regression_typing_backtick_caret_focus_and_code_block_backspace` |
 | `CAP-02-03` 拖选边缘自动滚屏 | P1 | 桌面/Web | ✅ | `editor_positioning::tests::edge_autoscroll_speed_ramps_smoothly_near_and_past_edges` + `editor_view.rs` 60fps `set_interval` 连续像素滚屏与选区同步推进 |
 | `CAP-02-04` 点击正文外/标题/Esc 释放选区 | P0 | 桌面/Web | ✅ | `editor_view.rs` 页边距/标题 `on_press_down`/`on_focus` |
 | `CAP-02-05` 页边距与正文内空白启动框选 | P0 | 桌面/Web | ✅ | `block_marquee::tests::starts_marquee_margin_grip_gutter_scrollbar_rules` + `editor_view.rs` |

@@ -503,6 +503,7 @@ cloudinit文件\n";
   let page_width = signal(820.0_f32);
   let presence_users = signal(Vec::new());
   let env = mica_rust::block_views::BlockRenderEnv {
+    title_drag_anchor: signal(None),
     presence_users,
     bridge: bridge.clone(),
     dark_mode,
@@ -680,6 +681,7 @@ fn EditorLinkClickHarness() -> impl nsh_core::prelude::IntoElement {
     },
   )));
   let env = mica_rust::block_views::BlockRenderEnv {
+    title_drag_anchor: signal(None),
     presence_users: signal(Vec::new()),
     bridge: bridge.clone(),
     dark_mode,

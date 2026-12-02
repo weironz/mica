@@ -127,6 +127,9 @@ pub fn editor_view(
 
   // Virtualized block environment + native IME sink state
   let layouts = Rc::new(RefCell::new(VisibleLayoutCache::default()));
+  bridge.bind_selection_title(header.page_title);
+  let selected_title = bridge.title_selection_start();
+  let title_text = header.page_title;
   let drag_anchor: Signal<Option<DocPosition>> = signal(None);
   let lightbox: Signal<Option<LightboxContent>> = signal(None);
   let focused_code_block: Signal<Option<String>> = signal(None);
@@ -148,6 +151,8 @@ pub fn editor_view(
   let sink_ref = element_ref();
   let paper_ref = element_ref();
   let title_ref = element_ref();
+  let title_drag = crate::page_title_selection::TitleFieldDrag::new(title_text, title_ref);
+  let title_drag_anchor = title_drag.anchor;
   let editor_focused = signal(false);
   let suppress_next_enter = signal(false);
   let body_ctx_menu: Signal<Option<(f32, f32)>> = signal(None);
@@ -697,6 +702,34 @@ pub fn editor_view(
     });
   }
 
+  // In reading mode there is no body IME sink to own the copy shortcut.
+  {
+    let b = bridge.clone();
+    let images = header.image_ctx.clone();
+    effect(move || {
+      let includes_title = selected_title.get().is_some();
+      if reading_mode.get() && (includes_title || has_text_selection.get()) {
+        let b = b.clone();
+        let images = images.clone();
+        on_key_with(
+          "mod+c",
+          KeyOptions {
+            when: if includes_title {
+              When::Always
+            } else {
+              When::Auto
+            },
+            for_focus: true,
+            ..KeyOptions::default()
+          },
+          move |_| {
+            crate::editor_keys::copy_selection_to_clipboard(&b, &images);
+          },
+        );
+      }
+    });
+  }
+
   // Focused editor keyboard bindings (automatically unregistered when focus moves to
   // title input, code block editor, table cell, find bar, search, or whiteboard!).
   let show_page_title_key = header.show_page_title;
@@ -968,6 +1001,12 @@ pub fn editor_view(
             return;
           }
           if speed < 0.0 && next_y <= 1.0 {
+            // A hit in the visible page title is more precise than the first body row.
+            if selected_title.get_untracked().is_some()
+              || title_drag_anchor.get_untracked().is_some()
+            {
+              return;
+            }
             let next = DocSelection::from_positions(anchor, DocPosition::new(0, 0));
             if br_t.selection().as_ref() != Some(&next) {
               br_t.set_selection(next);
@@ -978,9 +1017,7 @@ pub fn editor_view(
             let last = count - 1;
             let end_off = br_t.block_at(last).map(|b| utf16_len(&b.text)).unwrap_or(0);
             let next = DocSelection::from_positions(anchor, DocPosition::new(last, end_off));
-            if br_t.selection().as_ref() != Some(&next) {
-              br_t.set_selection(next);
-            }
+            crate::page_title_selection::drag_into_body(&br_t, title_drag_anchor, next);
             return;
           }
           autoscroll_busy.set(true);
@@ -1023,8 +1060,8 @@ pub fn editor_view(
               };
               let next =
                 DocSelection::from_positions(cur_anchor, DocPosition::new(target_idx, target_off));
-              if br_m.selection().as_ref() != Some(&next) {
-                br_m.set_selection(next);
+              if autoscroll_speed.get_untracked().signum() == speed.signum() {
+                crate::page_title_selection::drag_into_body(&br_m, title_drag_anchor, next);
               }
             }
             autoscroll_busy.set(false);
@@ -1062,6 +1099,9 @@ pub fn editor_view(
       if find_open.get_untracked() {
         find_open.set(false);
         b_esc_find.clear_find_highlights();
+      }
+      if selected_title.get_untracked().is_some() {
+        b_esc_find.clear_selection();
       }
       m_esc.clear();
       marquee_origin.set(None);
@@ -1169,6 +1209,7 @@ pub fn editor_view(
     dark_mode,
     layouts: layouts.clone(),
     drag_anchor,
+    title_drag_anchor,
     lightbox,
     image_ctx: image_ctx_env,
     focused_code_block,
@@ -1237,6 +1278,7 @@ pub fn editor_view(
       }
     })
     .on_mouse_up(move |_: &MouseEvent| {
+      title_drag_anchor.set(None);
       autoscroll_speed.set(0.0);
       if drag_anchor.get_untracked().is_some() {
         drag_anchor.set(None);
@@ -1525,6 +1567,7 @@ pub fn editor_view(
               }
             }
             TouchPhase::End | TouchPhase::Cancel if !is_touch_ptr => {
+              title_drag_anchor.set(None);
               autoscroll_speed.set(0.0);
               if drag_anchor.get_untracked().is_some() {
                 drag_anchor.set(None);
@@ -1613,6 +1656,7 @@ pub fn editor_view(
           }
         })
         .on_mouse_up(move |_: &MouseEvent| {
+          title_drag_anchor.set(None);
           autoscroll_speed.set(0.0);
           if drag_anchor.get_untracked().is_some() {
             drag_anchor.set(None);
@@ -1771,6 +1815,7 @@ pub fn editor_view(
             view()
               .w_full()
               .items_center()
+              .on_layout(move |b: &Bounds<Points>| title_drag.header_width.set(b.size.width.0))
               .on_mouse_move(move |e: &MouseEvent| {
                 if e.pressed_button == Some(MouseButton::Left) {
                   if let Some((ref t_bid, _, _)) = table_drag_anchor.get_untracked()
@@ -1786,10 +1831,13 @@ pub fn editor_view(
                     drag_anchor.set(Some(DocPosition::new(t_idx, t_end)));
                   }
                   if let Some(anchor) = drag_anchor.get_untracked() {
-                    let next = DocSelection::from_positions(anchor, DocPosition::new(0, 0));
-                    if br_hdr_drag.selection().as_ref() != Some(&next) {
-                      br_hdr_drag.set_selection(next);
-                    }
+                    title_drag.move_in_header(
+                      &br_hdr_drag,
+                      anchor,
+                      e.position.x.0,
+                      e.position.y.0 - 24.0,
+                      show_page_title.get_untracked(),
+                    );
                   }
                 }
               })
@@ -1818,52 +1866,74 @@ pub fn editor_view(
                       let b_enter = b_title_e.clone();
                       let b_tf = br_title_focus.clone();
                       let m_tc = m_title_clear.clone();
-                      input()
-                        .element_ref(&title_ref)
-                        .test_id("page-title-input")
-                        .disabled(move || reading_mode.get())
-                        .placeholder("新页面")
-                        .submit_behavior(SubmitBehavior::Submit)
+                      view()
+                        .relative()
                         .w_full()
-                        .pb_1()
-                        .text_size(px(30.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || palette(dark_mode.get()).text_primary)
-                        .bg(move || palette(dark_mode.get()).surface_base)
-                        .value(move || page_title_input_value(&h_val.page_title.get()))
-                        .on_focus(move || {
-                          if let Some(cb) = &h_foc {
-                            cb(true);
-                          }
-                          b_tf.clear_selection();
-                          m_tc.clear();
-                          touch_selection_active.set(false);
-                          table_selection.set(None);
-                          focused_code_block.set(None);
-                          focused_table_cell.set(None);
-                          editor_focused.set(false);
+                        .overflow_hidden()
+                        .on_layout(move |b: &Bounds<Points>| {
+                          title_drag.size.set((b.size.width.0, b.size.height.0))
                         })
-                        .on_blur(move || {
-                          if let Some(cb) = &h_blur {
-                            cb(false);
-                          }
-                        })
-                        .on_change(move |v: &str| {
-                          if !reading_mode.get_untracked() {
-                            (h_chg.on_rename_title)(v.to_owned());
-                          }
-                        })
-                        .on_submit(move |_: &str| {
-                          if let Some(cb) = &h_sub {
-                            cb(false);
-                          }
-                          suppress_next_enter.set(true);
-                          b_enter.prepend_empty_paragraph_and_focus();
-                          spawn(async move {
-                            timer(Duration::from_millis(0)).await;
-                            suppress_next_enter.set(false);
-                          });
-                        })
+                        .child(
+                          input()
+                            .on_press_down(move |e: &PressEvent| {
+                              if !last_pointer_is_touch.get_untracked() {
+                                title_drag.press(e.position.x.0, drag_anchor);
+                              }
+                            })
+                            .element_ref(&title_ref)
+                            .test_id("page-title-input")
+                            .readonly(move || reading_mode.get())
+                            .placeholder("新页面")
+                            .submit_behavior(SubmitBehavior::Submit)
+                            .w_full()
+                            .pb_1()
+                            .text_size(px(crate::page_title_selection::TITLE_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || palette(dark_mode.get()).text_primary)
+                            .bg(move || palette(dark_mode.get()).surface_base)
+                            .value(move || page_title_input_value(&h_val.page_title.get()))
+                            .on_focus(move || {
+                              if let Some(cb) = &h_foc {
+                                cb(true);
+                              }
+                              b_tf.clear_selection();
+                              m_tc.clear();
+                              touch_selection_active.set(false);
+                              table_selection.set(None);
+                              focused_code_block.set(None);
+                              focused_table_cell.set(None);
+                              editor_focused.set(false);
+                            })
+                            .on_blur(move || {
+                              if let Some(cb) = &h_blur {
+                                cb(false);
+                              }
+                            })
+                            .on_change(move |v: &str| {
+                              if !reading_mode.get_untracked() {
+                                (h_chg.on_rename_title)(v.to_owned());
+                              }
+                            })
+                            .on_submit(move |_: &str| {
+                              if reading_mode.get_untracked() {
+                                return;
+                              }
+                              if let Some(cb) = &h_sub {
+                                cb(false);
+                              }
+                              suppress_next_enter.set(true);
+                              b_enter.prepend_empty_paragraph_and_focus();
+                              spawn(async move {
+                                timer(Duration::from_millis(0)).await;
+                                suppress_next_enter.set(false);
+                              });
+                            }),
+                        )
+                        .child(crate::page_title_selection::highlight(
+                          title_text,
+                          selected_title,
+                          dark_mode,
+                        ))
                     },
                   ))
                   .child(when(move || show_properties.get(), {
@@ -1898,9 +1968,11 @@ pub fn editor_view(
                       .unwrap_or(0);
                     let next =
                       DocSelection::from_positions(anchor, DocPosition::new(last, end_off));
-                    if br_ftr_drag.selection().as_ref() != Some(&next) {
-                      br_ftr_drag.set_selection(next);
-                    }
+                    crate::page_title_selection::drag_into_body(
+                      &br_ftr_drag,
+                      title_drag_anchor,
+                      next,
+                    );
                   }
                 }
               })
@@ -2002,6 +2074,7 @@ pub fn editor_view(
           move || {
             !reading_mode.get()
               && has_text_selection.get()
+              && selected_title.get().is_none()
               && drag_anchor.get().is_none()
               && !touch_handle_dragging.get()
           },
