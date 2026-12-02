@@ -27,7 +27,8 @@
  *      teardrop handles (`touch-handle-start` / `touch-handle-end`), dragging
  *      the end handle expands the selection, and Copy puts selected text on the
  *      clipboard (`CAP-16-06`).
- *  10. Public share creation and revocation, workspace settings, and list Tab.
+ *  10. Public share, workspace settings, list Tab, page links, reading mode
+ *      and responsive Mermaid/formula rendering with touch zoom.
  *
  * Usage:
  *   node web_e2e.mjs --base http://127.0.0.1:8090 --email demo@mica.dev --password password123
@@ -35,6 +36,7 @@
 import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.mjs';
 import { mobileEditorGestures } from './mobile_editor_gestures.mjs';
+import { verifyResponsiveGraphics } from './responsive_graphics.mjs';
 
 function parseArgs(argv) {
   const out = { base: 'http://127.0.0.1:8090', email: '', password: '', register: false };
@@ -527,6 +529,7 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     const authHeaders = await loginApiHeaders(opts.base, opts.email, opts.password);
     const targetPage = await verifyInternalPageLink(page, opts.base, authHeaders);
     await verifyReadingMode(page, targetPage, authHeaders);
+    await verifyResponsiveGraphics(page, opts, authHeaders, signInOnPage);
     console.log('    Public share, workspace settings, list Tab, internal page links and reading mode passed!');
   } finally {
     await shareCtx.close();
