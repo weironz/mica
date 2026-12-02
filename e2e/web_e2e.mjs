@@ -29,12 +29,15 @@
  *      clipboard (`CAP-16-06`).
  *  10. Public share, workspace settings, list Tab, page links, reading mode
  *      and responsive Mermaid/formula rendering with touch zoom.
+ *  11. Trashing open cloud pages from the sidebar and from a second session
+ *      updates the active tab, breadcrumb and editor, including the last tab.
  *
  * Usage:
  *   node web_e2e.mjs --base http://127.0.0.1:8090 --email demo@mica.dev --password password123
  */
 import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.mjs';
+import { verifyCloudPageTrash } from './cloud_page_trash.mjs';
 import { verifyPageTitleDrag } from './page_title_drag.mjs';
 import { mobileEditorGestures } from './mobile_editor_gestures.mjs';
 import { verifyResponsiveGraphics } from './responsive_graphics.mjs';
@@ -859,7 +862,10 @@ async function main() {
 
     // ── 8 & 9. Framework-agnostic drag & mobile touch selection contracts ────
     await crossCodeBlockAndMobileTouchSelection(browser, opts);
-    console.log('PASS: all 10 pure-Rust Web E2E scenarios passed');
+    console.log('[11] opened cloud pages follow sidebar and remote trash actions...');
+    const trashHeaders = await loginApiHeaders(opts.base, opts.email, opts.password);
+    await verifyCloudPageTrash(browser, opts, trashHeaders, signInOnPage);
+    console.log('PASS: all 11 pure-Rust Web E2E scenarios passed');
   } finally {
     await contextA.close();
     await browser.close();

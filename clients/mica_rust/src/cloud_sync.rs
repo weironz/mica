@@ -34,6 +34,14 @@ pub fn is_page_view(v: &View) -> bool {
   v.object_type != "folder"
 }
 
+pub(crate) fn live_document_ids(views: &[View]) -> HashSet<Uuid> {
+  views
+    .iter()
+    .filter(|v| !v.is_deleted && is_page_view(v))
+    .map(|v| v.object_id)
+    .collect()
+}
+
 /// Return `true` when `origin` points to a remote Mica cloud server rather than
 /// the local SQLite vault (`"local"` or legacy `"local://..."`).
 #[inline]
@@ -1148,6 +1156,64 @@ impl CloudSessionHandles {
     (self.sync_tree_snapshots)();
   }
 
+  /// Apply a complete snapshot of the current workspace to tabs and their back/forward
+  /// stacks. Keep the active tab in place when only background pages disappeared.
+  pub(crate) fn reconcile_open_tabs(&self, live_docs: &HashSet<Uuid>) {
+    if self
+      .focused_nav_id
+      .get_untracked()
+      .is_some_and(|id| self.tree.borrow().get(id).is_none_or(|v| v.is_deleted))
+    {
+      self.focused_nav_id.set(None);
+    }
+
+    let mut tabs = self.open_tabs.get_untracked();
+    let active = self.active_doc.get_untracked();
+    let active_gone = active.is_some_and(|id| !live_docs.contains(&id));
+    let old_idx = self.active_tab_idx.get_untracked().min(tabs.len());
+    // Prefer the tab on the right of a deleted active tab, falling back to its left.
+    // Counting survivors also preserves the exact tab when one document is open twice.
+    let next_idx = tabs[..old_idx]
+      .iter()
+      .filter(|t| live_docs.contains(&t.doc_id))
+      .count();
+    let before = tabs.len();
+    tabs.retain(|t| live_docs.contains(&t.doc_id));
+    let mut changed = before != tabs.len();
+    for tab in &mut tabs {
+      let before = tab.history.len();
+      let cursor = tab
+        .history
+        .iter()
+        .take(tab.cursor)
+        .filter(|(id, _)| live_docs.contains(id))
+        .count();
+      tab.history.retain(|(id, _)| live_docs.contains(id));
+      tab.cursor = cursor.min(tab.history.len().saturating_sub(1));
+      changed |= tab.history.len() != before;
+    }
+    if !changed && !active_gone {
+      return;
+    }
+    if tabs.is_empty() {
+      if active_gone {
+        self.bridge.flush_pending_persist();
+        self.close_active_doc();
+      } else {
+        self.open_tabs.set(tabs);
+        self.active_tab_idx.set(0);
+      }
+      return;
+    }
+    let idx = next_idx.min(tabs.len() - 1);
+    let next = active_gone.then(|| (tabs[idx].doc_id, tabs[idx].title.clone()));
+    self.open_tabs.set(tabs);
+    self.active_tab_idx.set(idx);
+    if let Some((id, title)) = next {
+      (self.open_doc_internal)(id, title, false, false);
+    }
+  }
+
   /// Leave the editor with no page open (the start pane shows instead): used
   /// when a workspace has no pages and when the last open page is trashed.
   pub(crate) fn close_active_doc(&self) {
@@ -1236,6 +1302,7 @@ impl CloudSessionHandles {
         h.workspaces.set(all);
 
         h.tree.borrow_mut().replace_views(merged.clone());
+        h.reconcile_open_tabs(&live_document_ids(&merged));
 
         if let Some(cur_doc) = h.active_doc.get_untracked()
           && let Some(row) = merged

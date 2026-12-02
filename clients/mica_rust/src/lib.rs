@@ -1147,12 +1147,18 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           br.load_markdown(&md);
         }
         active_doc.set(Some(doc_id));
-        let nav_vid = tree_ref
+        let live_page = tree_ref
           .borrow()
           .all_live_rows()
           .into_iter()
-          .find(|r| !r.is_folder && r.object_id == doc_id)
-          .map(|r| r.view_id);
+          .find(|r| !r.is_folder && r.object_id == doc_id);
+        let nav_vid = live_page.as_ref().map(|r| r.view_id);
+        // Revisiting an existing tab or history entry may carry a title from before a rename.
+        let title = if !record_history && !force_new_tab {
+          live_page.map_or(title, |r| r.name)
+        } else {
+          title
+        };
         root_focused.set(false);
         if let Some(vid) = nav_vid {
           focused_nav_id.set(Some(vid));
@@ -1751,13 +1757,14 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     )
   };
 
-  let reload_tree_from_vault: Rc<dyn Fn()> = {
+  let reload_workspace_tree = {
     let tree_ref = tree.clone();
     let docs = docs_store.clone();
     let v = vault.clone();
     let ref_favs = refresh_favorite_pages.clone();
     let sync_t = sync_tree_snapshots.clone();
-    Rc::new(move || {
+    let cs = cloud_session.clone();
+    Rc::new(move |after_trash: bool| {
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
       let views = v.list_workspace_views(&orig, cur_ws);
@@ -1778,14 +1785,23 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         .filter(|r| r.is_folder && r.expanded)
         .map(|r| r.view_id)
         .collect();
+      let live_docs = after_trash.then(|| cloud_sync::live_document_ids(&views));
       let mut next_tree = PageTreeModel::new(views);
       for id in expanded {
         next_tree.set_expanded(id, true);
       }
       *tree_ref.borrow_mut() = next_tree;
+      if let Some(live_docs) = live_docs {
+        cs.reconcile_open_tabs(&live_docs);
+      }
       ref_favs();
       sync_t();
     })
+  };
+
+  let reload_tree_from_vault: Rc<dyn Fn()> = {
+    let reload = reload_workspace_tree.clone();
+    Rc::new(move || reload(false))
   };
 
   let on_rename_view: Rc<dyn Fn(Uuid, String)> = {
@@ -1827,64 +1843,16 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
 
   let on_trash_view: Rc<dyn Fn(Uuid)> = {
     let v = vault.clone();
-    let reload = reload_tree_from_vault.clone();
+    let reload = reload_workspace_tree.clone();
     let cs = cloud_session.clone();
-    let tree_t = tree.clone();
-    let open_next = open_doc_internal.clone();
-    Rc::new(move |vid: Uuid| {
+    Rc::new(move |vid| {
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
-      let trashed = v.trash_view_subtree(&orig, vid).unwrap_or_default();
-      if focused_nav_id
-        .get_untracked()
-        .is_some_and(|fid| fid == vid || trashed.contains(&fid))
-      {
-        focused_nav_id.set(None);
+      if let Err(err) = v.trash_view_subtree(&orig, vid) {
+        cs.bridge.set_status_flash(format!("移入回收站失败：{err}"));
+        return;
       }
-      // Documents behind the trashed views (looked up before the reload drops them).
-      let trashed_docs: Vec<Uuid> = {
-        let t = tree_t.borrow();
-        std::iter::once(vid)
-          .chain(trashed.iter().copied())
-          .filter_map(|id| t.get(id).map(|v| v.object_id))
-          .collect()
-      };
-      reload();
-      // A trashed page must not stay open and editable: close its tabs and
-      // move to the next open one, or to the start pane when none remain.
-      if active_doc
-        .get_untracked()
-        .is_some_and(|d| trashed_docs.contains(&d))
-      {
-        let remaining: Vec<OpenTab> = open_tabs
-          .get_untracked()
-          .into_iter()
-          .filter(|t| !trashed_docs.contains(&t.doc_id))
-          .collect();
-        if let Some(next) = remaining.first().cloned() {
-          open_tabs.set(remaining);
-          active_tab_idx.set(0);
-          open_next(next.doc_id, next.title, false, false);
-        } else {
-          cs.close_active_doc();
-        }
-      } else {
-        let tabs = open_tabs.get_untracked();
-        if tabs.iter().any(|t| trashed_docs.contains(&t.doc_id)) {
-          let active = active_doc.get_untracked();
-          let kept: Vec<OpenTab> = tabs
-            .into_iter()
-            .filter(|t| !trashed_docs.contains(&t.doc_id))
-            .collect();
-          active_tab_idx.set(
-            kept
-              .iter()
-              .position(|t| Some(t.doc_id) == active)
-              .unwrap_or(0),
-          );
-          open_tabs.set(kept);
-        }
-      }
+      reload(true);
       cs.spawn_cloud_op("云端移入回收站", move |c| async move {
         c.delete_view(cur_ws, vid).await
       });
@@ -2756,7 +2724,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     }),
     on_batch_trash: {
       let v = vault.clone();
-      let reload = reload_tree_from_vault.clone();
+      let reload = reload_workspace_tree.clone();
       let cs = cloud_session.clone();
       Rc::new(move |ids: Vec<Uuid>| {
         let unique_ids = cloud_sync::dedup_view_ids(ids);
@@ -2765,19 +2733,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         }
         let orig = active_origin.get_untracked();
         let cur_ws = active_workspace_id.get_untracked();
-        let mut trashed_all = Vec::new();
         for &id in &unique_ids {
-          if let Ok(sub) = v.trash_view_subtree(&orig, id) {
-            trashed_all.extend(sub);
+          if let Err(err) = v.trash_view_subtree(&orig, id) {
+            cs.bridge.set_status_flash(format!("移入回收站失败：{err}"));
           }
         }
-        if focused_nav_id
-          .get_untracked()
-          .is_some_and(|fid| unique_ids.contains(&fid) || trashed_all.contains(&fid))
-        {
-          focused_nav_id.set(None);
-        }
-        reload();
+        reload(true);
         cs.spawn_cloud_op("云端批量移入回收站", move |c| {
           let ids = unique_ids.clone();
           async move { c.batch_trash_views(cur_ws, &ids).await }
@@ -3770,11 +3731,14 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 .min_h(px(0.0))
                 .w_full()
                 .overflow_hidden()
-                .child(when(move || active_mode.get() == MODE_DOC, {
-                  let br = bridge.clone();
-                  let hdr = editor_header.clone();
-                  move || editor_view::editor_view(br.clone(), hdr.clone(), dark_mode)
-                }))
+                .child(when(
+                  move || active_mode.get() == MODE_DOC && active_doc.get().is_some(),
+                  {
+                    let br = bridge.clone();
+                    let hdr = editor_header.clone();
+                    move || editor_view::editor_view(br.clone(), hdr.clone(), dark_mode)
+                  },
+                ))
                 .child(when(
                   move || {
                     active_mode.get() == MODE_DOC

@@ -1303,6 +1303,110 @@ fn regression_sidebar_context_menu_move_up_reorders_row() {
   );
 }
 
+fn batch_trash_open_pages(keep_welcome_tab: bool) -> Headless {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  for (title, body) in [("后台页", "后台页正文"), ("当前页", "当前页正文")] {
+    app.press("id:new-page-btn").unwrap();
+    app.type_text("id:page-title-input", title).unwrap();
+    let mut paste = nsh_core::PasteEvent::default();
+    paste.text = body.into();
+    app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+    app.wait_for(body).unwrap();
+  }
+
+  // The first tab contains 当前页. Open two copies of 后台页 via the sidebar.
+  for idx in 1..=2 {
+    app.right_click("id:sidebar-row-2").unwrap();
+    app.press("id:ctx-open-new-tab").unwrap();
+    app
+      .wait_for(&format!("id:doc-tab-{idx} >> text:后台页"))
+      .unwrap();
+  }
+  if keep_welcome_tab {
+    app.right_click("id:sidebar-row-1").unwrap();
+    app.press("id:ctx-open-new-tab").unwrap();
+    app.wait_for("id:doc-tab-3 >> text:欢迎使用 Mica").unwrap();
+  }
+
+  app.press("id:sidebar-row-3").unwrap();
+  app.wait_for("当前页正文").unwrap();
+  app.wait_for("id:doc-tab-0 >> text:当前页").unwrap();
+  app.hold_keys("shift", true).unwrap();
+  app.press("id:sidebar-row-2").unwrap();
+  app.hold_keys("shift", false).unwrap();
+  app.hover("id:sidebar-row-2").unwrap();
+  app.press("id:sidebar-row-menu-2").unwrap();
+  app.press("id:ctx-batch-delete").unwrap();
+  app.settle();
+
+  for stale in ["后台页", "当前页", "后台页正文", "当前页正文"] {
+    assert!(
+      !app.shows(stale),
+      "trashed tab, sidebar row or body remains visible: {stale}"
+    );
+  }
+  app
+}
+
+#[test]
+fn sidebar_batch_trash_switches_all_copies_to_the_only_surviving_tab() {
+  let mut app = batch_trash_open_pages(true);
+  app.wait_for("id:doc-tab-0 >> text:欢迎使用 Mica").unwrap();
+  assert!(!app.shows("id:doc-tab-1"));
+  assert!(!app.shows("id:home-screen"));
+  app.wait_for("核心能力").unwrap(); // Body heading unique to the surviving page.
+}
+
+#[test]
+fn sidebar_batch_trash_of_last_open_pages_clears_tabs_and_shows_home() {
+  let mut app = batch_trash_open_pages(false);
+  app.wait_for("id:home-screen").unwrap();
+  assert!(!app.shows("id:doc-tab-0"));
+  assert!(!app.shows("id:page-title-input"));
+  assert!(!app.shows("id:mica-editor-ime-sink"));
+}
+
+#[test]
+fn sidebar_trash_of_background_page_removes_it_from_the_active_tabs_history() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:new-page-btn").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.type_text("id:page-title-input", "保留页面").unwrap();
+  app.wait_for("id:doc-tab-0 >> text:保留页面").unwrap();
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "保留页面正文".into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("保留页面正文").unwrap();
+
+  // Prove the welcome page is in this tab's history before opening its second tab.
+  app.press("id:nav-back-btn").unwrap();
+  app.wait_for("核心能力").unwrap();
+  app.press("id:nav-forward-btn").unwrap();
+  app.wait_for("保留页面正文").unwrap();
+  app.wait_for("id:doc-tab-0 >> text:保留页面").unwrap();
+  app.right_click("id:sidebar-row-1").unwrap();
+  app.press("id:ctx-open-new-tab").unwrap();
+  app.wait_for("id:doc-tab-1 >> text:欢迎使用 Mica").unwrap();
+  app.press("id:doc-tab-0").unwrap();
+  app.wait_for("保留页面正文").unwrap();
+  app.right_click("id:sidebar-row-1").unwrap();
+  app.press("id:ctx-delete").unwrap();
+  app.wait_for("id:doc-tab-0 >> text:保留页面").unwrap();
+  assert!(!app.shows("id:doc-tab-1"));
+  app.press("id:nav-back-btn").unwrap();
+  app.wait_for("id:doc-tab-0 >> text:保留页面").unwrap();
+  app.wait_for("保留页面正文").unwrap();
+  assert!(!app.shows("核心能力"));
+}
+
 // With no page open (the last one trashed) the editor area shows the start
 // pane instead of an editable blank page; 新建页面 there opens a page.
 #[test]
