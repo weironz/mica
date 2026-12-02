@@ -2,10 +2,30 @@
 
 use std::path::{Path, PathBuf};
 
+use nsh_core::prelude::*;
+
 use crate::storage::VaultStore;
 
 #[cfg(target_os = "android")]
 nsh::main!(nsh::Root::of::<crate::MicaApp>());
+
+/// AppActivity is edge-to-edge. Keep the whole shell, including its absolutely
+/// positioned drawers, within the part of the native view available for input.
+pub(crate) fn system_frame(content: impl IntoElement) -> impl IntoElement {
+  view()
+    .size_full()
+    .flex_col()
+    .pt_safe_area()
+    .px_safe_area()
+    // The IME overlaps the bottom navigation inset and Android may have already
+    // resized the window. NSH reports only the part still covering this surface.
+    .pb(|| {
+      nsh_core::element::safe_area()
+        .bottom
+        .max(nsh_core::element::keyboard_height())
+    })
+    .child(content)
+}
 
 fn profile_in(files_dir: &Path) -> Result<PathBuf, String> {
   if !files_dir.is_absolute() {
@@ -152,6 +172,64 @@ pub(crate) async fn save_document(
 mod tests {
   use super::*;
   use uuid::Uuid;
+
+  #[component]
+  fn TestSurface() -> impl IntoElement {
+    system_frame(
+      view()
+        .test_id("android-usable-area")
+        .flex_1()
+        .flex_col()
+        .child(crate::MicaAppInMemory::element(())),
+    )
+  }
+
+  #[test]
+  fn android_shell_honors_system_bars_cutouts_and_the_overlapping_keyboard() {
+    use nsh_core::geometry::{px, size};
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+    let mut config = EngineConfig::new(Root::of::<TestSurface>());
+    config.viewport = size(px(390.), px(844.));
+    config.environment.os = nsh_core::platform::Os::Android;
+    config.environment.safe_area.top = px(32.);
+    config.environment.safe_area.bottom = px(24.);
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:toggle-sidebar-btn").unwrap();
+    let bounds = |app: &Headless, id: &str| {
+      app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.test_id.as_deref() == Some(id))
+        .unwrap()
+        .bounds
+    };
+    let area = bounds(&app, "android-usable-area");
+    assert_eq!((area.origin.y, area.size.height), (px(32.), px(788.)));
+    assert!(bounds(&app, "toggle-sidebar-btn").origin.y >= px(32.));
+    app.press("id:toggle-sidebar-btn").unwrap();
+    app.wait_for("id:mobile-left-drawer").unwrap();
+    assert!(bounds(&app, "mobile-left-drawer").origin.y >= px(32.));
+
+    app.set_viewport(size(px(844.), px(390.))).unwrap();
+    app
+      .set_environment("landscape cutout, side navigation and keyboard", |env| {
+        env.safe_area.left = px(44.);
+        env.safe_area.top = px(0.);
+        env.safe_area.right = px(30.);
+        env.safe_area.bottom = px(12.);
+        env.keyboard_height = px(158.);
+      })
+      .unwrap();
+    let area = bounds(&app, "android-usable-area");
+    assert_eq!((area.origin.x, area.size.width), (px(44.), px(770.)));
+    assert_eq!((area.origin.y, area.size.height), (px(0.), px(232.)));
+    app
+      .set_environment("keyboard dismissed", |env| env.keyboard_height = px(0.))
+      .unwrap();
+    assert_eq!(bounds(&app, "android-usable-area").size.height, px(378.));
+  }
 
   #[test]
   fn android_profile_reopens_notes_and_prefs_without_modifying_flutter_data() {

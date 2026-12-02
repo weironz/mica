@@ -194,10 +194,12 @@ impl Component for MicaApp {
     configure_hidden_title_bar();
     #[cfg(target_os = "android")]
     {
-      match android::profile_dir().and_then(|dir| android::open_vault(&dir)) {
-        Ok(vault) => render_mica_app(vault).into_element(),
-        Err(reason) => text(format!("无法打开本地笔记库：{reason}")).into_element(),
-      }
+      android::system_frame(
+        match android::profile_dir().and_then(|dir| android::open_vault(&dir)) {
+          Ok(vault) => render_mica_app(vault).into_element(),
+          Err(reason) => text(format!("无法打开本地笔记库：{reason}")).into_element(),
+        },
+      )
     }
     #[cfg(not(target_os = "android"))]
     {

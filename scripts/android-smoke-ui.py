@@ -59,7 +59,10 @@ def wait_for(evidence, description, predicate):
         try:
             # Remove the previous snapshot so a failed UI dump can never pass.
             shell("rm", "-f", "/data/local/tmp/mica-smoke.xml")
-            shell("uiautomator", "dump", "/data/local/tmp/mica-smoke.xml")
+            dump = adb("shell", "uiautomator", "dump", "/data/local/tmp/mica-smoke.xml")
+            message = (dump.stdout + dump.stderr).decode(errors="replace").strip()
+            if "ERROR:" in message:
+                raise RuntimeError(message)
             data = adb("exec-out", "cat", "/data/local/tmp/mica-smoke.xml").stdout
             nodes = resources(data)
             (evidence / "latest.xml").write_bytes(data)
@@ -151,12 +154,17 @@ def verify(version, old, new, evidence):
     if (candidate["version"] != version or candidate["code"] <= baseline["code"]
             or candidate["uid"] != baseline["uid"] or candidate["first_install"] != baseline["first_install"]):
         raise RuntimeError(f"Package update mismatch: {baseline} -> {candidate}")
+    print(f"In-place upgrade verified: {baseline} -> {candidate}", flush=True)
     component = launcher()
     if component != f"{PACKAGE}/{ACTIVITY}":
         raise RuntimeError(f"Wrong Rust launcher: {component}")
     launch(component)
     foreground()
     button = wait_for(evidence, "new page or sidebar", lambda n: first_visible(n, "new-page-btn", "toggle-sidebar-btn"))
+    screenshot(evidence / "workspace.png")
+    (evidence / "workspace.xml").write_bytes((evidence / "latest.xml").read_bytes())
+    (evidence / "display.txt").write_text(shell("dumpsys", "window", "displays"))
+    print(f"First tap: {button.get('resource-id')} {button.get('bounds')}", flush=True)
     if by_id([button], "new-page-btn") is None:
         tap(button)
         button = wait_for(evidence, "new page", lambda n: by_id(n, "new-page-btn"))
@@ -171,7 +179,11 @@ def verify(version, old, new, evidence):
     wait_for(evidence, "edited title", has_title)
     shell("input", "keyevent", "KEYCODE_ENTER")
     shell("input", "text", body)
+    # The editor draws its own blinking caret. Move focus back to the native title
+    # before UiAutomator waits for a quiet accessibility tree to read the body.
+    tap(title_input)
     wait_for(evidence, "rendered note body", lambda n: by_text(n, body))
+    print(f"New note is visible: {title}, {body}", flush=True)
     screenshot(evidence / "edited.png")
     old_pid = foreground()
     shell("am", "force-stop", PACKAGE)

@@ -100,7 +100,7 @@ jobs:
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;google_apis;x86_64'
-          "$sdk/sdkmanager" "emulator" "platform-tools" "$image"
+          "$sdk/sdkmanager" "emulator" "platform-tools" "build-tools;36.0.0" "$image"
           echo no | "$sdk/avdmanager" create avd --name mica --package "$image" --device pixel_5
           "$ANDROID_HOME/emulator/emulator" -avd mica -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 300 bash -c 'adb wait-for-device && until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]]; do sleep 2; done' || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
