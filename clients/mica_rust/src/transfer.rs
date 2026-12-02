@@ -656,6 +656,7 @@ pub fn infer_mime_type(filename: &str, exts: &[&str]) -> &'static str {
     .to_ascii_lowercase();
   match ext.as_str() {
     "zip" => "application/zip",
+    "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "md" | "markdown" => "text/markdown;charset=utf-8",
     "html" | "htm" => "text/html;charset=utf-8",
     "svg" => "image/svg+xml;charset=utf-8",

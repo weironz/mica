@@ -1,6 +1,7 @@
 """Check the Word package downloaded through the real mobile page menu."""
 import posixpath
 import sys
+from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -32,6 +33,8 @@ with ZipFile(sys.argv[1]) as package:
         assert len(package.read(target)) > 0
         media.add(target)
     assert len(media) >= 5, f"expected screenshot, Mermaid, board and two formulas, found {media}"
+    screenshot = (Path(__file__).resolve().parents[1] / "docs/assets/large-workspace-optimized.png").read_bytes()
+    assert any(package.read(path) == screenshot for path in media), "private screenshot bytes missing from DOCX"
     section = doc.find(".//w:sectPr", NS)
     page = section.find("w:pgSz", NS)
     margins = section.find("w:pgMar", NS)

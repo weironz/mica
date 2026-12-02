@@ -73,6 +73,8 @@ pub mod updater;
 pub mod usage_stats_view;
 pub mod user_avatar;
 pub mod version_history;
+mod word_export;
+pub mod word_graphics;
 mod workspace_board;
 pub mod workspace_views;
 pub mod world_switcher;
@@ -2852,6 +2854,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   );
 
   let editor_header = Rc::new(EditorHeaderProps {
+    on_export_word: word_export::action(
+      app_owner,
+      bridge.clone(),
+      cloud_connector.clone(),
+      active_origin,
+      active_workspace_id,
+      active_doc,
+      active_title,
+    ),
     workspace_name,
     folder_name: active_folder_name,
     page_title: active_title,

@@ -41,6 +41,7 @@ pub struct EditorHeaderProps {
   pub on_trash_page: Rc<dyn Fn()>,
   pub on_export_markdown: Rc<dyn Fn()>,
   pub on_export_html: Rc<dyn Fn()>,
+  pub on_export_word: Rc<dyn Fn()>,
   pub on_save_snapshot: Rc<dyn Fn()>,
   // ── 1:1 Parity Props ─────────────────────────────────────────────────────
   pub is_cloud_signed_in: Signal<bool>,

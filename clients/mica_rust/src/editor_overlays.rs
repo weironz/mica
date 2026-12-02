@@ -156,6 +156,7 @@ pub(crate) fn page_more_menu_view(
   let on_props = header.on_toggle_properties.clone();
   let on_zip = header.on_export_zip.clone();
   let on_html = header.on_export_html.clone();
+  let on_word = header.on_export_word.clone();
   let on_pdf = header.on_export_pdf.clone();
   let on_import = header.on_import_markdown_picker.clone();
   let on_ver = header.on_open_version_history.clone();
@@ -296,6 +297,15 @@ pub(crate) fn page_more_menu_view(
           dark_mode,
           move || {
             on_html();
+            page_menu_open.set(false);
+          },
+        ))
+        .child(menu_row(
+          "page-menu-export-word",
+          "导出为 Word",
+          dark_mode,
+          move || {
+            on_word();
             page_menu_open.set(false);
           },
         ))
