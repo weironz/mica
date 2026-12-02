@@ -218,7 +218,7 @@ fn schedule_web_math(key: (bool, String, String)) {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn call_js_preview_mermaid(source: &str, theme_json: &str) -> Option<String> {
+pub(crate) async fn call_js_preview_mermaid(source: &str, theme_json: &str) -> Option<String> {
   use wasm_bindgen::JsCast;
   use wasm_bindgen::JsValue;
 
@@ -239,7 +239,11 @@ async fn call_js_preview_mermaid(source: &str, theme_json: &str) -> Option<Strin
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn call_js_preview_math(source: &str, display: bool, color: &str) -> Option<String> {
+pub(crate) async fn call_js_preview_math(
+  source: &str,
+  display: bool,
+  color: &str,
+) -> Option<String> {
   use wasm_bindgen::JsCast;
   use wasm_bindgen::JsValue;
 

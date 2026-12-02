@@ -669,24 +669,23 @@ pub fn render_mermaid_svg_for_theme(src: &str, dark_mode: bool) -> Option<String
   crate::preview_render::render_mermaid_cached(src, dark_mode)
 }
 
+pub(crate) fn svg_view_box_size(svg: &str) -> Option<(f32, f32)> {
+  let (_, rest) = svg.split_once("viewBox=\"")?;
+  let (view_box, _) = rest.split_once('"')?;
+  let mut values = view_box
+    .split(|c: char| c.is_whitespace() || c == ',')
+    .filter(|s| !s.is_empty());
+  let mut next = || values.next()?.parse::<f32>().ok().filter(|v| v.is_finite());
+  let (_, _, w, h) = (next()?, next()?, next()?, next()?);
+  (values.next().is_none() && w > 0.0 && h > 0.0).then_some((w, h))
+}
+
 pub fn parse_svg_aspect_size(svg_markup: &str, max_w: f32, max_h: f32) -> (f32, f32) {
-  if let Some(vb_pos) = svg_markup.find("viewBox=\"") {
-    let rest = &svg_markup[vb_pos + 9..];
-    if let Some(end) = rest.find('"') {
-      let nums: Vec<f32> = rest[..end]
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.parse::<f32>().ok())
-        .collect();
-      if nums.len() == 4 && nums[2] > 1.0 && nums[3] > 1.0 {
-        let (vw, vh) = (nums[2], nums[3]);
-        // Preserve exact aspect ratio so rasterized SVG text is never stretched.
-        let scale = (max_w / vw).min(max_h / vh).min(1.5);
-        return (vw * scale, vh * scale);
-      }
-    }
-  }
-  (max_w.min(580.0), max_h.min(240.0))
+  let Some((vw, vh)) = svg_view_box_size(svg_markup).filter(|(w, h)| *w > 1.0 && *h > 1.0) else {
+    return (max_w.min(580.0), max_h.min(240.0));
+  };
+  let scale = (max_w / vw).min(max_h / vh).min(1.5);
+  (vw * scale, vh * scale)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
