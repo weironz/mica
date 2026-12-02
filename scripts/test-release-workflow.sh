@@ -74,7 +74,8 @@ assert 'MICA_PREVIEW_CACHE_DIR=' in img_job
 assert 'docker/build-push-action' in img_job
 
 publish = job('publish', release_text)
-assert re.search(r'^    needs: \[draft, windows, cli, images, linux-deb\]$', publish, re.M)
+assert re.search(r'^    needs: \[draft, windows, cli, images, linux-deb, android\]$', publish, re.M)
+assert 'verify_asset "Mica-${VERSION}-android.apk"' in publish
 assert 'verify_asset' in publish and 'generate-notes' in publish
 pub_cond = re.search(r'^    if: \$\{\{(.*?)\}\}\s*$', publish, re.M)
 assert pub_cond, 'publish has no job condition'
@@ -88,12 +89,14 @@ assert 'EXPECTED_PREVIOUS_TAG' in dep_job
 assert 'releases/latest' in dep_job
 print('PASS: deploy guards /releases/latest under both require_latest and expected_previous_tag')
 
-# 4. Ship parallelizes ci+windows-installer -> images -> parallel(deploy + release -> canary) -> cleanup.
+# 4. CI and selected Android acceptance gate promotion. A public release gates production.
 ship_ci = job('ci', ship_text)
 assert 'build_windows_installer: true' in ship_ci
 ship_img = job('images', ship_text)
 assert 'uses: ./.github/workflows/release-images.yml' in ship_img
-assert 'needs: [prepare, ci, promote]' in ship_img
+assert 'needs: [prepare, ci, promote, android]' in ship_img
+assert 'needs.android.result' in job('promote', ship_text)
+assert 'uses: ./.github/workflows/android-apk.yml' in job('android', ship_text)
 ship_rel = job('release', ship_text)
 assert 'needs: [prepare, ci, promote, images]' in ship_rel
 assert 'skip_images: true' in ship_rel
@@ -102,8 +105,8 @@ assert 'server_bins_artifact: ${{ needs.ci.outputs.server_bins_artifact }}' in s
 assert 'windows_installer_artifact: ${{ needs.ci.outputs.windows_installer_artifact }}' in ship_rel
 ship_dep = job('deploy', ship_text)
 assert 'uses: ./.github/workflows/deploy.yml' in ship_dep
-assert 'needs: [prepare, images]' in ship_dep
-assert 'expected_previous_tag: ${{ needs.prepare.outputs.previous_tag }}' in ship_dep
+assert 'needs: [prepare, release]' in ship_dep
+assert 'require_latest: true' in ship_dep
 ship_can = job('canary', ship_text)
 assert 'uses: ./.github/workflows/release-canary.yml' in ship_can
 assert "!inputs.dry_run && needs.release.result == 'success'" in ship_can
@@ -111,7 +114,7 @@ ship_clean = job('cleanup', ship_text)
 assert 'needs: [prepare, images, release, deploy, canary]' in ship_clean
 assert "needs.images.result == 'success'" in ship_clean
 assert "needs.deploy.result == 'success' && needs.canary.result == 'success'" in ship_clean
-print('PASS: ship wires parallel Windows prebuild, images -> parallel(deploy + release/canary), and cleanup guard')
+print('PASS: Ship gates promotion on selected Android acceptance and deploys the public release')
 
 # 5. Release canary exposes workflow_call and installs pure-Rust GTK4 deps on Linux.
 assert 'workflow_call:' in canary_text

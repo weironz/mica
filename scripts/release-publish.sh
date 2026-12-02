@@ -28,6 +28,9 @@ required=(
   "mica-cli-$version-linux-x64"
 )
 [ "${REQUIRE_MACOS:-}" = 1 ] && required+=("mica-cli-$version-macos-arm64")
+if [ "${MICA_BUILD_ANDROID:-}" = 1 ] || grep -qxF "Mica-$version-android.apk" <<<"$assets"; then
+  required+=("Mica-$version-android.apk")
+fi
 
 missing=()
 for a in "${required[@]}"; do

@@ -13,10 +13,12 @@ version=${1:-}
 check_version_arg "$version"
 smoke=1
 deb=${MICA_BUILD_LINUX_DEB:-0}
+android=${MICA_BUILD_ANDROID:-0}
 for a in "${@:2}"; do
   case "$a" in
     --no-smoke) smoke=0 ;;
     --deb) deb=1 ;;
+    --android) android=1 ;;
     *) fail "unknown flag $a" ;;
   esac
 done
@@ -111,8 +113,19 @@ esac
 
 if [ "$deb" = 1 ]; then note "Linux .deb"; bash scripts/build-linux-deb.sh "$version" "$out"; fi
 
+if [ "$android" = 1 ]; then
+  stage_android=$(mktemp -d)
+  trap 'rm -rf -- "$stage_android"' EXIT
+  env -u MICA_ANDROID_KEYSTORE_BASE64 -u MICA_ANDROID_STORE_PASSWORD -u MICA_ANDROID_KEY_PASSWORD \
+    bash scripts/android/build.sh "$version" "$stage_android"
+  bash scripts/android/sign.sh "$version" "$stage_android"
+  apk="Mica-${version}-android.apk"
+  bash scripts/android-smoke.sh "$version" "$stage_android/$apk"
+  cp "$stage_android/$apk" "$out/"
+fi
+
 for manifest in sha256-windows.txt sha256-windows-installer.txt sha256-linux.txt sha256-macos.txt \
-                sha256-linux-desktop.txt; do
+                sha256-linux-desktop.txt sha256-android.txt; do
   : > "$out/$manifest"
   for f in "$out"/*; do
     name=${f##*/}

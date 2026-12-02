@@ -7,11 +7,11 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use chrono::{DateTime, Local, Utc};
 use mica_api_types::View;
 use mica_client::PageTreeModel;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use nsh_core::element::desktop::current_window;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 use uuid::Uuid;
@@ -33,7 +33,7 @@ use crate::{
 };
 
 pub(crate) fn configure_hidden_title_bar() {
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
   {
     let window = current_window();
     let mut tb = TitleBarOptions::default();

@@ -59,6 +59,10 @@ on:
         description: 'Prebuilt Windows desktop installer artifact name uploaded by CI for the same SHA'
         type: string
         default: ''
+      android_artifact:
+        description: 'Signed, emulator-tested APK from Ship for this exact candidate'
+        type: string
+        default: ''
       skip_images:
         description: 'Skip building/pushing container images when Ship already ran release-images'
         type: boolean
@@ -207,6 +211,33 @@ jobs:
             clients/mica_rust/installer/Output/Mica-Setup-${{ needs.draft.outputs.version }}.exe
             clients/mica_rust/installer/Output/sha256-windows-installer.txt
 
+  android:
+    needs: draft
+    if: ${{ inputs.android_artifact != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.android_artifact }}
+          path: out
+      - name: Check the candidate APK and its manifest
+        working-directory: out
+        env:
+          VERSION: ${{ needs.draft.outputs.version }}
+        run: |
+          test -s "Mica-${VERSION}-android.apk"
+          sha256sum "Mica-${VERSION}-android.apk" | diff - sha256-android.txt
+      - name: Attach Android APK and checksum to the draft
+        if: ${{ inputs.publish }}
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.draft.outputs.tag }}
+          draft: true
+          fail_on_unmatched_files: true
+          files: |
+            out/Mica-${{ needs.draft.outputs.version }}-android.apk
+            out/sha256-android.txt
+
   cli:
     needs: draft
     strategy:
@@ -316,7 +347,7 @@ jobs:
             out/sha256-linux-desktop.txt
 
   publish:
-    needs: [draft, windows, cli, images, linux-deb]
+    needs: [draft, windows, cli, images, linux-deb, android]
     if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.publish) }}
     runs-on: ubuntu-latest
     concurrency:
@@ -329,6 +360,7 @@ jobs:
           PREVIOUS_TAG: ${{ inputs.previous_tag }}
           RELEASE_TAG: ${{ needs.draft.outputs.tag }}
           VERSION: ${{ needs.draft.outputs.version }}
+          ANDROID: ${{ inputs.android_artifact != '' }}
         run: |
           set -euo pipefail
           if [ -n "$PREVIOUS_TAG" ]; then
@@ -348,6 +380,7 @@ jobs:
 
           manifest_for_asset() {
             case "$1" in
+              Mica-*-android.apk) echo sha256-android.txt ;;
               Mica-*-linux-*.deb) echo sha256-linux-desktop.txt ;;
               *-linux-*) echo sha256-linux.txt ;;
               *-macos-*) echo sha256-macos.txt ;;
@@ -388,6 +421,9 @@ jobs:
               || { echo "::error::Required asset missing from draft release: $asset"; exit 1; }
             verify_asset "$asset"
           done
+          if [[ "$ANDROID" == true ]]; then
+            verify_asset "Mica-${VERSION}-android.apk"
+          fi
           for opt in \
             "mica-cli-${VERSION}-macos-arm64" \
             "Mica-${VERSION}-linux-amd64.deb"; do
@@ -417,7 +453,9 @@ jobs:
               gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
                 -f "tag_name=$RELEASE_TAG" --jq .body > "$notes_file"
             fi
-            printf '\n---\n> **Supported platforms (100%% pure Rust):** Windows installer (`Mica-Setup-*.exe`), Web (`mica-web` image), `mica-cli` (`windows-x64`, `linux-x64`, optional `macos-arm64`), and optional Linux `.deb`. Android APK builds are retired (existing `0.14.x` Android APKs remain usable without new updates).\n' >> "$notes_file"
+            if [[ "$ANDROID" == true ]]; then
+              printf '\n## Android\n\nInstall `Mica-%s-android.apk` on Android 8.0 or later. If upgrading from the Flutter app, sync or export local-only notes and drafts in the old app before installing. The Rust client starts with a new local store. Sign in to access synced documents.\n' "$VERSION" >> "$notes_file"
+            fi
             gh release edit "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" --draft=false --latest --notes-file "$notes_file"
           else

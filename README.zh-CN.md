@@ -82,7 +82,9 @@ Mica 是一个 Markdown 工作区。笔记以 Markdown 存储——存在你自�
 ## 📦 安装
 
 **桌面版（Windows）** —— 从 [Releases](https://github.com/weironz/mica/releases/latest)
-下载 `Mica-Setup-*.exe`。应用会从同一来源自动更新；Linux `.deb` 包保留在发布工作流中按需构建。*（全栈纯 Rust 客户端不再提供 Android 与 macOS 桌面安装包；原有的 0.14.x Android 安装包仍可继续使用，但不会接收新功能更新。）*
+下载 `Mica-Setup-*.exe`。应用会从同一来源自动更新；Linux `.deb` 包保留在发布工作流中按需构建。
+
+**Android** — 启用 Android 的发布版本附带 `Mica-*-android.apk`，支持 Android 8.0 及以上版本。从 Flutter 版升级前，请同步或导出需要保留的本地笔记和草稿。Rust 版使用新的本地数据库，重新登录后可打开已同步的文档。
 
 **命令行** —— 每个 release 都附带 Windows / Linux / macOS 三个平台的 `mica-cli`。
 它走同一套 API,并承载 MCP 服务(`mica-cli mcp`)。见 [docs/dev/cli.md](docs/dev/cli.md)。

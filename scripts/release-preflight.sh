@@ -94,6 +94,20 @@ if [ "$docker_needed" = 1 ]; then
   fi
 fi
 
+if [ "${MICA_BUILD_ANDROID:-}" = 1 ]; then
+  [ "$(uname -sm)" = "Linux x86_64" ] || problem "The Android NDK packaging script requires an x86_64 Linux build host"
+  for tool in javac jar adb; do
+    command -v "$tool" >/dev/null || problem "Android build or smoke test needs $tool"
+  done
+  [ -x "${ANDROID_HOME:-}/build-tools/36.0.0/apksigner" ] || problem "Install Android SDK build-tools 36.0.0 and set ANDROID_HOME"
+  [ -f "${ANDROID_HOME:-}/platforms/android-36/android.jar" ] || problem "Install Android SDK platform 36"
+  [ -x "${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/28.2.13676358}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ] || problem "Install Android NDK r28c"
+  if [ -z "${MICA_ANDROID_KEYSTORE_BASE64:-}" ] && [ ! -f "${MICA_ANDROID_KEYSTORE_PATH:-}" ]; then
+    problem "The original Android release keystore is required"
+  fi
+  [ -n "${MICA_ANDROID_KEY_ALIAS:-}" ] && [ -n "${MICA_ANDROID_STORE_PASSWORD:-}" ] && [ -n "${MICA_ANDROID_KEY_PASSWORD:-}" ] || problem "Supply the Android signing alias and passwords"
+fi
+
 if [ ${#problems[@]} -gt 0 ]; then
   printf '\n  REFUSED: %d preflight problem(s):\n' "${#problems[@]}" >&2
   for p in "${problems[@]}"; do printf '    - %s\n' "$p" >&2; done

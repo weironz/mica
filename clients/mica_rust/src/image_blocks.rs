@@ -439,10 +439,21 @@ pub fn build_document_image_urls(
 // ── On-Device Content-Addressed Blob Mirror (Desktop CAS) ────────────────────
 
 #[cfg(not(target_arch = "wasm32"))]
-fn cas_blobs_dir() -> std::path::PathBuf {
-  dirs_next::data_local_dir()
-    .map(|d| d.join("mica").join("blobs"))
-    .unwrap_or_else(|| std::env::temp_dir().join("mica-blobs"))
+fn cas_blobs_dir() -> Option<std::path::PathBuf> {
+  #[cfg(target_os = "android")]
+  {
+    crate::android::profile_dir()
+      .ok()
+      .map(|dir| dir.join("blobs"))
+  }
+  #[cfg(not(target_os = "android"))]
+  {
+    Some(
+      dirs_next::data_local_dir()
+        .map(|d| d.join("mica").join("blobs"))
+        .unwrap_or_else(|| std::env::temp_dir().join("mica-blobs")),
+    )
+  }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -481,7 +492,9 @@ pub fn cas_put_blob_as(key: &str, bytes: &[u8]) -> bool {
   let Some(clean) = sanitize_cas_key(key) else {
     return false;
   };
-  let dir = cas_blobs_dir();
+  let Some(dir) = cas_blobs_dir() else {
+    return false;
+  };
   if std::fs::create_dir_all(&dir).is_err() {
     return false;
   }
@@ -510,7 +523,7 @@ pub fn cas_put_blob_as(_key: &str, _bytes: &[u8]) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn cas_blob_file_uri(key: &str) -> Option<String> {
   let clean = sanitize_cas_key(key)?;
-  let path = cas_blobs_dir().join(clean);
+  let path = cas_blobs_dir()?.join(clean);
   path
     .is_file()
     .then(|| crate::clipboard_platform::path_to_file_uri(&path))
@@ -525,7 +538,7 @@ pub fn cas_blob_file_uri(_key: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn cas_read_blob(key: &str) -> Option<Vec<u8>> {
   let clean = sanitize_cas_key(key)?;
-  let path = cas_blobs_dir().join(clean);
+  let path = cas_blobs_dir()?.join(clean);
   std::fs::read(path).ok()
 }
 

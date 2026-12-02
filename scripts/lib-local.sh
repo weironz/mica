@@ -76,6 +76,7 @@ dist_dir() { echo "dist/v$1"; }
 
 manifest_for_asset() {
   case "${1:-}" in
+    Mica-*-android.apk) echo sha256-android.txt ;;
     Mica-*-linux-*.deb) echo sha256-linux-desktop.txt ;;
     *-linux-*) echo sha256-linux.txt ;;
     *-macos-*) echo sha256-macos.txt ;;

@@ -1,0 +1,186 @@
+//! The Activity loads libnsh.so, then starts Mica through NSH's Native.runRust.
+
+use std::path::{Path, PathBuf};
+
+use crate::storage::VaultStore;
+
+#[cfg(target_os = "android")]
+nsh::main!(nsh::Root::of::<crate::MicaApp>());
+
+fn profile_in(files_dir: &Path) -> Result<PathBuf, String> {
+  if !files_dir.is_absolute() {
+    return Err("Android 未提供应用私有目录的绝对路径".into());
+  }
+  Ok(files_dir.join("mica-rust-v1"))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn profile_dir() -> Result<PathBuf, String> {
+  let files_dir = std::env::var_os("MICA_ANDROID_FILES_DIR")
+    .ok_or_else(|| "Android 应用私有目录尚未初始化".to_owned())?;
+  profile_in(Path::new(&files_dir))
+}
+
+pub(crate) fn open_vault(profile: &Path) -> Result<VaultStore, String> {
+  let db = profile.join("store.db");
+  VaultStore::open_at(db.to_str().ok_or("Android 笔记库路径无效")?)
+}
+
+/// Android document providers return content URIs. Stream the export through the
+/// granted URI and report success only after the provider has closed its output.
+#[cfg(target_os = "android")]
+pub(crate) async fn save_document(
+  name: &str,
+  mime: &str,
+  bytes: &[u8],
+) -> Result<Option<PathBuf>, String> {
+  use nsh::{activity, jni::objects::JValue};
+  let started = nsh::with_env(|env| {
+    let action = env.new_string("android.intent.action.CREATE_DOCUMENT")?;
+    let intent = env.new_object(
+      "android/content/Intent",
+      "(Ljava/lang/String;)V",
+      &[JValue::Object(&action)],
+    )?;
+    let mime = env.new_string(mime.split(';').next().unwrap_or(mime))?;
+    let category = env.new_string("android.intent.category.OPENABLE")?;
+    let key = env.new_string("android.intent.extra.TITLE")?;
+    let title = env.new_string(name)?;
+    env.call_method(
+      &intent,
+      "addCategory",
+      "(Ljava/lang/String;)Landroid/content/Intent;",
+      &[JValue::Object(&category)],
+    )?;
+    env.call_method(
+      &intent,
+      "setType",
+      "(Ljava/lang/String;)Landroid/content/Intent;",
+      &[JValue::Object(&mime)],
+    )?;
+    env.call_method(
+      &intent,
+      "putExtra",
+      "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+      &[JValue::Object(&key), JValue::Object(&title)],
+    )?;
+    // The NSH future owns its reply channel. Erase its opaque type while the JNI
+    // frame is live so Rust 2024's implicit captures do not escape this callback.
+    let reply: std::pin::Pin<
+      Box<
+        dyn Future<Output = Result<activity::ActivityResult, activity::ActivityError>>
+          + Send
+          + 'static,
+      >,
+    > = Box::pin(activity::start_for_result(env, &intent));
+    Ok(reply)
+  })
+  .map_err(|e| e.to_string())?;
+  let result = started.await.map_err(|e| e.to_string())?;
+  if result.code == activity::RESULT_CANCELED {
+    return Ok(None);
+  }
+  if result.code != activity::RESULT_OK {
+    return Err("系统未完成文件选择".into());
+  }
+  let intent = result.data.ok_or("系统没有返回导出文件")?;
+  let bytes = bytes.to_vec();
+  let location = crate::net::run_blocking(move || {
+    let (stream, location) = nsh::with_env(|env| {
+      // NSH retains a process-wide Application global reference in ndk-context.
+      // NewLocalRef gives this worker its own JNI reference for the current frame.
+      let ctx = unsafe {
+        let raw = env.get_raw();
+        let local = ((**raw).NewLocalRef.expect("JNI NewLocalRef"))(
+          raw,
+          ndk_context::android_context().context().cast(),
+        );
+        if local.is_null() {
+          return Err(nsh::jni::errors::Error::NullPtr("Application"));
+        }
+        nsh::jni::objects::JObject::from_raw(local)
+      };
+      let resolver = env
+        .call_method(
+          &ctx,
+          "getContentResolver",
+          "()Landroid/content/ContentResolver;",
+          &[],
+        )?
+        .l()?;
+      let uri = env
+        .call_method(&intent, "getData", "()Landroid/net/Uri;", &[])?
+        .l()?;
+      let uri_text: nsh::jni::objects::JString = env
+        .call_method(&uri, "toString", "()Ljava/lang/String;", &[])?
+        .l()?
+        .into();
+      let location: String = env.get_string(&uri_text)?.into();
+      let mode = env.new_string("wt")?;
+      let stream = env
+        .call_method(
+          &resolver,
+          "openOutputStream",
+          "(Landroid/net/Uri;Ljava/lang/String;)Ljava/io/OutputStream;",
+          &[JValue::Object(&uri), JValue::Object(&mode)],
+        )?
+        .l()?;
+      if stream.is_null() {
+        return Err(nsh::jni::errors::Error::NullPtr("OutputStream"));
+      }
+      Ok((env.new_global_ref(stream)?, location))
+    })
+    .map_err(|e| e.to_string())?;
+    let written = bytes.chunks(128 * 1024).try_for_each(|chunk| {
+      nsh::with_env(|env| {
+        let array = env.byte_array_from_slice(chunk)?;
+        env.call_method(&stream, "write", "([B)V", &[JValue::Object(&array)])?;
+        Ok(())
+      })
+    });
+    let closed = nsh::with_env(|env| env.call_method(&stream, "close", "()V", &[])?.v());
+    written
+      .and(closed)
+      .map(|()| location)
+      .map_err(|e| e.to_string())
+  })
+  .await?;
+  Ok(Some(PathBuf::from(location)))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use uuid::Uuid;
+
+  #[test]
+  fn android_profile_reopens_notes_and_prefs_without_modifying_flutter_data() {
+    let files = std::env::temp_dir().join(format!("mica-android-{}", Uuid::new_v4()));
+    let legacy = files.join("mica").join("local");
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(legacy.join("store.db"), b"old Flutter data").unwrap();
+    let profile = profile_in(&files).unwrap();
+    let id = Uuid::new_v4();
+    {
+      let vault = open_vault(&profile).unwrap();
+      vault.save_markdown("local", id, "Android note").unwrap();
+      vault.set_pref("theme", "dark").unwrap();
+    }
+    {
+      let vault = open_vault(&profile).unwrap();
+      assert_eq!(
+        vault.load_markdown("local", id).unwrap().trim(),
+        "Android note"
+      );
+      assert_eq!(vault.get_pref("theme").as_deref(), Some("dark"));
+    }
+    assert_eq!(
+      std::fs::read(legacy.join("store.db")).unwrap(),
+      b"old Flutter data"
+    );
+    assert!(profile_in(Path::new("")).is_err());
+    assert!(profile_in(Path::new("relative")).is_err());
+    assert!(open_vault(&legacy.join("store.db")).is_err());
+    std::fs::remove_dir_all(files).unwrap();
+  }
+}

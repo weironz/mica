@@ -60,6 +60,8 @@
 
 ## 演进记录
 
+- **2026-12-03 · 原生 Android 安装与本地数据**：Android 8.0 及以上设备可使用带原签名的 Rust APK 覆盖安装旧 Flutter 包。新版从独立的本地库启动；升级前需要保存的旧离线内容须先同步或导出。新版创建的内容必须在进程终止后重新打开。覆盖升级与重启持久性的验证入口为 `scripts/android-smoke.sh`。
+
 - **2026-11-23**：沉淀设置中心、快捷键体系、主题外观与移动端（含 `touchWordBounds` 触摸选区）规格。
 - **2026-11-23（补齐迭代）**：新增 `responsive_shell.rs` 与 `touch_selection.rs`，补齐 `<768px` 响应式左右覆盖抽屉、窄屏标签切换器、CJK 1–2 字触摸选词算法与窄屏紧凑触摸选区操作条（`CAP-16-05` / `06`）。
 - **2026-11-24（使用统计与可观测性 #191）**：设置中心扩展为 9 标签新增「使用统计」（同步在左下角账号菜单提供直达入口），接入 L1 统一 `mica_core::word_count` / `usage_stats`、本地 SQLite 小时桶活跃表与云端 `/api/stats/overview` `/api/stats/activity` + Prometheus `/metrics` 业务指标。

@@ -1,6 +1,6 @@
 # 发版与构建(Release & build)
 
-Mica 已切流至 **100% 全栈纯 Rust 架构**（L1 引擎 + L2 无头内核 + L3 `clients/mica_rust` 桌面/WebAssembly，零 Flutter / Dart / Android APK）。
+Mica 已切流至 **100% 全栈纯 Rust 架构**（L1 引擎 + L2 无头内核 + L3 `clients/mica_rust` 桌面、WebAssembly 和原生 Android）。
 GitHub Actions 使用官方 runner。正式发版由人在确认后手动触发一次，后续按 **构建与验证 → 版本发布 → 生产部署与验收** 三个阶段流水线自动接续；推送 `main`、tag 或 PR 均不会自动发版。
 
 > **对外 SDK 发布走独立流程**：发布 `mica-board` / `mica-md`（crates.io）与 `mica-md`（npm，tag `mica-md-vX.Y.Z`）请见 [sdk-release.md](sdk-release.md)，不经过本页的 `Ship` / `Release` / `Deploy` 流水线。
@@ -15,6 +15,8 @@ GitHub Actions 使用官方 runner。正式发版由人在确认后手动触发�
 gh workflow run ship.yml --repo weironz/mica --ref main -f dry_run=false
 # 指定版本：
 gh workflow run ship.yml --repo weironz/mica --ref main -f dry_run=false -f version=X.Y.Z
+# 同版发布签名 Android APK：
+gh workflow run ship.yml --repo weironz/mica --ref main -f dry_run=false -f build_android=true -f version=X.Y.Z
 ```
 
 ```mermaid
@@ -23,10 +25,11 @@ flowchart LR
     P["prepare：递增版本 / 更新双 Cargo.lock / 建候选分支"] --> PRE["paths + structure：YAML / 体积 / rustfmt 预检"]
     PRE --> CI["并行 CI + 预构建：rust / client(含 mica_preview 缓存) / windows-installer(Defender 排除) / mcp / server-bins"]
     CI -->|"上传 web-bundle + server-bins"| CON["container：组装三镜像 + Playwright Web E2E"]
+    P --> AND["可选 Android：原生三架构 APK、签名、模拟器覆盖升级"]
   end
 
   subgraph S2["阶段二：推进、推镜像与发布（promote + release-images + release.yml）"]
-    CON & CI --> PR["promote：原子推进 main 并打 tag vX.Y.Z（dry_run 跳过）"]
+    AND & CON & CI --> PR["promote：原子推进 main 并打 tag vX.Y.Z（dry_run 跳过）"]
     PR --> IMG["images（release-images.yml）：复用 web-bundle / server-bins 推 ACR & Docker Hub"]
     IMG --> DR["draft：创建草稿 Release"]
     DR --> WIN["windows：复用/校验 CI 预编安装包（独立触发时回退现场编译）"]
@@ -35,8 +38,8 @@ flowchart LR
     WIN & CLI & DEB --> PUB["publish：校验 SHA-256 + 自动 Notes 后公开"]
   end
 
-  subgraph S3["阶段三：生产部署（与阶段二后半并行）与成品验收"]
-    IMG -->|"推镜像完成即并行启动"| CHK["deploy --check --diff：校验 previous_tag/latest 并彩排"]
+  subgraph S3["阶段三：公开 Release 后部署生产与验收"]
+    PUB --> CHK["deploy --check --diff：校验目标为 latest 并彩排"]
     CHK --> DPL["ansible/deploy.yml：tag compose + 迁移前 pg_dump + 拉镜像重启 + 清理旧镜像"]
     DPL --> VER["verify-prod + release-site-canary + Step Summary"]
     PUB --> CAN["canary：Windows 静默升级 + Linux CLI 成品实跑"]
@@ -51,7 +54,9 @@ flowchart LR
   - **容器镜像（同版本不可变 tag `vX.Y.Z`）**：`mica-api`、`mica-web`（纯 Rust WASM + Nginx）、`mica-cli`（备份 sidecar）同时推送至阿里云 ACR 与 Docker Hub
   - **`mica-cli` 二进制**：`windows-x64.exe`、`linux-x64`（静态 musl）、可选 `macos-arm64`（各自附 `sha256-*.txt`）
   - **可选 Linux 桌面包**：`Mica-X.Y.Z-linux-amd64.deb`（手动勾选 `build_linux_deb` 或变量 `MICA_BUILD_LINUX_DEB=true` 时产出）
-- **停止维护说明**：Android 与 macOS 桌面安装包不再更新（原有 `0.14.x` Android 包可继续使用但无新功能）。
+  - **可选原生 Android APK**：在 Ship 勾选 `build_android`，生成 `Mica-X.Y.Z-android.apk` 和 `sha256-android.txt`。同一份 APK 支持 Android 8.0 及以上的 arm64、armv7 和 x86_64 设备，沿用旧版包名和签名。
+
+从 Flutter 版升级前，请先同步或导出需要保留的本地笔记和草稿。Rust 版使用新的本地数据库，重新登录后可读取已同步到服务端的文档。Android 7.x 用户可继续使用旧版。macOS 桌面安装包仍停更。
 
 ### `dry_run` 彩排与失败续跑
 
@@ -90,7 +95,7 @@ flowchart LR
 1. **原子推进与打标（`Ship::promote`）**：
    - 核对 `main` 未在 CI 期间前进；若无冲突则将候选提交原子推进到 `main` 并推送不可变 tag `vX.Y.Z`（若期间 `main` 已变化则拒绝推进）。
 2. **推送容器镜像（`Ship::images` → `.github/workflows/release-images.yml`）**：
-   - 复用阶段一传来的 `web-bundle-<sha>` 与 `server-bins-<sha>`，同号构建并推送 `mica-api`、`mica-web`、`mica-cli` 至阿里云 ACR 与 Docker Hub。一旦镜像推送成功，`Ship::deploy` 与 `Ship::release` 立即**并行分叉**：线上部署不必等待桌面端与 CLI 发布打包。
+   - 复用阶段一传来的 `web-bundle-<sha>` 与 `server-bins-<sha>`，同号构建并推送 `mica-api`、`mica-web`、`mica-cli` 至阿里云 ACR 与 Docker Hub。镜像推送成功后启动 `Ship::release`，Release 公开后启动生产部署。
 3. **创建草稿并校验版本一致性（`release.yml::draft`）**：
    - 由 `release-version.sh` 统一解析版本并校验 `vX.Y.Z` tag 精确指向目标 `sha`；创建一个 **`draft: true`** 的 GitHub Release（所有子任务挂齐附件前对外不可见，`/releases/latest` 仍指向上一完整版本，保证 Windows 应用内更新器不会拉到半成品）。
 4. **跨平台产物并行构建与挂载**：
@@ -99,7 +104,7 @@ flowchart LR
    - **`images`**（`skip_images: false` 时生效）：脱离 `Ship` 单独运行 `release.yml` 时调用 `release-images.yml` 推送三份镜像。
    - **`linux-deb`（可选）**：勾选 `build_linux_deb` 或启用仓库变量 `MICA_BUILD_LINUX_DEB=true` 时，调用 `scripts/build-linux-deb.sh` 构建并挂载 `.deb` 与 `sha256-linux-desktop.txt`。
 5. **公开版本与并行成品验收（`release.yml::publish` + `Ship::canary`）**：
-   - 待 `windows`、`cli`、`images`、`linux-deb` 全部落定并核对 `releases/latest` 未被并发插队后，`publish` 对必需资产及已挂载可选资产逐一核对 `sha256-*.txt` 与 GitHub asset digest 一致；若发布正文为空则通过 GitHub `generate-notes` API 自动填充结构化变更日志与支持平台说明，随后将 Release 翻为正式公开版。
+   - 待 `windows`、`cli`、`images` 和所选 Android、Linux 包全部就绪并核对 `releases/latest` 未被并发插队后，`publish` 对必需资产及已挂载可选资产逐一核对 `sha256-*.txt` 与 GitHub asset digest 一致；若发布正文为空则通过 GitHub `generate-notes` API 自动填充结构化变更日志与支持平台说明，随后将 Release 翻为正式公开版。
    - **成品实机冒烟（`Ship::canary` → `.github/workflows/release-canary.yml`）**：在 `Ship` 正式发布后**与生产部署并行执行**（不拖慢上线），在干净 `ubuntu-latest`（GTK4 运行时）与 `windows-latest` 中下载刚公开的 `Mica-Setup-*.exe` / `mica-cli` / 可选 `.deb`，核对 SHA-256、验证前序版本的静默安装覆盖升级、版本号输出与首帧存活。
 
 > ⚠️ 若 `publish` 阶段意外中断，草稿 Release 与全部已上传附件均安全保留，直接补跑以下命令即可公开：
@@ -111,11 +116,11 @@ flowchart LR
 
 ## 阶段三：生产部署与验收（`Ship::deploy` + `deploy.yml`）
 
-阶段二推送三份容器镜像后，`Ship` 立即并行启动 `deploy`（与 `release` + `canary` 并行，同样支持通过 [Actions → Deploy](https://github.com/weironz/mica/actions/workflows/deploy.yml) 或本地 `just deploy-prod X.Y.Z` 独立重放/回滚至任意已发布版本）：
+Release 公开后，`Ship` 并行启动 `deploy` 和成品 `canary`（同样支持通过 [Actions → Deploy](https://github.com/weironz/mica/actions/workflows/deploy.yml) 或本地 `just deploy-prod X.Y.Z` 独立重放/回滚至任意已发布版本）：
 
 1. **前置检查与隔离环境（`deploy.yml`）**：
    - `concurrency: deploy-prod`（排队执行、不取消在途部署，防止并发写坏节点 `.env`）。
-   - 校验版本格式为 `X.Y.Z`；`Ship` 并行路径传入 `expected_previous_tag`（校验 `/releases/latest` 仍为上一正式版或目标版 `vX.Y.Z`，拒绝并发插队后误覆盖线上），单独传 `require_latest: true` 时严格校验 `/releases/latest == vX.Y.Z`。
+   - 校验版本格式为 `X.Y.Z`；`Ship` 传入 `require_latest: true`，要求 `/releases/latest == vX.Y.Z`，避免过期的任务覆盖生产。
    - 恢复 `ansible-core` + `community.docker` 缓存，并将 `DEPLOY_SSH_KEY` / `DEPLOY_KNOWN_HOSTS` 隔离写入 `$RUNNER_TEMP/deploy-ssh`（配合 `ControlMaster` + `ANSIBLE_PIPELINING=1`，`if: always()` 自动清理临时私钥）。
 2. **强制先彩排、后真上**：
    - 每次部署**必先**执行 `scripts/deploy-prod.sh "$VERSION" --check --diff` 针对真实生产节点完成只读 dry-run（检查节点可达性、Postgres/RustFS 健康状态、还原点目录可写性及 compose/env diff），彩排通过后才正式运行 `scripts/deploy-prod.sh "$VERSION"`（手调 `Deploy` 时传 `-f check=true` 则彩排完即停）。
@@ -159,6 +164,10 @@ just release-publish X.Y.Z    # 逐项核对资产 digest 与 sha256-*.txt 一�
 ```
 
 ### 各端产物构建支持矩阵
+
+启用 Android 时，Ship 在打 tag 前构建、签名，并在 API 35 模拟器上从公开的 `v0.14.6` APK 覆盖升级。验收使用同一份待发布 APK，新建笔记后强制停止应用并重开，检查数据持久化。独立排查可手动运行 **Native Android APK**，该工作流只生成 Actions 产物。
+
+本地可在 x86_64 Linux 上使用 `MICA_BUILD_ANDROID=1 just release-artifacts X.Y.Z`，需要 JDK 17、Android SDK 36 / Build Tools 36.0.0、NDK 28.2.13676358、三个 Rust Android target 与已启动的空白 API 35 Google APIs 模拟器。签名使用历史 keystore 的 `MICA_ANDROID_KEYSTORE_PATH`（托管端使用 `MICA_ANDROID_KEYSTORE_BASE64`）及其 alias、密码。将生成的 APK 和 `sha256-android.txt` 随其他产物上传，在 `just release-publish` 设置相同的环境变量要求校验两者。
 
 | 产物 | 托管 CI（`release.yml`） | 本地机要求（`release-artifacts.sh`） |
 | --- | --- | --- |

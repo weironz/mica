@@ -1,0 +1,117 @@
+name: Native Android APK
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+    secrets:
+      MICA_ANDROID_KEYSTORE_BASE64:
+        required: true
+      MICA_ANDROID_KEY_ALIAS:
+        required: true
+      MICA_ANDROID_STORE_PASSWORD:
+        required: true
+      MICA_ANDROID_KEY_PASSWORD:
+        required: true
+      MICA_ANDROID_STORE_TYPE:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - name: Check source version
+        id: source
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          version=$(bash scripts/manifest-version.sh)
+          test -z "$EXPECTED_VERSION" || test "$version" = "$EXPECTED_VERSION"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/mica_rust
+          shared-key: mica-android-ndk28
+          cache-on-failure: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android build targets
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Build unsigned Rust client
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/android/build.sh "$VERSION" out
+      - name: Sign and verify the upgrade certificate
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          MICA_ANDROID_KEYSTORE_BASE64: ${{ secrets.MICA_ANDROID_KEYSTORE_BASE64 }}
+          MICA_ANDROID_KEY_ALIAS: ${{ secrets.MICA_ANDROID_KEY_ALIAS }}
+          MICA_ANDROID_KEY_PASSWORD: ${{ secrets.MICA_ANDROID_KEY_PASSWORD }}
+          MICA_ANDROID_STORE_PASSWORD: ${{ secrets.MICA_ANDROID_STORE_PASSWORD }}
+          MICA_ANDROID_STORE_TYPE: ${{ secrets.MICA_ANDROID_STORE_TYPE }}
+        run: bash scripts/android/sign.sh "$VERSION" out
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-apk-${{ steps.source.outputs.sha }}
+          path: |
+            out/Mica-${{ steps.source.outputs.version }}-android.apk
+            out/sha256-android.txt
+          if-no-files-found: error
+
+  upgrade:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: android-apk-${{ needs.build.outputs.sha }}
+          path: out
+      - name: Boot Android emulator
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/mica-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "emulator" "platform-tools" "$image"
+          echo no | "$sdk/avdmanager" create avd --name mica --package "$image" --device pixel_5
+          "$ANDROID_HOME/emulator/emulator" -avd mica -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 bash -c 'adb wait-for-device && until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]]; do sleep 2; done' || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - name: Verify in-place upgrade with the signed release APK
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash scripts/android-smoke.sh "$VERSION" "out/Mica-${VERSION}-android.apk"
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: android-smoke-diagnostics-${{ needs.build.outputs.sha }}
+          path: |
+            out/android-smoke/
+            ${{ runner.temp }}/emulator.log

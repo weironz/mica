@@ -362,7 +362,13 @@ impl SettingsViewProps {
 }
 
 fn default_diagnostics_dir() -> String {
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(target_os = "android")]
+  {
+    crate::android::profile_dir()
+      .map(|dir| dir.join("diagnostics").display().to_string())
+      .unwrap_or_else(|err| err)
+  }
+  #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
   {
     dirs_next::data_local_dir()
       .or_else(dirs_next::cache_dir)

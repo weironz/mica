@@ -6,7 +6,7 @@ use mica_client::PageTreeModel;
 use nsh_core::prelude::*;
 use uuid::Uuid;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use crate::net;
 use crate::{
   APP_VERSION, WorkspaceEntry,
@@ -42,6 +42,15 @@ pub(crate) struct UpdaterBundle {
   pub on_install_update: Rc<dyn Fn()>,
 }
 
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+fn platform_update_message() -> String {
+  if cfg!(target_os = "android") {
+    format!("Android 版请安装新版 Mica APK 更新（v{APP_VERSION}）")
+  } else {
+    format!("Web 版随服务器自动更新（v{APP_VERSION}）")
+  }
+}
+
 /// Wire desktop update check/install callbacks and 5s gentle startup update check.
 pub(crate) fn init_desktop_updater(
   app_owner: Owner,
@@ -49,11 +58,11 @@ pub(crate) fn init_desktop_updater(
   modals: ModalSignals,
   bridge: Rc<MicaDocumentBridge>,
 ) -> UpdaterBundle {
-  #[cfg(target_arch = "wasm32")]
+  #[cfg(any(target_arch = "wasm32", target_os = "android"))]
   let _ = &app_owner;
   let available_update: Signal<Option<updater::UpdateInfo>> = signal(None);
   let update_busy = signal(false);
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
   let update_check_gen = signal(0u64);
 
   let about_modal_open = modals.about_modal_open;
@@ -63,11 +72,11 @@ pub(crate) fn init_desktop_updater(
     if open_dialog {
       about_modal_open.set(true);
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     {
-      update_status.set(format!("Web 版随服务器自动更新（v{APP_VERSION}）"));
+      update_status.set(platform_update_message());
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
       if update_busy.get_untracked() {
         return;
@@ -103,12 +112,12 @@ pub(crate) fn init_desktop_updater(
   let on_install_update: Rc<dyn Fn()> = {
     let br_upd = bridge;
     Rc::new(move || {
-      #[cfg(target_arch = "wasm32")]
+      #[cfg(any(target_arch = "wasm32", target_os = "android"))]
       {
         let _ = &br_upd;
-        update_status.set(format!("Web 版随服务器自动更新（v{APP_VERSION}）"));
+        update_status.set(platform_update_message());
       }
-      #[cfg(not(target_arch = "wasm32"))]
+      #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
       {
         if update_busy.get_untracked() {
           return;
@@ -158,7 +167,7 @@ pub(crate) fn init_desktop_updater(
     });
   }
 
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
   {
     app_owner.run(move || {
       spawn(async move {

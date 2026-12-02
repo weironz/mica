@@ -211,6 +211,9 @@ pub fn persist_pasted_image(bytes: &[u8], mime: &str, name: &str) -> Option<Stri
 
   #[cfg(not(target_arch = "wasm32"))]
   {
+    #[cfg(target_os = "android")]
+    let base_dir = crate::android::profile_dir().ok()?.join("pasted-images");
+    #[cfg(not(target_os = "android"))]
     let base_dir = dirs_next::data_local_dir()
       .map(|d| d.join("mica").join("pasted-images"))
       .unwrap_or_else(|| std::env::temp_dir().join("mica-pasted-images"));

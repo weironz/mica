@@ -680,7 +680,13 @@ pub async fn save_bytes_with_dialog(
   exts: &[&str],
   bytes: &[u8],
 ) -> Result<Option<PathBuf>, String> {
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(target_os = "android")]
+  {
+    let _ = filter_name;
+    crate::android::save_document(suggested_name, infer_mime_type(suggested_name, exts), bytes)
+      .await
+  }
+  #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
   {
     use nsh_core::file_dialog::{FileFilter, SaveDialog};
     use nsh_core::prelude::pick_save_path;

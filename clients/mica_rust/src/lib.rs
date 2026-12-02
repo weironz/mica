@@ -18,6 +18,8 @@
 //!   Transfer dialog, and Feishu-style 1:1 Infinite Whiteboard with 3-way embedded block merge.
 
 pub mod ai_dialog;
+#[cfg(any(target_os = "android", all(test, not(target_arch = "wasm32"))))]
+mod android;
 mod app_chrome;
 pub mod app_menu;
 mod app_modals;
@@ -190,7 +192,17 @@ impl Component for MicaApp {
   fn view(_props: Self::Props, _scope: Scope<Self::Event>) -> impl IntoElement {
     install_mica_theme();
     configure_hidden_title_bar();
-    render_mica_app(VaultStore::open_default())
+    #[cfg(target_os = "android")]
+    {
+      match android::profile_dir().and_then(|dir| android::open_vault(&dir)) {
+        Ok(vault) => render_mica_app(vault).into_element(),
+        Err(reason) => text(format!("无法打开本地笔记库：{reason}")).into_element(),
+      }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+      render_mica_app(VaultStore::open_default())
+    }
   }
 }
 

@@ -70,6 +70,10 @@ nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc9
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "svg", "net", "sound"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = "0.1.1"
+nsh-platform-android = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false, features = ["editor", "highlight", "math", "rich-editor", "svg", "websocket"] }
+
 [dev-dependencies]
 nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false }
 nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false, features = ["live"] }

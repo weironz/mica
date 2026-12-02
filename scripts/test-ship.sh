@@ -76,6 +76,11 @@ ship > "$fixture/out2" 2>&1
 ! ran release-artifacts && ! ran release-images || { echo 'FAIL: resume rebuilt work already done for this commit' >&2; exit 1; }
 grep -q 'reused' "$fixture/out2" || { echo 'FAIL: the summary does not say what was reused' >&2; exit 1; }
 
+# Enabling Android on resume must fill in an APK missing from the original build.
+: > "$log"
+MICA_BUILD_ANDROID=1 ship > "$fixture/android" 2>&1
+ran release-artifacts || { echo 'FAIL: reused a build without the requested Android APK' >&2; exit 1; }
+
 # 3. REBUILD=1 forces both.
 : > "$log"
 REBUILD=1 ship > /dev/null 2>&1

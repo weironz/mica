@@ -68,7 +68,8 @@ sha=$(git rev-parse HEAD)
 
 stage push git push origin "HEAD:main" "$tag"
 
-if [ "${REBUILD:-}" != 1 ] && [ "$(cat "$out/.built-from" 2>/dev/null)" = "$sha" ]; then
+if [ "${REBUILD:-}" != 1 ] && [ "$(cat "$out/.built-from" 2>/dev/null)" = "$sha" ] \
+   && { [ "${MICA_BUILD_ANDROID:-}" != 1 ] || [ -s "$out/Mica-${version}-android.apk" ]; }; then
   skip artifacts "$out already built from ${sha:0:12}"
 else
   stage artifacts bash scripts/release-artifacts.sh "$version"

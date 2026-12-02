@@ -11,6 +11,10 @@ on:
         description: 'Rehearse without publishing or deploying'
         type: boolean
         default: true
+      build_android:
+        description: 'Build, sign and test the native Android APK'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,9 +55,23 @@ jobs:
       scope: full
       build_windows_installer: true
 
+  android:
+    needs: prepare
+    if: ${{ inputs.build_android }}
+    uses: ./.github/workflows/android-apk.yml
+    with:
+      source_sha: ${{ needs.prepare.outputs.sha }}
+      version: ${{ needs.prepare.outputs.version }}
+    secrets:
+      MICA_ANDROID_KEYSTORE_BASE64: ${{ secrets.MICA_ANDROID_KEYSTORE_BASE64 }}
+      MICA_ANDROID_KEY_ALIAS: ${{ secrets.MICA_ANDROID_KEY_ALIAS }}
+      MICA_ANDROID_STORE_PASSWORD: ${{ secrets.MICA_ANDROID_STORE_PASSWORD }}
+      MICA_ANDROID_KEY_PASSWORD: ${{ secrets.MICA_ANDROID_KEY_PASSWORD }}
+      MICA_ANDROID_STORE_TYPE: ${{ secrets.MICA_ANDROID_STORE_TYPE }}
+
   promote:
-    if: ${{ !inputs.dry_run }}
-    needs: [prepare, ci]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.ci.result == 'success' && (needs.android.result == 'success' || !inputs.build_android) }}
+    needs: [prepare, ci, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -70,8 +88,8 @@ jobs:
         run: bash scripts/release-candidate.sh promote "$CANDIDATE" "$BASE" "$VERSION"
 
   images:
-    needs: [prepare, ci, promote]
-    if: ${{ !cancelled() && needs.ci.result == 'success' && (needs.promote.result == 'success' || (inputs.dry_run && needs.promote.result == 'skipped')) }}
+    needs: [prepare, ci, promote, android]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && (needs.android.result == 'success' || !inputs.build_android) && (needs.promote.result == 'success' || (inputs.dry_run && needs.promote.result == 'skipped')) }}
     permissions:
       contents: read
     uses: ./.github/workflows/release-images.yml
@@ -98,16 +116,16 @@ jobs:
       web_bundle_artifact: ${{ needs.ci.outputs.web_bundle_artifact }}
       server_bins_artifact: ${{ needs.ci.outputs.server_bins_artifact }}
       windows_installer_artifact: ${{ needs.ci.outputs.windows_installer_artifact }}
+      android_artifact: ${{ inputs.build_android && format('android-apk-{0}', needs.prepare.outputs.sha) || '' }}
     secrets: inherit
 
   deploy:
-    needs: [prepare, images]
-    # Run in parallel with release/canary as soon as container images are pushed.
-    if: ${{ !cancelled() && !inputs.dry_run && needs.images.result == 'success' }}
+    needs: [prepare, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.release.result == 'success' }}
     uses: ./.github/workflows/deploy.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
-      expected_previous_tag: ${{ needs.prepare.outputs.previous_tag }}
+      require_latest: true
     secrets: inherit
 
   canary:
