@@ -29,7 +29,7 @@ use mica_editor::{
 };
 use nsh_base::{ScrollbarMode, button, scrollbar};
 use nsh_core::{
-  SubmitBehavior, TextLine,
+  SubmitBehavior, TextLine, TouchEvent, TouchPhase,
   color::Rgba,
   element::{
     Align, Composition, ElementRef, EventKind, EventPayload, Placement, PointerEvents, Selection,
@@ -686,6 +686,7 @@ pub(crate) fn render_table_block_view(
         dark_mode,
         live_col_pxs,
         last_pointer_is_touch: env.last_pointer_is_touch,
+        touch_tap_tracker: env.touch_tap_tracker.clone(),
         focused_cell,
         table_selection,
         table_drag_anchor,
@@ -1097,6 +1098,7 @@ pub(crate) fn render_table_block_view(
   let br_menus = bridge.clone();
   let col_refs_ov = col_handle_refs.clone();
   let row_refs_ov = row_handle_refs.clone();
+  let taps = env.touch_tap_tracker.clone();
 
   view()
     .test_id("node-view-table")
@@ -1124,6 +1126,21 @@ pub(crate) fn render_table_block_view(
       }
     })
     .on_mouse_enter(move |_: &MouseEvent| hovered_table.set(true))
+    .on_touch(move |e: &TouchEvent| {
+      // When the browser takes a pointer for native scrolling it cancels
+      // the press. Dismiss an existing cell IME as well as ignoring the tap.
+      if e.phase == TouchPhase::Cancel
+        && e
+          .points
+          .iter()
+          .any(|p| p.changed && matches!(p.pointer_type, PointerType::Touch | PointerType::Pen))
+      {
+        taps.borrow_mut().reset();
+        if focused_cell.get_untracked().is_some() {
+          focused_cell.set(None);
+        }
+      }
+    })
     .on_mouse_leave(move |_: &MouseEvent| {
       hovered_table.set(false);
       hovered_cell.set(None);
@@ -1547,6 +1564,7 @@ struct TableCellCtx {
   dark_mode: Signal<bool>,
   live_col_pxs: Memo<Vec<f32>>,
   last_pointer_is_touch: Signal<bool>,
+  touch_tap_tracker: Rc<RefCell<crate::touch_selection::TouchTapTracker>>,
   focused_cell: Signal<Option<(String, usize, usize)>>,
   table_selection: Signal<Option<crate::block_views::TableCellSelection>>,
   table_drag_anchor: Signal<Option<(String, usize, usize)>>,
@@ -1573,6 +1591,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
     dark_mode,
     live_col_pxs,
     last_pointer_is_touch,
+    touch_tap_tracker,
     focused_cell,
     table_selection,
     table_drag_anchor,
@@ -1592,6 +1611,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   let sel_push_rev = signal(0u64);
   let visual_sel: Signal<(u32, u32)> = signal((init_len_u16, init_len_u16));
   let cell_text_drag_anchor: Signal<Option<u32>> = signal(None);
+  let cell_input_ref = element_ref();
   let layout_rev = signal(0u64);
   let cell_layout: Rc<RefCell<(Vec<TextLine>, Bounds<Points>)>> =
     Rc::new(RefCell::new((Vec::new(), Bounds::default())));
@@ -1897,7 +1917,6 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
         let br_s2 = br_s.clone();
         let bid_n2 = bid_n.clone();
         let init_val = live_text.get_untracked();
-        let cell_input_ref = element_ref();
         let mount_synced = Rc::new(Cell::new(false));
         let mount_synced_sel = mount_synced.clone();
         let mount_synced_chg = mount_synced;
@@ -2017,7 +2036,20 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
     let off = hit_down(e.position.x.0, e.position.y.0);
     let txt = live_text.get_untracked();
     let max_off = utf16_len(&txt);
-    let clicks = e.clicks.clamp(1, 3);
+    let clicks = if mouse_drag {
+      touch_tap_tracker.borrow_mut().reset();
+      e.clicks.clamp(1, 3)
+    } else {
+      let mut taps = touch_tap_tracker.borrow_mut();
+      if !is_active.get_untracked() {
+        taps.reset();
+      }
+      taps.bump(
+        e.page_position.x.0,
+        e.page_position.y.0,
+        crate::touch_selection::now_ms(),
+      )
+    };
     if clicks == 1
       && !e.modifiers.alt
       && let Some(href) = hit_link_down(e.position.x.0, e.position.y.0)
@@ -2037,6 +2069,11 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
     visual_sel.set((sel_start, sel_end));
     sel_push_rev.update(|v| *v = v.wrapping_add(1));
     blink_reset_rev.update(|v| *v = v.wrapping_add(1));
+    // The first tap mounts an auto-focused field. On later taps, explicitly
+    // retaining its focus keeps the Web compatibility click from blurring it.
+    if !mouse_drag && is_active.get_untracked() {
+      cell_input_ref.focus();
+    }
     focused_cell.set(Some((bid_down.clone(), r, c)));
   });
   let place_on_down = place_cell_caret.clone();
