@@ -1,0 +1,17 @@
+[package]
+name = "mica-docx"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# The published 0.4.22 uses zip 8.6; this upstream fix requires zip >=9.0.5.
+docx-rs = { git = "https://github.com/bokuweb/docx-rs", rev = "3b959fa73e6ea78a3c96ab50416407b2c3b8fa7a", default-features = false }
+mica-md = { path = "../md-core", default-features = false }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+roxmltree = "0.21"
+mica-interchange = { path = "../interchange" }
