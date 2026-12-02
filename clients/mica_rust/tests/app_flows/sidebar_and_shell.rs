@@ -942,6 +942,37 @@ mod sidebar_update_tests {
   use nsh_core::prelude::*;
 
   #[derive(Default)]
+  pub(super) struct AboutUpdateHarness;
+
+  impl Component for AboutUpdateHarness {
+    type Props = ();
+    type Event = NoEvent;
+
+    fn view(_: (), _: Scope<NoEvent>) -> impl IntoElement {
+      let status = signal("发现新版本 v12.34.567（当前 v0.15.7）".to_owned());
+      mica_rust::app_menu::about_modal_view(mica_rust::app_menu::AboutModalProps {
+        open: signal(true),
+        dark_mode: signal(false),
+        app_version: "0.15.7",
+        show_check_update: true,
+        update_status: status,
+        available_update: signal(Some(mica_rust::updater::UpdateInfo {
+          version: "12.34.567".into(),
+          download_url: String::new(),
+          asset_name: String::new(),
+          notes: None,
+          size: None,
+          sha256: None,
+          sha256_file_url: None,
+        })),
+        update_busy: signal(false),
+        on_check_update: Rc::new(move || status.set("已是最新版本".into())),
+        on_install_update: Rc::new(|| {}),
+      })
+    }
+  }
+
+  #[derive(Default)]
   pub(super) struct SidebarUpdateHarness;
 
   impl Component for SidebarUpdateHarness {
@@ -1017,6 +1048,50 @@ mod sidebar_update_tests {
             .child(text(move || format!("update-clicks-{}", click_count.get()))),
         )
     }
+  }
+}
+
+#[test]
+fn about_update_actions_center_their_labels_and_fit_the_dialog() {
+  for width in [320.0, 1024.0] {
+    let mut config = EngineConfig::new(windowed_root::<sidebar_update_tests::AboutUpdateHarness>());
+    config.viewport = size(px(width), px(720.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:about-check-update-btn").unwrap();
+    let nodes = app.screen().layout_nodes();
+    let find = |id: &str| {
+      nodes
+        .iter()
+        .find(|n| n.test_id.as_deref() == Some(id))
+        .unwrap()
+    };
+    let status = find("about-update-status").bounds;
+    let mut actions = vec!["about-check-update-btn", "about-close-btn"];
+    if mica_rust::updater::update_supported() {
+      actions.push("about-install-update-btn");
+    }
+    for id in actions {
+      let button = find(id);
+      let b = button.bounds;
+      let label = nodes
+        .iter()
+        .find(|n| n.parent == button.id && n.text.is_some())
+        .unwrap()
+        .bounds;
+      let dx = (label.origin.x.0 - b.origin.x.0) + (label.size.width.0 - b.size.width.0) / 2.0;
+      let dy = (label.origin.y.0 - b.origin.y.0) + (label.size.height.0 - b.size.height.0) / 2.0;
+      assert!(
+        dx.abs() <= 1.0 && dy.abs() <= 1.0,
+        "{id} at {width}: offset ({dx}, {dy})"
+      );
+      assert!(b.origin.y.0 >= status.origin.y.0 + status.size.height.0);
+      assert!(b.origin.x.0 >= status.origin.x.0 - 1.0);
+      assert!(b.origin.x.0 + b.size.width.0 <= status.origin.x.0 + status.size.width.0 + 1.0);
+    }
+    app.press("id:about-check-update-btn").unwrap();
+    app.wait_for("已是最新版本").unwrap();
+    app.press("id:about-close-btn").unwrap();
+    assert!(!app.shows("id:about-modal"));
   }
 }
 

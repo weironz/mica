@@ -519,7 +519,7 @@ pub struct AboutModalProps {
   pub on_install_update: Rc<dyn Fn()>,
 }
 
-/// Centered "关于 Mica" modal dialog matching `about_dialog.dart`.
+/// 版本信息与桌面更新操作共用的「关于 Mica」弹窗。
 pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
   let AboutModalProps {
     open,
@@ -548,6 +548,16 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
         },
         move |_| open.set(false),
       );
+
+      let action_button = || {
+        button()
+          .h(px(34.0))
+          .px(px(14.0))
+          .rounded(px(6.0))
+          .flex_row()
+          .items_center()
+          .justify_center()
+      };
 
       view()
         .test_id("about-modal-backdrop")
@@ -634,125 +644,96 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
               ),
             )
             .child(
-              // Update check card
               view()
-                .p(px(12.0))
+                .test_id("about-update-status")
+                .px(px(14.0))
+                .py(px(12.0))
                 .rounded(px(8.0))
-                .border_1()
-                .border_color(move || palette(dark_mode.get()).border_subtle)
                 .bg(move || palette(dark_mode.get()).surface_raised)
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
                 .child(
-                  view().flex_1().min_w(px(0.0)).child(
-                    text(move || {
-                      let status = update_status.get();
-                      if status.trim().is_empty() {
-                        format!("当前版本 v{app_version}")
-                      } else {
-                        status
-                      }
-                    })
-                    .text_size(px(12.5))
-                    .text_color(move || palette(dark_mode.get()).text_muted),
-                  ),
-                )
-                .child(when(move || show_check_update, {
-                  let check_cb = check_cb.clone();
-                  let install_cb = install_cb.clone();
-                  move || {
-                    let check_cb = check_cb.clone();
-                    let install_cb = install_cb.clone();
-                    view()
-                      .flex_row()
-                      .items_center()
-                      .gap(px(8.0))
-                      .child(when(
-                        move || {
-                          available_update.get().is_some() && crate::updater::update_supported()
-                        },
-                        {
-                          let install_cb = install_cb.clone();
-                          move || {
-                            let install_cb = install_cb.clone();
-                            button()
-                              .test_id("about-install-update-btn")
-                              .accessibility_label("下载并安装更新")
-                              .h(px(30.0))
-                              .px(px(12.0))
-                              .rounded(px(6.0))
-                              .bg(move || palette(dark_mode.get()).accent)
-                              .disabled(move || update_busy.get())
-                              .on_press(move || install_cb())
-                              .child(
-                                text(move || {
-                                  if update_busy.get() {
-                                    "安装中…".to_string()
-                                  } else if let Some(info) = available_update.get() {
-                                    format!("安装 v{}", info.version)
-                                  } else {
-                                    "立即安装".to_string()
-                                  }
-                                })
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(nsh_core::color::white()),
-                              )
-                          }
-                        },
-                      ))
-                      .child(
-                        button()
-                          .test_id("about-check-update-btn")
-                          .accessibility_label("检查更新")
-                          .h(px(30.0))
-                          .px(px(12.0))
-                          .rounded(px(6.0))
-                          .border_1()
-                          .border_color(move || palette(dark_mode.get()).border_normal)
-                          .bg(move || palette(dark_mode.get()).surface_overlay)
-                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                          .disabled(move || update_busy.get())
-                          .on_press(move || check_cb())
-                          .child(
-                            text(move || {
-                              if update_busy.get() {
-                                "检查中…"
-                              } else {
-                                "检查更新"
-                              }
-                            })
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || palette(dark_mode.get()).text_primary),
-                          ),
-                      )
-                  }
-                })),
+                  text(move || {
+                    let status = update_status.get();
+                    if status.trim().is_empty() {
+                      format!("当前版本 v{app_version}")
+                    } else {
+                      status
+                    }
+                  })
+                  .text_size(px(13.0))
+                  .text_color(move || palette(dark_mode.get()).text_primary),
+                ),
             )
             .child(
-              // Footer close button
-              view().flex_row().justify_end().child(
-                button()
-                  .test_id("about-close-btn")
-                  .accessibility_label("关闭")
-                  .h(px(34.0))
-                  .px(px(16.0))
-                  .rounded(px(6.0))
-                  .border_1()
-                  .border_color(move || palette(dark_mode.get()).border_normal)
-                  .bg(move || palette(dark_mode.get()).surface_raised)
-                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                  .on_press(move || open.set(false))
-                  .child(
-                    text("关闭")
-                      .text_size(px(13.0))
-                      .font_weight(FontWeight::MEDIUM)
-                      .text_color(move || palette(dark_mode.get()).text_primary),
-                  ),
-              ),
+              view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(when(
+                  move || {
+                    show_check_update
+                      && available_update.get().is_some()
+                      && crate::updater::update_supported()
+                  },
+                  move || {
+                    let install_cb = install_cb.clone();
+                    action_button()
+                      .test_id("about-install-update-btn")
+                      .accessibility_label("下载并安装更新")
+                      .bg(move || palette(dark_mode.get()).accent)
+                      .disabled(move || update_busy.get())
+                      .on_press(move || install_cb())
+                      .child(
+                        text(move || {
+                          available_update.get().map_or_else(
+                            || "立即安装".to_string(),
+                            |info| format!("安装 v{}", info.version),
+                          )
+                        })
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(nsh_core::color::white()),
+                      )
+                  },
+                ))
+                .child(when(
+                  move || show_check_update,
+                  move || {
+                    let check_cb = check_cb.clone();
+                    action_button()
+                      .test_id("about-check-update-btn")
+                      .accessibility_label("检查更新")
+                      .border_1()
+                      .border_color(move || palette(dark_mode.get()).border_normal)
+                      .bg(move || palette(dark_mode.get()).surface_overlay)
+                      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                      .disabled(move || update_busy.get())
+                      .on_press(move || check_cb())
+                      .child(
+                        text("检查更新")
+                          .text_size(px(13.0))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(move || palette(dark_mode.get()).text_primary),
+                      )
+                  },
+                ))
+                .child(
+                  action_button()
+                    .test_id("about-close-btn")
+                    .accessibility_label("关闭")
+                    .border_1()
+                    .border_color(move || palette(dark_mode.get()).border_normal)
+                    .bg(move || palette(dark_mode.get()).surface_raised)
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || open.set(false))
+                    .child(
+                      text("关闭")
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || palette(dark_mode.get()).text_primary),
+                    ),
+                ),
             ),
         )
     }
