@@ -485,8 +485,7 @@ pub fn mime_for_image(bytes: &[u8], name: &str) -> &'static str {
   if bytes.len() >= 2 && &bytes[0..2] == b"BM" {
     return "image/bmp";
   }
-  let head = std::str::from_utf8(&bytes[..bytes.len().min(256)]).unwrap_or("");
-  if head.trim_start().starts_with("<svg") || head.contains("<svg ") {
+  if nsh_core::svg::sniff(bytes) {
     return "image/svg+xml";
   }
   let lower = name.to_ascii_lowercase();

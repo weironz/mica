@@ -79,6 +79,11 @@ pub async fn render_word_graphic(key: &GraphicKey) -> Result<WordGraphic, String
 
 /// Read the first frame of an ordinary image at its native resolution and retain transparency.
 pub async fn word_image_from_bytes(bytes: &[u8], mime: &str) -> Result<WordGraphic, String> {
+  let mime = if mime.is_empty() || mime == "application/octet-stream" {
+    crate::clipboard_platform::mime_for_image(bytes, "")
+  } else {
+    mime
+  };
   let (png, width, height) = platform::rasterize(bytes, mime, None).await?;
   Ok(WordGraphic {
     png,
@@ -207,6 +212,16 @@ mod tests {
     assert_eq!(copied.png, graphic.png);
     assert!(native_result(word_image_from_bytes(b"bad image", "image/png")).is_err());
   }
+
+  #[test]
+  fn word_svg_from_cas_is_detected_past_xml_preamble_without_a_mime_or_filename() {
+    let svg = format!(
+      "\u{feff}<?xml version='1.0'?><!--{}--><svg xmlns='http://www.w3.org/2000/svg' width='32' height='15'><rect width='32' height='15'/></svg>",
+      "x".repeat(300)
+    );
+    let image = native_result(word_image_from_bytes(svg.as_bytes(), "")).unwrap();
+    assert_eq!((image.width_px, image.height_px), (32.0, 15.0));
+  }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -243,6 +258,12 @@ mod platform {
     let document = web_sys::window()
       .and_then(|w| w.document())
       .ok_or("缺少浏览器文档")?;
+    // Keep uploaded SVGs in the browser's isolated image decoder. Only the
+    // SVGs produced by Mica's own renderers are opened as XML below.
+    let external_svg = size.is_none() && (mime == "image/svg+xml" || nsh_core::svg::sniff(bytes));
+    if external_svg && bytes.len() > 16 << 20 {
+      return Err("SVG 超过 16 MiB 解码上限".into());
+    }
     let parts = if let Some((w, h)) = size {
       // Percentage-sized Mermaid roots and pt-sized RaTeX roots otherwise acquire
       // browser-dependent intrinsic dimensions. Size the SVG itself before decoding.
@@ -258,7 +279,7 @@ mod platform {
       Array::of1(&Uint8Array::from(bytes))
     };
     let options = BlobPropertyBag::new();
-    options.set_type(mime);
+    options.set_type(if external_svg { "image/svg+xml" } else { mime });
     let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &options)?;
     let url = ObjectUrl(Url::create_object_url_with_blob(&blob)?);
     let image = HtmlImageElement::new()?;
@@ -272,13 +293,28 @@ mod platform {
       return Ok((bytes.to_vec(), w, h));
     }
     let canvas: HtmlCanvasElement = document.create_element("canvas")?.dyn_into()?;
-    canvas.set_width(w);
-    canvas.set_height(h);
+    let scale = if external_svg {
+      (super::MAX_RASTER_SIDE / f64::from(w.max(h))).min(1.0)
+    } else {
+      1.0
+    };
+    let (cw, ch) = (
+      (f64::from(w) * scale).round().max(1.0) as u32,
+      (f64::from(h) * scale).round().max(1.0) as u32,
+    );
+    canvas.set_width(cw);
+    canvas.set_height(ch);
     let ctx: CanvasRenderingContext2d = canvas
       .get_context("2d")?
       .ok_or("没有 Canvas 2D 上下文")?
       .dyn_into()?;
-    ctx.draw_image_with_html_image_element(&image, 0.0, 0.0)?;
+    ctx.draw_image_with_html_image_element_and_dw_and_dh(
+      &image,
+      0.0,
+      0.0,
+      f64::from(cw),
+      f64::from(ch),
+    )?;
     let promise = Promise::new(&mut |resolve, reject| {
       if let Err(e) = canvas.to_blob(&resolve) {
         let _ = reject.call1(&JsValue::UNDEFINED, &e);
