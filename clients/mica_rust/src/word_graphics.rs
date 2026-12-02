@@ -111,7 +111,7 @@ mod platform {
       }
       .map_err(|e| format!("SVG 光栅化失败：{e:?}"))?;
       // NSH pixels are premultiplied; PNG stores straight RGBA.
-      for rgba in raster.pixels.chunks_exact_mut(4) {
+      for rgba in raster.pixels.as_chunks_mut::<4>().0 {
         let a = u32::from(rgba[3]);
         if a > 0 && a < 255 {
           for c in &mut rgba[..3] {
