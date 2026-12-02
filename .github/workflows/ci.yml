@@ -474,6 +474,8 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('e2e/package.json', 'e2e/package-lock.json') }}
       - name: Boot CI container stack & run Playwright pure-Rust Web E2E
+        env:
+          MICA_WORD_EXPORT_SAMPLE: ${{ runner.temp }}/mica-architecture.docx
         run: |
           bash scripts/ci-container-stack.sh up
           bash scripts/web-entry-cache-check.sh http://127.0.0.1
@@ -484,6 +486,13 @@ jobs:
             (cd e2e && npx playwright install-deps chromium)
           fi
           node e2e/web_e2e.mjs --base http://127.0.0.1 --email e2e@mica.test --password E2ePassword123! --register
+      - name: Preserve mobile Word export for desktop acceptance
+        uses: actions/upload-artifact@v6
+        with:
+          name: word-export-${{ inputs.source_sha || github.sha }}
+          path: ${{ runner.temp }}/mica-architecture.docx
+          if-no-files-found: error
+          retention-days: 1
       - name: Dump CI stack logs on failure
         if: failure()
         run: bash scripts/ci-container-stack.sh logs 120 || true

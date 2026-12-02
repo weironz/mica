@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
+import { verifyWordExport } from './word_export.mjs';
 
 // Both fixtures are wider than a phone. The equation reproduces the reported
 // two-socket, 64-core calculation including the Chinese labels at either end.
@@ -103,6 +104,7 @@ export async function verifyResponsiveGraphics(desktop, opts, headers, signInOnP
     }
     await desktop.getByTestId('math-preview-btn').click();
     await expect(desktop.getByTestId('math-latex-input')).toBeVisible();
+    await verifyWordExport(phone, opts.base, headers, workspace.id);
   } finally {
     await mobile.close();
   }

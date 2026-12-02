@@ -14,6 +14,7 @@
 
 ### 导出能力
 - **`CAP-15-01` 单页多格式导出**：页面 `⋯` 菜单支持导出为：
+  - **Word（`.docx`）**：在「导出为 Word」中保存当前页。标题可用于 Word 导航，正文和表格可以继续编辑。普通图片随文件携带；Mermaid、画板和公式使用 Mica 的渲染结果，以图片嵌入，宽图和长公式按版心等比缩放。接收方可离线查看。若导出时无法取得图像，向用户提示失败，以便补齐资源后重试。
   - **ZIP（含图片资源）**：标准 Markdown 正文 + 相对路径图片附件包；文档内的 `mica-board` 画板自动渲染为**自包含矢量 `.svg`**（内嵌 `<metadata id="mica-board-v1">` Base64 源码）写入 `assets/`，正文改为标准 `![画板标题](assets/xxx.svg)` 方便外部工具直接预览。
   - **独立 Markdown（`.md`）**：单文件无伴生 `assets/` 目录时，保留标准围栏代码块 ` ```mica-board `，避免死链且保证数据完整。
   - **独立 HTML**：Warm-Paper 排版样式、自动转义标题、内嵌样式可离线浏览器打开，画板与 Mermaid 无头渲染为内联 `<svg>`。
@@ -37,7 +38,7 @@
 
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| `CAP-15-01` 单页 ZIP / HTML / PDF 导出 | P0 | 桌面/Web | ✅ | `transfer::tests::standalone_html_wraps_warm_paper_document_and_escapes_title` + `html_and_workspace_bundle_export_round_trip` |
+| `CAP-15-01` 单页 Word / ZIP / HTML / PDF 导出 | P0 | 桌面/Web | ✅ | `e2e/word_export.mjs`、`transfer::tests::standalone_html_wraps_warm_paper_document_and_escapes_title`、`html_and_workspace_bundle_export_round_trip` |
 | `CAP-15-02` 文件夹/工作区 `.mica.zip` 与 Markdown ZIP 导出 | P0 | 桌面/Web | ✅ | `transfer::tests::mica_zip_backup_and_markdown_zip_round_trip` |
 | `CAP-15-03` Markdown / 文件夹 / ZIP / Notion 导入 | P0 | 桌面/Web | ✅ | `transfer::tests::import_folder_walks_nested_markdown_and_wraps_root` + `markdown_export_and_import_round_trip` |
 | `CAP-15-04` CommonMark / GFM Round-Trip 记分牌 | P0 | 全端/后端 | ✅ | `crates/md-core` 测试套件与 [commonmark-scoreboard.md](../architecture/commonmark-scoreboard.md) |
