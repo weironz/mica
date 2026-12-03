@@ -986,6 +986,23 @@ impl CloudConnector {
     Ok(())
   }
 
+  /// Create exactly one Markdown page for this authenticated operation.
+  pub(crate) async fn create_plugin_page(
+    &self,
+    workspace: Uuid,
+    request: &mica_api_types::page_creation::CreateRequest,
+  ) -> Result<mica_api_types::page_creation::CreateOutcome, String> {
+    let body = serde_json::to_value(request).map_err(|e| e.to_string())?;
+    let raw = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace}/extension-pages"),
+        &body,
+        VIEWS_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+  }
+
   /// Fetch a page of projected metadata under the current workspace grant.
   pub(crate) async fn page_summaries(
     &self,

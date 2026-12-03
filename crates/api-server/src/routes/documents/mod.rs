@@ -198,12 +198,25 @@ pub(crate) async fn insert_page(
   user_id: Uuid,
   page: InsertPage<'_>,
 ) -> ApiResult<(DocumentRecord, View)> {
+  let source = page.source;
+  let mut tx = db.begin().await?;
+  let created = insert_page_tx(&mut tx, workspace_id, user_id, page).await?;
+  tx.commit().await?;
+  crate::metrics::METRICS.record_page_created(source);
+  Ok(created)
+}
+
+async fn insert_page_tx(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  workspace_id: Uuid,
+  user_id: Uuid,
+  page: InsertPage<'_>,
+) -> ApiResult<(DocumentRecord, View)> {
   let initial_words = mica_core::word_count::count_blocks(&page.seed.blocks)
     .words
     .min(i32::MAX as u64) as i32;
   let source = page.source;
 
-  let mut tx = db.begin().await?;
   let document = sqlx::query_as::<_, DocumentRecord>(
     r#"
       INSERT INTO documents (workspace_id, root_block_id, created_by)
@@ -214,12 +227,12 @@ pub(crate) async fn insert_page(
   .bind(workspace_id)
   .bind(&page.seed.root_block_id)
   .bind(user_id)
-  .fetch_one(&mut *tx)
+  .fetch_one(&mut **tx)
   .await?;
 
-  mica_app_core::sync::seed_base_tx(&mut tx, document.id, page.seed).await?;
+  mica_app_core::sync::seed_base_tx(tx, document.id, page.seed).await?;
   mica_app_core::sync::record_writing_activity_tx(
-    &mut tx,
+    tx,
     user_id,
     workspace_id,
     document.id,
@@ -250,11 +263,9 @@ pub(crate) async fn insert_page(
   .bind(Uuid::now_v7().to_string())
   .bind(user_id)
   .bind(page.icon)
-  .fetch_one(&mut *tx)
+  .fetch_one(&mut **tx)
   .await?;
 
-  tx.commit().await?;
-  crate::metrics::METRICS.record_page_created(source);
   Ok((document, view))
 }
 
@@ -767,6 +778,10 @@ mod images;
 mod search;
 mod share;
 mod summaries;
+mod creation;
+#[cfg(test)]
+mod creation_pg_tests;
+pub use creation::create_for_extension;
 #[cfg(test)]
 mod summary_pg_tests;
 pub use summaries::list_page_summaries;

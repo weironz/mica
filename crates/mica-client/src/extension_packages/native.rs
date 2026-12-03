@@ -46,7 +46,6 @@ impl Backend {
     write: bool,
     f: impl FnOnce(&mut Registry) -> Result<T, String>,
   ) -> Result<T, String> {
-    use rusqlite::OptionalExtension;
     let mut conn = self.connection()?;
     let behavior = if write {
       TransactionBehavior::Immediate
@@ -56,16 +55,7 @@ impl Backend {
     let tx = conn
       .transaction_with_behavior(behavior)
       .map_err(|e| e.to_string())?;
-    let raw: Option<String> = tx
-      .query_row("SELECT state FROM registry WHERE id=1", [], |r| r.get(0))
-      .optional()
-      .map_err(|e| e.to_string())?;
-    let mut reg: Registry = raw
-      .as_deref()
-      .map(serde_json::from_str)
-      .transpose()
-      .map_err(|e| format!("扩展库损坏：{e}"))?
-      .unwrap_or_default();
+    let mut reg = read_registry(&tx)?;
     let output = f(&mut reg)?;
     if write {
       let updated = reg.encode()?;
@@ -79,4 +69,36 @@ impl Backend {
     tx.commit().map_err(|e| e.to_string())?;
     Ok(output)
   }
+
+  /// Keep other processes from committing a revocation while the caller
+  /// verifies its grant and commits the separate device-vault transaction.
+  /// This database is only locked and read. Releasing it never has to commit
+  /// secondary state after the effect has become durable.
+  pub(super) fn with_locked_snapshot<T>(
+    &self,
+    f: impl FnOnce(&Registry) -> Result<T, String>,
+  ) -> Result<T, String> {
+    let mut conn = self.connection()?;
+    let lock = conn
+      .transaction_with_behavior(TransactionBehavior::Immediate)
+      .map_err(|e| e.to_string())?;
+    let snapshot = read_registry(&lock)?;
+    f(&snapshot)
+  }
+}
+
+fn read_registry(tx: &rusqlite::Transaction<'_>) -> Result<Registry, String> {
+  use rusqlite::OptionalExtension;
+  let raw: Option<String> = tx
+    .query_row("SELECT state FROM registry WHERE id=1", [], |r| r.get(0))
+    .optional()
+    .map_err(|e| e.to_string())?;
+  Ok(
+    raw
+      .as_deref()
+      .map(serde_json::from_str)
+      .transpose()
+      .map_err(|e| format!("扩展库损坏：{e}"))?
+      .unwrap_or_default(),
+  )
 }

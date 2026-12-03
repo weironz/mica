@@ -66,6 +66,8 @@ struct Registry {
   settings: BTreeMap<String, serde_json::Value>,
   #[serde(default)]
   executables_disabled: bool,
+  #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+  creations: BTreeMap<uuid::Uuid, access::creation::PendingCreation>,
 }
 
 impl Registry {
@@ -224,6 +226,7 @@ impl PackageStore {
         if clear_settings {
           r.settings.remove(&id);
         }
+        r.creations.retain(|_, intent| intent.package != id);
         r.packages.remove(&id);
         Ok(())
       })

@@ -1,5 +1,6 @@
 //! Local host authorization. The persistent decision is taken inside the package
 //! storage transaction. UI delivery has a separate, synchronous session check.
+pub mod creation;
 pub mod guest;
 #[path = "access/summaries.rs"]
 pub mod summaries;

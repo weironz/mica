@@ -745,6 +745,34 @@ impl VaultStore {
     }
   }
 
+  #[cfg(not(target_arch = "wasm32"))]
+  pub(crate) fn create_plugin_page(
+    &self,
+    workspace: Uuid,
+    granted_folder: Option<Uuid>,
+    page: &mica_api_types::page_creation::NewPage,
+    digest: &str,
+    commit: impl FnOnce(rusqlite::Transaction<'_>) -> Result<(), String>,
+  ) -> Result<mica_api_types::page_creation::CreateOutcome, String> {
+    let document = doc_from_markdown(&page.markdown, Some(self.client_id));
+    let (view_id, document_id) = self.lock_store()?.create_page_once(
+      mica_core::page_creation::PageCreation {
+        workspace,
+        operation: page.operation,
+        folder: page.folder,
+        granted_folder,
+        title: &page.title,
+        digest,
+        document: &document,
+      },
+      commit,
+    )?;
+    Ok(mica_api_types::page_creation::CreateOutcome {
+      view_id,
+      document_id,
+    })
+  }
+
   /// Mirror an authoritative cloud view list for `(origin, ws_id)` into the local
   /// vault: removes stale rows belonging to `(origin, ws_id)` that are absent from
   /// `views`, then upserts folders before pages so parent references stay valid.
