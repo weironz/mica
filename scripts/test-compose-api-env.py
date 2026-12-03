@@ -59,7 +59,7 @@ def check_child_reaping(env: dict[str, str]) -> None:
         )
         if json.loads(result.stdout)["services"]["api"].get("init") is not True:
             raise AssertionError(f"{compose}: api service must set `init: true`")
-    dockerfile = (ROOT / "deploy" / "Dockerfile.api").read_text()
+    dockerfile = (ROOT / "deploy" / "Dockerfile.api").read_text(encoding="utf-8")
     probe = dockerfile.split("HEALTHCHECK", 1)[1].split("\n\n", 1)[0]
     cmd = probe.split(" CMD ", 1)[1].strip()
     if not cmd.startswith("["):
