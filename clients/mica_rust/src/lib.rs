@@ -354,6 +354,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       })
       .collect();
     if !entries.iter().any(|w| w.id == ws_id) {
+      #[cfg(not(target_arch = "wasm32"))]
+      if let Err(error) = vault.ensure_local_workspace_for_views(ws_id, &ws_name) {
+        eprintln!("保存本地工作区 {ws_id} 失败：{error}");
+      }
       entries.insert(
         0,
         WorkspaceEntry {

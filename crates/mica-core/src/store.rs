@@ -2220,6 +2220,21 @@ impl LocalStore {
     Ok(rows)
   }
 
+  /// Materialize the workspace UUID used by the desktop starter tree and older local vaults.
+  /// An existing name/order wins, and deleting the tree prevents a late startup from restoring it.
+  pub fn ensure_local_workspace_for_views(&self, id: &str, name: &str) -> Result<(), StoreError> {
+    self.conn.execute(
+      "INSERT INTO local_workspace(origin,id,name,position,role)
+       SELECT 'local',?1,?2,
+         (SELECT printf('%010d', COALESCE(MAX(CAST(position AS INTEGER)),0)+10)
+          FROM local_workspace WHERE origin='local'), 'owner'
+       WHERE EXISTS(SELECT 1 FROM local_view WHERE origin='local' AND workspace_id=?1)
+       ON CONFLICT(origin,id) DO NOTHING",
+      params![id, name],
+    )?;
+    Ok(())
+  }
+
   /// Upsert a workspace (create / rename / reorder).
   pub fn save_workspace(&self, w: &LocalWorkspace) -> Result<(), StoreError> {
     self.conn.execute(

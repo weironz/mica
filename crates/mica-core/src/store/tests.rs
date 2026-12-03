@@ -337,6 +337,52 @@ fn view(id: &str, parent: Option<&str>, name: &str, pos: &str) -> LocalView {
 }
 
 #[test]
+fn starter_workspace_metadata_preserves_renames_and_deletions() {
+  let store = LocalStore::open_in_memory().unwrap();
+  let id = uuid::Uuid::new_v4().to_string();
+  store
+    .save_view(&LocalView {
+      workspace_id: id.clone(),
+      ..view("starter", None, "Note", "0000000010")
+    })
+    .unwrap();
+  store
+    .ensure_local_workspace_for_views(&id, "Knowledge")
+    .unwrap();
+  let mut ws = store
+    .list_workspaces("local")
+    .unwrap()
+    .into_iter()
+    .find(|w| w.id == id)
+    .unwrap();
+  assert_eq!(ws.name, "Knowledge");
+  ws.name = "Renamed".into();
+  ws.position = "0000000090".into();
+  store.save_workspace(&ws).unwrap();
+  store
+    .ensure_local_workspace_for_views(&id, "Knowledge")
+    .unwrap();
+  let existing = store
+    .list_workspaces("local")
+    .unwrap()
+    .into_iter()
+    .find(|w| w.id == id)
+    .unwrap();
+  assert_eq!((existing.name, existing.position), (ws.name, ws.position));
+  store.delete_workspace("local", &id).unwrap();
+  store
+    .ensure_local_workspace_for_views(&id, "Knowledge")
+    .unwrap();
+  assert!(
+    !store
+      .list_workspaces("local")
+      .unwrap()
+      .iter()
+      .any(|w| w.id == id)
+  );
+}
+
+#[test]
 fn views_crud_and_tree_fields() {
   let store = LocalStore::open_in_memory().unwrap();
   // v1 is a folder: only folders hold children (ensure_valid_parent).

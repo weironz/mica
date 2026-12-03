@@ -44,7 +44,9 @@ fn extension_settings_local_package_lifecycle() {
   config.viewport = size(px(1280.), px(820.));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
-  app.wait_for("id:open-settings-btn").unwrap();
+  app
+    .wait_for_within("id:open-settings-btn", std::time::Duration::from_secs(30))
+    .unwrap();
   app.press("id:new-page-btn").unwrap();
   app.wait_for("新页面").unwrap();
   app.type_text("id:mica-rich-editor", "空命令列表").unwrap();
@@ -145,11 +147,13 @@ fn reading_workflow_runs_the_installed_guest_and_undoes_the_proposal() {
     include_bytes!("../../../../examples/extensions/reading-workflow.micaext"),
   )
   .unwrap();
-  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaApp>());
   config.viewport = size(px(1360.), px(1040.));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
-  app.wait_for("id:open-settings-btn").unwrap();
+  app
+    .wait_for_within("id:open-settings-btn", std::time::Duration::from_secs(30))
+    .unwrap();
   app.press("id:open-settings-btn").unwrap();
   app.press("id:settings-tab-extensions").unwrap();
   app.wait_for("尚未安装扩展").unwrap();
@@ -225,7 +229,20 @@ fn reading_workflow_runs_the_installed_guest_and_undoes_the_proposal() {
   app.wait_for(create).unwrap();
   app.press(create).unwrap();
   // This is the title in the real folder tree. The current note contains different text.
-  app.wait_for("读书笔记").unwrap();
+  app
+    .wait_for_within("读书笔记", std::time::Duration::from_secs(15))
+    .unwrap();
+  let vault = mica_client::storage::VaultStore::open_default();
+  let pages: Vec<_> = vault
+    .list_views(mica_client::storage::DEFAULT_ORIGIN)
+    .into_iter()
+    .filter(|v| v.name == "读书笔记")
+    .collect();
+  assert_eq!(pages.len(), 1);
+  let markdown = vault
+    .load_markdown(mica_client::storage::DEFAULT_ORIGIN, pages[0].object_id)
+    .unwrap();
+  assert!(markdown.contains("## 摘录") && markdown.contains("## 阅读感想"));
 }
 
 #[test]

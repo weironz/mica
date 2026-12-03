@@ -1324,6 +1324,14 @@ impl VaultStore {
 
   // ── Workspaces ──────────────────────────────────────────────────────────
 
+  #[cfg(not(target_arch = "wasm32"))]
+  pub fn ensure_local_workspace_for_views(&self, id: Uuid, name: &str) -> Result<(), String> {
+    self
+      .lock_store()?
+      .ensure_local_workspace_for_views(&id.to_string(), name)
+      .map_err(|e| e.to_string())
+  }
+
   /// Persist a workspace name under `origin` (creating or updating the
   /// workspace record in SQLite / memory and prefs).
   pub fn save_workspace_name(&self, origin: &str, ws_id: Uuid, name: &str) -> Result<(), String> {
