@@ -12,4 +12,4 @@ fn handle(request: &Value) -> Option<Value> {
 mica_plugin_sdk::export_guest!(handle);
 ```
 
-The [calendar sample](../../../examples/plugins/calendar) uses the SDK with two views in one package. The [extension contract](../../../contracts/plugins/v1/runtime.md) defines the request fields, results, permissions and resource limits.
+For a large result tree or a page of metadata, use `mica_plugin_sdk::export_guest!(json_bytes = handler)` with a `fn handler(request: &[u8]) -> Vec<u8>`. Deserialize the fields you use into Serde types, check `api_version` and `kind`, then serialize the typed result directly to UTF-8 JSON. The adapter still owns both buffers. The [calendar sample](../../../examples/plugins/calendar) uses this form to build both of its views. The [extension contract](../../../contracts/plugins/v1/runtime.md) defines the request fields, results, permissions and resource limits.

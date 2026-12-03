@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 mica-plugin-sdk = { path = "../../../sdk/plugins/rust" }
+serde = { version = "1", features = ["derive"] }
 
 [profile.release]
 opt-level = "s"
