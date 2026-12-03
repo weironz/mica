@@ -692,12 +692,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       if let Ok(mut c) = shared.try_borrow_mut() {
         cloud_sync::adopt_rotation(&mut c, server, spent, rotated);
       }
-      if allow_local {
-        cloud_sync::persist_rotation_if_owned(&vault_rot, server, rotated);
+      if allow_local && let Some(spent) = spent {
+        cloud_sync::persist_rotation_if_owned(&vault_rot, server, spent, rotated);
       }
     }));
   }
   let auth_gen = signal(0u64);
+  let active_auth_epoch = signal(None);
   let probe_gen = signal(0u64);
   let check_gen = signal(0u64);
   let cloud_load_gen = signal(0u64);
@@ -804,8 +805,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     doc_sync_badge,
     doc_loading,
     doc_load_error,
-    allow_local,
-    account_email,
   );
   // Share the local caret with peers in the same document room (their
   // positions arrive in `presence_users`). Only real moves are sent; the
@@ -829,12 +828,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       }
     });
   }
-  let views_watcher = doc_sync_session::ViewsWsWatcher::new(
-    vault.clone(),
-    cloud_connector.clone(),
-    allow_local,
-    account_email,
-  );
+  let views_watcher = doc_sync_session::ViewsWsWatcher::new(cloud_connector.clone());
   type CloudExpiredSlot = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
   let on_cloud_expired_slot: CloudExpiredSlot = Rc::new(RefCell::new(None));
 
@@ -860,7 +854,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
 
     let schedule_cloud_patch = {
       let cc_c = cc_p.clone();
-      let vault_c = vault_p.clone();
       let ds_c = ds_p.clone();
       let br_c = bridge.clone();
       Rc::new(move |orig: String, ws_id: Uuid, doc_id: Uuid, md: String| {
@@ -873,12 +866,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         {
           let epoch = doc_save_gen.get_untracked().wrapping_add(1);
           doc_save_gen.set(epoch);
-          let (cc_a, v_a, srv_req, email_req) = (
-            cc_c.clone(),
-            vault_c.clone(),
-            server_url.get_untracked(),
-            account_email.get_untracked(),
-          );
+          let cc_a = cc_c.clone();
           app_owner.run(move || {
             spawn(async move {
               timer(std::time::Duration::from_millis(600)).await;
@@ -889,21 +877,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 return;
               }
               let mut conn = cc_a.borrow().clone();
-              let res = cloud_sync::push_cloud_document(&mut conn, ws_id, doc_id, &md)
-                .await
-                .map(|r| (conn, r));
+              let res = cloud_sync::push_cloud_document(&mut conn, ws_id, doc_id, &md).await;
               if active_origin.get_untracked() != orig {
                 return;
               }
-              match res {
-                Ok((conn, rot)) if rot.is_some() => {
-                  *cc_a.borrow_mut() = conn;
-                  if allow_local {
-                    cloud_sync::persist_refreshed_tokens(&v_a, &srv_req, &email_req, rot);
-                  }
-                }
-                Ok(_) => {}
-                Err(err) => cloud_status.set(format!("云端保存失败：{err}")),
+              if let Err(err) = res {
+                cloud_status.set(format!("云端保存失败：{err}"));
               }
             });
           });
@@ -1238,26 +1217,25 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             doc_id,
             account_name.get_untracked(),
           );
+          let auth_epoch = active_auth_epoch.get_untracked();
           let fetch_epoch = doc_fetch_gen.get_untracked().wrapping_add(1);
           doc_fetch_gen.set(fetch_epoch);
           let dirty_snap = doc_dirty_gen.get_untracked();
-          let (cc_a, docs_a, v_a, br_a, tree_a, ds_a, exp_a) = (
+          let (cc_a, docs_a, br_a, tree_a, ds_a, exp_a) = (
             cc.clone(),
             docs.clone(),
-            v.clone(),
             br.clone(),
             tree_ref.clone(),
             ds.clone(),
             exp_slot.clone(),
           );
-          let email_req = account_email.get_untracked();
           app_owner.run(move || {
           spawn(async move {
             let mut conn = cc_a.borrow().clone();
             let res = cloud_sync::fetch_cloud_document(&mut conn, ws_id, doc_id)
-              .await
-              .map(|(m, r)| (conn, m, r));
-            if doc_fetch_gen.get_untracked() != fetch_epoch
+              .await;
+            if active_auth_epoch.get_untracked() != auth_epoch
+              || doc_fetch_gen.get_untracked() != fetch_epoch
               || active_origin.get_untracked() != orig
               || active_workspace_id.get_untracked() != ws_id
               || active_doc.get_untracked() != Some(doc_id)
@@ -1266,14 +1244,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             }
             doc_loading.set(false);
             match res {
-              Ok((conn, remote_md, rot)) => {
+              Ok((remote_md, _)) => {
                 doc_load_error.set(None);
-                if rot.is_some() {
-                  *cc_a.borrow_mut() = conn;
-                  if allow_local {
-                    cloud_sync::persist_refreshed_tokens(&v_a, &srv_req, &email_req, rot);
-                  }
-                }
                 docs_a.borrow_mut().insert(doc_id, remote_md.clone());
                 if !ds_a.is_ready_for(&orig, ws_id, doc_id)
                   && doc_dirty_gen.get_untracked() == dirty_snap
@@ -1289,7 +1261,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 ));
               }
               Err(err) => {
-                if CloudConnector::is_unauthorized_error(&err) {
+                if cloud_sync::is_session_expired_error(&err) {
                   if let Some(cb) = exp_a.borrow().clone() {
                     cb(srv_req);
                   }
@@ -1460,6 +1432,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     is_cloud_signed_in,
     cloud_status,
     auth_gen,
+    active_auth_epoch,
     cloud_load_gen,
     views_refresh_gen: signal(0u64),
     pending_view_ops: Rc::new(RefCell::new(cloud_sync::PendingViewOps::default())),
@@ -2868,7 +2841,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_save_snapshot: on_save_snapshot.clone(),
     on_share: {
       let cc = cloud_connector.clone();
-      let v = vault.clone();
       let share_fetch_gen = signal(0u64);
       Rc::new(move || {
         share_error.set(None);
@@ -2886,10 +2858,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         }
         if let Some(doc_id) = active_doc.get_untracked() {
           let ws_id = active_workspace_id.get_untracked();
-          let srv_req = server_url.get_untracked();
-          let email_req = account_email.get_untracked();
           let cc_a = cc.clone();
-          let v_a = v.clone();
           let epoch = share_fetch_gen.get_untracked().wrapping_add(1);
           share_fetch_gen.set(epoch);
           share_loading.set(true);
@@ -2899,8 +2868,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
               let res = cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
                 c.get_share(ws_id, doc_id).await
               })
-              .await
-              .map(|(st, rot)| (conn, st, rot));
+              .await;
               if share_fetch_gen.get_untracked() != epoch {
                 return;
               }
@@ -2910,13 +2878,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 return;
               }
               match res {
-                Ok((conn, st, rot)) => {
-                  if rot.is_some() {
-                    *cc_a.borrow_mut() = conn;
-                    if allow_local {
-                      cloud_sync::persist_refreshed_tokens(&v_a, &srv_req, &email_req, rot);
-                    }
-                  }
+                Ok((st, _)) => {
                   share_enabled.set(st.shared);
                   share_token.set(st.token);
                   share_error.set(None);
@@ -3077,7 +3039,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     server_url,
     cloud_status,
     export_preview,
-    account_id,
     account_email,
     account_name,
     account_avatar_version,
@@ -3086,7 +3047,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     is_cloud_signed_in,
     trashed_views: trashed_views_sig,
     live_views: live_views_sig,
-    auth_gen,
     check_gen,
     settings_modal_open,
     account_menu_open,
@@ -3380,15 +3340,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
 
   let share_state = build_share_dialog_state(ShareModalCtx {
     app_owner,
-    allow_local,
-    vault: vault.clone(),
     cloud_connector: cloud_connector.clone(),
     active_origin,
     active_workspace_id,
     active_doc,
     is_cloud_signed_in,
     server_url,
-    account_email,
     open: share_modal_open,
     loading: share_loading,
     busy: share_busy,
@@ -3967,7 +3924,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       modals,
       is_cloud_signed_in,
       server_url,
-      account_email,
       active_origin,
       active_workspace_id,
       workspace_name,

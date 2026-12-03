@@ -136,6 +136,15 @@ impl RotatedSession {
     );
   }
 
+  fn apply_peer_result(&self, conn: &mut CloudConnector) -> (String, String) {
+    // A waiter may resume after another successful rotation on this same login.
+    if !conn.adopt_latest_rotation() {
+      self.apply_to(conn);
+      conn.record_rotation();
+    }
+    RotatedSession::from_connector(conn).token_pair()
+  }
+
   fn token_pair(&self) -> (String, String) {
     (
       self.access_token.clone(),
@@ -155,7 +164,11 @@ impl RefreshKey {
     let server_url = canonicalize_cloud_url(conn.base_url());
     let token_key = match conn.refresh_token() {
       Some(rt) => rt.to_string(),
-      None => format!("__cookie__:{}", conn.access_token().unwrap_or("")),
+      None => format!(
+        "__cookie__:{}:{}",
+        conn.session_id(),
+        conn.access_token().unwrap_or("")
+      ),
     };
     Self {
       server_url,
@@ -277,7 +290,7 @@ thread_local! {
   static ROTATION_SINK: RefCell<Option<RotationSink>> = const { RefCell::new(None) };
 }
 
-/// Receives every successful native refresh-token rotation as
+/// Receives every successful refresh-token rotation as
 /// `(canonical server, spent refresh token, connector holding the new pair)`,
 /// whichever task led it.
 ///
@@ -289,15 +302,14 @@ thread_local! {
 /// themselves, and several paths dropped them (retry after refresh failed, the
 /// active origin changed mid-request, bootstrap failed after refreshing). The
 /// sink makes write-back independent of what the caller does with the result.
-pub(crate) type RotationSink = Rc<dyn Fn(&str, &str, &CloudConnector)>;
+pub(crate) type RotationSink = Rc<dyn Fn(&str, Option<&str>, &CloudConnector)>;
 
 /// Install the app's [`RotationSink`] (once, at startup).
 pub(crate) fn set_rotation_sink(sink: RotationSink) {
   ROTATION_SINK.with(|s| *s.borrow_mut() = Some(sink));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn notify_rotation(server: &str, spent_refresh: &str, rotated: &CloudConnector) {
+fn notify_rotation(server: &str, spent_refresh: Option<&str>, rotated: &CloudConnector) {
   let sink = ROTATION_SINK.with(|s| s.borrow().clone());
   if let Some(sink) = sink {
     sink(server, spent_refresh, rotated);
@@ -310,11 +322,12 @@ fn notify_rotation(server: &str, spent_refresh: &str, rotated: &CloudConnector) 
 pub(crate) fn adopt_rotation(
   shared: &mut CloudConnector,
   server: &str,
-  spent_refresh: &str,
+  spent_refresh: Option<&str>,
   rotated: &CloudConnector,
 ) -> bool {
   if canonicalize_cloud_url(shared.base_url()) != server
-    || shared.refresh_token() != Some(spent_refresh)
+    || !shared.same_session(rotated)
+    || shared.refresh_token() != spent_refresh
   {
     return false;
   }
@@ -324,19 +337,21 @@ pub(crate) fn adopt_rotation(
 
 /// Persist `rotated`'s pair over the vault's saved credential for `server`.
 ///
-/// Only while a credential for that server still exists (logout and expiry
-/// clear it, so a late rotation cannot resurrect a signed-out session) and
-/// belongs to the same account. The saved refresh token is deliberately NOT
-/// required to equal the spent one: a vault left behind by an earlier dropped
-/// rotation must be able to catch up, or it stays a guaranteed replay.
+/// Match the consumed credential, including for a new login to the same account.
+/// A late completion can only replace the credential it actually spent.
 pub(crate) fn persist_rotation_if_owned(
   vault: &VaultStore,
   server: &str,
+  spent_refresh: &str,
   rotated: &CloudConnector,
 ) -> bool {
-  let Some((email, account_id, _, _)) = vault.saved_server_credential_record(server) else {
+  let Some((email, account_id, _, saved_refresh)) = vault.saved_server_credential_record(server)
+  else {
     return false;
   };
+  if saved_refresh != spent_refresh {
+    return false;
+  }
   if let Some(uid) = rotated.user_id()
     && !uid.is_empty()
     && !account_id.is_empty()
@@ -370,19 +385,16 @@ pub fn clear_refresh_gate_for_server(server_url: &str) {
 pub async fn refresh_session_single_flight(
   conn: &mut CloudConnector,
 ) -> Result<(String, String), String> {
+  if conn.adopt_latest_rotation() {
+    return Ok(RotatedSession::from_connector(conn).token_pair());
+  }
   let key = RefreshKey::from_connector(conn);
   let gate = REFRESH_GATE.with(Rc::clone);
   match RefreshGate::acquire(&gate, key, refresh_now_ms()) {
-    RefreshAcquire::Cached(rot) => {
-      rot.apply_to(conn);
-      Ok(rot.token_pair())
-    }
-    RefreshAcquire::Wait(fut) => {
-      let rot = fut.await?;
-      rot.apply_to(conn);
-      Ok(rot.token_pair())
-    }
+    RefreshAcquire::Cached(rot) => Ok(rot.apply_peer_result(conn)),
+    RefreshAcquire::Wait(fut) => Ok(fut.await?.apply_peer_result(conn)),
     RefreshAcquire::Leader(guard) => {
+      let spent_refresh = conn.refresh_token().map(str::to_owned);
       #[cfg(target_arch = "wasm32")]
       let refresh_res = {
         let before_ms = crate::web_runtime::web_last_refresh_ms();
@@ -410,16 +422,16 @@ pub async fn refresh_session_single_flight(
         })
       };
       #[cfg(not(target_arch = "wasm32"))]
-      let spent_refresh = conn.refresh_token().map(str::to_string);
-      #[cfg(not(target_arch = "wasm32"))]
       let refresh_res = conn.refresh_session().await;
 
       match refresh_res {
         Ok(()) => {
-          #[cfg(not(target_arch = "wasm32"))]
-          if let Some(spent) = spent_refresh.as_deref() {
-            notify_rotation(&canonicalize_cloud_url(conn.base_url()), spent, conn);
-          }
+          conn.record_rotation();
+          notify_rotation(
+            &canonicalize_cloud_url(conn.base_url()),
+            spent_refresh.as_deref(),
+            conn,
+          );
           let rot = RotatedSession::from_connector(conn);
           let pair = rot.token_pair();
           guard.complete(Ok(rot));
@@ -434,33 +446,29 @@ pub async fn refresh_session_single_flight(
   }
 }
 
-/// Refresh a shared `CloudConnector` via single-flight deduplication and persist
-/// rotated tokens into `vault` on desktop.
+/// Handle an authenticated WebSocket handshake's 401 or an expired-token close.
 pub async fn refresh_shared_connector(
   cloud_connector: &Rc<RefCell<CloudConnector>>,
-  vault: &VaultStore,
-  allow_local: bool,
-  server_url: &str,
-  email: &str,
 ) -> Result<(String, String), String> {
   let mut conn = cloud_connector.borrow().clone();
-  let stale_access = conn.access_token().map(str::to_string);
-  let stale_server = canonicalize_cloud_url(conn.base_url());
-  let rotated = refresh_session_single_flight(&mut conn).await?;
-  {
-    let mut current = cloud_connector.borrow_mut();
-    // Ownership check after `.await`: only commit if the active connector still
-    // points to the same server and hasn't already been replaced by a newer login.
-    if canonicalize_cloud_url(current.base_url()) == stale_server
-      && current.access_token().map(str::to_string) == stale_access
-    {
-      *current = conn;
-    }
+  if legacy_access_only(&conn) {
+    return Err(ACCESS_ONLY_SESSION_EXPIRED.to_string());
   }
-  if allow_local {
-    persist_refreshed_tokens(vault, server_url, email, Some(rotated.clone()));
-  }
-  Ok(rotated)
+  refresh_session_single_flight(&mut conn).await
+}
+
+const ACCESS_ONLY_SESSION_EXPIRED: &str = "云端拒绝了登录凭证，且此会话没有刷新凭证";
+
+fn legacy_access_only(conn: &CloudConnector) -> bool {
+  !cfg!(target_arch = "wasm32") && conn.refresh_token().is_none() && conn.access_token().is_some()
+}
+
+/// A resource's own 401 after a successful rotation does not invalidate the login.
+pub(crate) fn is_session_expired_error(err: &str) -> bool {
+  err == ACCESS_ONLY_SESSION_EXPIRED
+    || err
+      .strip_prefix("token refresh failed: ")
+      .is_some_and(|e| CloudConnector::error_http_status(e) == Some(401))
 }
 
 /// Execute async `op` against `conn`; if the server responds with HTTP 401 and
@@ -474,6 +482,7 @@ where
   F: Fn(CloudConnector) -> Fut,
   Fut: std::future::Future<Output = Result<T, String>>,
 {
+  conn.adopt_latest_rotation();
   match op(conn.clone()).await {
     Ok(val) => Ok((val, None)),
     Err(err)
@@ -483,6 +492,11 @@ where
       let rotated = refresh_session_single_flight(conn).await?;
       let val = op(conn.clone()).await?;
       Ok((val, Some(rotated)))
+    }
+    Err(err)
+      if legacy_access_only(conn) && CloudConnector::error_http_status(&err) == Some(401) =>
+    {
+      Err(ACCESS_ONLY_SESSION_EXPIRED.to_string())
     }
     Err(err) => Err(err),
   }
@@ -639,20 +653,6 @@ pub async fn push_cloud_document(
   Ok(rotated)
 }
 
-/// Persist rotated `(access_token, refresh_token)` back into the local vault.
-pub fn persist_refreshed_tokens(
-  vault: &VaultStore,
-  origin: &str,
-  email: &str,
-  tokens: Option<(String, String)>,
-) {
-  if let Some((access, refresh)) = tokens
-    && !access.trim().is_empty()
-  {
-    let _ = vault.save_server_credential_with_refresh(origin, email, &access, &refresh);
-  }
-}
-
 /// Coordinates in-flight optimistic view mutations (delete, batch-trash,
 /// rename, reorder, empty-trash) against incoming `/ws/.../views` refresh
 /// broadcasts so an intermediate `GET /views` can never resurrect newly deleted
@@ -803,6 +803,8 @@ pub(crate) struct CloudSessionHandles {
   pub account_avatar_version: Signal<Option<String>>,
   pub avatar_cache_bust_rev: Signal<u64>,
   pub is_cloud_signed_in: Signal<bool>,
+  /// Login attempt that published the current shared connector.
+  pub active_auth_epoch: Signal<Option<u64>>,
   pub cloud_status: Signal<String>,
   pub auth_gen: Signal<u64>,
   pub cloud_load_gen: Signal<u64>,
@@ -905,6 +907,20 @@ impl CloudSessionHandles {
       creds.retain(|(o, _)| canonicalize_cloud_url(o) != origin_to_clear);
       self.signed_in_origins_sig.set(creds);
     }
+    // A pending bootstrap from this login must not publish its old copy after
+    // the rejection. Preserve a newer interactive login that is still pending.
+    if self.active_auth_epoch.get_untracked() == Some(self.auth_gen.get_untracked()) {
+      self
+        .auth_gen
+        .set(self.auth_gen.get_untracked().wrapping_add(1));
+      self.world_busy.set(false);
+    }
+    self.active_auth_epoch.set(None);
+    *self.cloud_connector.borrow_mut() = CloudConnector::new(CloudConfig {
+      server_url: origin_to_clear,
+      access_token: None,
+      email: None,
+    });
     self.doc_sync.close();
     self.views_watcher.stop();
     self.is_cloud_signed_in.set(false);
@@ -971,32 +987,26 @@ impl CloudSessionHandles {
     }
     let cur_ws = self.active_workspace_id.get_untracked();
     let srv_url = self.server_url.get_untracked();
-    let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
+    let auth_epoch = self.active_auth_epoch.get_untracked();
     let h = self.clone();
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
-      let res = with_auto_refresh(&mut conn, op)
-        .await
-        .map(|(_, r)| (conn, r));
+      let res = with_auto_refresh(&mut conn, op).await;
       let ok = res.is_ok();
       if let Some(cb) = on_done {
         cb(ok);
       }
-      if h.active_origin.get_untracked() != orig {
+      if h.active_auth_epoch.get_untracked() != auth_epoch
+        || h.active_origin.get_untracked() != orig
+      {
         return;
       }
       match res {
-        Ok((conn, rot)) if rot.is_some() => {
-          *h.cloud_connector.borrow_mut() = conn;
-          if h.allow_local {
-            persist_refreshed_tokens(&h.vault, &srv_url, &email, rot);
-          }
-        }
         Ok(_) => {}
         Err(err) => {
-          if CloudConnector::is_unauthorized_error(&err) {
+          if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
             let msg = format!("{label}失败：{err}");
@@ -1247,18 +1257,17 @@ impl CloudSessionHandles {
     }
     let refresh_epoch = self.views_refresh_gen.get_untracked().wrapping_add(1);
     self.views_refresh_gen.set(refresh_epoch);
-    let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
     let h = self.clone();
     self.spawn_on_app(async move {
       let res = async {
-        let ((live, trash), rot) = with_auto_refresh(&mut conn, move |c| async move {
+        let ((live, trash), _) = with_auto_refresh(&mut conn, move |c| async move {
           let live = c.list_views(ws_id).await?;
           let trash = c.list_trash(ws_id).await.unwrap_or_default();
           Ok((live, trash))
         })
         .await?;
-        Ok::<_, String>((conn, merge_live_and_trash(live, trash, ws_id), rot))
+        Ok::<_, String>(merge_live_and_trash(live, trash, ws_id))
       }
       .await;
       if h.views_refresh_gen.get_untracked() != refresh_epoch
@@ -1269,13 +1278,7 @@ impl CloudSessionHandles {
       {
         return;
       }
-      if let Ok((conn, mut merged, rot)) = res {
-        if rot.is_some() {
-          *h.cloud_connector.borrow_mut() = conn;
-          if h.allow_local {
-            persist_refreshed_tokens(&h.vault, &server_url, &email, rot);
-          }
-        }
+      if let Ok(mut merged) = res {
         // Preserve any locally typed, not-yet-flushed title edits so a background
         // `views_changed` refresh never reverts the sidebar or title input mid-edit.
         {
@@ -1395,8 +1398,8 @@ impl CloudSessionHandles {
       .cloud_status
       .set(format!("正在同步云端工作区：{ws_name}…"));
     let srv_url = self.server_url.get_untracked();
-    let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
+    let auth_epoch = self.active_auth_epoch.get_untracked();
     let h = self.clone();
     self.spawn_on_app(async move {
       let res = with_auto_refresh(&mut conn, move |c| async move {
@@ -1404,20 +1407,16 @@ impl CloudSessionHandles {
         let trash = c.list_trash(ws_id).await.unwrap_or_default();
         Ok(merge_live_and_trash(live, trash, ws_id))
       })
-      .await
-      .map(|(views, rot)| (conn, views, rot));
-      if h.cloud_load_gen.get_untracked() != epoch
+      .await;
+      if h.active_auth_epoch.get_untracked() != auth_epoch
+        || h.cloud_load_gen.get_untracked() != epoch
         || h.active_origin.get_untracked() != origin
         || h.active_workspace_id.get_untracked() != ws_id
       {
         return;
       }
       match res {
-        Ok((conn, merged, rot)) => {
-          *h.cloud_connector.borrow_mut() = conn;
-          if h.allow_local {
-            persist_refreshed_tokens(&h.vault, &srv_url, &email, rot);
-          }
+        Ok((merged, _)) => {
           let page_cnt = merged
             .iter()
             .filter(|v| is_page_view(v) && !v.is_deleted)
@@ -1436,7 +1435,7 @@ impl CloudSessionHandles {
         }
         Err(err) => {
           h.doc_loading.set(false);
-          if CloudConnector::is_unauthorized_error(&err) {
+          if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
             let msg = format!("同步云端工作区「{ws_name}」失败：{err}");
@@ -1455,7 +1454,7 @@ impl CloudSessionHandles {
     &self,
     raw_server_url: String,
     email: String,
-    conn: CloudConnector,
+    mut conn: CloudConnector,
     payload: CloudBootstrapPayload,
   ) {
     let server_url = mica_client::normalize_server_url(&raw_server_url)
@@ -1472,8 +1471,12 @@ impl CloudSessionHandles {
       return;
     };
 
+    conn.adopt_latest_rotation();
     let access_tok = conn.access_token().unwrap_or_default().to_string();
     let refresh_tok = conn.refresh_token().unwrap_or_default().to_string();
+    self
+      .active_auth_epoch
+      .set(Some(self.auth_gen.get_untracked()));
     *self.cloud_connector.borrow_mut() = conn;
 
     // Web (`!self.allow_local`) relies strictly on server `HttpOnly` cookies
@@ -1683,10 +1686,22 @@ impl CloudSessionHandles {
       .map(|key| self.vault.list_workspaces(key))
       .unwrap_or_default();
     let preferred_ws = cached_ws.first().map(|(id, _)| *id);
+    let uid_req = (!saved_account_id.trim().is_empty()).then(|| saved_account_id.clone());
+    let mut conn = CloudConnector::new(CloudConfig {
+      server_url: origin.clone(),
+      access_token: (!token.trim().is_empty()).then_some(token),
+      email: Some(email.clone()),
+    })
+    .with_user_id(uid_req)
+    .with_refresh_token((!refresh.trim().is_empty()).then_some(refresh));
     if let Some(ref cache_key) = scoped_cache
       && !cached_ws.is_empty()
       && !interactive
     {
+      // Opening cached views starts document and workspace sockets immediately.
+      // All consumers must share the same restored login before that first open.
+      self.active_auth_epoch.set(Some(auth_epoch));
+      *self.cloud_connector.borrow_mut() = conn.clone();
       self.server_url.set(origin.clone());
       self.selected_cloud_origin.set(origin.clone());
       self.world_active_origin.set(origin.clone());
@@ -1720,18 +1735,8 @@ impl CloudSessionHandles {
     }
 
     let h = self.clone();
-    let origin_req = origin.clone();
-    let email_req = email.clone();
-    let uid_req = (!saved_account_id.trim().is_empty()).then_some(saved_account_id);
     self.spawn_on_app(async move {
       let outcome = async {
-        let mut conn = CloudConnector::new(CloudConfig {
-          server_url: origin_req,
-          access_token: (!token.trim().is_empty()).then_some(token),
-          email: Some(email_req),
-        })
-        .with_user_id(uid_req)
-        .with_refresh_token((!refresh.trim().is_empty()).then_some(refresh));
         if conn.access_token().is_none() {
           let _ = refresh_session_single_flight(&mut conn).await?;
         }
@@ -1745,7 +1750,7 @@ impl CloudSessionHandles {
       match outcome {
         Ok((conn, boot)) => h.apply_bootstrap(origin, email, conn, boot),
         Err(err) => {
-          if CloudConnector::is_unauthorized_error(&err) {
+          if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&origin, interactive);
           } else {
             h.cloud_status.set(format!("连接云端失败：{err}"));
@@ -1819,6 +1824,7 @@ impl CloudSessionHandles {
   /// Leave the cloud world: restore local SQLite workspaces on Desktop, or
   /// clear cloud session & return to the full-screen Cloud Sign-In gate on Web.
   pub(crate) fn logout_to_local(&self) {
+    self.active_auth_epoch.set(None);
     self.doc_sync.close();
     self.views_watcher.stop();
     self
@@ -1997,8 +2003,8 @@ impl CloudSessionHandles {
     in_new_tab: bool,
   ) {
     let srv_url = self.server_url.get_untracked();
-    let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
+    let auth_epoch = self.active_auth_epoch.get_untracked();
     let h = self.clone();
     let is_blank = markdown.is_empty();
     let name_req = name.clone();
@@ -2008,7 +2014,7 @@ impl CloudSessionHandles {
       let _guard = guard;
       let res = async {
         let name_c = name_req.clone();
-        let (mut view, mut rot) = with_auto_refresh(&mut conn, move |c| {
+        let (mut view, _) = with_auto_refresh(&mut conn, move |c| {
           let n = name_c.clone();
           async move { c.create_document(ws_id, &n, parent).await }
         })
@@ -2019,28 +2025,23 @@ impl CloudSessionHandles {
         if !md_req.trim().is_empty() {
           let obj_id = view.object_id;
           let md_c = md_req.clone();
-          let (_, rot2) = with_auto_refresh(&mut conn, move |c| {
+          with_auto_refresh(&mut conn, move |c| {
             let m = md_c.clone();
             async move { c.save_document_markdown(ws_id, obj_id, &m).await }
           })
           .await?;
-          if rot2.is_some() {
-            rot = rot2;
-          }
         }
-        Ok::<_, String>((conn, view, rot))
+        Ok::<_, String>(view)
       }
       .await;
-      if h.active_origin.get_untracked() != origin || h.active_workspace_id.get_untracked() != ws_id
+      if h.active_auth_epoch.get_untracked() != auth_epoch
+        || h.active_origin.get_untracked() != origin
+        || h.active_workspace_id.get_untracked() != ws_id
       {
         return;
       }
       match res {
-        Ok((mut conn, view, rot)) => {
-          *h.cloud_connector.borrow_mut() = conn.clone();
-          if h.allow_local {
-            persist_refreshed_tokens(&h.vault, &srv_url, &email, rot);
-          }
+        Ok(view) => {
           let view_id = view.id;
           let doc_id = view.object_id;
           let title = view.name.clone();
@@ -2078,19 +2079,15 @@ impl CloudSessionHandles {
               async move { c.reorder_views(ws_id, parent, &ids).await }
             })
             .await;
-            if h.active_origin.get_untracked() != origin {
+            if h.active_auth_epoch.get_untracked() != auth_epoch
+              || h.active_origin.get_untracked() != origin
+            {
               return;
             }
             match reorder_res {
-              Ok((_, rot2)) if rot2.is_some() => {
-                *h.cloud_connector.borrow_mut() = conn;
-                if h.allow_local {
-                  persist_refreshed_tokens(&h.vault, &srv_url, &email, rot2);
-                }
-              }
               Ok(_) => {}
               Err(err) => {
-                if CloudConnector::is_unauthorized_error(&err) {
+                if is_session_expired_error(&err) {
                   h.mark_cloud_session_expired(&srv_url, false);
                 } else {
                   let msg = format!("云端新建页面定位排序失败：{err}");
@@ -2105,7 +2102,7 @@ impl CloudSessionHandles {
           }
         }
         Err(err) => {
-          if CloudConnector::is_unauthorized_error(&err) {
+          if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
             h.cloud_status.set(format!("云端新建页面失败：{err}"));
@@ -2126,15 +2123,15 @@ impl CloudSessionHandles {
     name: String,
   ) {
     let srv_url = self.server_url.get_untracked();
-    let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
+    let auth_epoch = self.active_auth_epoch.get_untracked();
     let h = self.clone();
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
       let res = async {
         let name_c = name.clone();
-        let (mut view, rot) = with_auto_refresh(&mut conn, move |c| {
+        let (mut view, _) = with_auto_refresh(&mut conn, move |c| {
           let n = name_c.clone();
           async move { c.create_folder(ws_id, &n, parent).await }
         })
@@ -2142,19 +2139,17 @@ impl CloudSessionHandles {
         if view.workspace_id.is_nil() {
           view.workspace_id = ws_id;
         }
-        Ok::<_, String>((conn, view, rot))
+        Ok::<_, String>(view)
       }
       .await;
-      if h.active_origin.get_untracked() != origin || h.active_workspace_id.get_untracked() != ws_id
+      if h.active_auth_epoch.get_untracked() != auth_epoch
+        || h.active_origin.get_untracked() != origin
+        || h.active_workspace_id.get_untracked() != ws_id
       {
         return;
       }
       match res {
-        Ok((mut conn, view, rot)) => {
-          *h.cloud_connector.borrow_mut() = conn.clone();
-          if h.allow_local {
-            persist_refreshed_tokens(&h.vault, &srv_url, &email, rot);
-          }
+        Ok(view) => {
           let fid = view.id;
           let _ = h.vault.save_view(&origin, &view);
           {
@@ -2184,19 +2179,15 @@ impl CloudSessionHandles {
               async move { c.reorder_views(ws_id, parent, &ids).await }
             })
             .await;
-            if h.active_origin.get_untracked() != origin {
+            if h.active_auth_epoch.get_untracked() != auth_epoch
+              || h.active_origin.get_untracked() != origin
+            {
               return;
             }
             match reorder_res {
-              Ok((_, rot2)) if rot2.is_some() => {
-                *h.cloud_connector.borrow_mut() = conn;
-                if h.allow_local {
-                  persist_refreshed_tokens(&h.vault, &srv_url, &email, rot2);
-                }
-              }
               Ok(_) => {}
               Err(err) => {
-                if CloudConnector::is_unauthorized_error(&err) {
+                if is_session_expired_error(&err) {
                   h.mark_cloud_session_expired(&srv_url, false);
                 } else {
                   let msg = format!("云端新建文件夹定位排序失败：{err}");
@@ -2211,7 +2202,7 @@ impl CloudSessionHandles {
           }
         }
         Err(err) => {
-          if CloudConnector::is_unauthorized_error(&err) {
+          if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
             h.cloud_status.set(format!("云端新建文件夹失败：{err}"));
@@ -2223,8 +2214,6 @@ impl CloudSessionHandles {
 
   /// Create a cloud workspace via `POST /api/workspaces` and switch into it.
   pub(crate) fn create_cloud_workspace(&self, origin: String, name: String) {
-    let srv_url = self.server_url.get_untracked();
-    let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
     let h = self.clone();
     self.spawn_on_app(async move {
@@ -2232,17 +2221,12 @@ impl CloudSessionHandles {
         let n = name.clone();
         async move { c.create_workspace(&n).await }
       })
-      .await
-      .map(|(w, r)| (conn, w, r));
+      .await;
       if h.active_origin.get_untracked() != origin {
         return;
       }
       match res {
-        Ok((conn, ws, rot)) => {
-          *h.cloud_connector.borrow_mut() = conn;
-          if h.allow_local {
-            persist_refreshed_tokens(&h.vault, &srv_url, &email, rot);
-          }
+        Ok((ws, _)) => {
           let _ = h.vault.save_workspace_name(&origin, ws.id, &ws.name);
           let entry = WorkspaceEntry {
             id: ws.id,
@@ -2288,8 +2272,6 @@ impl CloudSessionHandles {
     self
       .cloud_status
       .set(format!("正在导入 {total} 篇页面到云端…"));
-    let srv_url = self.server_url.get_untracked();
-    let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
     let h = self.clone();
     self.spawn_on_app(async move {
@@ -2297,7 +2279,6 @@ impl CloudSessionHandles {
         let mut folder_cache: HashMap<(Option<Uuid>, String), Uuid> = HashMap::new();
         let mut created_views: Vec<View> = Vec::new();
         let mut created_docs: Vec<(Uuid, String, String)> = Vec::new();
-        let mut rot: Option<(String, String)> = None;
 
         for spec in specs {
           let mut parent = base_parent;
@@ -2311,14 +2292,11 @@ impl CloudSessionHandles {
               existing
             } else {
               let seg_c = seg_trim.clone();
-              let (mut fview, r) = with_auto_refresh(&mut conn, move |c| {
+              let (mut fview, _) = with_auto_refresh(&mut conn, move |c| {
                 let s = seg_c.clone();
                 async move { c.create_folder(ws_id, &s, parent).await }
               })
               .await?;
-              if r.is_some() {
-                rot = r;
-              }
               if fview.workspace_id.is_nil() {
                 fview.workspace_id = ws_id;
               }
@@ -2331,33 +2309,27 @@ impl CloudSessionHandles {
           }
 
           let title_c = spec.title.clone();
-          let (mut pview, r1) = with_auto_refresh(&mut conn, move |c| {
+          let (mut pview, _) = with_auto_refresh(&mut conn, move |c| {
             let t = title_c.clone();
             async move { c.create_document(ws_id, &t, parent).await }
           })
           .await?;
-          if r1.is_some() {
-            rot = r1;
-          }
           if pview.workspace_id.is_nil() {
             pview.workspace_id = ws_id;
           }
           if !spec.markdown.trim().is_empty() {
             let obj_id = pview.object_id;
             let md_c = spec.markdown.clone();
-            let (_, r2) = with_auto_refresh(&mut conn, move |c| {
+            with_auto_refresh(&mut conn, move |c| {
               let m = md_c.clone();
               async move { c.save_document_markdown(ws_id, obj_id, &m).await }
             })
             .await?;
-            if r2.is_some() {
-              rot = r2;
-            }
           }
           created_docs.push((pview.object_id, pview.name.clone(), spec.markdown));
           created_views.push(pview);
         }
-        Ok::<_, String>((conn, created_views, created_docs, rot))
+        Ok::<_, String>((created_views, created_docs))
       }
       .await;
       if h.active_origin.get_untracked() != origin || h.active_workspace_id.get_untracked() != ws_id
@@ -2365,11 +2337,7 @@ impl CloudSessionHandles {
         return;
       }
       match res {
-        Ok((conn, created_views, created_docs, rot)) => {
-          *h.cloud_connector.borrow_mut() = conn;
-          if h.allow_local {
-            persist_refreshed_tokens(&h.vault, &srv_url, &email, rot);
-          }
+        Ok((created_views, created_docs)) => {
           let count = created_docs.len();
           {
             let mut t = h.tree.borrow_mut();
@@ -2505,64 +2473,34 @@ impl CloudSessionHandles {
     let epoch = gen_sig.get_untracked().wrapping_add(1);
     gen_sig.set(epoch);
     let srv_url = self.server_url.get_untracked();
-    let email = self.account_email.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
     let h = self.clone();
     self.spawn_on_app(async move {
-      let res = async {
-        let (usage, mut rot) =
-          match with_auto_refresh(
-            &mut conn,
-            move |c| async move { c.workspace_usage(ws_id).await },
-          )
-          .await
-          {
-            Ok((u, r)) => (Some(u), r),
-            Err(_) => (None, None),
-          };
-        let members =
-          match with_auto_refresh(
-            &mut conn,
-            move |c| async move { c.list_members(ws_id).await },
-          )
-          .await
-          {
-            Ok((m, r)) => {
-              if r.is_some() {
-                rot = r;
-              }
-              m
-            }
-            Err(_) => Vec::new(),
-          };
-        let invs = match with_auto_refresh(&mut conn, move |c| async move {
-          c.list_invitations(ws_id).await
-        })
-        .await
-        {
-          Ok((i, r)) => {
-            if r.is_some() {
-              rot = r;
-            }
-            i
-          }
-          Err(_) => Vec::new(),
-        };
-        (conn, usage, members, invs, rot)
-      }
-      .await;
+      let usage = with_auto_refresh(
+        &mut conn,
+        move |c| async move { c.workspace_usage(ws_id).await },
+      )
+      .await
+      .ok()
+      .map(|(usage, _)| usage);
+      let members = with_auto_refresh(
+        &mut conn,
+        move |c| async move { c.list_members(ws_id).await },
+      )
+      .await
+      .map(|(members, _)| members)
+      .unwrap_or_default();
+      let invs = with_auto_refresh(&mut conn, move |c| async move {
+        c.list_invitations(ws_id).await
+      })
+      .await
+      .map(|(invitations, _)| invitations)
+      .unwrap_or_default();
       if gen_sig.get_untracked() != epoch
         || h.active_origin.get_untracked() != orig
         || h.active_workspace_id.get_untracked() != ws_id
       {
         return;
-      }
-      let (conn, usage, members, invs, rot) = res;
-      if rot.is_some() {
-        *h.cloud_connector.borrow_mut() = conn;
-        if h.allow_local {
-          persist_refreshed_tokens(&h.vault, &srv_url, &email, rot);
-        }
       }
       storage_usage.set(
         usage.map(|(used_bytes, quota_bytes)| WorkspaceStorageUsage {
@@ -2600,6 +2538,9 @@ impl CloudSessionHandles {
   }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod restore_tests;
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -2620,66 +2561,78 @@ mod tests {
   // connector, or its next refresh replays the spent token and the server
   // revokes the whole sign-in.
   #[test]
-  fn rotation_is_adopted_by_shared_connector_still_holding_spent_token() {
-    let mut shared = conn_with("a0", "r0", "u1");
-    let rotated = conn_with("a1", "r1", "u1");
-    assert!(adopt_rotation(&mut shared, SRV, "r0", &rotated));
-    assert_eq!(shared.access_token(), Some("a1"));
-    assert_eq!(shared.refresh_token(), Some("r1"));
+  fn a_late_request_uses_the_latest_rotation_even_after_the_gate_cache_is_cleared() {
+    let mut suspended = conn_with("a0", "r0", "u1");
+    let mut shared = suspended.clone();
+    let mut leader = shared.clone();
+    for (spent, access, refresh) in [("r0", "a1", "r1"), ("r1", "a2", "r2")] {
+      leader.apply_rotated_session(access.into(), Some(refresh.into()), None, None, None);
+      leader.record_rotation();
+      assert!(adopt_rotation(&mut shared, SRV, Some(spent), &leader));
+    }
+    clear_refresh_gate_for_server(SRV);
+    // Poll the production entry point. Catch-up completes without a network call.
+    let mut result = Box::pin(refresh_session_single_flight(&mut suspended));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(
+      result.as_mut().poll(&mut cx),
+      Poll::Ready(Ok(("a2".into(), "r2".into())))
+    );
+    drop(result);
+    assert_eq!(suspended.refresh_token(), Some("r2"));
+    let mut relogged = conn_with("b0", "s0", "u1");
+    assert!(!adopt_rotation(&mut relogged, SRV, Some("r2"), &leader));
+    assert!(!relogged.adopt_latest_rotation());
+    assert_eq!(relogged.refresh_token(), Some("s0"));
   }
 
   #[test]
-  fn rotation_never_overwrites_a_connector_that_moved_on() {
-    let mut newer_login = conn_with("b0", "s0", "u2");
-    let rotated = conn_with("a1", "r1", "u1");
-    assert!(!adopt_rotation(&mut newer_login, SRV, "r0", &rotated));
-    assert_eq!(newer_login.refresh_token(), Some("s0"));
-    let mut other_server = conn_with("a0", "r0", "u1");
-    assert!(!adopt_rotation(
-      &mut other_server,
-      "https://other.test",
-      "r0",
-      &rotated
-    ));
-    assert_eq!(other_server.refresh_token(), Some("r0"));
+  fn cookie_gate_isolates_new_logins_while_native_sessions_share_the_same_single_use_token_key() {
+    let new_cookie_login = || {
+      CloudConnector::new(CloudConfig {
+        server_url: SRV.into(),
+        access_token: None,
+        email: None,
+      })
+    };
+    let a = new_cookie_login();
+    assert_eq!(
+      RefreshKey::from_connector(&a),
+      RefreshKey::from_connector(&a.clone())
+    );
+    assert_ne!(
+      RefreshKey::from_connector(&a),
+      RefreshKey::from_connector(&new_cookie_login())
+    );
+    assert_eq!(
+      RefreshKey::from_connector(&conn_with("a", "r", "u")),
+      RefreshKey::from_connector(&conn_with("a", "r", "u")),
+    );
   }
 
   #[test]
-  fn rotation_is_persisted_even_when_vault_lags_behind() {
+  fn rotation_updates_only_the_vault_credential_it_spent() {
     let vault = VaultStore::in_memory();
-    // The vault still holds r0 although memory already rotated to r1 once
-    // (the old dropped-rotation bug); the next rotation must still land.
+    let r1 = conn_with("a1", "r1", "u1");
+    assert!(!persist_rotation_if_owned(&vault, SRV, "r0", &r1));
     vault
       .save_server_credential_full(SRV, "a@example.test", "u1", "a0", "r0")
       .unwrap();
+    assert!(persist_rotation_if_owned(&vault, SRV, "r0", &r1));
+    assert!(!persist_rotation_if_owned(
+      &vault,
+      SRV,
+      "r1",
+      &conn_with("b1", "s1", "u2")
+    ));
     assert!(persist_rotation_if_owned(
       &vault,
       SRV,
+      "r1",
       &conn_with("a2", "r2", "u1")
     ));
-    let (_, _, tok, refresh) = vault.saved_server_credential_record(SRV).unwrap();
-    assert_eq!((tok.as_str(), refresh.as_str()), ("a2", "r2"));
-  }
-
-  #[test]
-  fn rotation_does_not_resurrect_signed_out_or_foreign_credentials() {
-    let vault = VaultStore::in_memory();
-    assert!(!persist_rotation_if_owned(
-      &vault,
-      SRV,
-      &conn_with("a1", "r1", "u1")
-    ));
-    assert!(vault.saved_server_credential_record(SRV).is_none());
-    vault
-      .save_server_credential_full(SRV, "b@example.test", "u2", "b0", "s0")
-      .unwrap();
-    assert!(!persist_rotation_if_owned(
-      &vault,
-      SRV,
-      &conn_with("a1", "r1", "u1")
-    ));
-    let (_, _, _, refresh) = vault.saved_server_credential_record(SRV).unwrap();
-    assert_eq!(refresh, "s0");
+    assert!(!persist_rotation_if_owned(&vault, SRV, "r0", &r1));
+    assert_eq!(vault.saved_server_credential_record(SRV).unwrap().3, "r2");
   }
 
   #[test]

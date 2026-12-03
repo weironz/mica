@@ -586,10 +586,7 @@ pub fn insert_image_from_bytes(
       })
       .await;
       match res {
-        Ok((uploaded, rotated)) => {
-          if rotated.is_some() {
-            *conn_rc.borrow_mut() = conn;
-          }
+        Ok((uploaded, _)) => {
           cas_put_blob_as(&uploaded.file_id, &bytes);
           // Guard cross-await ownership: only mutate if still on the same doc/workspace.
           if ctx_task.active_doc.get_untracked() == doc_id
@@ -685,10 +682,7 @@ pub async fn replace_image_from_bytes(
     })
     .await;
     match res {
-      Ok((uploaded, rotated)) => {
-        if rotated.is_some() {
-          *conn_rc.borrow_mut() = conn;
-        }
+      Ok((uploaded, _)) => {
         cas_put_blob_as(&uploaded.file_id, &bytes);
         if ctx.active_doc.get_untracked() == doc_id
           && ctx.active_workspace_id.get_untracked() == ws_id
@@ -742,10 +736,7 @@ pub fn rehost_external_image_block(
         async move { c.import_image_url(ws_id, &u).await }
       })
       .await;
-      if let Ok((uploaded, rotated)) = server_res {
-        if rotated.is_some() {
-          *conn_rc.borrow_mut() = conn;
-        }
+      if let Ok((uploaded, _)) = server_res {
         if ctx_task.active_doc.get_untracked() == doc_id
           && ctx_task.active_workspace_id.get_untracked() == ws_id
         {

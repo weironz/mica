@@ -1,0 +1,367 @@
+use super::*;
+use nsh_core::geometry::{px, size};
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, windowed_root_with};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+struct CachedApp;
+
+#[derive(Clone, PartialEq, Props)]
+struct CachedAppProps {
+  server: String,
+  user: String,
+}
+
+impl Component for CachedApp {
+  type Props = CachedAppProps;
+  type Event = NoEvent;
+
+  fn view(props: Self::Props, _scope: Scope<Self::Event>) -> impl IntoElement {
+    crate::install_mica_theme();
+    crate::render_mica_app(cached_vault(
+      &props.server,
+      Uuid::parse_str(&props.user).unwrap(),
+    ))
+  }
+}
+
+fn request(stream: &TcpStream) -> (String, String) {
+  // Windows can inherit nonblocking mode from the listener.
+  stream.set_nonblocking(false).unwrap();
+  stream
+    .set_read_timeout(Some(Duration::from_secs(3)))
+    .unwrap();
+  let mut input = BufReader::new(stream);
+  let mut first = String::new();
+  input.read_line(&mut first).unwrap();
+  let mut bearer = String::new();
+  let mut body_len = 0;
+  loop {
+    let mut line = String::new();
+    input.read_line(&mut line).unwrap();
+    if line.trim().is_empty() {
+      break;
+    }
+    let (name, value) = line.split_once(':').unwrap();
+    if name.eq_ignore_ascii_case("authorization") {
+      bearer = value.trim().to_string();
+    } else if name.eq_ignore_ascii_case("content-length") {
+      body_len = value.trim().parse().unwrap();
+    }
+  }
+  input.read_exact(&mut vec![0; body_len]).unwrap();
+  (first.split_whitespace().nth(1).unwrap().to_string(), bearer)
+}
+
+fn reply(mut stream: TcpStream, status: &str, body: &str) {
+  write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+}
+
+fn reply_rotation(stream: TcpStream, user: Uuid) {
+  let body = serde_json::json!({
+    "access_token":"fresh", "refresh_token":"r1", "token_type":"Bearer",
+    "expires_at":"2030-01-01T00:00:00Z",
+    "user":{"id":user, "email":"a@example.test", "display_name":"A", "created_at":"2026-01-01T00:00:00Z"}
+  });
+  reply(stream, "200 OK", &body.to_string());
+}
+
+const SECOND_PAGE: Uuid = Uuid::from_u128(2);
+
+fn cached_vault(server: &str, user: Uuid) -> VaultStore {
+  let ws = Uuid::new_v4();
+  let doc = Uuid::new_v4();
+  let vault = VaultStore::in_memory();
+  let origin = mica_client::cloud_cache_origin(server, &user.to_string()).unwrap();
+  vault.set_active_origin(server).unwrap();
+  vault
+    .save_server_credential_full(server, "a@example.test", &user.to_string(), "expired", "r0")
+    .unwrap();
+  vault
+    .replace_origin_workspaces(&origin, &[(ws, "本地缓存".into())])
+    .unwrap();
+  vault
+    .save_view(
+      &origin,
+      &crate::app_modals::make_view(ws, doc, "缓存页", "page", None, "0000000010"),
+    )
+    .unwrap();
+  vault
+    .save_view(
+      &origin,
+      &crate::app_modals::make_view(ws, SECOND_PAGE, "第二个缓存页", "page", None, "0000000020"),
+    )
+    .unwrap();
+  vault
+    .save_markdown(&origin, SECOND_PAGE, "第二页缓存正文")
+    .unwrap();
+  vault
+}
+
+fn start_cached_app(server: String, user: Uuid) -> Headless {
+  let mut cfg = EngineConfig::new(windowed_root_with::<CachedApp>(move || CachedAppProps {
+    server: server.clone(),
+    user: user.to_string(),
+  }));
+  cfg.viewport = size(px(1024.0), px(768.0));
+  Headless::start(cfg).unwrap()
+}
+
+#[test]
+fn cached_startup_reconnects_both_sockets_after_a_late_handshake_401() {
+  let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+  let user = Uuid::new_v4();
+  let server = format!("http://{}", listener.local_addr().unwrap());
+
+  // Keep the two initial handshake responses in flight until /auth/me has
+  // accepted the new access token. Only let bootstrap finish after both actual
+  // transport workers have retried with that bearer.
+  let fixture = std::thread::spawn(move || {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut initial = HashSet::new();
+    let mut reconnected = HashSet::new();
+    let mut pending_handshakes = Vec::new();
+    let mut pending_workspaces = None;
+    let mut me_ok = false;
+    let mut refresh_count = 0;
+    while Instant::now() < deadline {
+      let (stream, _) = match listener.accept() {
+        Ok(client) => client,
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+          std::thread::sleep(Duration::from_millis(2));
+          continue;
+        }
+        Err(e) => panic!("{e}"),
+      };
+      let (path, bearer) = request(&stream);
+      if path.starts_with("/ws/") {
+        match bearer.as_str() {
+          "Bearer expired" => {
+            initial.insert(path);
+            pending_handshakes.push(stream);
+          }
+          "Bearer fresh" => {
+            reconnected.insert(path);
+            reply(stream, "503 Service Unavailable", "{}");
+          }
+          _ => panic!("cold-start WebSocket missing restored bearer"),
+        }
+      } else if path == "/api/auth/me" && bearer == "Bearer expired" {
+        reply(stream, "401 Unauthorized", "{}");
+      } else if path == "/api/auth/refresh" {
+        refresh_count += 1;
+        reply_rotation(stream, user);
+      } else if path == "/api/auth/me" && bearer == "Bearer fresh" {
+        me_ok = true;
+        reply(
+          stream,
+          "200 OK",
+          &serde_json::json!({"id":user,"display_name":"A"}).to_string(),
+        );
+      } else if path == "/api/workspaces" && bearer == "Bearer fresh" {
+        pending_workspaces = Some(stream);
+      } else {
+        reply(stream, "404 Not Found", "{}");
+      }
+      if me_ok {
+        for handshake in pending_handshakes.drain(..) {
+          reply(handshake, "401 Unauthorized", "{}");
+        }
+      }
+      if initial.len() == 2
+        && reconnected == initial
+        && let Some(s) = pending_workspaces.take()
+      {
+        reply(s, "200 OK", r#"{"workspaces":[]}"#);
+        assert_eq!(refresh_count, 1);
+        return;
+      }
+    }
+    panic!(
+      "startup timed out, initial={initial:?}, reconnected={reconnected:?}, refreshes={refresh_count}, me_ok={me_ok}"
+    );
+  });
+  let mut app = start_cached_app(server, user);
+  let deadline = Instant::now() + Duration::from_secs(14);
+  while !fixture.is_finished() && Instant::now() < deadline {
+    app.settle();
+    std::thread::sleep(Duration::from_millis(5));
+  }
+  fixture.join().unwrap();
+  app.wait_for("暂无云端工作区").unwrap();
+  assert!(!app.shows("id:cloud-relogin-banner"));
+}
+
+#[test]
+fn opening_a_second_cached_page_during_the_me_retry_keeps_it_online() {
+  let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+  let server = format!("http://{}", listener.local_addr().unwrap());
+  let user = Uuid::new_v4();
+  let (send, requests) = std::sync::mpsc::channel();
+  let fixture = std::thread::spawn(move || {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let page_suffix = format!("/documents/{SECOND_PAGE}/markdown");
+    let mut refresh_count = 0;
+    while Instant::now() < deadline {
+      let Ok((stream, _)) = listener.accept() else {
+        std::thread::sleep(Duration::from_millis(2));
+        continue;
+      };
+      let (path, bearer) = request(&stream);
+      match path.as_str() {
+        "/api/auth/me" if bearer == "Bearer expired" => reply(stream, "401 Unauthorized", "{}"),
+        "/api/auth/refresh" => {
+          refresh_count += 1;
+          reply_rotation(stream, user);
+        }
+        "/api/auth/me" if bearer == "Bearer fresh" => send.send(("me", stream)).unwrap(),
+        p if p.ends_with(&page_suffix) && bearer == "Bearer fresh" => {
+          send.send(("page", stream)).unwrap()
+        }
+        "/api/workspaces" if bearer == "Bearer fresh" => {
+          reply(stream, "200 OK", r#"{"workspaces":[]}"#);
+          assert_eq!(refresh_count, 1);
+          return;
+        }
+        _ => reply(stream, "503 Service Unavailable", "{}"),
+      }
+    }
+    panic!("cached-page startup did not finish");
+  });
+  let mut app = start_cached_app(server, user);
+  let next_request = |app: &mut Headless, expected| {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+      app.settle();
+      if let Ok((name, stream)) = requests.recv_timeout(Duration::from_millis(10)) {
+        assert_eq!(name, expected);
+        return stream;
+      }
+    }
+    panic!("expected {expected} request");
+  };
+  let pending_me = next_request(&mut app, "me");
+  app.press("id:sidebar-row-1").unwrap();
+  app.wait_for("第二页缓存正文").unwrap();
+  let pending_page = next_request(&mut app, "page");
+  // A cached page can already be owned by the CRDT editor. The Markdown
+  // fetch verifies authentication independently of which body is displayed.
+  reply(pending_page, "200 OK", r#"{"markdown":"第二页缓存正文"}"#);
+  app.wait_for("第二页缓存正文").unwrap();
+  assert!(!app.shows("id:cloud-relogin-banner"));
+  reply(
+    pending_me,
+    "200 OK",
+    &serde_json::json!({"id":user,"display_name":"A"}).to_string(),
+  );
+  app.wait_for("暂无云端工作区").unwrap();
+  assert!(!app.shows("id:cloud-relogin-banner"));
+  fixture.join().unwrap();
+}
+
+#[test]
+fn rejected_session_cannot_be_restored_by_an_older_bootstrap() {
+  let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+  let user = Uuid::new_v4();
+  let server = format!("http://{}", listener.local_addr().unwrap());
+  // Hold the last bootstrap response while a socket discovers a revoked refresh.
+  let fixture = std::thread::spawn(move || {
+    listener.set_nonblocking(true).unwrap();
+    let mut pending_handshakes = Vec::new();
+    let mut bootstrap = None;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+      let Ok((stream, _)) = listener.accept() else {
+        std::thread::sleep(Duration::from_millis(2));
+        continue;
+      };
+      let (path, _) = request(&stream);
+      match path.as_str() {
+        "/api/auth/me" => reply(
+          stream,
+          "200 OK",
+          &serde_json::json!({"id":user,"display_name":"A"}).to_string(),
+        ),
+        "/api/workspaces" => bootstrap = Some(stream),
+        "/api/auth/refresh" => {
+          reply(stream, "401 Unauthorized", "{}");
+          return bootstrap.expect("bootstrap is awaiting workspaces");
+        }
+        p if p.starts_with("/ws/") => pending_handshakes.push(stream),
+        _ => reply(stream, "404 Not Found", "{}"),
+      }
+      if bootstrap.is_some() {
+        for socket in pending_handshakes.drain(..) {
+          reply(socket, "401 Unauthorized", "{}");
+        }
+      }
+    }
+    panic!("did not reach a rejected refresh during bootstrap");
+  });
+  let mut app = start_cached_app(server, user);
+  app
+    .wait_for_within("id:cloud-relogin-banner", Duration::from_secs(12))
+    .unwrap();
+  let pending_bootstrap = fixture.join().unwrap();
+  reply(pending_bootstrap, "200 OK", r#"{"workspaces":[]}"#);
+  // Pump native HTTP completions after the stale response. Applying it would
+  // replace the cached workspace and remove the re-login banner.
+  let until = Instant::now() + Duration::from_millis(500);
+  while Instant::now() < until {
+    app.settle();
+    assert!(
+      app
+        .screen()
+        .texts()
+        .iter()
+        .any(|t| t.contains("云端登录已过期"))
+    );
+    std::thread::sleep(Duration::from_millis(5));
+  }
+  app.wait_for("本地缓存").unwrap();
+}
+
+#[test]
+fn ws_rejection_expires_access_only_logins_but_preserves_an_uninitialized_connection() {
+  use std::future::Future;
+  use std::task::{Context, Poll, Waker};
+
+  for access in [None, Some("old-bearer".to_owned())] {
+    let expect_expired = access.is_some();
+    let shared = Rc::new(RefCell::new(CloudConnector::new(CloudConfig {
+      server_url: "https://example.invalid".into(),
+      email: None,
+      access_token: access,
+    })));
+    let mut refresh = std::pin::pin!(refresh_shared_connector(&shared));
+    let Poll::Ready(Err(err)) = refresh
+      .as_mut()
+      .poll(&mut Context::from_waker(Waker::noop()))
+    else {
+      panic!("a native connector without a refresh token cannot send a refresh");
+    };
+    assert_eq!(is_session_expired_error(&err), expect_expired);
+  }
+}
+
+#[test]
+fn only_confirmed_authentication_failures_expire_sessions() {
+  assert!(is_session_expired_error(
+    "token refresh failed: HTTP error: 401 Unauthorized"
+  ));
+  assert!(is_session_expired_error(ACCESS_ONLY_SESSION_EXPIRED));
+  for error in [
+    "authentication required",
+    "GET /api/workspaces failed: http status: 401",
+    "token refresh failed: http status: 503",
+    "token refresh failed: connection reset",
+    "token refresh failed: http status: 429",
+    "invalid refresh response: missing access token",
+  ] {
+    assert!(!is_session_expired_error(error), "{error}");
+  }
+}

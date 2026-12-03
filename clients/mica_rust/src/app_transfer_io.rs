@@ -515,10 +515,8 @@ pub(crate) struct CrossWorkspaceTransferCtx {
   pub(crate) docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
   pub(crate) cloud_connector: Rc<RefCell<CloudConnector>>,
   pub(crate) cloud_session: cloud_sync::CloudSessionHandles,
-  pub(crate) allow_local: bool,
   pub(crate) is_cloud_signed_in: Signal<bool>,
   pub(crate) server_url: Signal<String>,
-  pub(crate) account_email: Signal<String>,
   pub(crate) reload_tree: Rc<dyn Fn()>,
   pub(crate) active_workspace_id: Signal<Uuid>,
   pub(crate) active_origin: Signal<String>,
@@ -546,10 +544,8 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
     docs_store,
     cloud_connector,
     cloud_session,
-    allow_local,
     is_cloud_signed_in,
     server_url,
-    account_email,
     reload_tree,
     active_workspace_id,
     active_origin,
@@ -601,9 +597,6 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
 
       if cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
         let cc = cc_load.clone();
-        let vt = vt_load.clone();
-        let srv_req = server_url.get_untracked();
-        let email_req = account_email.get_untracked();
         let expected_orig = orig.clone();
         app_owner.run(move || {
           spawn(async move {
@@ -620,13 +613,7 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
             {
               return;
             }
-            if let Ok((views, rot)) = res {
-              if rot.is_some() {
-                *cc.borrow_mut() = conn;
-                if allow_local {
-                  cloud_sync::persist_refreshed_tokens(&vt, &srv_req, &email_req, rot);
-                }
-              }
+            if let Ok((views, _)) = res {
               let nodes: Vec<TransferDestinationNode> = views
                 .into_iter()
                 .filter(|v| !v.is_deleted && v.workspace_id == dest_ws)
@@ -669,9 +656,6 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
           view_ids,
         };
         let cc = cc_prev.clone();
-        let vt = vt_prev.clone();
-        let srv_req = server_url.get_untracked();
-        let email_req = account_email.get_untracked();
         app_owner.run(move || {
           spawn(async move {
             let mut conn = cc.borrow().clone();
@@ -688,13 +672,7 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
               return;
             }
             match res {
-              Ok((rep, rot)) => {
-                if rot.is_some() {
-                  *cc.borrow_mut() = conn;
-                  if allow_local {
-                    cloud_sync::persist_refreshed_tokens(&vt, &srv_req, &email_req, rot);
-                  }
-                }
+              Ok((rep, _)) => {
                 preview_sig.set(Some(TransferPreviewReport {
                   documents: rep.documents,
                   folders: rep.folders,
@@ -756,12 +734,10 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
           view_ids: view_ids.clone(),
         };
         let cc = cc_conf.clone();
-        let vt = vt_conf.clone();
         let docs = docs_conf.clone();
         let cs = cs_conf.clone();
         let br = br_conf.clone();
         let srv_req = server_url.get_untracked();
-        let email_req = account_email.get_untracked();
         app_owner.run(move || {
           spawn(async move {
             let mut conn = cc.borrow().clone();
@@ -779,13 +755,7 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
             }
             busy_sig.set(false);
             match res {
-              Ok((rep, rot)) => {
-                if rot.is_some() {
-                  *cc.borrow_mut() = conn;
-                  if allow_local {
-                    cloud_sync::persist_refreshed_tokens(&vt, &srv_req, &email_req, rot);
-                  }
-                }
+              Ok((rep, _)) => {
                 if !copy_mode {
                   let mut ds = docs.borrow_mut();
                   for sid in &view_ids {

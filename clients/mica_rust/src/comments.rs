@@ -39,6 +39,7 @@ pub(crate) struct CommentsController {
 /// Where a request was issued; results for any other context are dropped.
 #[derive(Clone, PartialEq)]
 struct Target {
+  auth_epoch: Option<u64>,
   origin: String,
   ws: Uuid,
   doc: Uuid,
@@ -62,6 +63,7 @@ impl CommentsController {
       let _ = watch.cs.active_workspace_id.get();
       let _ = watch.cs.is_cloud_signed_in.get();
       let _ = watch.cs.active_origin.get();
+      let _ = watch.cs.active_auth_epoch.get();
       watch.reload();
     });
     ctl
@@ -74,7 +76,12 @@ impl CommentsController {
     }
     let ws = self.cs.active_workspace_id.get_untracked();
     let doc = self.cs.active_doc.get_untracked()?;
-    (!ws.is_nil()).then_some(Target { origin, ws, doc })
+    (!ws.is_nil()).then_some(Target {
+      auth_epoch: self.cs.active_auth_epoch.get_untracked(),
+      origin,
+      ws,
+      doc,
+    })
   }
 
   fn still_on(&self, t: &Target) -> bool {
@@ -132,7 +139,7 @@ impl CommentsController {
               .collect(),
           );
         }
-        Err(err) => me.report(&t, "加载评论", &err),
+        Err(err) => me.report(conn.base_url(), "加载评论", &err),
       }
     });
   }
@@ -229,14 +236,14 @@ impl CommentsController {
       }
       match res {
         Ok(_) => me.reload(),
-        Err(err) => me.report(&t, label, &err),
+        Err(err) => me.report(conn.base_url(), label, &err),
       }
     });
   }
 
-  fn report(&self, t: &Target, label: &str, err: &str) {
-    if CloudConnector::is_unauthorized_error(err) {
-      self.cs.mark_cloud_session_expired(&t.origin, false);
+  fn report(&self, server: &str, label: &str, err: &str) {
+    if cloud_sync::is_session_expired_error(err) {
+      self.cs.mark_cloud_session_expired(server, false);
     } else {
       self
         .cs

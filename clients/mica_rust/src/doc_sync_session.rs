@@ -94,6 +94,12 @@ struct DocSyncInner {
   idb_flushing: bool,
 }
 
+// A 401 belongs to the credentials sent in that handshake. A reconnect
+// already uses the shared connector's new bearer after another task rotated it.
+fn handshake_needs_refresh(handshake: &CloudConnector, current: &CloudConnector) -> bool {
+  handshake.same_session(current) && handshake.access_token() == current.access_token()
+}
+
 type SessionExpiredCallback = Rc<dyn Fn(String)>;
 
 /// Manages the active cloud document's real-time `/ws/` CRDT [`SyncEngine`].
@@ -111,8 +117,7 @@ pub(crate) struct DocSyncController {
   sync_badge: Signal<String>,
   doc_loading: Signal<bool>,
   doc_load_error: Signal<Option<String>>,
-  allow_local: bool,
-  account_email: Signal<String>,
+
   on_session_expired: Rc<RefCell<Option<SessionExpiredCallback>>>,
 }
 
@@ -129,8 +134,6 @@ impl DocSyncController {
     sync_badge: Signal<String>,
     doc_loading: Signal<bool>,
     doc_load_error: Signal<Option<String>>,
-    allow_local: bool,
-    account_email: Signal<String>,
   ) -> Self {
     Self {
       owner: Owner::current(),
@@ -145,8 +148,7 @@ impl DocSyncController {
       sync_badge,
       doc_loading,
       doc_load_error,
-      allow_local,
-      account_email,
+
       on_session_expired: Rc::new(RefCell::new(None)),
     }
   }
@@ -723,11 +725,8 @@ impl DocSyncController {
 
     let url =
       ws_transport::document_ws_url(&target.server_url, target.workspace_id, target.document_id);
-    let bearer = {
-      let conn = self.cloud_connector.borrow();
-      conn.access_token().map(str::to_string)
-    };
-    let (handle, mut rx) = ws_transport::connect(&url, bearer.as_deref());
+    let handshake = self.cloud_connector.borrow().clone();
+    let (handle, mut rx) = ws_transport::connect(&url, handshake.access_token());
 
     let prev = {
       let mut inner = self.inner.borrow_mut();
@@ -766,7 +765,11 @@ impl DocSyncController {
               closed_reported = true;
               ctrl.dispatch_engine_event(sgen, SyncEvent::SocketClosed { epoch, reason });
               if is_unauth {
-                ctrl.refresh_after_ws_unauthorized(sgen, target.server_url.clone());
+                ctrl.refresh_after_ws_unauthorized(
+                  sgen,
+                  target.server_url.clone(),
+                  handshake.clone(),
+                );
               }
               break;
             }
@@ -791,25 +794,26 @@ impl DocSyncController {
     });
   }
 
-  fn refresh_after_ws_unauthorized(&self, sgen: u64, server_url: String) {
+  fn refresh_after_ws_unauthorized(
+    &self,
+    sgen: u64,
+    server_url: String,
+    handshake: CloudConnector,
+  ) {
     let ctrl = self.clone();
-    let email = self.account_email.get_untracked();
-    let allow_local = self.allow_local;
     self.owner.run(move || {
       spawn(async move {
-        let res = cloud_sync::refresh_shared_connector(
-          &ctrl.cloud_connector,
-          &ctrl.vault,
-          allow_local,
-          &server_url,
-          &email,
-        )
-        .await;
-        if ctrl.inner.borrow().session_gen != sgen {
+        if !handshake_needs_refresh(&handshake, &ctrl.cloud_connector.borrow()) {
+          return;
+        }
+        let res = cloud_sync::refresh_shared_connector(&ctrl.cloud_connector).await;
+        if ctrl.inner.borrow().session_gen != sgen
+          || !handshake.same_session(&ctrl.cloud_connector.borrow())
+        {
           return;
         }
         if let Err(err) = res
-          && CloudConnector::is_unauthorized_error(&err)
+          && cloud_sync::is_session_expired_error(&err)
           && let Some(cb) = ctrl.on_session_expired.borrow().clone()
         {
           cb(server_url);
@@ -854,28 +858,19 @@ type ViewsChangedCallback = Rc<dyn Fn(String, String, Uuid)>;
 pub(crate) struct ViewsWsWatcher {
   owner: Owner,
   inner: Rc<RefCell<ViewsWatcherInner>>,
-  vault: Rc<VaultStore>,
   cloud_connector: Rc<RefCell<CloudConnector>>,
-  allow_local: bool,
-  account_email: Signal<String>,
+
   on_views_changed: Rc<RefCell<Option<ViewsChangedCallback>>>,
   on_session_expired: Rc<RefCell<Option<SessionExpiredCallback>>>,
 }
 
 impl ViewsWsWatcher {
-  pub(crate) fn new(
-    vault: Rc<VaultStore>,
-    cloud_connector: Rc<RefCell<CloudConnector>>,
-    allow_local: bool,
-    account_email: Signal<String>,
-  ) -> Self {
+  pub(crate) fn new(cloud_connector: Rc<RefCell<CloudConnector>>) -> Self {
     Self {
       owner: Owner::current(),
       inner: Rc::new(RefCell::new(ViewsWatcherInner::default())),
-      vault,
       cloud_connector,
-      allow_local,
-      account_email,
+
       on_views_changed: Rc::new(RefCell::new(None)),
       on_session_expired: Rc::new(RefCell::new(None)),
     }
@@ -932,11 +927,8 @@ impl ViewsWsWatcher {
 
   fn connect_once(&self, sgen: u64, server_url: String, cache_origin: String, ws_id: Uuid) {
     let url = ws_transport::views_ws_url(&server_url, ws_id);
-    let bearer = {
-      let conn = self.cloud_connector.borrow();
-      conn.access_token().map(str::to_string)
-    };
-    let (handle, mut rx) = ws_transport::connect(&url, bearer.as_deref());
+    let handshake = self.cloud_connector.borrow().clone();
+    let (handle, mut rx) = ws_transport::connect(&url, handshake.access_token());
 
     let prev = {
       let mut inner = self.inner.borrow_mut();
@@ -977,21 +969,17 @@ impl ViewsWsWatcher {
         if watcher.inner.borrow().watcher_gen != sgen {
           return;
         }
-        if saw_unauthorized {
-          let email = watcher.account_email.get_untracked();
-          let res = cloud_sync::refresh_shared_connector(
-            &watcher.cloud_connector,
-            &watcher.vault,
-            watcher.allow_local,
-            &server_url,
-            &email,
-          )
-          .await;
-          if watcher.inner.borrow().watcher_gen != sgen {
+        if saw_unauthorized
+          && handshake_needs_refresh(&handshake, &watcher.cloud_connector.borrow())
+        {
+          let res = cloud_sync::refresh_shared_connector(&watcher.cloud_connector).await;
+          if watcher.inner.borrow().watcher_gen != sgen
+            || !handshake.same_session(&watcher.cloud_connector.borrow())
+          {
             return;
           }
           if let Err(err) = res
-            && CloudConnector::is_unauthorized_error(&err)
+            && cloud_sync::is_session_expired_error(&err)
           {
             if let Some(cb) = watcher.on_session_expired.borrow().clone() {
               cb(server_url);

@@ -25,7 +25,7 @@ struct Target {
   server: String,
   ws: Uuid,
   account: String,
-  generation: u64,
+  generation: Option<u64>,
   signed_in: bool,
 }
 
@@ -36,7 +36,7 @@ impl Target {
       server: cs.server_url.get(),
       ws: cs.active_workspace_id.get(),
       account: cs.account_id.get(),
-      generation: cs.auth_gen.get(),
+      generation: cs.active_auth_epoch.get(),
       signed_in: cs.is_cloud_signed_in.get(),
     }
   }
@@ -256,7 +256,7 @@ impl Room {
               if !room.current() {
                 break;
               }
-              if CloudConnector::is_unauthorized_error(&err) {
+              if cloud_sync::is_session_expired_error(&err) {
                 room
                   .cs
                   .mark_cloud_session_expired(&room.target.server, false);

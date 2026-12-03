@@ -16,6 +16,7 @@ use mica_sync::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -346,6 +347,30 @@ fn parse_transfer_views_report(raw: &str) -> Result<TransferViewsReport, String>
   })
 }
 
+/// Latest credentials of a single login, shared by its outstanding requests.
+#[derive(Debug, Clone)]
+struct SessionRotation {
+  access: Option<String>,
+  refresh: Option<String>,
+}
+
+#[derive(Debug)]
+struct LoginSession {
+  id: usize,
+  latest: Mutex<Option<SessionRotation>>,
+}
+
+impl Default for LoginSession {
+  fn default() -> Self {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+    Self {
+      id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+      latest: Mutex::default(),
+    }
+  }
+}
+
 /// Coordinates cloud HTTP auth/health probes, [`ClaimTracker`] ownership
 /// generations, cloud resource APIs, and per-document Sans-I/O [`SyncEngine`]
 /// instances.
@@ -356,6 +381,7 @@ pub struct CloudConnector {
   display_name: Option<String>,
   avatar_version: Option<String>,
   refresh_token: Option<String>,
+  session: Arc<LoginSession>,
   endpoints: ApiEndpoints,
   claims: ClaimTracker,
   phase: SyncPhase,
@@ -386,6 +412,7 @@ impl CloudConnector {
       display_name: None,
       avatar_version: None,
       refresh_token: None,
+      session: Arc::default(),
       endpoints,
       claims: ClaimTracker::new(origin),
       phase: SyncPhase::Offline,
@@ -447,10 +474,51 @@ impl CloudConnector {
   /// Attach a persisted refresh token so expired access tokens can be rotated
   /// via `POST /api/auth/refresh`.
   pub fn with_refresh_token(mut self, refresh_token: Option<String>) -> Self {
+    self.session = Arc::default();
     self.refresh_token = refresh_token
       .map(|t| t.trim().to_string())
       .filter(|t| !t.is_empty());
     self
+  }
+
+  /// Whether two request snapshots belong to the same login or restore.
+  pub fn same_session(&self, other: &Self) -> bool {
+    Arc::ptr_eq(&self.session, &other.session)
+  }
+
+  /// Process-local login identifier for cookie refreshes where no refresh token is visible.
+  pub fn session_id(&self) -> usize {
+    self.session.id
+  }
+
+  /// Publish credentials when the refresh coordinator receives the new pair.
+  pub fn record_rotation(&self) {
+    *self
+      .session
+      .latest
+      .lock()
+      .unwrap_or_else(|e| e.into_inner()) = Some(SessionRotation {
+      access: self.config.access_token.clone(),
+      refresh: self.refresh_token.clone(),
+    });
+  }
+
+  /// Catch up a delayed request before it can present an already-spent token.
+  pub fn adopt_latest_rotation(&mut self) -> bool {
+    let latest = self
+      .session
+      .latest
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
+    let Some(ref latest) = *latest else {
+      return false;
+    };
+    if self.config.access_token == latest.access && self.refresh_token == latest.refresh {
+      return false;
+    }
+    self.config.access_token.clone_from(&latest.access);
+    self.refresh_token.clone_from(&latest.refresh);
+    true
   }
 
   /// Active JWT access token, if authenticated.
@@ -622,6 +690,7 @@ impl CloudConnector {
       return Err("account session changed during login".to_string());
     }
 
+    self.session = Arc::default();
     self.config.access_token = Some(auth.access_token);
     self.user_id = Some(auth.user.id.to_string());
     self.display_name = (!auth.user.display_name.trim().is_empty())
@@ -815,6 +884,7 @@ impl CloudConnector {
     self.require_server()?;
     let auth = decode_auth(body).map_err(|e| format!("invalid preauth response: {e}"))?;
     let email = auth.user.email.clone();
+    self.session = Arc::default();
     self.config.access_token = Some(auth.access_token);
     self.user_id = Some(auth.user.id.to_string());
     self.display_name = (!auth.user.display_name.trim().is_empty())
@@ -1918,6 +1988,7 @@ impl CloudConnector {
 
   /// Clear stored credentials and advance [`ClaimTracker`] back to [`WorldOrigin::Local`].
   pub fn logout(&mut self) {
+    self.session = Arc::default();
     self.config.access_token = None;
     self.user_id = None;
     self.display_name = None;

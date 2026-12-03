@@ -224,15 +224,12 @@ pub(crate) fn make_view(
 
 pub(crate) struct ShareModalCtx {
   pub(crate) app_owner: Owner,
-  pub(crate) allow_local: bool,
-  pub(crate) vault: Rc<VaultStore>,
   pub(crate) cloud_connector: Rc<RefCell<CloudConnector>>,
   pub(crate) active_origin: Signal<String>,
   pub(crate) active_workspace_id: Signal<Uuid>,
   pub(crate) active_doc: Signal<Option<Uuid>>,
   pub(crate) is_cloud_signed_in: Signal<bool>,
   pub(crate) server_url: Signal<String>,
-  pub(crate) account_email: Signal<String>,
   pub(crate) open: Signal<bool>,
   pub(crate) loading: Signal<bool>,
   pub(crate) busy: Signal<bool>,
@@ -244,15 +241,12 @@ pub(crate) struct ShareModalCtx {
 pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
   let ShareModalCtx {
     app_owner,
-    allow_local,
-    vault,
     cloud_connector,
     active_origin,
     active_workspace_id,
     active_doc,
     is_cloud_signed_in,
     server_url,
-    account_email,
     open,
     loading,
     busy,
@@ -282,10 +276,7 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
           return;
         };
         let ws = active_workspace_id.get_untracked();
-        let srv_req = server_url.get_untracked();
-        let email_req = account_email.get_untracked();
         let cc_a = cloud_connector.clone();
-        let v_a = vault.clone();
         let epoch = toggle_gen.get_untracked().wrapping_add(1);
         toggle_gen.set(epoch);
         busy.set(true);
@@ -309,8 +300,7 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
                   })
               }
             })
-            .await
-            .map(|(st, rot)| (conn, st, rot));
+            .await;
             if toggle_gen.get_untracked() != epoch {
               return;
             }
@@ -319,13 +309,7 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
               return;
             }
             match res {
-              Ok((conn, st, rot)) => {
-                if rot.is_some() {
-                  *cc_a.borrow_mut() = conn;
-                  if allow_local {
-                    cloud_sync::persist_refreshed_tokens(&v_a, &srv_req, &email_req, rot);
-                  }
-                }
+              Ok((st, _)) => {
                 shared.set(st.shared);
                 token.set(st.token);
                 error.set(None);

@@ -45,7 +45,6 @@ pub struct SettingsCloudOpsCtx {
   pub server_url: Signal<String>,
   pub cloud_status: Signal<String>,
   pub export_preview: Signal<String>,
-  pub account_id: Signal<String>,
   pub account_email: Signal<String>,
   pub account_name: Signal<String>,
   pub account_avatar_version: Signal<Option<String>>,
@@ -54,7 +53,6 @@ pub struct SettingsCloudOpsCtx {
   pub is_cloud_signed_in: Signal<bool>,
   pub trashed_views: Signal<Vec<mica_api_types::View>>,
   pub live_views: Signal<Vec<mica_api_types::View>>,
-  pub auth_gen: Signal<u64>,
   pub check_gen: Signal<u64>,
   pub settings_modal_open: Signal<bool>,
   pub account_menu_open: Signal<bool>,
@@ -137,35 +135,17 @@ fn map_ai_entries(list: Vec<AiProviderConfig>) -> Vec<AiProviderEntry> {
     .collect()
 }
 
-fn apply_rotation(
-  allow_local: bool,
-  vault: &VaultStore,
-  cc: &RefCell<CloudConnector>,
-  srv_url: &str,
-  email: &str,
-  conn: CloudConnector,
-  rot: Option<(String, String)>,
-) {
-  if rot.is_some() {
-    *cc.borrow_mut() = conn;
-    if allow_local {
-      cloud_sync::persist_refreshed_tokens(vault, srv_url, email, rot);
-    }
-  }
-}
-
 pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBundle {
   let app_owner = ctx.app_owner;
   let allow_local = ctx.allow_local;
   let vault = ctx.vault.clone();
   let cc = ctx.cloud_connector.clone();
   let cs = ctx.cloud_session.clone();
-  let auth_gen = ctx.auth_gen;
+  let active_auth_epoch = cs.active_auth_epoch;
   let check_gen = ctx.check_gen;
   let server_url = ctx.server_url;
   let account_email = ctx.account_email;
   let account_name = ctx.account_name;
-  let account_id = ctx.account_id;
   let account_avatar_version = ctx.account_avatar_version;
   let avatar_cache_bust_rev = ctx.avatar_cache_bust_rev;
   let is_cloud_signed_in = ctx.is_cloud_signed_in;
@@ -308,7 +288,6 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_upload_avatar = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(move |done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
         done(Err("请先登录云端账号".to_string()));
@@ -317,12 +296,9 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
       if avatar_busy.get_untracked() {
         return;
       }
-      let auth_epoch = auth_gen.get_untracked();
-      let srv = server_url.get_untracked();
-      let email = account_email.get_untracked();
+      let auth_epoch = active_auth_epoch.get_untracked();
       let mut conn = cc_a.borrow().clone();
       let cc_w = cc_a.clone();
-      let v_w = v_a.clone();
       avatar_busy.set(true);
       app_owner.run(move || {
         spawn(async move {
@@ -364,16 +340,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
           })
           .await;
           avatar_busy.set(false);
-          if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
             return;
           }
           match res {
-            Ok((ver, rot)) => {
-              let next_conn = conn.with_avatar_version(ver.clone());
+            Ok((ver, _)) => {
+              let next_conn = cc_w.borrow().clone().with_avatar_version(ver.clone());
               *cc_w.borrow_mut() = next_conn;
-              if allow_local && rot.is_some() {
-                cloud_sync::persist_refreshed_tokens(&v_w, &srv, &email, rot);
-              }
               account_avatar_version.set(ver);
               avatar_cache_bust_rev.set(avatar_cache_bust_rev.get_untracked().wrapping_add(1));
               done(Ok(()));
@@ -387,7 +361,6 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_delete_avatar = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(move |done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
         done(Err("请先登录云端账号".to_string()));
@@ -396,12 +369,9 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
       if avatar_busy.get_untracked() {
         return;
       }
-      let auth_epoch = auth_gen.get_untracked();
-      let srv = server_url.get_untracked();
-      let email = account_email.get_untracked();
+      let auth_epoch = active_auth_epoch.get_untracked();
       let mut conn = cc_a.borrow().clone();
       let cc_w = cc_a.clone();
-      let v_w = v_a.clone();
       avatar_busy.set(true);
       app_owner.run(move || {
         spawn(async move {
@@ -409,16 +379,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             cloud_sync::with_auto_refresh(&mut conn, |c| async move { c.delete_avatar().await })
               .await;
           avatar_busy.set(false);
-          if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
             return;
           }
           match res {
-            Ok(((), rot)) => {
-              let next_conn = conn.with_avatar_version(None);
+            Ok(((), _)) => {
+              let next_conn = cc_w.borrow().clone().with_avatar_version(None);
               *cc_w.borrow_mut() = next_conn;
-              if allow_local && rot.is_some() {
-                cloud_sync::persist_refreshed_tokens(&v_w, &srv, &email, rot);
-              }
               account_avatar_version.set(None);
               avatar_cache_bust_rev.set(avatar_cache_bust_rev.get_untracked().wrapping_add(1));
               done(Ok(()));
@@ -432,18 +400,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_update_profile = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(move |next_name: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
         done(Err("需要连接云端账号后才能修改个人资料".to_string()));
         return;
       }
-      let auth_epoch = auth_gen.get_untracked();
-      let srv = server_url.get_untracked();
-      let email = account_email.get_untracked();
+      let auth_epoch = active_auth_epoch.get_untracked();
       let mut conn = cc_a.borrow().clone();
       let cc_w = cc_a.clone();
-      let v_w = v_a.clone();
       app_owner.run(move || {
         spawn(async move {
           let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
@@ -451,21 +415,20 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             async move { c.update_me(&n).await }
           })
           .await;
-          if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
             return;
           }
           match res {
-            Ok((user, rot)) => {
+            Ok((user, _)) => {
               let trimmed = user.display_name.trim();
               let dname = if !trimmed.is_empty() {
                 trimmed.to_string()
               } else {
-                crate::sidebar::format_footer_account_label(&email)
+                crate::sidebar::format_footer_account_label(&account_email.get_untracked())
               };
-              *cc_w.borrow_mut() = conn.with_display_name(Some(dname.clone()));
-              if allow_local && rot.is_some() {
-                cloud_sync::persist_refreshed_tokens(&v_w, &srv, &email, rot);
-              }
+              let next_conn = cc_w.borrow().clone().with_display_name(Some(dname.clone()));
+              *cc_w.borrow_mut() = next_conn;
               account_name.set(dname);
               done(Ok(()));
             }
@@ -478,19 +441,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_change_password = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(
       move |cur_pw: String, new_pw: String, done: SettingsResultCb| {
         if !is_cloud_signed_in.get_untracked() {
           done(Err("需要连接云端账号后才能修改密码".to_string()));
           return;
         }
-        let auth_epoch = auth_gen.get_untracked();
-        let srv = server_url.get_untracked();
-        let email = account_email.get_untracked();
+        let auth_epoch = active_auth_epoch.get_untracked();
         let mut conn = cc_a.borrow().clone();
-        let cc_w = cc_a.clone();
-        let v_w = v_a.clone();
         app_owner.run(move || {
           spawn(async move {
             let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
@@ -498,12 +456,13 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
               async move { c.change_password(&cp, &np).await }
             })
             .await;
-            if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+            if active_auth_epoch.get_untracked() != auth_epoch
+              || !is_cloud_signed_in.get_untracked()
+            {
               return;
             }
             match res {
-              Ok(((), rot)) => {
-                apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn, rot);
+              Ok(((), _)) => {
                 done(Ok(()));
               }
               Err(e) => done(Err(e)),
@@ -516,19 +475,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_delete_account = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     let logout = ctx.on_cloud_logout.clone();
     Rc::new(move |password: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
         done(Err("需要连接云端账号后才能执行注销操作".to_string()));
         return;
       }
-      let auth_epoch = auth_gen.get_untracked();
-      let srv = server_url.get_untracked();
-      let email = account_email.get_untracked();
+      let auth_epoch = active_auth_epoch.get_untracked();
       let mut conn = cc_a.borrow().clone();
-      let cc_w = cc_a.clone();
-      let v_w = v_a.clone();
       let logout_cb = logout.clone();
       app_owner.run(move || {
         spawn(async move {
@@ -537,12 +491,12 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             async move { c.delete_account(&pw).await }
           })
           .await;
-          if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
             return;
           }
           match res {
-            Ok(((), rot)) => {
-              apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn, rot);
+            Ok(((), _)) => {
               done(Ok(()));
               logout_cb();
             }
@@ -555,19 +509,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_create_token = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(
       move |name: String, can_write: bool, exp: Option<u32>, done: SettingsStringCb| {
         if !is_cloud_signed_in.get_untracked() {
           done(Err("请先登录云端账号后创建 API 令牌".to_string()));
           return;
         }
-        let auth_epoch = auth_gen.get_untracked();
-        let srv = server_url.get_untracked();
-        let email = account_email.get_untracked();
+        let auth_epoch = active_auth_epoch.get_untracked();
         let mut conn = cc_a.borrow().clone();
-        let cc_w = cc_a.clone();
-        let v_w = v_a.clone();
         app_owner.run(move || {
           spawn(async move {
             let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
@@ -575,12 +524,13 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
               async move { c.create_token(&n, can_write, exp.map(|d| d as i64)).await }
             })
             .await;
-            if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+            if active_auth_epoch.get_untracked() != auth_epoch
+              || !is_cloud_signed_in.get_untracked()
+            {
               return;
             }
             match res {
-              Ok((created, rot)) => {
-                apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn, rot);
+              Ok((created, _)) => {
                 let item = map_token_item(created.info, Utc::now());
                 let mut list = tokens_sig.get_untracked();
                 list.insert(0, item);
@@ -597,18 +547,13 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_revoke_token = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(move |token_id: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
         done(Err("请先登录云端账号".to_string()));
         return;
       }
-      let auth_epoch = auth_gen.get_untracked();
-      let srv = server_url.get_untracked();
-      let email = account_email.get_untracked();
+      let auth_epoch = active_auth_epoch.get_untracked();
       let mut conn = cc_a.borrow().clone();
-      let cc_w = cc_a.clone();
-      let v_w = v_a.clone();
       app_owner.run(move || {
         spawn(async move {
           let tid = token_id.clone();
@@ -617,12 +562,12 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             async move { c.revoke_token(&id).await }
           })
           .await;
-          if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
             return;
           }
           match res {
-            Ok(((), rot)) => {
-              apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn, rot);
+            Ok(((), _)) => {
               let mut next = tokens_sig.get_untracked();
               next.retain(|t| t.id != token_id);
               tokens_sig.set(next);
@@ -637,19 +582,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_save_ai_provider = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(
       move |entry: AiProviderEntry, key: Option<String>, done: SettingsResultCb| {
         if !is_cloud_signed_in.get_untracked() {
           done(Err("请先登录云端账号后保存 AI 服务商".to_string()));
           return;
         }
-        let auth_epoch = auth_gen.get_untracked();
-        let srv = server_url.get_untracked();
-        let email = account_email.get_untracked();
+        let auth_epoch = active_auth_epoch.get_untracked();
         let mut conn = cc_a.borrow().clone();
-        let cc_w = cc_a.clone();
-        let v_w = v_a.clone();
         let cfg = AiProviderConfig {
           id: entry.id.clone(),
           name: entry.id,
@@ -668,12 +608,13 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
               async move { c.save_ai_provider(&cfg_c, k_c.as_deref()).await }
             })
             .await;
-            if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+            if active_auth_epoch.get_untracked() != auth_epoch
+              || !is_cloud_signed_in.get_untracked()
+            {
               return;
             }
             match res {
-              Ok((list, rot)) => {
-                apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn, rot);
+              Ok((list, _)) => {
                 ai_providers_sig.set(map_ai_entries(list));
                 done(Ok(()));
               }
@@ -687,18 +628,13 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_delete_ai_provider = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(move |provider_id: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
         done(Err("请先登录云端账号".to_string()));
         return;
       }
-      let auth_epoch = auth_gen.get_untracked();
-      let srv = server_url.get_untracked();
-      let email = account_email.get_untracked();
+      let auth_epoch = active_auth_epoch.get_untracked();
       let mut conn = cc_a.borrow().clone();
-      let cc_w = cc_a.clone();
-      let v_w = v_a.clone();
       app_owner.run(move || {
         spawn(async move {
           let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
@@ -706,12 +642,12 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             async move { c.delete_ai_provider(&pid).await }
           })
           .await;
-          if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
             return;
           }
           match res {
-            Ok((list, rot)) => {
-              apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn, rot);
+            Ok((list, _)) => {
               ai_providers_sig.set(map_ai_entries(list));
               done(Ok(()));
             }
@@ -724,7 +660,6 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_fetch_ai_models = Some({
     let cc_a = cc.clone();
-    let v_a = vault.clone();
     Rc::new(
       move |proto: String,
             pid: String,
@@ -735,12 +670,8 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
           done(Err("请先连接云端服务或手动输入模型 ID".to_string()));
           return;
         }
-        let auth_epoch = auth_gen.get_untracked();
-        let srv = server_url.get_untracked();
-        let email = account_email.get_untracked();
+        let auth_epoch = active_auth_epoch.get_untracked();
         let mut conn = cc_a.borrow().clone();
-        let cc_w = cc_a.clone();
-        let v_w = v_a.clone();
         app_owner.run(move || {
           spawn(async move {
             let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
@@ -751,12 +682,13 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
               }
             })
             .await;
-            if auth_gen.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked() {
+            if active_auth_epoch.get_untracked() != auth_epoch
+              || !is_cloud_signed_in.get_untracked()
+            {
               return;
             }
             match res {
-              Ok((models, rot)) => {
-                apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn, rot);
+              Ok((models, _)) => {
                 done(Ok(models));
               }
               Err(e) => done(Err(e)),
@@ -809,64 +741,34 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
       }
 
       stats_loading.set(true);
+      let auth_epoch = active_auth_epoch.get_untracked();
       let mut conn = cc_u.borrow().clone();
-      let cc_write = cc_u.clone();
-      let v_save = v.clone();
       let orig_expect = orig.clone();
-      let srv_url = server_url.get_untracked();
-      let email_cur = account_email.get_untracked();
-      let uid_cur = account_id.get_untracked();
       app_owner.run(move || {
         spawn(async move {
-          let mut rotated_tokens: Option<(String, String)> = None;
-          let ov_res =
-            cloud_sync::with_auto_refresh(
-              &mut conn,
-              |c| async move { c.get_usage_overview().await },
-            )
-            .await;
-          let res = match ov_res {
-            Ok((ov, rot1)) => {
-              if rot1.is_some() {
-                rotated_tokens = rot1;
-              }
-              match cloud_sync::with_auto_refresh(&mut conn, |c| {
-                let r = range.clone();
-                let wf = ws_filter.clone();
+          let res =
+            async {
+              let (overview, _) = cloud_sync::with_auto_refresh(&mut conn, |c| async move {
+                c.get_usage_overview().await
+              })
+              .await?;
+              let (activity, _) = cloud_sync::with_auto_refresh(&mut conn, |c| {
+                let range = range.clone();
+                let ws_filter = ws_filter.clone();
                 async move {
-                  c.get_usage_activity(&r, tz_offset, wf.as_deref(), inc_imp)
+                  c.get_usage_activity(&range, tz_offset, ws_filter.as_deref(), inc_imp)
                     .await
                 }
               })
-              .await
-              {
-                Ok((act, rot2)) => {
-                  if rot2.is_some() {
-                    rotated_tokens = rot2;
-                  }
-                  Ok((ov, act))
-                }
-                Err(e) => Err(e),
-              }
+              .await?;
+              Ok::<_, String>((overview, activity))
             }
-            Err(e) => Err(e),
-          };
-          if stats_fetch_gen.get_untracked() != epoch
+            .await;
+          if active_auth_epoch.get_untracked() != auth_epoch
+            || stats_fetch_gen.get_untracked() != epoch
             || active_origin.get_untracked() != orig_expect
           {
             return;
-          }
-          if let Some((ref new_tok, ref new_refresh)) = rotated_tokens {
-            *cc_write.borrow_mut() = conn.clone();
-            if allow_local && !new_tok.is_empty() {
-              let _ = v_save.save_server_credential_full(
-                &srv_url,
-                &email_cur,
-                &uid_cur,
-                new_tok,
-                new_refresh,
-              );
-            }
           }
           stats_loading.set(false);
           match res {
@@ -928,19 +830,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
   let refresh_gen = signal(0u64);
   let on_refresh_cloud_settings: Rc<dyn Fn()> = {
     let cc_r = cc.clone();
-    let v_r = vault.clone();
     Rc::new(move || {
       if !is_cloud_signed_in.get_untracked() {
         return;
       }
-      let auth_epoch = auth_gen.get_untracked();
+      let auth_epoch = active_auth_epoch.get_untracked();
       let req_epoch = refresh_gen.get_untracked().wrapping_add(1);
       refresh_gen.set(req_epoch);
-      let srv = server_url.get_untracked();
-      let email = account_email.get_untracked();
       let mut conn = cc_r.borrow().clone();
-      let cc_w = cc_r.clone();
-      let v_w = v_r.clone();
       app_owner.run(move || {
         spawn(async move {
           let tok_res =
@@ -952,22 +849,20 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
               |c| async move { c.list_ai_providers().await },
             )
             .await;
-          if auth_gen.get_untracked() != auth_epoch
+          if active_auth_epoch.get_untracked() != auth_epoch
             || refresh_gen.get_untracked() != req_epoch
             || !is_cloud_signed_in.get_untracked()
           {
             return;
           }
-          if let Ok((toks, rot)) = tok_res {
-            apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn.clone(), rot);
+          if let Ok((toks, _)) = tok_res {
             let now = Utc::now();
             tokens_sig.set(toks.into_iter().map(|t| map_token_item(t, now)).collect());
           }
-          if let Ok((provs, rot)) = ai_res {
-            apply_rotation(allow_local, &v_w, &cc_w, &srv, &email, conn, rot);
-            if !provs.is_empty() {
-              ai_providers_sig.set(map_ai_entries(provs));
-            }
+          if let Ok((provs, _)) = ai_res
+            && !provs.is_empty()
+          {
+            ai_providers_sig.set(map_ai_entries(provs));
           }
         });
       });

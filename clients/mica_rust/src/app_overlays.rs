@@ -207,7 +207,6 @@ pub(crate) struct AppOverlaysProps {
   pub modals: ModalSignals,
   pub is_cloud_signed_in: Signal<bool>,
   pub server_url: Signal<String>,
-  pub account_email: Signal<String>,
   pub active_origin: Signal<String>,
   pub active_workspace_id: Signal<Uuid>,
   pub workspace_name: Signal<String>,
@@ -360,10 +359,8 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       let cs = p.cloud_session;
       let rel = p.reload_tree_from_vault;
       let app_owner = p.app_owner;
-      let allow_local = p.allow_local;
       let is_cloud_signed_in = p.is_cloud_signed_in;
       let server_url = p.server_url;
-      let account_email = p.account_email;
       let active_origin = p.active_origin;
       let transfer_source_ids = modals.transfer_source_ids;
       let transfer_copy_mode = modals.transfer_copy_mode;
@@ -375,10 +372,8 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           docs_store: docs.clone(),
           cloud_connector: cc.clone(),
           cloud_session: cs.clone(),
-          allow_local,
           is_cloud_signed_in,
           server_url,
-          account_email,
           reload_tree: rel.clone(),
           active_workspace_id,
           active_origin,
