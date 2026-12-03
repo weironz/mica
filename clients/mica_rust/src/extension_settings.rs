@@ -118,11 +118,13 @@ impl Panel {
     if self.busy.get_untracked() {
       return;
     }
-    let access = use_context::<crate::extension_access::Host>()
-      .and_then(|host| host.session.get_untracked());
+    let access =
+      use_context::<crate::extension_access::Host>().and_then(|host| host.session.get_untracked());
     if let Some(session) = &access {
       match &operation {
-        Operation::SetEnabled(id, false) | Operation::Uninstall(id, _) => session.cancel_package(id),
+        Operation::SetEnabled(id, false) | Operation::Uninstall(id, _) => {
+          session.cancel_package(id)
+        }
         _ => {}
       }
     }
@@ -135,15 +137,18 @@ impl Panel {
       spawn(async move {
         match run(operation).await {
           Ok(list) => {
-          if let Some(session) = &access
-            && let Some(old) = self.packages.try_get()
-          {
-            for previous in old {
-              if list.iter().all(|now| now.installation_id != previous.installation_id) {
-                session.cancel_package(&previous.id);
+            if let Some(session) = &access
+              && let Some(old) = self.packages.try_get()
+            {
+              for previous in old {
+                if list
+                  .iter()
+                  .all(|now| now.installation_id != previous.installation_id)
+                {
+                  session.cancel_package(&previous.id);
+                }
               }
             }
-          }
             let _ = self.packages.try_set(list);
           }
           Err(error) => {

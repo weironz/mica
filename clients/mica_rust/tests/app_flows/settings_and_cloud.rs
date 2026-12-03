@@ -46,7 +46,9 @@ fn extension_settings_local_package_lifecycle() {
   app.wait_for("example.reading · 已停用").unwrap();
   app.press("id:extension-toggle-example.reading").unwrap();
   app.wait_for("example.reading · 已启用").unwrap();
-  app.press("id:extension-permissions-example.reading").unwrap();
+  app
+    .press("id:extension-permissions-example.reading")
+    .unwrap();
   let grant = "id:extension-grant-example.reading-insert-reading-note-editor.insert";
   let revoke = "id:extension-revoke-example.reading-insert-reading-note-editor.insert";
   app.wait_for(grant).unwrap();
