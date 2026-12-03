@@ -172,7 +172,7 @@ impl Query {
           ));
           continue;
         }
-        if view.object_type != "document"
+        if !view.is_note_page()
           || !allowed
           || !requested
           || f.page_id.is_some_and(|id| id != view.id)

@@ -91,7 +91,7 @@ fn page_summaries_host_rechecks_scopes_after_move_click_and_revoke() {
   let allowed = row(ws, "folder", "Allowed", None);
   let other = row(ws, "folder", "Outside", None);
   let child = row(ws, "folder", "Nested", Some(allowed.id));
-  let mut a = row(ws, "document", "A", Some(child.id));
+  let mut a = row(ws, "page", "A", Some(child.id));
   let b = row(ws, "document", "B", Some(child.id));
   let outside = row(ws, "document", "Secret", Some(other.id));
   let mut deleted = row(ws, "document", "Trashed", Some(child.id));

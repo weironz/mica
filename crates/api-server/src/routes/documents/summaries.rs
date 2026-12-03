@@ -59,7 +59,7 @@ pub(super) async fn load(
       SELECT v.id,v.name COLLATE "C" AS title,v.created_at,greatest(v.updated_at,d.updated_at) AS updated_at
       FROM live p JOIN views v ON v.id=p.id
       LEFT JOIN documents d ON d.id=v.object_id AND d.workspace_id=v.workspace_id
-      WHERE p.allowed AND p.requested AND v.object_type='document'
+      WHERE p.allowed AND p.requested AND v.object_type=$16::text::object_type
         AND ($5::uuid IS NULL OR v.id=$5) AND strpos(v.name,$6)>0
     ), pages AS (
       SELECT *, CASE WHEN $8 THEN created_at ELSE updated_at END AS range_date,
@@ -96,6 +96,7 @@ pub(super) async fn load(
     .bind(after.map(|x| &x.title))
     .bind(after_date)
     .bind((q.limit + 1) as i64)
+    .bind(mica_api_types::View::SERVER_NOTE_TYPE)
     .fetch_all(db)
     .await?;
   let more = rows.len() > q.limit;

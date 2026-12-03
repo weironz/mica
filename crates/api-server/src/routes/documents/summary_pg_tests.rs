@@ -59,6 +59,7 @@ async fn page_summaries_pg_filters_projects_pages_and_rechecks_membership() {
   let other = view(&db, ws, user, None, "folder", "Elsewhere").await;
   let a = view(&db, ws, user, Some(child), "document", "A%").await;
   let b = view(&db, ws, user, Some(child), "document", "B%").await;
+  view(&db, ws, user, Some(child), "database", "Not a note %").await;
   let trash = view(&db, ws, user, Some(child), "document", "Trash%").await;
   view(&db, ws, user, Some(other), "document", "not authorized %").await;
   sqlx::query("UPDATE views SET is_deleted=true WHERE id=$1")
@@ -106,9 +107,15 @@ async fn page_summaries_pg_filters_projects_pages_and_rechecks_membership() {
     .bind(a).bind(ws).bind(user).execute(&db).await.unwrap();
   req.query.filter.sort = Sort::Modified;
   let listing = serde_json::from_value(serde_json::json!({})).unwrap();
-  let mirror = super::fetch_views_filtered(&db, ws, &listing)
+  let mut mirror = super::fetch_views_filtered(&db, ws, &listing)
     .await
     .unwrap();
+  // A device vault can also contain notes created locally with the page tag.
+  mirror
+    .iter_mut()
+    .find(|row| row.id == b)
+    .unwrap()
+    .object_type = "page".into();
   let expected = req.query.project(ws, Some(root), &mirror).unwrap();
   let online = load(&db, user, ws, &req).await.unwrap();
   assert_eq!(online.items, expected.items);

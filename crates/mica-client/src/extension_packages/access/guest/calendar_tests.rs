@@ -41,15 +41,25 @@ fn installed_calendar_lists_scoped_real_pages_and_paginates_with_host_cursor() {
   };
   let folder = row("folder", "书架", None);
   row("document", "目录外笔记", None);
+  row("database", "目录内数据库", Some(folder));
   let page_ids: Vec<_> = (0..21)
-    .map(|i| row("document", &format!("读书笔记 {i}"), Some(folder)))
+    .map(|i| {
+      row(
+        if i % 2 == 0 { "page" } else { "document" },
+        &format!("读书笔记 {i}"),
+        Some(folder),
+      )
+    })
     .collect();
   let scope = FolderScope::Folder(folder);
   for c in ["recent", "calendar"] {
     run(session.grant(&store, &pkg, c, Permission::PagesMetadataRead, scope)).unwrap();
   }
   let target = AccessTarget::workspace(ws);
-  for c in ["recent", "calendar"] {
+  for (c, recent_limit) in [("recent", "10"), ("recent", "5"), ("calendar", "5")] {
+    if recent_limit == "5" {
+      run(store.set_declared_setting(&pkg, "recent-limit", json!("5"))).unwrap();
+    }
     let request = ViewRequest {
       today: today.clone(),
       ..Default::default()
@@ -112,6 +122,7 @@ fn installed_calendar_lists_scoped_real_pages_and_paginates_with_host_cursor() {
       };
       let json = serde_json::to_string(&root).unwrap();
       assert!(!json.contains("目录外笔记"));
+      assert!(!json.contains("目录内数据库"));
       if c == "calendar" {
         assert!(json.contains(r#""columns":7"#));
       }
@@ -130,10 +141,10 @@ fn installed_calendar_lists_scoped_real_pages_and_paginates_with_host_cursor() {
     assert_eq!(seen.len(), page_ids.len());
     assert_eq!(
       sizes,
-      if c == "recent" {
-        vec![10, 10, 1]
-      } else {
-        vec![20, 1]
+      match (c, recent_limit) {
+        ("recent", "5") => vec![5, 5, 5, 5, 1],
+        ("recent", _) => vec![10, 10, 1],
+        _ => vec![20, 1],
       }
     );
   }

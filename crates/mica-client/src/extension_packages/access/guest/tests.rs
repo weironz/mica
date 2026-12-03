@@ -287,12 +287,16 @@ fn guest_messages_are_bounded_and_views_have_depth_and_node_limits() {
     };
   }
   assert!(check_tree(&deep).is_err());
-  assert!(
-    check_tree(&ViewNode::List {
-      children: (0..2048).map(|_| text()).collect()
-    })
-    .is_err()
-  );
+  let request = GuestInput::View(ViewRequest::default());
+  let oversized = ViewNode::List {
+    children: (0..2048).map(|_| text()).collect(),
+  };
+  let reply = serde_json::to_vec(&oversized).unwrap();
+  assert!(matches!(request.decode(&reply), Err(error) if error.contains("组件数")));
+  assert!(matches!(
+    request.decode(br#"{"type":"text","text":"ok"}"#),
+    Ok(GuestOutput::View(_))
+  ));
 }
 
 // Manual measurement alongside the release-engine probe. Keep timing out of the gate:

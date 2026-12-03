@@ -24,8 +24,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-pub mod page_summaries;
 pub mod page_creation;
+pub mod page_summaries;
 
 /// Close code for "the token this socket was opened with has expired".
 ///
@@ -67,6 +67,11 @@ pub struct AuthResponse {
   #[serde(default)]
   pub refresh_token: String,
   pub user: User,
+}
+
+/// Shared by the authoritative document writer and the client preflight.
+pub fn role_can_write_documents(role: &str) -> bool {
+  matches!(role, "owner" | "admin" | "editor")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,6 +164,19 @@ pub struct View {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   #[cfg_attr(feature = "sqlx", sqlx(default))]
   pub state_bytes: Option<i64>,
+}
+
+impl View {
+  /// Canonical SQLite/UI page tag and the corresponding PostgreSQL enum value.
+  pub const LOCAL_NOTE_TYPE: &str = "page";
+  pub const SERVER_NOTE_TYPE: &str = "document";
+
+  pub fn is_note_page(&self) -> bool {
+    matches!(
+      self.object_type.as_str(),
+      Self::LOCAL_NOTE_TYPE | Self::SERVER_NOTE_TYPE
+    )
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

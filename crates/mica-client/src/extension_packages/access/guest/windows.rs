@@ -165,7 +165,7 @@ pub(super) fn execute(
     return Err("插件输入过大".into());
   }
   let (engine, module) = compile(module)?;
-  budget.check()?;
+  budget.check().map_err(|e| format!("插件准备阶段：{e}"))?;
   let Prepared {
     mut store,
     memory,
