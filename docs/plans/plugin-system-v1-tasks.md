@@ -112,7 +112,7 @@
 
 ### P11　[x] 提交动态工作流结果并验证协作与重试
 
-**回执（`33e935da`、`81da7d45`、`7b4d780a`）。** L2 编辑目标、双会话并发与一次撤销共 5 项通过，含中文与 emoji 的 UTF-16 选区。SQLite 重启授权和 HTTP 断线后重试 2 项通过，真实 PostgreSQL 18.6 的 1 项验证并发重复提交、父目录移出范围、软删除、角色和新文档 CRDT 内容。Windows 从已安装的读书工作流实际调用 Wasm，追加「阅读感想」后用原生撤销恢复正文。`cca77e49` 补登记旧库及首启默认知识库使用的工作区 UUID。Windows 设置中向该工作流授予创建权限，实际新建「读书笔记」，侧栏可见且重开 SQLite 后查到唯一一份，正文保留「摘录」与「阅读感想」两节；整条工作流回归 1/1 通过。切页、退出与撤权的会话回执见 P03。客户端把同一次创建的操作 ID 保存在设备队列，重复提交由权威写侧识别。[创建协议](../../contracts/plugins/v1/page-creation.md)
+**回执（`33e935da`、`81da7d45`、`7b4d780a`）。** L2 编辑目标、双会话并发与一次撤销共 5 项通过，含中文与 emoji 的 UTF-16 选区。SQLite 重启授权和 HTTP 断线后重试 2 项通过，真实 PostgreSQL 18.6 的 1 项验证并发重复提交、父目录移出范围、软删除、角色和新文档 CRDT 内容。Windows 从已安装的读书工作流实际调用 Wasm，追加「阅读感想」后用原生撤销恢复正文。`cca77e49` 补登记旧库及首启默认知识库使用的工作区 UUID。Windows 设置中向该工作流授予创建权限，实际新建「读书笔记」，侧栏可见且重开 SQLite 后查到唯一一份，正文保留「摘录」与「阅读感想」两节；整条工作流回归 1/1 通过。切页、退出与撤权的会话回执见 P03。客户端把同一次创建的操作 ID 保存在设备队列，重复提交由权威写侧识别。`03ee8f13` 验证 POST 成功后读取侧栏条目收到 HTTP 503 的情况，重开设备库后用同一请求取得服务端标题再确认；设备/HTTP 回归 2/2、真实 PostgreSQL 并发和归属回归 1/1，最终仅 1 份文档。[创建协议](../../contracts/plugins/v1/page-creation.md)
 
 **依赖：** P03、P05、P06。**模块：** [编辑器命令](../../crates/mica-editor/src/commands.rs) 与 [事务会话](../../crates/mica-editor/src/session.rs)、[同步引擎](../../crates/mica-sync/src/engine.rs)、[本地树规则](../../crates/mica-core/src/view_ops.rs)、[服务端页面写入](../../crates/api-server/src/routes/documents/mod.rs)。
 
