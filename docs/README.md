@@ -101,6 +101,8 @@
 | --- | --- |
 | [roadmap.md](plans/roadmap.md) | **路线图:剩余功能与优化点(权威)** |
 | [roadmap-done.md](plans/roadmap-done.md) | 已完成条目存档(只进不出) |
+| [插件系统设计](plans/plugin-system.md) | 主题、原生视图、内容渲染与工作流的扩展契约，含包格式、权限、协作写入与首版平台范围 |
+| [插件系统 v1 开发任务](plans/plugin-system-v1-tasks.md) | 从清单协议到跨端验收的任务依赖、代码模块、测试入口与完成标准 |
 | [rust-parity-checklist.md](plans/rust-parity-checklist.md) | 纯 Rust 客户端（`clients/mica_rust`）1:1 功能对齐与验收清单 |
 | [notion-gap-analysis.md](plans/notion-gap-analysis.md) | Notion 对标分析 |
 | [ui-visual-refresh.md](plans/ui-visual-refresh.md) | 界面与字体观感改造施工说明(Windows 桌面优先,待实施) |
