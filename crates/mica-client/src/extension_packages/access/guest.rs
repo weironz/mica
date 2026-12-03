@@ -16,6 +16,8 @@ use crate::extension_packages::{PackageStore, bundle, current_platform};
 use uuid::Uuid;
 
 #[cfg(all(test, target_os = "windows"))]
+mod calendar_tests;
+#[cfg(all(test, target_os = "windows"))]
 mod tests;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -27,13 +29,44 @@ pub const WORKER_BUSY: &str = "插件后台执行器忙，请重试";
 
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 
-/// Host-projected metadata from a P07 query already bounded to the requested target.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+use mica_api_types::page_summaries::Filter;
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PageSummary {
-  pub id: Uuid,
-  pub title: String,
-  pub created_at: Option<chrono::DateTime<chrono::Utc>>,
-  pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+  #[serde(flatten)]
+  pub page: mica_api_types::page_summaries::PageSummary,
+  pub created_local: Option<chrono::NaiveDate>,
+  pub updated_local: Option<chrono::NaiveDate>,
+}
+pub type Navigation = std::collections::BTreeMap<String, i32>;
+
+/// A view can request one authorized data page per interaction. The cursor is host-owned.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ViewDirective {
+  QueryPages {
+    #[serde(default)]
+    filter: Filter,
+    #[serde(default)]
+    from_local: Option<chrono::NaiveDate>,
+    #[serde(default)]
+    until_local: Option<chrono::NaiveDate>,
+    limit: usize,
+    #[serde(default)]
+    next: bool,
+    #[serde(default)]
+    navigation: Navigation,
+  },
+  Present {
+    root: ViewNode,
+    #[serde(default)]
+    navigation: Navigation,
+  },
+  OpenPage {
+    page_id: Uuid,
+  },
+  RunCommand {
+    command: String,
+  },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -44,6 +77,14 @@ pub struct ViewRequest {
   pub value: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub pages: Vec<PageSummary>,
+  #[serde(default)]
+  pub navigation: Navigation,
+  #[serde(default)]
+  pub today: String,
+  #[serde(default)]
+  pub has_more: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub coverage: Option<super::summaries::Coverage>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -57,6 +98,7 @@ pub enum GuestOutput {
   Command(CommandResult),
   Render(RenderResult),
   View(ViewNode),
+  ViewDirective(ViewDirective),
 }
 pub struct GuestCall<'a> {
   pub package: &'a str,
@@ -64,6 +106,15 @@ pub struct GuestCall<'a> {
   pub view: Option<Uuid>,
   pub target: &'a AccessTarget,
   pub input: GuestInput,
+}
+
+pub struct ViewPageCall<'a> {
+  pub package: &'a str,
+  pub contribution: &'a str,
+  pub mount: Uuid,
+  pub source: super::summaries::SummarySource<'a>,
+  pub query: mica_api_types::page_summaries::Query,
+  pub input: ViewRequest,
 }
 
 /// Keep the result private until the caller has re-entered the owning UI turn.
@@ -102,17 +153,38 @@ impl GuestInput {
   fn decode(&self, data: &[u8]) -> Result<GuestOutput, String> {
     let output = match self {
       Self::Command(_) => serde_json::from_slice(data).map(GuestOutput::Command),
-      Self::View(_) => serde_json::from_slice(data).map(GuestOutput::View),
+      Self::View(_) => match serde_json::from_slice::<ViewNode>(data) {
+        Ok(node) => Ok(GuestOutput::View(node)),
+        Err(_) => serde_json::from_slice(data).map(GuestOutput::ViewDirective),
+      },
       Self::Render(_) => serde_json::from_slice(data).map(GuestOutput::Render),
     }
     .map_err(|e| format!("插件响应 JSON 无效：{e}"))?;
     match &output {
       GuestOutput::View(root) => check_tree(root)?,
+      GuestOutput::ViewDirective(ViewDirective::Present { root, navigation }) => {
+        check_tree(root)?;
+        validate_navigation(navigation)?;
+      }
+      GuestOutput::ViewDirective(ViewDirective::QueryPages { navigation, .. }) => {
+        validate_navigation(navigation)?
+      }
       GuestOutput::Render(RenderResult::View { root }) => check_tree(root.as_node())?,
       _ => {}
     }
     Ok(output)
   }
+}
+
+fn validate_navigation(nav: &Navigation) -> Result<(), String> {
+  if nav.len() > 16
+    || nav.keys().any(|k| {
+      k.is_empty() || k.len() > 32 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
+  {
+    return Err("视图导航状态过大或字段名无效".into());
+  }
+  Ok(())
 }
 
 fn check_tree(root: &ViewNode) -> Result<(), String> {
@@ -122,6 +194,46 @@ fn check_tree(root: &ViewNode) -> Result<(), String> {
     remaining = remaining.checked_sub(1).ok_or("插件组件数超过限额")?;
     if depth > 16 {
       return Err("插件组件嵌套超过限额".into());
+    }
+    let valid_action = |label: &str, action: &str| {
+      !label.trim().is_empty()
+        && !action.is_empty()
+        && action.len() <= 128
+        && !action.chars().any(char::is_control)
+    };
+    match node {
+      ViewNode::Button { label, action } if !valid_action(label, action) => {
+        return Err("按钮缺少可访问名称或动作无效".into());
+      }
+      ViewNode::Select {
+        label,
+        action,
+        options,
+        selected,
+      } => {
+        let mut values = std::collections::BTreeSet::new();
+        if !valid_action(label, action)
+          || options.len() > 128
+          || options
+            .iter()
+            .any(|o| o.label.trim().is_empty() || !values.insert(o.value.as_str()))
+          || selected
+            .as_ref()
+            .is_some_and(|value| !values.contains(value.as_str()))
+        {
+          return Err("选择器名称、动作或选项无效".into());
+        }
+        remaining = remaining
+          .checked_sub(options.len())
+          .ok_or("插件组件数超过限额")?;
+      }
+      ViewNode::Grid { columns, .. } if columns.get() > 12 => {
+        return Err("插件网格最多支持十二列".into());
+      }
+      ViewNode::Icon { label, .. } if label.trim().is_empty() => {
+        return Err("插件图标缺少可访问名称".into());
+      }
+      _ => {}
     }
     let children = match node {
       ViewNode::Row { children }
@@ -142,6 +254,8 @@ fn check_tree(root: &ViewNode) -> Result<(), String> {
 struct Request<'a> {
   api_version: u32,
   contribution: &'a str,
+  #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+  settings: std::collections::BTreeMap<String, serde_json::Value>,
   #[serde(flatten)]
   input: &'a GuestInput,
 }
@@ -160,6 +274,69 @@ impl SessionAccess {
     &self,
     store: &PackageStore,
     call: GuestCall<'_>,
+  ) -> Result<GuestReply, String> {
+    self.run_guest_with_reads(store, call, Vec::new()).await
+  }
+
+  /// Feed a host-projected page into the same grant revision which authorized the query.
+  pub async fn run_view_page(
+    &self,
+    store: &PackageStore,
+    call: ViewPageCall<'_>,
+  ) -> Result<(GuestReply, Option<mica_api_types::page_summaries::Cursor>), String> {
+    let ViewPageCall {
+      package,
+      contribution,
+      mount,
+      source,
+      query,
+      mut input,
+    } = call;
+    let read = self
+      .begin(
+        store,
+        package,
+        contribution,
+        Permission::PagesMetadataRead,
+        Some(mount),
+      )
+      .await?;
+    let (result, target) = self.summary_read(&read, source, query).await?;
+    let accepted = self.accept(store, read, &target).await?;
+    input.pages = result
+      .page
+      .items
+      .into_iter()
+      .map(|page| PageSummary {
+        created_local: page
+          .created_at
+          .map(|v| v.with_timezone(&chrono::Local).date_naive()),
+        updated_local: page
+          .updated_at
+          .map(|v| v.with_timezone(&chrono::Local).date_naive()),
+        page,
+      })
+      .collect();
+    input.has_more = result.page.next.is_some();
+    input.coverage = Some(result.coverage);
+    let call = GuestCall {
+      package,
+      contribution,
+      view: Some(mount),
+      target: &target,
+      input: GuestInput::View(input),
+    };
+    let reply = self
+      .run_guest_with_reads(store, call, vec![accepted])
+      .await?;
+    Ok((reply, result.page.next))
+  }
+
+  async fn run_guest_with_reads(
+    &self,
+    store: &PackageStore,
+    call: GuestCall<'_>,
+    mut reads: Vec<AcceptedInvocation>,
   ) -> Result<GuestReply, String> {
     let pending = Cancellation(Arc::new(Mutex::new(CancelState::default())));
     let owner = {
@@ -183,8 +360,13 @@ impl SessionAccess {
       });
       owner
     };
-    let mut reads = Vec::new();
     for permission in call.input.data_permissions() {
+      if reads
+        .iter()
+        .any(|read| read.0.op.permission == Some(permission))
+      {
+        continue;
+      }
       let op = self
         .begin(
           store,
@@ -234,9 +416,13 @@ impl SessionAccess {
     if !call.input.matches(call.contribution, &kind) {
       return Err("调用类型与注册贡献不符".into());
     }
+    let settings = store.guest_settings(call.package, installation).await?;
+    self.ensure(&owner)?;
+    pending.check()?;
     let input = serialize_bounded(&Request {
       api_version: 1,
       contribution: call.contribution,
+      settings,
       input: &call.input,
     })?;
     let cancellations: Vec<_> = std::iter::once(pending.clone())

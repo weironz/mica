@@ -103,7 +103,7 @@ impl SessionAccess {
     Ok(id)
   }
 
-  async fn summary_read(
+  pub(super) async fn summary_read(
     &self,
     call: &super::Invocation,
     source: SummarySource<'_>,

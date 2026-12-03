@@ -35,6 +35,18 @@ Wasmtime 288.654 319.483 96.563 467.370 488.022 730.872 457.048 422.450 140.748 
 
 另用单独线程在运行无限循环期间发布取消标记。工作线程每 100,000 fuel 获得一次可恢复的挂起点，检查标记后释放该调用。31 次从发布标记到释放调用的 P50 为 **89.9 µs**，P95 为 **138.6 µs**，最大 **171.4 µs**。这一数字只覆盖无宿主调用的客体循环；首次验证、阻塞中的宿主 API 以及资源整体回收仍需单独计时。一次性设置 64 KiB 线性内存上限后，增长测试在 Rust 宿主中正常返回，确认一页以上申请受到限制。协议采用受校验的 `Module::new`，构建显式开启 `validate`。[wasmi 可恢复调用实现](https://github.com/wasmi-labs/wasmi/blob/v2.0.5/crates/wasmi/src/engine/resumable.rs) · [wasmi Store API](https://docs.rs/wasmi/2.0.5/wasmi/struct.Store.html)
 
+## 已安装日历的运行预算
+
+P08 在 Windows 上从设备扩展库加载 107,856 字节的 Rust 日历，SHA-256 为 `d66e3d6d165c22014c1fcd359e5b8ed592eb393d9c0c40ecac7bbe5f59db7ae9`。后台先验证并翻译模块，再开始计量客体分配与执行。准备时限为 1,000 ms，客体执行时限为 500 ms，两者均在可恢复边界检查。日历按月份预分组摘要，日历每页读取 20 条，侧栏每页读取 10 条。[示例](../../examples/plugins/calendar) · [宿主约束](../../contracts/plugins/v1/runtime.md)
+
+Windows 未优化测试二进制与其他本机构建争用 CPU 时，日历曾触发执行截止时间。同一二进制用单测试线程回放，9 项宿主和视图测试通过，耗时 5.00 s，其中日历覆盖 21 条获准笔记、目录外笔记排除和两种分页。以下命令从实际安装包运行这组回归。正式客户端的首屏和输入延迟由 P14 在 release 构建中独立测量。
+
+```bash
+source scripts/lib-local.sh
+source scripts/lib-receipt.sh
+cargo_receipt 9 cargo test --locked -p mica-client --lib extension_packages::access::guest -- --test-threads=1
+```
+
 ## 接入条件与复测
 
 Windows L2 已安装包的集成回放使用同一台机器、未优化测试构建。交错测量 15 次空线程创建并等待退出，以及读 SQLite 包、启动工作线程、执行[真实渲染客体](../../contracts/plugins/v1/runtime.md)、解析响应和在原会话领取结果。空线程的 P50 / P95 为 18.604 / 98.632 ms，完整调用为 150.522 / 555.694 ms。测量时同机正在进行多项 Cargo 构建，500 ms 客体执行限额从进入后台解释器开始计时。用 `cargo test --locked -p mica-client --lib measure_installed_guest_and_idle_worker -- --ignored --nocapture` 可重新打印原始微秒值。
