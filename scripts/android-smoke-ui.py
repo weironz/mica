@@ -93,6 +93,7 @@ def installed():
         return match[1].strip()
     return {
         "version": field("versionName"),
+        "abi": field("primaryCpuAbi"),
         "code": int(field("versionCode").split()[0]),
         "first_install": field("firstInstallTime"),
         "uid": shell("pm", "list", "packages", "-U", PACKAGE),
@@ -143,15 +144,16 @@ def verify(version, old, new, evidence):
         raise RuntimeError(f"AVD does not support the published ARM64 APK: {abis}")
     adb("install", old)
     baseline = installed()
-    if baseline["version"] != "0.14.6":
+    if baseline["version"] != "0.14.6" or baseline["abi"] != "arm64-v8a":
         raise RuntimeError(f"Unexpected public baseline: {baseline}")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     launch(launcher())
-    # Do not uninstall, clear app data, change ABI or allow downgrades.
-    adb("install", "-r", new)
+    # A universal APK otherwise silently switches to the emulator's native x86_64.
+    adb("install", "-r", "--abi", baseline["abi"], new)
     candidate = installed()
-    if (candidate["version"] != version or candidate["code"] <= baseline["code"]
+    if (candidate["version"] != version or candidate["abi"] != baseline["abi"]
+            or candidate["code"] <= baseline["code"]
             or candidate["uid"] != baseline["uid"] or candidate["first_install"] != baseline["first_install"]):
         raise RuntimeError(f"Package update mismatch: {baseline} -> {candidate}")
     print(f"In-place upgrade verified: {baseline} -> {candidate}", flush=True)

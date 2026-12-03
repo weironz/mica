@@ -53,7 +53,6 @@ def main(path):
         if len(set(names)) != len(names):
             raise ValueError("Duplicate APK entries")
         required = {
-            b"Lio/github/weironz/mica/MicaApplication;",
             b"Lcom/longbridge/nsh/AppActivity;",
             b"Lcom/longbridge/nsh/Native;",
             b"Lorg/rustls/platformverifier/CertificateVerifier;",

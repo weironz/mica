@@ -43,7 +43,7 @@ pathlib.Path(sys.argv[2]).write_bytes(image)
 PY
 mapfile -d '' java_sources < <(find "$nsh" -name '*.java' -print0)
 javac --release 17 -encoding UTF-8 -classpath "$sdk_jar" -d "$work/classes" \
-  "${java_sources[@]}" packaging/android/MicaApplication.java
+  "${java_sources[@]}"
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --min-api 26 --lib "$sdk_jar" --output "$work/dex" "$work/classes.jar"
 "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"

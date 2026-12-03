@@ -6,7 +6,7 @@
     <permission android:name="io.github.weironz.mica.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         android:protectionLevel="signature" />
     <uses-permission android:name="io.github.weironz.mica.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
-    <application android:name=".MicaApplication" android:label="Mica" android:icon="@drawable/mica"
+    <application android:label="Mica" android:icon="@drawable/mica"
         android:allowBackup="false" android:extractNativeLibs="false" android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <meta-data android:name="com.longbridge.nsh.RUST" android:value="true" />

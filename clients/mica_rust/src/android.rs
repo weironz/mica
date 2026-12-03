@@ -35,10 +35,40 @@ fn profile_in(files_dir: &Path) -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "android")]
+fn application_context<'local>(
+  env: &nsh::jni::JNIEnv<'local>,
+) -> nsh::jni::errors::Result<nsh::jni::objects::JObject<'local>> {
+  // NSH retains an Application global reference before it starts the Rust root.
+  // NewLocalRef gives this JNI frame its own reference on the calling thread.
+  unsafe {
+    let raw = env.get_raw();
+    let local = ((**raw).NewLocalRef.expect("JNI NewLocalRef"))(
+      raw,
+      ndk_context::android_context().context().cast(),
+    );
+    if local.is_null() {
+      return Err(nsh::jni::errors::Error::NullPtr("Application"));
+    }
+    Ok(nsh::jni::objects::JObject::from_raw(local))
+  }
+}
+
+#[cfg(target_os = "android")]
 pub(crate) fn profile_dir() -> Result<PathBuf, String> {
-  let files_dir = std::env::var_os("MICA_ANDROID_FILES_DIR")
-    .ok_or_else(|| "Android 应用私有目录尚未初始化".to_owned())?;
-  profile_in(Path::new(&files_dir))
+  let files_dir = nsh::with_env(|env| {
+    let ctx = application_context(env)?;
+    let dir = env
+      .call_method(&ctx, "getFilesDir", "()Ljava/io/File;", &[])?
+      .l()?;
+    let path: nsh::jni::objects::JString = env
+      .call_method(dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+      .l()?
+      .into();
+    let path: String = env.get_string(&path)?.into();
+    Ok(PathBuf::from(path))
+  })
+  .map_err(|e| format!("读取 Android 应用私有目录失败：{e}"))?;
+  profile_in(&files_dir)
 }
 
 pub(crate) fn open_vault(profile: &Path) -> Result<VaultStore, String> {
@@ -107,19 +137,7 @@ pub(crate) async fn save_document(
   let bytes = bytes.to_vec();
   let location = crate::net::run_blocking(move || {
     let (stream, location) = nsh::with_env(|env| {
-      // NSH retains a process-wide Application global reference in ndk-context.
-      // NewLocalRef gives this worker its own JNI reference for the current frame.
-      let ctx = unsafe {
-        let raw = env.get_raw();
-        let local = ((**raw).NewLocalRef.expect("JNI NewLocalRef"))(
-          raw,
-          ndk_context::android_context().context().cast(),
-        );
-        if local.is_null() {
-          return Err(nsh::jni::errors::Error::NullPtr("Application"));
-        }
-        nsh::jni::objects::JObject::from_raw(local)
-      };
+      let ctx = application_context(env)?;
       let resolver = env
         .call_method(
           &ctx,

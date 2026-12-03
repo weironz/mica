@@ -165,7 +165,7 @@ just release-publish X.Y.Z    # 逐项核对资产 digest 与 sha256-*.txt 一�
 
 ### 各端产物构建支持矩阵
 
-启用 Android 时，Ship 在打 tag 前构建、签名，并在 API 35 模拟器上从公开的 `v0.14.6` APK 覆盖升级。验收使用同一份待发布 APK，新建笔记后强制停止应用并重开，检查数据持久化。独立排查可手动运行 **Native Android APK**，该工作流只生成 Actions 产物。
+启用 Android 时，Ship 在打 tag 前构建、签名，并在 API 35 模拟器上从公开的 `v0.14.6` APK 覆盖升级。验收使用同一份待发布 APK，要求覆盖安装前后均运行手机的 `arm64-v8a` 程序。新建笔记后强制停止应用并重开，检查数据持久化。独立排查可手动运行 **Native Android APK**，该工作流只生成 Actions 产物。
 
 本地可在 x86_64 Linux 上使用 `MICA_BUILD_ANDROID=1 just release-artifacts X.Y.Z`，需要 JDK 17、Android SDK 36 / Build Tools 36.0.0、NDK 28.2.13676358、三个 Rust Android target 与已启动的空白 API 35 Google APIs 模拟器。签名使用历史 keystore 的 `MICA_ANDROID_KEYSTORE_PATH`（托管端使用 `MICA_ANDROID_KEYSTORE_BASE64`）及其 alias、密码。将生成的 APK 和 `sha256-android.txt` 随其他产物上传，在 `just release-publish` 设置相同的环境变量要求校验两者。
 
