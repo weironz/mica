@@ -38,6 +38,26 @@ fn render() -> GuestInput {
 }
 
 #[test]
+fn catalog_recovery_stops_real_renderer_and_resumes_only_after_explicit_enable() {
+  let (_root, store, access, target) = setup();
+  let view = access.open_view().unwrap();
+  let call = || GuestCall {
+    package: PACKAGE,
+    contribution: RENDERER,
+    view: Some(view.id()),
+    target: &target,
+    input: render(),
+  };
+  assert!(run(access.run_guest(&store, call())).is_ok());
+  run(store.set_execution_disabled(true)).unwrap();
+  let result = run(access.run_guest(&store, call()));
+  assert!(matches!(result, Err(ref error) if error.contains("全局停用")));
+  assert!(run(store.list()).unwrap()[0].enabled);
+  run(store.set_execution_disabled(false)).unwrap();
+  assert!(run(access.run_guest(&store, call())).is_ok());
+}
+
+#[test]
 fn installed_renderer_runs_v1_abi_and_rejects_delivery_after_close() {
   let (_root, store, access, target) = setup();
   let view = access.open_view().unwrap();

@@ -124,6 +124,11 @@ pub(super) struct StoredGrant {
 }
 
 impl StoredGrant {
+  pub(super) fn still_declared(&self, manifest: &mica_plugin_protocol::manifest::Manifest) -> bool {
+    manifest
+      .available_on(super::current_platform())
+      .any(|c| c.id == self.info.contribution && c.permissions.contains(&self.info.permission))
+  }
   pub(super) fn invalidate_calls(&mut self) {
     self.revision = Uuid::new_v4();
   }

@@ -19,6 +19,11 @@ use uuid::Uuid;
 mod tests;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::validate_release_module;
+
+/// A bounded worker pool is at capacity. Clients may retry after an active call finishes.
+pub const WORKER_BUSY: &str = "插件后台执行器忙，请重试";
 
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 
@@ -204,7 +209,7 @@ impl SessionAccess {
     let (installation, kind, module) = store
       .backend
       .transact(false, move |reg| {
-        let record = reg.active(&pkg)?;
+        let record = reg.executable(&pkg)?;
         for (op, revision) in &grants {
           let grant = super::grant_for(record, op, &context)?;
           if grant.revision != *revision || !grant.info.scope.permits(&folders) {
@@ -252,7 +257,7 @@ impl SessionAccess {
     store
       .backend
       .transact(false, move |reg| {
-        if reg.active(&pkg)?.summary.installation_id != installation {
+        if reg.executable(&pkg)?.summary.installation_id != installation {
           return Err("插件安装版本已变化".into());
         }
         Ok(())

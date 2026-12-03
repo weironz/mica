@@ -14,6 +14,7 @@ const FUEL_SLICE: u64 = 100_000;
 const MAX_SLICES: u8 = 80;
 const MAX_WORKERS: usize = 4;
 const DEADLINE: Duration = Duration::from_millis(500);
+const PREPARE_DEADLINE: Duration = Duration::from_millis(1000);
 static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) struct WorkerPermit;
@@ -24,7 +25,7 @@ impl WorkerPermit {
         (n < MAX_WORKERS).then_some(n + 1)
       })
       .map(|_| Self)
-      .map_err(|_| "插件后台执行器忙，请重试".into())
+      .map_err(|_| super::WORKER_BUSY.into())
   }
 }
 impl Drop for WorkerPermit {
@@ -81,23 +82,16 @@ impl<F: Fn() -> Result<(), String>> Budget<F> {
   }
 }
 
-pub(super) fn execute(
-  module: &[u8],
-  input: &[u8],
-  check_call: impl Fn() -> Result<(), String>,
-) -> Result<Vec<u8>, String> {
-  let mut budget = Budget {
-    deadline: Instant::now() + DEADLINE,
-    slices_left: MAX_SLICES,
-    check_call,
-  };
-  budget.check()?;
-  if module.len() > MAX_MODULE_BYTES || input.len() > MAX_MESSAGE_BYTES {
-    return Err("插件模块或输入过大".into());
+fn compile(module: &[u8]) -> Result<(Engine, Module), String> {
+  if module.len() > MAX_MODULE_BYTES {
+    return Err("插件模块过大".into());
   }
   let mut config = Config::default();
   config
     .consume_fuel(true)
+    // Validate and translate before entering a resumable call. Lazy compilation
+    // can consume a function's entire fuel slice before a resumable point exists.
+    .compilation_mode(wasmi::CompilationMode::Eager)
     .allow_start_fn(false)
     .enforced_limits(EnforcedLimits::strict())
     .set_max_recursion_depth(256)
@@ -107,7 +101,19 @@ pub(super) fn execute(
   if module.imports().next().is_some() {
     return Err("插件 v1 不允许外部导入".into());
   }
-  budget.check()?;
+  Ok((engine, module))
+}
+
+struct Prepared {
+  store: Store<StoreLimits>,
+  memory: wasmi::Memory,
+  alloc: TypedFunc<i32, i32>,
+  call: TypedFunc<(i32, i32), i64>,
+}
+
+// Compilation rejects start functions. This step validates initial memory,
+// tables, data segments and ABI exports without calling guest code.
+fn instantiate(engine: Engine, module: Module) -> Result<Prepared, String> {
   let mut store = Store::new(
     &engine,
     StoreLimitsBuilder::new()
@@ -131,6 +137,45 @@ pub(super) fn execute(
   let call = instance
     .get_typed_func::<(i32, i32), i64>(&store, "mica_call")
     .map_err(|e| e.to_string())?;
+  Ok(Prepared {
+    store,
+    memory,
+    alloc,
+    call,
+  })
+}
+
+pub(crate) fn validate_release_module(bytes: &[u8]) -> Result<(), String> {
+  let (engine, module) = compile(bytes)?;
+  instantiate(engine, module).map(drop)
+}
+
+pub(super) fn execute(
+  module: &[u8],
+  input: &[u8],
+  check_call: impl Fn() -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
+  let mut budget = Budget {
+    deadline: Instant::now() + PREPARE_DEADLINE,
+    slices_left: MAX_SLICES,
+    check_call,
+  };
+  budget.check()?;
+  if input.len() > MAX_MESSAGE_BYTES {
+    return Err("插件输入过大".into());
+  }
+  let (engine, module) = compile(module)?;
+  budget.check()?;
+  let Prepared {
+    mut store,
+    memory,
+    alloc,
+    call,
+  } = instantiate(engine, module)?;
+  budget.check().map_err(|e| format!("插件准备阶段：{e}"))?;
+  // Translation belongs to bounded module preparation. All guest code, including
+  // allocation, still shares the original invocation deadline and total fuel.
+  budget.deadline = Instant::now() + DEADLINE;
   let length = i32::try_from(input.len()).map_err(|e| e.to_string())?;
   let pointer = budget.call(alloc, &mut store, length)?;
   memory

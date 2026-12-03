@@ -1,6 +1,9 @@
 //! Device-local extension packages. Package bytes and registration are committed together.
 pub mod access;
 mod bundle;
+pub mod catalog;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod catalog_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(target_arch = "wasm32")]
@@ -25,6 +28,7 @@ const MAX_SETTINGS_BYTES: usize = 64 * 1024;
 pub enum Source {
   LocalPackage,
   DevelopmentDirectory,
+  Catalog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +41,8 @@ pub struct InstalledPackage {
   pub version: String,
   pub enabled: bool,
   pub source: Source,
+  #[serde(default, skip_serializing_if="Option::is_none")]
+  pub publisher: Option<String>,
   /// IDs offered by the package on this host platform.
   pub contributions: Vec<String>,
 }
@@ -48,12 +54,18 @@ struct Record {
   envelope: String,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   grants: Vec<access::StoredGrant>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  provenance: Option<catalog::Provenance>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  previous: Option<Box<Record>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct Registry {
   packages: BTreeMap<String, Record>,
   settings: BTreeMap<String, serde_json::Value>,
+  #[serde(default)]
+  executables_disabled: bool,
 }
 
 impl Registry {
@@ -72,6 +84,9 @@ impl Registry {
 
   fn install(&mut self, verified: bundle::Verified) -> Result<InstalledPackage, String> {
     let mut summary = verified.summary;
+    if self.packages.get(&summary.id).is_some_and(|old| old.provenance.is_some()) {
+      return Err("精选扩展只能由已验证的同一发布者更新".into());
+    }
     if self.packages.iter().any(|(id, entry)| {
       id != &summary.id && entry.fences.iter().any(|f| verified.fences.contains(f))
     }) {
@@ -91,6 +106,8 @@ impl Registry {
         fences: verified.fences,
         envelope: verified.envelope,
         grants: Vec::new(),
+        provenance: None,
+        previous: None,
       },
     );
     Ok(summary)

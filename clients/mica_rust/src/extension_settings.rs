@@ -1,4 +1,6 @@
 //! Device-scoped package management. The registry owns validation and durable changes.
+#[path = "extension_catalog.rs"]
+mod catalog;
 
 use mica_client::extension_packages::{InstalledPackage, MAX_PACKAGE_BYTES, PackageStore};
 use nsh_base::button;
@@ -214,6 +216,7 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
     .flex_col()
     .gap_3()
     .child(controls)
+    .child(catalog::view_catalog(panel, dm))
     .child(when(
       move || panel.busy.get(),
       move || text(tr("处理中…", "Working…")),
@@ -250,6 +253,12 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
         } else {
           tr("已停用", "Disabled")
         };
+        use mica_client::extension_packages::Source;
+        let source = match item.source {
+          Source::LocalPackage => tr("本地安装包", "Local package").to_owned(),
+          Source::DevelopmentDirectory => tr("开发目录", "Development directory").to_owned(),
+          Source::Catalog => format!("{} · {}", tr("签名目录", "Signed catalog"), item.publisher.as_deref().unwrap_or_default()),
+        };
         let toggle = if item.enabled {
           tr("停用", "Disable")
         } else {
@@ -264,6 +273,7 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
           .bg(palette(dm.get()).surface_raised)
           .child(text(title).text_color(palette(dm.get()).text_primary))
           .child(text(format!("{id} · {status}")).text_color(palette(dm.get()).text_muted))
+          .child(text(source).text_color(palette(dm.get()).text_muted))
           .child(text(available).text_color(palette(dm.get()).text_muted));
         row = row.child(action(
           &format!("extension-toggle-{id}"),
