@@ -70,12 +70,21 @@ function Child-By($Root, $Property, $Value) {
 function Get-Button([string]$Id) {
   Wait-For $Id { Child-By $app $ae::AutomationIdProperty $Id }
 }
+function Get-EnabledButton([string]$Id) {
+  Wait-For "enabled $Id" {
+    $control = Child-By $app $ae::AutomationIdProperty $Id
+    if ($control -and $control.Current.IsEnabled) { $control }
+  }
+}
 function Invoke-Button([string]$Id) {
-  $first = Get-Button $Id
+  $first = Get-EnabledButton $Id
   $label = $first.Current.Name
   $button = $first
   for ($attempt = 0; $attempt -lt 4; $attempt++) {
     try { $button.GetCurrentPattern($invokePattern).Invoke(); return }
+    catch [Windows.Automation.ElementNotEnabledException] {
+      $button = Get-EnabledButton $Id
+    }
     catch [Windows.Automation.ElementNotAvailableException] {
       Start-Sleep -Milliseconds 150
       $button = Child-By $app $ae::AutomationIdProperty $Id
@@ -169,17 +178,54 @@ function Import-Package([string]$Path) {
   $edit.GetCurrentPattern($valuePattern).SetValue((Resolve-Path -LiteralPath $Path).Path)
   (Child-By $dialog $ae::AutomationIdProperty '1').GetCurrentPattern($invokePattern).Invoke()
 }
+function Toggle-Labels([bool]$Enabled) {
+  if ($Enabled) { 'Disable', ([string]([char]0x505c)+[char]0x7528) } else { 'Enable', ([string]([char]0x542f)+[char]0x7528) }
+}
 function Assert-Toggle([string]$Id, [bool]$Enabled) {
-  $names = if ($Enabled) { 'Disable', ([string]([char]0x505c)+[char]0x7528) } else { 'Enable', ([string]([char]0x542f)+[char]0x7528) }
+  $names = Toggle-Labels $Enabled
   Wait-For "state $Id=$Enabled" {
     $button = Child-By $app $ae::AutomationIdProperty "extension-toggle-$Id"
     if ($button -and $names -contains $button.Current.Name) { return $true }
+  } | Out-Null
+}
+function Set-PackageEnabled([string]$Id, [bool]$Enabled) {
+  $wanted = Toggle-Labels $Enabled
+  $opposite = Toggle-Labels (!$Enabled)
+  $retry = [Diagnostics.Stopwatch]::new()
+  Wait-For "toggle $Id to $Enabled" {
+    $button = Child-By $app $ae::AutomationIdProperty "extension-toggle-$Id"
+    if (!$button -or !$button.Current.IsEnabled) { return }
+    if ($wanted -contains $button.Current.Name) { return $true }
+    # The panel recreates rows after async operations. Only invoke the action
+    # whose current label describes the desired change, even after a stale reply.
+    if (($opposite -contains $button.Current.Name) -and (!$retry.IsRunning -or $retry.Elapsed.TotalSeconds -ge 6)) {
+      $retry.Restart()
+      try { $button.GetCurrentPattern($invokePattern).Invoke() }
+      catch [Windows.Automation.ElementNotEnabledException] {}
+    }
   } | Out-Null
 }
 function Grant([string]$Package, [string]$Command, [string]$Permission) {
   $suffix = "$Package-$Command-$Permission"
   Invoke-Button "extension-grant-$suffix"
   [void](Get-Button "extension-revoke-$suffix")
+}
+function Page-Row([string]$Title) {
+  $openPage = -join ([char[]](0x6253,0x5F00,0x9875,0x9762))
+  $row = Wait-For "workspace page $Title" { Child-By $app $ae::NameProperty "$openPage $Title" }
+  $row.Current.AutomationId
+}
+function Observe-Process([string]$Stage) {
+  $proc.Refresh()
+  Write-Host ("process stage={0} working_set={1} peak_set={2} private_bytes={3} threads={4} handles={5}" -f
+    $Stage,$proc.WorkingSet64,$proc.PeakWorkingSet64,$proc.PrivateMemorySize64,$proc.Threads.Count,$proc.HandleCount)
+}
+function Import-Markdown([string]$Path) {
+  Invoke-Button 'open-settings-btn'
+  Invoke-Button 'settings-tab-data'
+  (Get-Button 'settings-import-path-input').GetCurrentPattern($valuePattern).SetValue($Path)
+  Invoke-Button 'settings-import-md-btn'
+  if (Child-By $app $ae::AutomationIdProperty 'settings-close-btn') { Invoke-Button 'settings-close-btn' }
 }
 function Upgrade-Package([string]$Slug) {
   $id = "example.$Slug"
@@ -195,6 +241,8 @@ function Upgrade-Package([string]$Slug) {
   $path = Join-Path $profile "$Slug-upgrade.micaext"
   [IO.File]::WriteAllText($path, ($archive | ConvertTo-Json -Compress -Depth 8), $utf8)
   Import-Package $path
+  $packageName = [regex]::Match($next, '(?m)^name\s*=\s*"([^"]+)"').Groups[1].Value
+  Wait-Name ($packageName + " " + [char]0xB7 + " 1.0.1")
   Assert-Toggle $id $false
 }
 function Exercise-Extensions {
@@ -210,6 +258,7 @@ function Exercise-Extensions {
   Grant 'example.calendar' 'calendar' 'pages.open'
   Invoke-Button 'extension-permissions-example.reading-workflow'
   Grant 'example.reading-workflow' 'append-reflection' 'editor.insert'
+  Grant 'example.reading-workflow' 'create-reading-page' 'pages.create'
   Invoke-Button 'settings-close-btn'
   Invoke-Button 'extension-view-example.calendar-calendar'
   Invoke-Button 'extension-action-date-field'
@@ -219,11 +268,7 @@ function Exercise-Extensions {
 
   $fixture = Join-Path $profile 'timeline-acceptance.md'
   [IO.File]::WriteAllLines($fixture, @('# Timeline', '', '```mica-example-timeline-events', '2001-01-01 | Sample event', '```'))
-  Invoke-Button 'open-settings-btn'
-  Invoke-Button 'settings-tab-data'
-  (Get-Button 'settings-import-path-input').GetCurrentPattern($valuePattern).SetValue($fixture)
-  Invoke-Button 'settings-import-md-btn'
-  if (Child-By $app $ae::AutomationIdProperty 'settings-close-btn') { Invoke-Button 'settings-close-btn' }
+  Import-Markdown $fixture
   Wait-Name ("2001-01-01 " + [char]0xB7 + " Sample event")
   Write-Host 'Rendered the imported Markdown fence using the timeline guest'
 
@@ -235,7 +280,66 @@ function Exercise-Extensions {
   Invoke-Button 'ed-undo'
   Wait-For 'undo of the reading workflow append' { !(Child-By $app $ae::NameProperty $reflection) } | Out-Null
   Write-Host 'Appended and undid a reading reflection using the authorized command'
+  Invoke-Button 'ed-more'
+  Invoke-Button 'page-extension-commands'
+  Invoke-Button 'ext-palette-example.reading-workflow-create-reading-page'
+  [void](Page-Row $readingTitle)
+  Write-Host 'Created a reading note in the default workspace using the authorized command'
 }
+function Exercise-LongDocument {
+  # Reopen the page by its name in the on-disk folder tree after a process restart.
+  $rootFolder = Get-Button 'sidebar-row-0'
+  if (!(Child-By $app $ae::AutomationIdProperty 'sidebar-row-1')) {
+    Invoke-Button $rootFolder.Current.AutomationId
+  }
+  $reading = Page-Row $readingTitle
+  $excerpt = -join ([char[]](0x6458,0x5F55))
+  $reflection = -join ([char[]](0x9605,0x8BFB,0x611F,0x60F3))
+  Invoke-Button $reading
+  Wait-Name $excerpt
+  Wait-Name $reflection
+  Write-Host 'Reopened the persisted reading note and verified both template headings'
+  Observe-Process 'short-note'
+
+  $title = 'timeline-long-receipt'
+  $fixture = Join-Path $profile "$title.md"
+  $lines = [Collections.Generic.List[string]]::new()
+  foreach ($line in @("# $title", '', '```mica-example-timeline-events','2002-02-02 | Long document event','```','')) {
+    $lines.Add($line)
+  }
+  foreach ($index in 1..1000) { $lines.Add("Long notebook paragraph $index."); $lines.Add('') }
+  [IO.File]::WriteAllLines($fixture, $lines)
+  $rendered = "2002-02-02 " + [char]0xB7 + " Long document event"
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  Import-Markdown $fixture
+  Wait-Name $rendered
+  Write-Host "timeline_import_to_preview_ms=$($timer.ElapsedMilliseconds) paragraphs=1000"
+  Observe-Process 'long-note-active'
+
+  # Each transition must actually replace the visible body.
+  foreach ($round in 1..3) {
+    $timer.Restart()
+    Invoke-Button (Page-Row $readingTitle)
+    Wait-Name $excerpt
+    $shortMs = $timer.ElapsedMilliseconds
+    $timer.Restart()
+    Invoke-Button (Page-Row $title)
+    Wait-Name $rendered
+    Write-Host "page_switch round=$round long_to_short_ms=$shortMs short_to_preview_ms=$($timer.ElapsedMilliseconds)"
+  }
+  Open-Extensions
+  Set-PackageEnabled 'example.timeline' $false
+  Invoke-Button 'settings-close-btn'
+  [void](Get-Button 'code-block-editor')
+  Wait-For 'preview removed when the renderer is disabled' { !(Child-By $app $ae::NameProperty $rendered) } | Out-Null
+  Observe-Process 'long-note-disabled'
+  Open-Extensions
+  Set-PackageEnabled 'example.timeline' $true
+  Invoke-Button 'settings-close-btn'
+  Wait-Name $rendered
+  Observe-Process 'long-note-reenabled'
+}
+$readingTitle = -join ([char[]](0x8BFB,0x4E66,0x7B14,0x8BB0))
 try {
   Start-App
   Open-Extensions
@@ -243,22 +347,20 @@ try {
     $id = "example.$slug"
     Import-Package (Join-Path $packageDir "$slug.micaext")
     Assert-Toggle $id $false
-    Invoke-Button "extension-toggle-$id"
-    Assert-Toggle $id $true
+    Set-PackageEnabled $id $true
     Write-Host "Installed and enabled $id"
   }
   Exercise-Extensions
   Stop-App
   Start-App
+  Exercise-LongDocument
   Open-Extensions
   foreach ($slug in $expected) {
     $id = "example.$slug"
     Assert-Toggle $id $true
     Upgrade-Package $slug
-    Invoke-Button "extension-toggle-$id"
-    Assert-Toggle $id $true
-    Invoke-Button "extension-toggle-$id"
-    Assert-Toggle $id $false
+    Set-PackageEnabled $id $true
+    Set-PackageEnabled $id $false
     Invoke-Button "extension-remove-$id"
     Invoke-Button 'extension-uninstall-clear'
     Wait-For "removal of $id" {
