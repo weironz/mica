@@ -116,6 +116,16 @@ struct Panel {
 }
 
 impl Panel {
+  fn action(
+    self,
+    id: &str,
+    label: &'static str,
+    dm: Signal<bool>,
+    on_press: impl Fn() + 'static,
+  ) -> impl IntoElement {
+    action_when_idle(id, label, dm, move || self.busy.get(), on_press)
+  }
+
   fn submit(self, operation: Operation) {
     if self.busy.get_untracked() {
       return;
@@ -177,7 +187,18 @@ pub(crate) fn action(
   dm: Signal<bool>,
   on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+  action_when_idle(id, label, dm, || false, on_press)
+}
+
+fn action_when_idle(
+  id: &str,
+  label: &'static str,
+  dm: Signal<bool>,
+  busy: impl Fn() -> bool + Copy + 'static,
+  on_press: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
+    .disabled(busy)
     .test_id(id)
     .accessibility_label(label)
     .px_3()
@@ -186,7 +207,14 @@ pub(crate) fn action(
     .border_1()
     .border_color(move || palette(dm.get()).border_normal)
     .on_press(on_press)
-    .child(text(label).text_color(move || palette(dm.get()).text_primary))
+    .child(text(label).text_color(move || {
+      let colors = palette(dm.get());
+      if busy() {
+        colors.text_muted
+      } else {
+        colors.text_primary
+      }
+    }))
 }
 
 pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
@@ -198,7 +226,7 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
     confirm: signal(None),
   };
   panel.submit(Operation::Refresh);
-  let controls = view().flex_col().gap_2().child(action(
+  let controls = view().flex_col().gap_2().child(panel.action(
     "extension-import",
     tr("导入扩展包", "Import extension package"),
     dm,
@@ -206,7 +234,7 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
   ));
   #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
   let controls = if allow_local {
-    controls.child(action(
+    controls.child(panel.action(
       "extension-load-directory",
       tr("开发：加载本地目录", "Development: load directory"),
       dm,
@@ -287,12 +315,11 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
           .child(text(format!("{id} · {status}")).text_color(palette(dm.get()).text_muted))
           .child(text(source).text_color(palette(dm.get()).text_muted))
           .child(text(available).text_color(palette(dm.get()).text_muted));
-        row = row.child(action(
-          &format!("extension-toggle-{id}"),
-          toggle,
-          dm,
-          move || panel.submit(Operation::SetEnabled(target.clone(), !item.enabled)),
-        ));
+        row = row.child(
+          panel.action(&format!("extension-toggle-{id}"), toggle, dm, move || {
+            panel.submit(Operation::SetEnabled(target.clone(), !item.enabled))
+          }),
+        );
         if item.enabled {
           row = row
             .child(crate::extension_settings_fields::panel(item.clone(), dm))
@@ -301,26 +328,26 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
         if panel.confirm.get().as_deref() == Some(&id) {
           let keep = id.clone();
           row = row
-            .child(action(
+            .child(panel.action(
               "extension-uninstall-keep",
               tr("卸载并保留设置", "Uninstall and keep settings"),
               dm,
               move || panel.submit(Operation::Uninstall(keep.clone(), false)),
             ))
-            .child(action(
+            .child(panel.action(
               "extension-uninstall-clear",
               tr("卸载并清除设置", "Uninstall and clear settings"),
               dm,
               move || panel.submit(Operation::Uninstall(remove.clone(), true)),
             ))
-            .child(action(
+            .child(panel.action(
               "extension-uninstall-cancel",
               tr("取消", "Cancel"),
               dm,
               move || panel.confirm.set(None),
             ));
         } else {
-          row = row.child(action(
+          row = row.child(panel.action(
             &format!("extension-remove-{id}"),
             tr("卸载", "Uninstall"),
             dm,
