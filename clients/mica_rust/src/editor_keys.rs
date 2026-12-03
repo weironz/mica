@@ -404,26 +404,39 @@ pub(crate) fn handle_editor_key(
   // 1. Intercept ArrowUp / ArrowDown / Enter / Escape when slash menu is open.
   if slash.open.get_untracked() {
     let items = filter_slash_items(&slash.query.get_untracked(), ai_enabled.get_untracked());
-    if items.is_empty() {
+    let query = slash.query.get_untracked();
+    let commands = slash.commands.matching(
+      mica_client::plugins::manifest::Entrypoint::Slash,
+      &query,
+      bridge,
+    );
+    let count = items.len() + commands.len();
+    if count == 0 {
       close_slash(slash);
     } else {
       match action {
         EditorKeyAction::ArrowDown { shift: false } => {
-          let next = (slash.index.get_untracked() + 1) % items.len();
+          let next = (slash.index.get_untracked() + 1) % count;
           slash.index.set(next);
           return;
         }
         EditorKeyAction::ArrowUp { shift: false } => {
-          let cur = slash.index.get_untracked().min(items.len() - 1);
-          let next = (cur + items.len() - 1) % items.len();
+          let cur = slash.index.get_untracked().min(count - 1);
+          let next = (cur + count - 1) % count;
           slash.index.set(next);
           return;
         }
         EditorKeyAction::Enter => {
-          let idx = slash.index.get_untracked().min(items.len() - 1);
-          let item = *items[idx];
+          let idx = slash.index.get_untracked().min(count - 1);
+          let token = (!slash.opened_by_btn.get_untracked()).then(|| format!("/{query}"));
           close_slash(slash);
-          execute_slash_item(bridge, item, on_inline_ai, on_insert_image);
+          if let Some(item) = items.get(idx) {
+            execute_slash_item(bridge, **item, on_inline_ai, on_insert_image);
+          } else {
+            slash
+              .commands
+              .start(bridge, commands[idx - items.len()].clone(), token);
+          }
           return;
         }
         EditorKeyAction::Escape => {
@@ -737,14 +750,23 @@ pub(crate) fn sync_slash_palette_from_caret(
     let before = utf16_slice(&block.text, 0, focus.offset);
     if let Some((_, query)) = extract_slash_query(before) {
       let items = filter_slash_items(query, ai_enabled.get_untracked());
-      if items.is_empty() {
+      let count = items.len()
+        + slash
+          .commands
+          .matching(
+            mica_client::plugins::manifest::Entrypoint::Slash,
+            query,
+            bridge,
+          )
+          .len();
+      if count == 0 {
         close_slash(slash);
         return;
       }
       slash.opened_by_btn.set(false);
       slash.query.set(query.to_owned());
       let cur = slash.index.get_untracked();
-      if cur >= items.len() {
+      if cur >= count {
         slash.index.set(0);
       }
       update_slash_anchor(bridge, slash);

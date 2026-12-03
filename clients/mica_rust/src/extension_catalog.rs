@@ -34,6 +34,7 @@ impl State {
     self.parent.error.set(String::new());
     let host =
       use_context::<crate::extension_access::Host>().and_then(|h| h.session.get_untracked());
+    let commands = use_context::<crate::extension_commands::Registry>();
     self.parent.owner.run(|| {
       spawn(async move {
         let work = async {
@@ -91,6 +92,10 @@ impl State {
           let installed = store.list().await?;
           let _ = self.backups.try_set(store.available_rollbacks().await?);
           let _ = self.parent.packages.try_set(installed);
+          if let Some(commands) = commands {
+            commands.refresh();
+          }
+          crate::extension_themes::refresh();
           Ok::<(), String>(())
         }
         .await;

@@ -5,6 +5,8 @@ mod block_boundaries;
 mod board_and_e2e;
 mod editor_core;
 mod extension_catalog;
+#[cfg(target_os = "windows")]
+mod extension_views;
 mod images;
 mod settings_and_cloud;
 mod sidebar_and_shell;

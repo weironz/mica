@@ -491,7 +491,7 @@ pub struct DocumentPermissions {
 }
 
 pub(crate) fn permissions_for_role(role: &str) -> DocumentPermissions {
-  let can_write = matches!(role, "owner" | "admin" | "editor");
+  let can_write = mica_api_types::role_can_write_documents(role);
   let can_comment = can_write || role == "commenter";
   DocumentPermissions {
     can_read: true,
@@ -511,7 +511,7 @@ pub(crate) async fn ensure_workspace_editor(
     .await?
     .ok_or(ApiError::NotFound)?;
 
-  if !matches!(role.as_str(), "owner" | "admin" | "editor") {
+  if !mica_api_types::role_can_write_documents(&role) {
     return Err(ApiError::Forbidden);
   }
 
@@ -772,15 +772,15 @@ mod export_snapshot_pg_tests;
 #[cfg(test)]
 mod contract_gold_tests;
 
+mod creation;
+#[cfg(test)]
+mod creation_pg_tests;
 mod crud;
 mod export;
 mod images;
 mod search;
 mod share;
 mod summaries;
-mod creation;
-#[cfg(test)]
-mod creation_pg_tests;
 pub use creation::create_for_extension;
 #[cfg(test)]
 mod summary_pg_tests;

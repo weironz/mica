@@ -1540,8 +1540,10 @@ impl CloudSessionHandles {
         name: w.name.clone(),
         origin: cache_origin.clone(),
         page_count: Some(w.page_count.max(0) as usize),
+        can_write_documents: mica_api_types::role_can_write_documents(&w.role),
       })
       .collect();
+    cache_workspace_writers(&self.vault, &cache_origin, &ws_entries);
     let ws_count = ws_entries.len();
     self.workspaces.set(ws_entries.clone());
 
@@ -1711,6 +1713,11 @@ impl CloudSessionHandles {
         .account_name
         .set(crate::sidebar::format_footer_account_label(&email));
       self.is_cloud_signed_in.set(true);
+      let writers: std::collections::BTreeSet<Uuid> = self
+        .vault
+        .get_pref(&format!("workspace-writers:{cache_key}"))
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
       let entries: Vec<WorkspaceEntry> = cached_ws
         .iter()
         .map(|(id, name)| WorkspaceEntry {
@@ -1718,6 +1725,7 @@ impl CloudSessionHandles {
           name: name.clone(),
           origin: cache_key.clone(),
           page_count: None,
+          can_write_documents: writers.contains(id),
         })
         .collect();
       self.workspaces.set(entries);
@@ -1941,6 +1949,7 @@ impl CloudSessionHandles {
         name,
         origin: DEFAULT_ORIGIN.to_string(),
         page_count: None,
+        can_write_documents: true,
       })
       .collect();
     let first = entries[0].clone();
@@ -2233,9 +2242,11 @@ impl CloudSessionHandles {
             name: ws.name.clone(),
             origin: origin.clone(),
             page_count: Some(0),
+            can_write_documents: mica_api_types::role_can_write_documents(&ws.role),
           };
           let mut all = h.workspaces.get_untracked();
           all.push(entry);
+          cache_workspace_writers(&h.vault, &origin, &all);
           h.workspaces.set(all);
           h.apply_workspace_views(
             origin.clone(),
@@ -2540,6 +2551,22 @@ impl CloudSessionHandles {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod restore_tests;
+
+/// Cache only the current account's writable workspace IDs for offline editor commands.
+fn cache_workspace_writers(
+  vault: &mica_client::storage::VaultStore,
+  origin: &str,
+  entries: &[WorkspaceEntry],
+) {
+  let writers: std::collections::BTreeSet<Uuid> = entries
+    .iter()
+    .filter(|entry| entry.origin == origin && entry.can_write_documents)
+    .map(|entry| entry.id)
+    .collect();
+  if let Ok(raw) = serde_json::to_string(&writers) {
+    let _ = vault.set_pref(&format!("workspace-writers:{origin}"), &raw);
+  }
+}
 
 #[cfg(test)]
 mod tests {

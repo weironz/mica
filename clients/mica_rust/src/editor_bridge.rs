@@ -581,6 +581,7 @@ impl MicaDocumentBridge {
         | EditorCommand::DeleteBackward
         | EditorCommand::DeleteForward
         | EditorCommand::Paste { .. }
+        | EditorCommand::PluginMarkdown { .. }
         | EditorCommand::Undo
         | EditorCommand::Redo
         | EditorCommand::InsertDivider

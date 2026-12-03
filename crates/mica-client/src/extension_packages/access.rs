@@ -70,6 +70,11 @@ pub struct AccessTarget {
 }
 
 impl AccessTarget {
+  /// The synchronous UI preflight uses the same folder rule as the commit check.
+  pub fn includes_scope(&self, scope: FolderScope) -> bool {
+    scope.permits(&self.folders)
+  }
+
   pub fn workspace(workspace: Uuid) -> Self {
     Self {
       workspace,
@@ -312,6 +317,10 @@ impl SessionAccess {
     }
     Ok(())
   }
+  pub fn is_active(&self) -> bool {
+    self.lock().owner().is_ok()
+  }
+
   pub fn invalidate(&self) {
     let mut live = self.lock();
     live.views.clear();
@@ -559,6 +568,20 @@ impl SessionAccess {
   /// display the result after checking this move-only receipt.
   pub fn consume(&self, accepted: AcceptedInvocation) -> Result<(), String> {
     self.validate_accepted(&[accepted])
+  }
+
+  /// Recheck the host's current tree in the same UI turn as navigation or editing.
+  pub fn consume_at(
+    &self,
+    accepted: AcceptedInvocation,
+    target: &AccessTarget,
+  ) -> Result<(), String> {
+    if accepted.0.owner.context.workspace != target.workspace
+      || !accepted.0.scope.permits(&target.folders)
+    {
+      return Err("目标已移出授权范围".into());
+    }
+    self.consume(accepted)
   }
 
   fn validate_accepted(&self, accepted: &[AcceptedInvocation]) -> Result<(), String> {

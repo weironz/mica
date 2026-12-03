@@ -9,3 +9,7 @@ npx playwright install chromium \
   || echo "note: bundled Chromium unavailable — the script will use system Chrome"
 node web_e2e.mjs --base http://127.0.0.1:8090 \
                  --email "$1" --password "$2"
+export MICA_E2E_BASE=http://127.0.0.1:8090 MICA_E2E_EMAIL="$1" MICA_E2E_PASSWORD="$2"
+node extension_themes.mjs
+node extension_templates.mjs
+node extension_timeline.mjs

@@ -98,6 +98,7 @@ pub enum UiFontScale {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorFontFamily {
+  Theme,
   System,
   Serif,
   Mono,
@@ -522,6 +523,7 @@ fn ai_preset_label(id: &str) -> String {
 /// Full 1:1 `1120×840` Settings modal dialog with the settings tabs and pinned About footer.
 pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl IntoElement {
   let active_tab = props.active_tab.unwrap_or_else(|| signal(TAB_APPEARANCE));
+  crate::extension_themes::watch_settings_tab(active_tab);
   let about_open = signal(false);
   let theme_choice = signal(if props.dark_mode.get_untracked() {
     ThemeChoice::Dark
@@ -1401,6 +1403,7 @@ fn appearance_tab(
   let mut col = view()
     .w_full()
     .gap_4()
+    .child(crate::extension_themes::panel(dm))
     .child(pref_group_heading("界面", dm))
     .child(pref_row(
       "语言",
@@ -1587,6 +1590,13 @@ fn appearance_tab(
           move || font_family.get() == EditorFontFamily::System,
           dm,
           move || font_family.set(EditorFontFamily::System),
+        ))
+        .child(segment_btn(
+          "font-family-theme",
+          "随主题",
+          move || font_family.get() == EditorFontFamily::Theme,
+          dm,
+          move || font_family.set(EditorFontFamily::Theme),
         ))
         .child(segment_btn(
           "font-family-serif",
@@ -1824,10 +1834,14 @@ fn appearance_preview_card(
       let p = palette(dm.get());
       let base = font_px.get() as f32;
       let frac = ((page_width.get() as f32) / 1200.0).clamp(0.55, 1.0);
-      let family = match font_family.get() {
-        EditorFontFamily::System => "system-ui",
-        EditorFontFamily::Serif => "Georgia",
-        EditorFontFamily::Mono => "Consolas",
+      let family = |heading| match font_family.get() {
+        EditorFontFamily::Theme => {
+          let stack = crate::extension_themes::font_stack(heading);
+          if stack.is_empty() { "system-ui".to_owned() } else { stack }
+        }
+        EditorFontFamily::System => "system-ui".to_owned(),
+        EditorFontFamily::Serif => "Georgia".to_owned(),
+        EditorFontFamily::Mono => "Consolas".to_owned(),
       };
       view()
         .w(relative(frac))
@@ -1836,23 +1850,31 @@ fn appearance_preview_card(
           text("让想法自然展开")
             .text_size(px((base * 1.45).round()))
             .font_weight(FontWeight::SEMIBOLD)
-            .font_family(family)
+            .font_family(family(true))
             .text_color(p.text_primary),
         )
         .child(
           text("清晰的文字与从容的留白，让阅读和记录更轻松。Keep your ideas clear, one paragraph at a time.")
             .text_size(px(base))
-            .font_family(family)
+            .font_family(family(false))
             .text_color(p.text_primary),
         )
         .child(
           view().w_full().p_3().rounded(px(8.0)).bg(p.code_bg).child(
-            text(r#"const idea = "Hello, Mica";"#)
+            text("")
+              .child(text("const ").text_color(p.code_keyword))
+              .child(text("idea = ").text_color(p.text_primary))
+              .child(text(r#""Hello, Mica""#).text_color(p.code_string))
+              .child(text(";").text_color(p.code_punctuation))
               .text_size(px((base - 1.5).max(11.5)))
               .font_family("Consolas")
               .text_color(p.text_primary),
           ),
         )
+        .child(view().flex_row().flex_wrap().items_center().gap_3()
+          .child(text(crate::mica_theme::tr("选区", "Selection")).px_2().bg(p.selection_bg).text_color(p.text_primary))
+          .child(text(crate::mica_theme::tr("键盘焦点", "Keyboard focus")).px_2().border_1().border_color(p.accent).text_color(p.text_primary))
+          .child(text(crate::mica_theme::tr("错误提示", "Error")).text_color(p.danger)))
     })))
 }
 
@@ -1862,6 +1884,8 @@ fn shortcuts_tab(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
   const APP_ROWS_DESKTOP: &[(&str, &str)] = &[
     ("Ctrl + N", "新建页面"),
     ("Ctrl + F", "页内查找"),
+    ("Ctrl + Shift + P", "插件命令面板"),
+    ("Ctrl + Alt + Shift + 1…9", "已绑定的插件命令"),
     ("F3 / Shift + F3", "查找下一个 / 上一个（在查找栏内）"),
     ("Ctrl + Shift + F", "搜索工作区"),
     ("Ctrl + ,", "打开设置"),
@@ -1876,6 +1900,8 @@ fn shortcuts_tab(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
   ];
   const APP_ROWS_WEB: &[(&str, &str)] = &[
     ("Ctrl + F", "页内查找"),
+    ("Ctrl + Shift + P", "插件命令面板"),
+    ("Ctrl + Alt + Shift + 1…9", "已绑定的插件命令"),
     ("F3 / Shift + F3", "查找下一个 / 上一个（在查找栏内）"),
     ("Ctrl + Shift + F", "搜索工作区"),
     ("Ctrl + ,", "打开设置"),

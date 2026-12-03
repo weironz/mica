@@ -1,0 +1,19 @@
+[package]
+name = "mica-reading-workflow"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mica-plugin-sdk = { path = "../../../sdk/plugins/rust" }
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

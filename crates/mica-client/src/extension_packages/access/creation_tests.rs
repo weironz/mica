@@ -228,12 +228,18 @@ fn plugin_creation_cloud_disconnect_retains_exact_request_across_restart() {
         .unwrap();
       let mut input = BufReader::new(stream.try_clone().unwrap());
       let mut line = String::new();
-      assert!(input.read_line(&mut line).unwrap() > 0, "missing request line");
+      assert!(
+        input.read_line(&mut line).unwrap() > 0,
+        "missing request line"
+      );
       assert!(line.starts_with(&format!("POST /api/workspaces/{ws}/extension-pages ")));
       let mut size = 0;
       loop {
         line.clear();
-        assert!(input.read_line(&mut line).unwrap() > 0, "incomplete headers");
+        assert!(
+          input.read_line(&mut line).unwrap() > 0,
+          "incomplete headers"
+        );
         if line == "\r\n" {
           break;
         }

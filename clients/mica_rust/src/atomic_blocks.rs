@@ -27,7 +27,7 @@ pub(crate) fn render_atomic_block(
   let body = match kind {
     "code_block" => {
       let rev_sig = env.bridge.block_rev_signal(&block.id);
-      crate::block_code::render_code_block_view(env, at, block.id, rev_sig).into_element()
+      crate::extension_renderers::block(env, at, block.id, rev_sig)
     }
     "board" => crate::block_atomic_views::render_board_block_view(env, at, block).into_element(),
     "mermaid" => {
@@ -71,7 +71,7 @@ pub fn merge_embedded_board_json(base: &str, local: &str, remote: &str) -> Strin
 /// Build a host-theme-aware `BoardSvgTheme` matching Mica's Feishu-inspired
 /// light/dark whiteboard palette.
 pub fn board_svg_theme(dark_mode: bool) -> mica_board::BoardSvgTheme {
-  if dark_mode {
+  let mut theme = if dark_mode {
     mica_board::BoardSvgTheme {
       dark: true,
       canvas: "#16191E".into(),
@@ -91,7 +91,20 @@ pub fn board_svg_theme(dark_mode: bool) -> mica_board::BoardSvgTheme {
       border: "#8C959F".into(),
       accent: "#3370FF".into(),
     }
+  };
+  for (role, field) in [
+    ("surface", &mut theme.canvas),
+    ("sidebar", &mut theme.surface),
+    ("text", &mut theme.text),
+    ("text_muted", &mut theme.subtle_text),
+    ("border", &mut theme.border),
+    ("focus", &mut theme.accent),
+  ] {
+    if let Some(color) = crate::extension_themes::role(dark_mode, role) {
+      *field = color;
+    }
   }
+  theme
 }
 
 #[cfg(test)]

@@ -1,0 +1,26 @@
+id = "example.reading-workflow"
+name = "读书手账"
+version = "1.0.0"
+api_version = 1
+module = "plugin.wasm"
+
+[[commands]]
+id = "reading-note"
+entrypoints = ["palette", "slash", "context", "view"]
+template = "templates/reading.md"
+permissions = ["editor.insert"]
+
+[[commands]]
+id = "quote-selection"
+entrypoints = ["context", "palette", "view"]
+permissions = ["editor.selection.read", "editor.replace"]
+
+[[commands]]
+id = "append-reflection"
+entrypoints = ["palette", "context"]
+permissions = ["editor.insert"]
+
+[[commands]]
+id = "create-reading-page"
+entrypoints = ["palette", "view"]
+permissions = ["pages.create"]

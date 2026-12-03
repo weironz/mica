@@ -58,6 +58,7 @@ pub(crate) fn caret_slash_menu_view(
           let items = filter_slash_items(&q, ai_enabled.get());
           let p = palette(dark_mode.get());
           let mut list = view().w_full();
+          let builtin_count = items.len();
           for (i, item) in items.into_iter().enumerate() {
             let is_active = i == active_idx;
             let b = bridge.clone();
@@ -93,6 +94,31 @@ pub(crate) fn caret_slash_menu_view(
                     .truncate(),
                 ),
             );
+          }
+          let token = (!slash.opened_by_btn.get()).then(|| format!("/{q}"));
+          for (i, cmd) in slash
+            .commands
+            .matching(
+              mica_client::plugins::manifest::Entrypoint::Slash,
+              &q,
+              &bridge,
+            )
+            .into_iter()
+            .enumerate()
+          {
+            let br = bridge.clone();
+            let c = cmd.clone();
+            let token = token.clone();
+            list = list.child(crate::extension_commands::row(
+              "slash",
+              &cmd,
+              dark_mode,
+              builtin_count + i == active_idx,
+              move || {
+                close_slash(slash);
+                slash.commands.start(&br, c.clone(), token.clone());
+              },
+            ));
           }
           list
         })),
@@ -178,6 +204,25 @@ pub(crate) fn page_more_menu_view(
     .bg(move || palette(dark_mode.get()).surface_overlay)
     .shadow_md();
 
+  if let Some(commands) = use_context::<crate::extension_commands::Commands>()
+    && !commands
+      .matching(
+        mica_client::plugins::manifest::Entrypoint::Palette,
+        "",
+        &bridge,
+      )
+      .is_empty()
+  {
+    menu = menu.child(menu_row(
+      "page-extension-commands",
+      "插件命令",
+      dark_mode,
+      move || {
+        page_menu_open.set(false);
+        commands.open_palette();
+      },
+    ));
+  }
   if is_compact {
     let br_link = bridge.clone();
     let br_path = bridge.clone();
@@ -1202,6 +1247,7 @@ fn menu_check_row(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn editor_context_menu_overlay(
+  commands: crate::extension_commands::Commands,
   menu_pos: Signal<Option<(f32, f32)>>,
   bridge: Rc<MicaDocumentBridge>,
   header: Rc<EditorHeaderProps>,
@@ -1294,6 +1340,24 @@ pub(crate) fn editor_context_menu_overlay(
             b_ct.request_focus();
           }),
         ));
+      for cmd in commands.matching(
+        mica_client::plugins::manifest::Entrypoint::Context,
+        "",
+        &bridge,
+      ) {
+        let br = bridge.clone();
+        let c = cmd.clone();
+        card = card.child(crate::extension_commands::row(
+          "ctx",
+          &cmd,
+          dark_mode,
+          false,
+          move || {
+            menu_pos.set(None);
+            commands.start(&br, c.clone(), None);
+          },
+        ));
+      }
       if show_comment {
         card = card.child(ctx_btn(
           "ed-ctx-comment",

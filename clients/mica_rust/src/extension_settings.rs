@@ -130,6 +130,8 @@ impl Panel {
         _ => {}
       }
     }
+    let commands = use_context::<crate::extension_commands::Registry>();
+    let refresh_themes = !matches!(&operation, Operation::Refresh);
     self.busy.set(true);
     self.error.set(String::new());
     self.confirm.set(None);
@@ -139,6 +141,12 @@ impl Panel {
       spawn(async move {
         match run(operation).await {
           Ok(list) => {
+            if refresh_themes && let Some(commands) = commands {
+              commands.refresh();
+            }
+            if refresh_themes {
+              crate::extension_themes::refresh();
+            }
             if let Some(session) = &access
               && let Some(old) = self.packages.try_get()
             {
@@ -257,7 +265,11 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
         let source = match item.source {
           Source::LocalPackage => tr("本地安装包", "Local package").to_owned(),
           Source::DevelopmentDirectory => tr("开发目录", "Development directory").to_owned(),
-          Source::Catalog => format!("{} · {}", tr("签名目录", "Signed catalog"), item.publisher.as_deref().unwrap_or_default()),
+          Source::Catalog => format!(
+            "{} · {}",
+            tr("签名目录", "Signed catalog"),
+            item.publisher.as_deref().unwrap_or_default()
+          ),
         };
         let toggle = if item.enabled {
           tr("停用", "Disable")
@@ -282,7 +294,9 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
           move || panel.submit(Operation::SetEnabled(target.clone(), !item.enabled)),
         ));
         if item.enabled {
-          row = row.child(crate::extension_access::controls(item, dm));
+          row = row
+            .child(crate::extension_settings_fields::panel(item.clone(), dm))
+            .child(crate::extension_access::controls(item, dm));
         }
         if panel.confirm.get().as_deref() == Some(&id) {
           let keep = id.clone();

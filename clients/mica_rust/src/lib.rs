@@ -46,7 +46,13 @@ pub mod editor_slash;
 pub mod editor_view;
 pub mod emoji_picker;
 mod extension_access;
+mod extension_commands;
+mod extension_components;
+mod extension_renderers;
 mod extension_settings;
+mod extension_settings_fields;
+mod extension_themes;
+mod extension_views;
 mod focus_utils;
 mod folder_overview;
 pub mod graph_dialog;
@@ -182,6 +188,7 @@ pub(crate) struct WorkspaceEntry {
   pub(crate) name: String,
   pub(crate) origin: String,
   pub(crate) page_count: Option<usize>,
+  pub(crate) can_write_documents: bool,
 }
 
 /// Root pure-Rust Mica application component (shared by desktop & Web targets).
@@ -343,6 +350,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         name,
         origin: initial_origin.clone(),
         page_count: None,
+        can_write_documents: true,
       })
       .collect();
     if !entries.iter().any(|w| w.id == ws_id) {
@@ -353,6 +361,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           name: ws_name.clone(),
           origin: initial_origin.clone(),
           page_count: None,
+          can_write_documents: true,
         },
       );
     }
@@ -487,9 +496,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     .unwrap_or(16)
     .clamp(13, 22);
   let init_editor_font_family = match vault.get_pref("editorFontFamily").as_deref() {
+    Some("system") => settings_view::EditorFontFamily::System,
     Some("serif") => settings_view::EditorFontFamily::Serif,
     Some("mono") => settings_view::EditorFontFamily::Mono,
-    _ => settings_view::EditorFontFamily::System,
+    _ => settings_view::EditorFontFamily::Theme,
   };
   let ui_font_scale_sig = signal(init_ui_scale);
   let ui_scale_f32_sig = signal(match init_ui_scale {
@@ -500,11 +510,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let editor_font_px_sig = signal(init_editor_font_px);
   let editor_font_family_sig = signal(init_editor_font_family);
   let editor_font_css_sig: Signal<&'static str> = signal(match init_editor_font_family {
+    settings_view::EditorFontFamily::Theme => "theme",
     settings_view::EditorFontFamily::System => "",
     settings_view::EditorFontFamily::Serif => "Georgia, serif",
     settings_view::EditorFontFamily::Mono => "monospace",
   });
   let zoom_ctrl = zoom_controller::ZoomController::new(vault.clone());
+  extension_themes::mount(vault.clone(), settings_modal_open);
   provide_context(mica_theme::UiAppearance {
     ui_scale: ui_scale_f32_sig,
     zoom_factor: zoom_ctrl.factor,
@@ -537,6 +549,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     effect(move || {
       let fam = editor_font_family_sig.get();
       let (css, key) = match fam {
+        settings_view::EditorFontFamily::Theme => ("theme", "theme"),
         settings_view::EditorFontFamily::System => ("", "system"),
         settings_view::EditorFontFamily::Serif => ("Georgia, serif", "serif"),
         settings_view::EditorFontFamily::Mono => ("monospace", "mono"),
@@ -597,11 +610,17 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   );
   let active_tab_idx = signal(0usize);
   let can_go_back = computed(move || {
+    if active_mode.get() == extension_views::MODE {
+      return false;
+    }
     let tabs = open_tabs.get();
     let idx = active_tab_idx.get().min(tabs.len().saturating_sub(1));
     tabs.get(idx).is_some_and(|t| t.cursor > 0)
   });
   let can_go_forward = computed(move || {
+    if active_mode.get() == extension_views::MODE {
+      return false;
+    }
     let tabs = open_tabs.get();
     let idx = active_tab_idx.get().min(tabs.len().saturating_sub(1));
     tabs
@@ -610,7 +629,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   });
   let can_close_tab = signal(false);
   effect(move || {
-    can_close_tab.set(open_tabs.get().len() > 1);
+    can_close_tab.set(open_tabs.get().len() > 1 || active_mode.get() == extension_views::MODE);
   });
 
   // Favorites (ordered Vec<Uuid>, persisted per workspace)
@@ -725,6 +744,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     },
     active_folder_id,
   );
+  extension_commands::mount(
+    vault.clone(),
+    workspaces,
+    active_origin,
+    active_workspace_id,
+    active_mode,
+    active_doc,
+  );
+  extension_renderers::mount(active_workspace_id, active_doc);
 
   // Share & AI dialogs state
   let share_sigs = ShareModalSignals::new();
@@ -1312,6 +1340,16 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let inner = open_doc_internal.clone();
     Rc::new(move |doc_id: Uuid, title: String| inner(doc_id, title, true, false))
   };
+  extension_views::mount(
+    active_mode,
+    active_workspace_id,
+    active_origin,
+    vault.clone(),
+    tree.clone(),
+    cloud_connector.clone(),
+    on_select_doc.clone(),
+  );
+  extension_views::mount_creation_replay(tree_rev, doc_sync_badge);
   let on_open_in_new_tab: Rc<dyn Fn(Uuid, String)> = {
     let inner = open_doc_internal.clone();
     Rc::new(move |doc_id: Uuid, title: String| inner(doc_id, title, true, true))
@@ -1320,6 +1358,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let on_nav_back: Rc<dyn Fn()> = {
     let inner = open_doc_internal.clone();
     Rc::new(move || {
+      if active_mode.get_untracked() == extension_views::MODE {
+        return;
+      }
       let mut tabs = open_tabs.get_untracked();
       let idx = active_tab_idx
         .get_untracked()
@@ -1338,6 +1379,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let on_nav_forward: Rc<dyn Fn()> = {
     let inner = open_doc_internal.clone();
     Rc::new(move || {
+      if active_mode.get_untracked() == extension_views::MODE {
+        return;
+      }
       let mut tabs = open_tabs.get_untracked();
       let idx = active_tab_idx
         .get_untracked()
@@ -2500,6 +2544,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   }
   {
     let close_tab = on_close_tab_at.clone();
+    let plugin_tabs = use_context::<extension_views::Views>();
     on_key_with(
       "mod+w",
       KeyOptions {
@@ -2507,12 +2552,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         ..KeyOptions::default()
       },
       move |_| {
-        close_tab(active_tab_idx.get_untracked());
+        if !extension_views::close_current(plugin_tabs.as_ref()) {
+          close_tab(active_tab_idx.get_untracked());
+        }
       },
     );
   }
   {
     let inner = open_doc_internal.clone();
+    let plugin_tabs = use_context::<extension_views::Views>();
     on_key_with(
       "ctrl+tab",
       KeyOptions {
@@ -2521,8 +2569,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       },
       move |_| {
         let tabs = open_tabs.get_untracked();
-        if tabs.len() > 1 {
-          let next = (active_tab_idx.get_untracked() + 1) % tabs.len();
+        if let Some(next) = extension_views::cycle(
+          plugin_tabs.as_ref(),
+          tabs.len(),
+          active_tab_idx.get_untracked(),
+          false,
+        ) {
           active_tab_idx.set(next);
           inner(tabs[next].doc_id, tabs[next].title.clone(), false, false);
         }
@@ -2531,6 +2583,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   }
   {
     let inner = open_doc_internal.clone();
+    let plugin_tabs = use_context::<extension_views::Views>();
     on_key_with(
       "shift+ctrl+tab",
       KeyOptions {
@@ -2539,9 +2592,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       },
       move |_| {
         let tabs = open_tabs.get_untracked();
-        if tabs.len() > 1 {
-          let cur = active_tab_idx.get_untracked();
-          let next = (cur + tabs.len() - 1) % tabs.len();
+        if let Some(next) = extension_views::cycle(
+          plugin_tabs.as_ref(),
+          tabs.len(),
+          active_tab_idx.get_untracked(),
+          true,
+        ) {
           active_tab_idx.set(next);
           inner(tabs[next].doc_id, tabs[next].title.clone(), false, false);
         }
@@ -2589,6 +2645,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         || account_menu_open.get()
         || new_tab_menu_open.get()
     });
+    if let Some(registry) = use_context::<extension_commands::Registry>() {
+      effect(move || registry.modal_open.set(any_app_overlay_open.get()));
+    }
     effect(move || {
       if !any_app_overlay_open.get() {
         return;
@@ -3103,7 +3162,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     },
     on_close_tab: {
       let close_t = on_close_tab_at.clone();
-      Rc::new(move || close_t(active_tab_idx.get_untracked()))
+      let plugin_tabs = use_context::<extension_views::Views>();
+      Rc::new(move || {
+        if !extension_views::close_current(plugin_tabs.as_ref()) {
+          close_t(active_tab_idx.get_untracked());
+        }
+      })
     },
     can_close_tab,
     on_open_settings: on_open_settings.clone(),
@@ -3722,6 +3786,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 .min_h(px(0.0))
                 .w_full()
                 .overflow_hidden()
+                .child(extension_views::body(dark_mode))
                 .child(when(
                   move || active_mode.get() == MODE_DOC && active_doc.get().is_some(),
                   {

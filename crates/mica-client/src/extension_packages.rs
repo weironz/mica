@@ -4,6 +4,7 @@ mod bundle;
 pub mod catalog;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod catalog_tests;
+mod declared_settings;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(target_arch = "wasm32")]
@@ -41,7 +42,7 @@ pub struct InstalledPackage {
   pub version: String,
   pub enabled: bool,
   pub source: Source,
-  #[serde(default, skip_serializing_if="Option::is_none")]
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub publisher: Option<String>,
   /// IDs offered by the package on this host platform.
   pub contributions: Vec<String>,
@@ -66,7 +67,7 @@ struct Registry {
   settings: BTreeMap<String, serde_json::Value>,
   #[serde(default)]
   executables_disabled: bool,
-  #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   creations: BTreeMap<uuid::Uuid, access::creation::PendingCreation>,
 }
 
@@ -86,7 +87,11 @@ impl Registry {
 
   fn install(&mut self, verified: bundle::Verified) -> Result<InstalledPackage, String> {
     let mut summary = verified.summary;
-    if self.packages.get(&summary.id).is_some_and(|old| old.provenance.is_some()) {
+    if self
+      .packages
+      .get(&summary.id)
+      .is_some_and(|old| old.provenance.is_some())
+    {
       return Err("精选扩展只能由已验证的同一发布者更新".into());
     }
     if self.packages.iter().any(|(id, entry)| {

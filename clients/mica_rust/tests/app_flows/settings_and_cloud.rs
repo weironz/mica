@@ -2,17 +2,14 @@ use nsh_core::geometry::{px, size};
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
 
-/// The child owns its profile, including the SQLite registry. Other headless
-/// tests can keep using their profiles concurrently.
-#[test]
-fn extension_settings_local_package_lifecycle() {
-  let marker = "MICA_TEST_EXTENSION_PROFILE";
-  let Ok(profile) = std::env::var(marker) else {
+fn isolated_profile(name: &str) -> Option<std::path::PathBuf> {
+  let marker = format!("MICA_TEST_PROFILE_{name}");
+  let Ok(profile) = std::env::var(&marker) else {
     let profile = std::env::temp_dir().join(format!("mica-ui-extensions-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&profile).unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-      .args(["extension_settings_local_package_lifecycle", "--nocapture"])
-      .env(marker, &profile)
+      .args([name, "--nocapture"])
+      .env(&marker, &profile)
       .env("MICA_DATA_DIR", &profile)
       .output()
       .unwrap();
@@ -23,12 +20,22 @@ fn extension_settings_local_package_lifecycle() {
       String::from_utf8_lossy(&output.stdout),
       String::from_utf8_lossy(&output.stderr)
     );
+    return None;
+  };
+  Some(std::path::PathBuf::from(profile))
+}
+
+/// The child owns its profile, including the SQLite registry. Other headless
+/// tests can keep using their profiles concurrently.
+#[test]
+fn extension_settings_local_package_lifecycle() {
+  let Some(profile) = isolated_profile("extension_settings_local_package_lifecycle") else {
     return;
   };
   let manifest = include_str!("../../../../contracts/plugins/v1/workflow.toml");
   let bundle = serde_json::json!({
     "manifest": manifest, "manifest_sha256": mica_client::sha256_hex(manifest.as_bytes()),
-    "resources": {"templates/reading-note.md": {"base64":"Iw==", "sha256":mica_client::sha256_hex(b"#")}}
+    "resources": {"templates/reading-note.md": {"base64":"IyB7e+S5puWQjX19", "sha256":mica_client::sha256_hex("# {{书名}}".as_bytes())}}
   });
   let package = std::path::Path::new(&profile).join("paper.micaext");
   std::fs::write(&package, bundle.to_string()).unwrap();
@@ -54,6 +61,54 @@ fn extension_settings_local_package_lifecycle() {
   app.wait_for(grant).unwrap();
   app.press(grant).unwrap();
   app.wait_for(revoke).unwrap();
+  app.press("id:settings-close-btn").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.type_text("id:mica-rich-editor", "原文").unwrap();
+  app.wait_for("原文").unwrap();
+  let cmd = "id:ext-palette-example.reading-insert-reading-note";
+  app.press_key("ctrl+shift+p").unwrap();
+  app.wait_for(cmd).unwrap();
+  app.press(cmd).unwrap();
+  app.wait_for("id:template-field-书名").unwrap();
+  app
+    .type_text("id:template-field-书名", "取消的笔记")
+    .unwrap();
+  app.press("id:command-cancel").unwrap();
+  app.wait_for("原文").unwrap();
+  assert!(
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("取消的笔记"))
+  );
+  app.press("id:ed-slash-open").unwrap();
+  let slash = "id:ext-slash-example.reading-insert-reading-note";
+  app.wait_for(slash).unwrap();
+  app.press(slash).unwrap();
+  app.wait_for("id:template-field-书名").unwrap();
+  app.type_text("id:template-field-书名", "读书手记").unwrap();
+  app.press("id:template-insert").unwrap();
+  app
+    .wait_for_gone("id:template-insert", std::time::Duration::from_secs(4))
+    .unwrap();
+  app.wait_for("读书手记").unwrap();
+  app.press("id:ed-undo").unwrap();
+  app
+    .wait_for_gone("读书手记", std::time::Duration::from_secs(4))
+    .unwrap();
+  app.wait_for("原文").unwrap();
+  assert!(!app.screen().texts().iter().any(|t| t.contains("读书手记")));
+  app.press("id:open-settings-btn").unwrap();
+  app.press("id:settings-tab-extensions").unwrap();
+  app.wait_for("example.reading · 已启用").unwrap();
+  if !app.screen().texts().contains(&"撤销授权") {
+    app
+      .press("id:extension-permissions-example.reading")
+      .unwrap();
+  }
+  app.wait_for(revoke).unwrap();
   app.press(revoke).unwrap();
   app.wait_for(grant).unwrap();
   app.press("id:settings-tab-appearance").unwrap();
@@ -67,6 +122,216 @@ fn extension_settings_local_package_lifecycle() {
   app.press("id:extension-remove-example.reading").unwrap();
   app.press("id:extension-uninstall-keep").unwrap();
   app.wait_for("尚未安装扩展").unwrap();
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn reading_workflow_runs_the_installed_guest_and_undoes_the_proposal() {
+  let Some(profile) =
+    isolated_profile("reading_workflow_runs_the_installed_guest_and_undoes_the_proposal")
+  else {
+    return;
+  };
+  let archive = profile.join("reading.micaext");
+  std::fs::write(
+    &archive,
+    include_bytes!("../../../../examples/extensions/reading-workflow.micaext"),
+  )
+  .unwrap();
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1360.), px(1040.));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:open-settings-btn").unwrap();
+  app.press("id:open-settings-btn").unwrap();
+  app.press("id:settings-tab-extensions").unwrap();
+  app.wait_for("尚未安装扩展").unwrap();
+  app.on_pick_paths(vec![archive]).unwrap();
+  app.press("id:extension-import").unwrap();
+  app.wait_for("example.reading-workflow · 已停用").unwrap();
+  app
+    .press("id:extension-toggle-example.reading-workflow")
+    .unwrap();
+  app.wait_for("example.reading-workflow · 已启用").unwrap();
+  app
+    .press("id:extension-permissions-example.reading-workflow")
+    .unwrap();
+  for (command, permission) in [
+    ("quote-selection", "editor.selection.read"),
+    ("quote-selection", "editor.replace"),
+    ("append-reflection", "editor.insert"),
+    ("create-reading-page", "pages.create"),
+  ] {
+    let grant = format!("id:extension-grant-example.reading-workflow-{command}-{permission}");
+    let revoke = format!("id:extension-revoke-example.reading-workflow-{command}-{permission}");
+    app.wait_for(&grant).unwrap();
+    app.press(&grant).unwrap();
+    app.wait_for(&revoke).unwrap();
+  }
+  app.press("id:settings-close-btn").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.type_text("id:mica-rich-editor", "摘录原文").unwrap();
+  app.wait_for("摘录原文").unwrap();
+  app.press_key("ctrl+shift+p").unwrap();
+  let cmd = "id:ext-palette-example.reading-workflow-append-reflection";
+  app.wait_for(cmd).unwrap();
+  // Shortcuts and the context menu resolve the same granted installation and command.
+  let assigned = "id:shortcut-example.reading-workflow-append-reflection";
+  let conflicting = "id:shortcut-example.reading-workflow-quote-selection";
+  app.type_text(assigned, "1").unwrap();
+  app.press_key("enter").unwrap();
+  app.type_text(conflicting, "1").unwrap();
+  app.press_key("enter").unwrap();
+  app.wait_for("快捷键 1 已分配给其他命令").unwrap();
+  app.press("id:command-cancel").unwrap();
+  app.right_click("id:block-row-0").unwrap();
+  let context_command = "id:ext-ctx-example.reading-workflow-append-reflection";
+  app.wait_for(context_command).unwrap();
+  app.press(context_command).unwrap();
+  app.wait_for("阅读感想").unwrap();
+  app.press("id:ed-undo").unwrap();
+  app
+    .wait_for_gone("阅读感想", std::time::Duration::from_secs(4))
+    .unwrap();
+  app.wait_for("摘录原文").unwrap();
+  app.press_key("ctrl+alt+shift+1").unwrap();
+  app.wait_for("阅读感想").unwrap();
+  app.press("id:ed-undo").unwrap();
+  app
+    .wait_for_gone("阅读感想", std::time::Duration::from_secs(4))
+    .unwrap();
+  app.press("id:ed-more").unwrap();
+  app.press("id:page-menu-reading-mode").unwrap();
+  app.wait_for("id:exit-reading-mode").unwrap();
+  app.press_key("ctrl+shift+p").unwrap();
+  assert!(
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("append-reflection"))
+  );
+  app.press("id:exit-reading-mode").unwrap();
+  app.press_key("ctrl+shift+p").unwrap();
+  let create = "id:ext-palette-example.reading-workflow-create-reading-page";
+  app.wait_for(create).unwrap();
+  app.press(create).unwrap();
+  // This is the title in the real folder tree. The current note contains different text.
+  app.wait_for("读书笔记").unwrap();
+}
+
+#[test]
+fn theme_package_preview_persist_and_restore() {
+  let marker = "MICA_TEST_THEME_PROFILE";
+  let Ok(profile) = std::env::var(marker) else {
+    let profile = std::env::temp_dir().join(format!("mica-ui-theme-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&profile).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+      .args(["theme_package_preview_persist_and_restore", "--nocapture"])
+      .env(marker, &profile)
+      .env("MICA_DATA_DIR", &profile)
+      .output()
+      .unwrap();
+    std::fs::remove_dir_all(profile).unwrap();
+    assert!(
+      output.status.success(),
+      "{}\n{}",
+      String::from_utf8_lossy(&output.stdout),
+      String::from_utf8_lossy(&output.stderr)
+    );
+    return;
+  };
+  fn open() -> Headless {
+    let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaApp>());
+    config.viewport = size(px(1280.), px(820.));
+    config.environment.os = nsh_core::platform::Os::Windows;
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:open-settings-btn").unwrap();
+    app.press("id:open-settings-btn").unwrap();
+    app
+  }
+  const PAPER: &str = "id:theme-preview-example.paper/paper";
+  const CONTRAST: &str = "id:theme-preview-example.paper/contrast";
+  let package = std::path::Path::new(&profile).join("paper.micaext");
+  std::fs::write(
+    &package,
+    include_bytes!("../../../../examples/extensions/paper.micaext"),
+  )
+  .unwrap();
+  let prefs = || mica_client::storage::VaultStore::open_default();
+  prefs().set_pref("editorFontFamily", "mono").unwrap();
+  prefs().set_pref("editorFontPx", "19").unwrap();
+  prefs().set_pref("uiZoomPercent", "125").unwrap();
+  {
+    let mut app = open();
+    app.press("id:settings-tab-extensions").unwrap();
+    app.wait_for("尚未安装扩展").unwrap();
+    app.on_pick_paths(vec![package]).unwrap();
+    app.press("id:extension-import").unwrap();
+    app.wait_for("example.paper · 已停用").unwrap();
+    app.press("id:extension-toggle-example.paper").unwrap();
+    app.wait_for("example.paper · 已启用").unwrap();
+    app.press("id:settings-tab-appearance").unwrap();
+    app.wait_for(PAPER).unwrap();
+    app.press(PAPER).unwrap();
+    app.wait_for("纸感 · paper · 试用中").unwrap();
+    assert!(
+      prefs()
+        .get_pref("extensionTheme")
+        .unwrap_or_default()
+        .is_empty()
+    );
+    app.press("id:theme-apply").unwrap();
+    app.wait_for("纸感 · paper · 已应用").unwrap();
+    assert_eq!(
+      prefs().get_pref("extensionTheme").as_deref(),
+      Some("example.paper/paper")
+    );
+    app.press(CONTRAST).unwrap();
+    app.wait_for("纸感 · contrast · 试用中").unwrap();
+    app.press("id:theme-cancel").unwrap();
+    app.wait_for("纸感 · paper · 已应用").unwrap();
+    app.press(CONTRAST).unwrap();
+    app.press("id:settings-tab-extensions").unwrap();
+    app.press("id:settings-tab-appearance").unwrap();
+    app.wait_for("纸感 · paper · 已应用").unwrap();
+    app
+      .wait_for_gone("id:theme-cancel", std::time::Duration::from_secs(2))
+      .unwrap();
+  }
+  {
+    let mut app = open();
+    app.press("id:settings-tab-appearance").unwrap();
+    app.wait_for("纸感 · paper · 已应用").unwrap();
+    app.press("id:theme-default").unwrap();
+    app
+      .wait_for_gone("id:theme-default", std::time::Duration::from_secs(2))
+      .unwrap();
+    app.press(PAPER).unwrap();
+    app.press("id:theme-apply").unwrap();
+    app.press("id:settings-tab-extensions").unwrap();
+    app.wait_for("id:extension-remove-example.paper").unwrap();
+    app.press("id:extension-remove-example.paper").unwrap();
+    app.press("id:extension-uninstall-keep").unwrap();
+    app.wait_for("尚未安装扩展").unwrap();
+    app.press("id:settings-tab-appearance").unwrap();
+    app
+      .wait_for_gone(PAPER, std::time::Duration::from_secs(2))
+      .unwrap();
+    assert!(
+      prefs()
+        .get_pref("extensionTheme")
+        .unwrap_or_default()
+        .is_empty()
+    );
+    assert_eq!(
+      prefs().get_pref("editorFontFamily").as_deref(),
+      Some("mono")
+    );
+    assert_eq!(prefs().get_pref("editorFontPx").as_deref(), Some("19"));
+    assert_eq!(prefs().get_pref("uiZoomPercent").as_deref(), Some("125"));
+  }
 }
 
 #[test]

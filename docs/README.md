@@ -75,6 +75,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [扩展作者指南](features/plugin-authoring.md) | 编写主题、模板和 Wasm 扩展，打包安装及验证升级 |
 | [shortcuts.md](features/shortcuts.md) | 键盘快捷键(权威清单) |
 | [comments-plan.md](features/comments-plan.md) | 评论 / 建议锚点设计 |
 | [version-history-plan.md](features/version-history-plan.md) | 页面版本历史 |

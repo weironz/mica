@@ -111,6 +111,7 @@ struct GrantAction {
   contribution: String,
   permission: Permission,
   refresh: Signal<u64>,
+  registry: Option<crate::extension_commands::Registry>,
   message: Signal<String>,
 }
 
@@ -136,6 +137,9 @@ impl GrantAction {
       .await;
       match result {
         Ok(()) => {
+          if let Some(registry) = op.registry {
+            registry.refresh();
+          }
           if let Some(n) = op.refresh.try_get() {
             op.refresh.try_set(n.wrapping_add(1));
           }
@@ -209,6 +213,7 @@ pub(crate) fn controls(package: InstalledPackage, dm: Signal<bool>) -> impl Into
               contribution: contribution.clone(),
               permission,
               refresh,
+              registry: use_context::<crate::extension_commands::Registry>(),
               message,
             };
             let grant = grants
@@ -236,10 +241,14 @@ pub(crate) fn controls(package: InstalledPackage, dm: Signal<bool>) -> impl Into
                   move || op.submit(None),
                 ));
             } else {
-              if !folder.is_nil() && permission == Permission::PagesMetadataRead {
+              if !folder.is_nil() {
                 let scoped = op.clone();
                 rows = rows.child(action(
-                  &format!("extension-grant-folder-{}-{contribution}", package.id),
+                  &format!(
+                    "extension-grant-folder-{}-{contribution}-{}",
+                    package.id,
+                    permission.as_str()
+                  ),
                   tr("允许当前文件夹", "Allow current folder"),
                   dm,
                   move || scoped.submit(Some(FolderScope::Folder(folder))),

@@ -243,3 +243,75 @@ fn conflicting_fences_or_duplicate_resource_keys_cannot_replace_a_record() {
   assert!(run(store.install(&dup)).is_err());
   assert_eq!(run(store.list()).unwrap().len(), 1);
 }
+
+#[test]
+fn declared_settings_merge_fields_and_reject_a_stale_editor() {
+  let root = Temp::new();
+  let store = run(PackageStore::open_at(&root.0)).unwrap();
+  let id = "example.paper";
+  let make = |version| {
+    format!(
+      "{}\n[[settings]]\nid='week'\nlabel='周'\ntype='integer'\nmin=1\nmax=7\ndefault=1\n[[settings]]\nid='compact'\nlabel='紧凑'\ntype='boolean'\ndefault=false\n",
+      manifest(id, version)
+    )
+  };
+  let first = run(store.install(&envelope(&make("1.0.0")).to_string())).unwrap();
+  run(store.set_enabled(id, true)).unwrap();
+  run(store.set_declared_setting(&first, "compact", true.into())).unwrap();
+  assert!(run(store.set_declared_setting(&first, "week", 9.into())).is_err());
+  run(store.set_declared_setting(&first, "week", 7.into())).unwrap();
+  let second = run(store.install(&envelope(&make("1.1.0")).to_string())).unwrap();
+  run(store.set_enabled(id, true)).unwrap();
+  assert!(run(store.set_declared_setting(&first, "week", 3.into())).is_err());
+  let values = run(store.guest_settings(id, second.installation_id)).unwrap();
+  assert_eq!(values["week"], 7);
+  assert_eq!(values["compact"], true);
+  run(store.set_settings(id, serde_json::json!({"week":"bad legacy","unknown":42}))).unwrap();
+  let projected = run(store.guest_settings(id, second.installation_id)).unwrap();
+  assert_eq!(projected["week"], 1);
+  assert!(!projected.contains_key("unknown"));
+}
+
+/// A clean SDK build can point this test at its actual archives. Normal CI replays
+/// the distributed samples through the same device store and verifies the upgrade.
+#[test]
+fn public_example_archives_install_upgrade_and_reopen() {
+  let root = Temp::new();
+  let source = std::env::var_os("MICA_TEST_EXAMPLE_PACKAGES")
+    .map(PathBuf::from)
+    .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/extensions"));
+  let store = run(PackageStore::open_at(&root.0)).unwrap();
+  for (file, id) in [
+    ("paper", "example.paper"),
+    ("calendar", "example.calendar"),
+    ("timeline", "example.timeline"),
+    ("reading-workflow", "example.reading-workflow"),
+  ] {
+    let raw = std::fs::read_to_string(source.join(format!("{file}.micaext"))).unwrap();
+    let pkg = run(store.install(&raw)).unwrap();
+    assert_eq!(pkg.id, id);
+    run(store.set_enabled(id, true)).unwrap();
+    let manifest = run(store.active_manifest(id)).unwrap();
+    assert_eq!(manifest.id, id);
+  }
+  let upgraded = if std::env::var_os("MICA_TEST_EXAMPLE_PACKAGES").is_some() {
+    std::fs::read_to_string(source.join("paper-upgrade.micaext")).unwrap()
+  } else {
+    let raw = std::fs::read_to_string(source.join("paper.micaext")).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let manifest = json["manifest"]
+      .as_str()
+      .unwrap()
+      .replace("version = \"1.0.0\"", "version = \"1.0.1\"");
+    json["manifest_sha256"] = crate::sha256_hex(manifest.as_bytes()).into();
+    json["manifest"] = manifest.into();
+    json.to_string()
+  };
+  let changed = run(store.install(&upgraded)).unwrap();
+  assert_eq!(changed.version, "1.0.1");
+  run(store.set_enabled(&changed.id, true)).unwrap();
+  let reopened = run(PackageStore::open_at(&root.0)).unwrap();
+  let list = run(reopened.list()).unwrap();
+  assert_eq!(list.len(), 4);
+  assert!(list.iter().all(|pkg| pkg.enabled));
+}

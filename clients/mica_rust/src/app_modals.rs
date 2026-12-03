@@ -555,6 +555,7 @@ pub(crate) fn build_ws_switcher_callbacks(ctx: WsSwitcherCtx) -> Rc<WorkspaceSwi
           name,
           origin,
           page_count: None,
+          can_write_documents: true,
         };
         let mut all = workspaces.get_untracked();
         all.push(entry.clone());

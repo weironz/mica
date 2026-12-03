@@ -12,6 +12,8 @@
 pub mod block;
 pub mod doc;
 pub mod marks;
+#[cfg(feature = "store")]
+pub mod page_creation;
 pub mod quote_match;
 pub mod search_text;
 #[cfg(feature = "store")]
@@ -25,8 +27,6 @@ pub mod tree_rules;
 pub mod usage_stats;
 #[cfg(feature = "store")]
 pub mod view_dates;
-#[cfg(feature = "store")]
-pub mod page_creation;
 /// Transactional page-tree (view) subtree operations over the local store —
 /// one recursive CTE + one transaction per operation (issue #67).
 #[cfg(feature = "store")]

@@ -83,6 +83,7 @@ pub(crate) struct ImeSinkState {
 
 #[derive(Clone, Copy)]
 pub(crate) struct SlashMenuSignals {
+  pub(crate) commands: crate::extension_commands::Commands,
   pub(crate) open: Signal<bool>,
   pub(crate) query: Signal<String>,
   pub(crate) index: Signal<usize>,
@@ -106,7 +107,9 @@ pub fn editor_view(
   let copied_link = signal(false);
 
   // Caret-anchored slash menu state
+  let commands = crate::extension_commands::Commands::new(&bridge);
   let slash = SlashMenuSignals {
+    commands,
     open: signal(false),
     query: signal(String::new()),
     index: signal(0usize),
@@ -2156,7 +2159,9 @@ pub fn editor_view(
       b_lightbox.clone(),
       dark_mode,
     ))
+    .child(commands.overlay(b_lightbox.clone(), dark_mode))
     .child(editor_context_menu_overlay(
+      commands,
       body_ctx_menu,
       b_lightbox.clone(),
       header.clone(),

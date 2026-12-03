@@ -1,0 +1,1 @@
+C:\data\codes\mica-will-laptop\examples\plugins\reading-workflow\target\wasm32-unknown-unknown\release\mica_reading_workflow.wasm: C:\data\codes\mica-will-laptop\examples\plugins\reading-workflow\src\lib.rs C:\data\codes\mica-will-laptop\sdk\plugins\rust\src\lib.rs

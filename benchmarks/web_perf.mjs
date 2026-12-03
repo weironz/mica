@@ -12,20 +12,13 @@
  *   node benchmarks/web_perf.mjs --base http://127.0.0.1:18090 --email perf@mica.dev --password BenchPassword123!
  */
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, '..');
-const require = createRequire(import.meta.url);
-const { chromium } = require(path.join(repoRoot, 'e2e/node_modules/playwright'));
+import { launchBrowser } from '../e2e/browser.mjs';
 
 function parseArgs(argv) {
   const out = {
     base: 'http://127.0.0.1:18090',
-    email: 'webperf@mica.dev',
-    password: 'Mica#PerfTest99!',
+    email: process.env.MICA_E2E_EMAIL || 'webperf@mica.dev',
+    password: process.env.MICA_E2E_PASSWORD || 'Mica#PerfTest99!',
     blocks: 2000,
     scrollSteps: 60,
     typeChars: 40,
@@ -163,6 +156,7 @@ async function fillTestInput(page, testId, value) {
     await inner.fill(value);
   } else {
     await host.click();
+    await page.keyboard.press('Control+A');
     await page.keyboard.type(value);
   }
 }
@@ -186,7 +180,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const seed = await seedPerfCorpus(opts);
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await launchBrowser();
   const results = {};
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 } });
@@ -221,7 +215,7 @@ async function main() {
     await fillTestInput(page, 'world-auth-password', opts.password);
     const tLogin = performance.now();
     await page.locator('[data-testid="world-auth-submit"]').click();
-    await page.getByText('已实时同步').first().waitFor({ state: 'visible', timeout: 30000 });
+    await page.getByTestId('ed-sync-status-synced').waitFor({ state: 'visible', timeout: 30000 });
     const loginToSyncedMs = performance.now() - tLogin;
     const initialMem = await getHeapMb(cdp);
 
