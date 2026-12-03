@@ -383,6 +383,11 @@ pub(crate) fn append_markdown_block_content(
         let fence = code_fence_for(&block.text);
         lines.push(format!("{fence}{language}"));
         lines.extend(block.text.lines().map(str::to_string));
+        // The newline before the closing fence is a delimiter. A trailing
+        // newline in the block's own source needs one more empty line.
+        if block.text.ends_with('\n') {
+          lines.push(String::new());
+        }
         lines.push(fence);
         lines.push(String::new());
       }

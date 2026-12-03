@@ -101,7 +101,10 @@ pub fn retag_mislabeled_fences(md: &str) -> String {
     }
     if !label.is_empty() {
       let claimed = mica_md::highlight::canonical_code_language(&label);
-      if let Some(strong) = mica_md::highlight::strong_language_signature(&body.join("\n"))
+      // Custom labels identify formats such as extension renderers. Only
+      // repair labels the syntax highlighter actually recognizes.
+      if mica_md::highlight::code_languages().contains(&claimed)
+        && let Some(strong) = mica_md::highlight::strong_language_signature(&body.join("\n"))
         && strong != claimed
       {
         lines[i] = format!("{indent}{fence}{strong}");

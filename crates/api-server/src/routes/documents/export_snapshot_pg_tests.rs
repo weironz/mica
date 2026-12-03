@@ -200,6 +200,65 @@ fn read_head(socket: &mut std::net::TcpStream) -> Option<(String, usize)> {
   }
 }
 
+#[tokio::test]
+async fn plugin_fence_html_export_and_public_share_escape_the_source() {
+  let Some(db) = pool().await else { return };
+  let user = seed_user(&db).await;
+  let ws = seed_workspace(&db, user).await;
+  let (_, doc) = seed_page(&db, ws, user, "Timeline").await;
+  let state = test_state(&db, "http://127.0.0.1:1");
+  let headers = bearer_headers(user);
+  let _ = update_document_markdown(
+    State(state.clone()),
+    headers.clone(),
+    Path((ws, doc)),
+    Json(UpdateMarkdownRequest {
+      mode: MarkdownUpdateMode::Append,
+      markdown: "~~~mica-example-reading-timeline\n章节 <time> & `tick`\n~~~".into(),
+      anchor: None,
+      find: None,
+      replace: None,
+      replacement_format: "markdown".into(),
+      unique: false,
+      expected_seq: None,
+    }),
+  )
+  .await
+  .unwrap();
+  let export = super::export_document_html(
+    State(state.clone()),
+    headers,
+    Path((ws, doc)),
+    axum::extract::Query(serde_json::from_value(json!({})).unwrap()),
+  )
+  .await
+  .unwrap();
+  let share = mica_app_core::store::create_or_get_share(&db, ws, doc, user)
+    .await
+    .unwrap();
+  let public = super::public_share_page(State(state), Path(share.token)).await;
+  for response in [export, public] {
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1_000_000)
+      .await
+      .unwrap();
+    let html = std::str::from_utf8(&bytes).unwrap();
+    assert!(html.contains("<pre><code class=\"language-mica-example-reading-timeline\">"));
+    assert!(html.contains("章节 &lt;time&gt; &amp; `tick`"));
+    assert!(!html.contains("<time>"));
+  }
+  sqlx::query("DELETE FROM workspaces WHERE id=$1")
+    .bind(ws)
+    .execute(&db)
+    .await
+    .unwrap();
+  sqlx::query("DELETE FROM users WHERE id=$1")
+    .bind(user)
+    .execute(&db)
+    .await
+    .unwrap();
+}
+
 /// A loopback object store that answers every presigned GET with [BLOB].
 ///
 /// A plain thread, not a tokio listener: this crate does not enable tokio's

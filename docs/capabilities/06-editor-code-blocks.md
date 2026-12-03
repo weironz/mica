@@ -28,6 +28,7 @@
 - **`CAP-06-09` 空代码块或光标在最左侧 `(0, 0)` 按 `Backspace` / `Delete` 删除代码块**：当光标折叠位于代码块第 0 行第 0 列（最左侧）时按 `Backspace`，或代码块内容为空时按 `Backspace` / `Delete`，直接删除该代码块并将焦点平滑交回相邻正文块（支持 `Mod+Z` 一键撤销恢复）；当代码块非空时，`Delete` 保持代码内向前删字语义。
 - **`CAP-06-10` 语法高亮单一真相源**：语言识别与高亮配色遵循主题 Token（浅/深色自动切换），粘贴误标语言的修复仅作用于粘贴不覆盖用户手动选定的语言。
 - **`CAP-06-11` 相邻代码块之间插入正文**：点击两张代码卡片之间的「＋ 插入段落」，即可在中间输入说明。两侧代码保持原样。插入空段后立即按一次撤销，两块代码恢复相邻。
+- **`CAP-06-12` 自定义围栏的源码回退**：当前设备未安装对应渲染器时，围栏以普通代码块打开。整块随 Markdown 导出或随其他块复制粘贴后，保留语言标识与原始文本（含末尾空行）。协作者可编辑源码并通过现有增量同步写回。HTML 导出与公开分享展示转义的源码。
 
 ---
 
@@ -55,10 +56,13 @@
 | `CAP-06-09` 光标在 `(0,0)` 或空块按 Backspace/Delete 删除代码块 | P0 | 桌面/Web | ✅ | `app_flows::regression_code_block_backspace_and_delete_after_live_focus` + `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-06-10` 语法高亮主题适配与自动语言识别 | P1 | 全端 | ✅ | `block_views::tests::resolve_code_block_language_display_detects_bash_and_hides_auto` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_capability_gaps_closed` |
 | `CAP-06-11` 在相邻代码块之间插入和撤销正文段落 | P1 | 桌面/Web | ✅ | `app_flows::block_boundaries::adjacent_code_blocks_accept_a_paragraph_between_them` |
+| `CAP-06-12` 自定义围栏源码回退 | P1 | 共享编辑内核、服务端 | 见测试；三端实机联动列入 P14 | [编辑、复制与双副本增量回归](../../crates/mica-editor/tests/plugin_fences.rs) · [HTML 导出与公开分享处理器](../../crates/api-server/src/routes/documents/export_snapshot_pg_tests.rs) |
 
 ---
 
 ## 演进记录
+
+- **2026-12-04**：加入自定义围栏回退契约。反例是插件源码中包含 shell 的 shebang 时，粘贴语言识别会把围栏标签改成 `bash`；现将此修复限定在语法高亮器识别的语言。Markdown 写出同时保留闭合围栏前属于源码的换行。
 
 - **2026-12-01**：为相邻代码块提供插入正文的直接入口，保留代码块内回车换行的行为（#201）。
 
