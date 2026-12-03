@@ -10,8 +10,11 @@
  *
  * Usage:
  *   node benchmarks/web_perf.mjs --base http://127.0.0.1:18090 --email perf@mica.dev --password BenchPassword123!
+ *   Add --corpus-file <path> for A/B runs against one test workspace. Both runs use the same
+ *   document IDs, and each subsequent run restores the long fixture before typing.
  */
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import { launchBrowser } from '../e2e/browser.mjs';
 
 function parseArgs(argv) {
@@ -34,6 +37,7 @@ function parseArgs(argv) {
     else if (a === '--scroll-steps') out.scrollSteps = Number(argv[++i]);
     else if (a === '--type-chars') out.typeChars = Number(argv[++i]);
     else if (a === '--switches') out.switches = Number(argv[++i]);
+    else if (a === '--corpus-file') out.corpusFile = argv[++i];
     else if (a === '--json') out.json = true;
   }
   out.base = out.base.replace(/\/+$/, '');
@@ -116,6 +120,24 @@ async function seedPerfCorpus(opts) {
   }
 
   const runTag = String(Date.now()).slice(-6);
+  const largeMd = generateMixedMarkdown(opts.blocks);
+  if (opts.corpusFile) {
+    const previous = await readFile(opts.corpusFile, 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (previous) {
+      const seed = JSON.parse(previous);
+      assert(seed.wsId === wsId && seed.largeMdBytes === Buffer.byteLength(largeMd, 'utf8')
+        && seed.largeDoc.name === `Perf-Large-${opts.blocks}-${seed.runTag}`, 'different benchmark corpus');
+      // Typing changes the large page during each sample. Reset just the saved
+      // fixture so every client starts with the same document and input.
+      const reset = await fetch(`${opts.base}/api/workspaces/${wsId}/documents/${seed.largeDoc.docId}/markdown`, {
+        method: 'PATCH', headers, body: JSON.stringify({ markdown: largeMd, mode: 'replace_all' }),
+      });
+      assert(reset.ok, 'reset benchmark document HTTP ' + reset.status);
+      return seed;
+    }
+  }
   const createDocWithMd = async (name, markdown) => {
     const r = await fetch(`${opts.base}/api/workspaces/${wsId}/documents`, {
       method: 'POST',
@@ -137,14 +159,15 @@ async function seedPerfCorpus(opts) {
     return { docId, name };
   };
 
-  const largeMd = generateMixedMarkdown(opts.blocks);
   const largeDoc = await createDocWithMd(`Perf-Large-${opts.blocks}-${runTag}`, largeMd);
   const switchDocs = [];
   for (let i = 0; i < 5; i += 1) {
     const md = generateMixedMarkdown(120).replace('WebAssembly 2000 块', `切页测试文档 #${i + 1}-${runTag}`);
     switchDocs.push(await createDocWithMd(`Perf-Switch-${i + 1}-${runTag}`, md));
   }
-  return { wsId, runTag, largeDoc, switchDocs, largeMdBytes: Buffer.byteLength(largeMd, 'utf8') };
+  const seed = { wsId, runTag, largeDoc, switchDocs, largeMdBytes: Buffer.byteLength(largeMd, 'utf8') };
+  if (opts.corpusFile) await writeFile(opts.corpusFile, JSON.stringify(seed), {flag: 'wx'});
+  return seed;
 }
 
 async function fillTestInput(page, testId, value) {

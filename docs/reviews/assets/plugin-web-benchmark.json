@@ -1,0 +1,362 @@
+{
+  "date": "2026-12-04",
+  "cargo_profile": "web (opt-level=z, lto=true, codegen-units=1)",
+  "rustc": "1.100.0",
+  "wasm_bindgen": "0.2.129",
+  "transport": "localhost HTTP with uncompressed application Wasm",
+  "excluded_browser_warmups_per_version": 1,
+  "baseline": "96e7cffa",
+  "candidate": "a9e75d84",
+  "browser": "158.0.8127.89",
+  "host": "Windows 10.0.26300 x64, Intel Core i7-12700H, 16 GB",
+  "viewport": [
+    1280,
+    820
+  ],
+  "blocks": 2000,
+  "scroll_steps": 60,
+  "type_chars": 40,
+  "switches": 50,
+  "fresh_browser_each_sample": true,
+  "plugin_packages_installed": 0,
+  "samples": [
+    {
+      "sample": 1,
+      "version": "baseline",
+      "cold_start": {
+        "dom_ready_ms": 362.2,
+        "wasm_download_ms": 2646.07,
+        "wasm_bytes": 11504266,
+        "first_interactive_ms": 1986.28,
+        "login_to_synced_ms": 5986.62,
+        "initial_js_heap_mb": 4.03,
+        "initial_dom_nodes": 1298
+      },
+      "large_doc_scroll": {
+        "blocks": 2000,
+        "markdown_bytes": 251757,
+        "open_large_doc_ms": 5826.63,
+        "frames_sampled": 325,
+        "avg_fps": 36.7,
+        "p95_low_fps": 12,
+        "frame_p50_ms": 16.7,
+        "frame_p95_ms": 83.4,
+        "frame_p99_ms": 100,
+        "frame_max_ms": 133.4,
+        "jank_frames_over_50ms": 49,
+        "jank_ratio_pct": 15.08
+      },
+      "large_doc_typing": {
+        "chars_typed": 40,
+        "p50_ms": 46.9,
+        "p95_ms": 95.2,
+        "p99_ms": 415.1,
+        "max_ms": 415.1
+      },
+      "page_switches": {
+        "switches": 50,
+        "switch_p50_ms": 857.71,
+        "switch_p95_ms": 1611.56,
+        "switch_p99_ms": 1902.73,
+        "heap_start_mb": 5.41,
+        "heap_end_mb": 5.93,
+        "heap_delta_mb": 0.52,
+        "heap_slope_kb_per_switch": 10.71,
+        "dom_nodes_start": 3100,
+        "dom_nodes_end": 3108,
+        "dom_nodes_delta": 8
+      },
+      "host_load": {
+        "started": "2026-12-04T03:27:05.893834+07:00",
+        "finished": "2026-12-04T03:31:29.354449+07:00",
+        "rustc_at_start": 24,
+        "median_system_cpu_pct": 81.84,
+        "median_free_memory_mib": 643,
+        "minimum_free_memory_mib": 12
+      }
+    },
+    {
+      "sample": 2,
+      "version": "candidate",
+      "cold_start": {
+        "dom_ready_ms": 340.68,
+        "wasm_download_ms": 7096.4,
+        "wasm_bytes": 12477927,
+        "first_interactive_ms": 2315.98,
+        "login_to_synced_ms": 8089.87,
+        "initial_js_heap_mb": 4.11,
+        "initial_dom_nodes": 1302
+      },
+      "large_doc_scroll": {
+        "blocks": 2000,
+        "markdown_bytes": 251757,
+        "open_large_doc_ms": 9019.51,
+        "frames_sampled": 228,
+        "avg_fps": 34.5,
+        "p95_low_fps": 12,
+        "frame_p50_ms": 16.7,
+        "frame_p95_ms": 83.3,
+        "frame_p99_ms": 99.8,
+        "frame_max_ms": 116.8,
+        "jank_frames_over_50ms": 42,
+        "jank_ratio_pct": 18.42
+      },
+      "large_doc_typing": {
+        "chars_typed": 40,
+        "p50_ms": 50.1,
+        "p95_ms": 116.9,
+        "p99_ms": 150.8,
+        "max_ms": 150.8
+      },
+      "page_switches": {
+        "switches": 50,
+        "switch_p50_ms": 1155.5,
+        "switch_p95_ms": 3030.15,
+        "switch_p99_ms": 3585.47,
+        "heap_start_mb": 5.51,
+        "heap_end_mb": 6.04,
+        "heap_delta_mb": 0.53,
+        "heap_slope_kb_per_switch": 10.77,
+        "dom_nodes_start": 3104,
+        "dom_nodes_end": 3112,
+        "dom_nodes_delta": 8
+      },
+      "host_load": {
+        "started": "2026-12-04T03:31:31.621139+07:00",
+        "finished": "2026-12-04T03:35:18.461886+07:00",
+        "rustc_at_start": 24,
+        "median_system_cpu_pct": 80.67,
+        "median_free_memory_mib": 944,
+        "minimum_free_memory_mib": 229
+      }
+    },
+    {
+      "sample": 3,
+      "version": "candidate",
+      "cold_start": {
+        "dom_ready_ms": 575.65,
+        "wasm_download_ms": 3572.11,
+        "wasm_bytes": 12477927,
+        "first_interactive_ms": 4310.74,
+        "login_to_synced_ms": 9000.6,
+        "initial_js_heap_mb": 4.12,
+        "initial_dom_nodes": 1302
+      },
+      "large_doc_scroll": {
+        "blocks": 2000,
+        "markdown_bytes": 251757,
+        "open_large_doc_ms": 5324.43,
+        "frames_sampled": 284,
+        "avg_fps": 35.1,
+        "p95_low_fps": 12,
+        "frame_p50_ms": 16.7,
+        "frame_p95_ms": 83.4,
+        "frame_p99_ms": 100.1,
+        "frame_max_ms": 116.9,
+        "jank_frames_over_50ms": 46,
+        "jank_ratio_pct": 16.2
+      },
+      "large_doc_typing": {
+        "chars_typed": 40,
+        "p50_ms": 50.3,
+        "p95_ms": 94.5,
+        "p99_ms": 412.9,
+        "max_ms": 412.9
+      },
+      "page_switches": {
+        "switches": 50,
+        "switch_p50_ms": 1053.74,
+        "switch_p95_ms": 2116.22,
+        "switch_p99_ms": 2658.64,
+        "heap_start_mb": 14.42,
+        "heap_end_mb": 6.06,
+        "heap_delta_mb": -8.37,
+        "heap_slope_kb_per_switch": -171.35,
+        "dom_nodes_start": 3104,
+        "dom_nodes_end": 3111,
+        "dom_nodes_delta": 7
+      },
+      "host_load": {
+        "started": "2026-12-04T03:35:20.254784+07:00",
+        "finished": "2026-12-04T03:37:54.513334+07:00",
+        "rustc_at_start": 3,
+        "median_system_cpu_pct": 73.94,
+        "median_free_memory_mib": 1815,
+        "minimum_free_memory_mib": 495
+      }
+    },
+    {
+      "sample": 4,
+      "version": "baseline",
+      "cold_start": {
+        "dom_ready_ms": 524.99,
+        "wasm_download_ms": 1931.3,
+        "wasm_bytes": 11504266,
+        "first_interactive_ms": 2965.16,
+        "login_to_synced_ms": 10227.25,
+        "initial_js_heap_mb": 4.03,
+        "initial_dom_nodes": 1298
+      },
+      "large_doc_scroll": {
+        "blocks": 2000,
+        "markdown_bytes": 251757,
+        "open_large_doc_ms": 11480,
+        "frames_sampled": 306,
+        "avg_fps": 32.7,
+        "p95_low_fps": 15,
+        "frame_p50_ms": 16.7,
+        "frame_p95_ms": 66.7,
+        "frame_p99_ms": 83.7,
+        "frame_max_ms": 1466.4,
+        "jank_frames_over_50ms": 35,
+        "jank_ratio_pct": 11.44
+      },
+      "large_doc_typing": {
+        "chars_typed": 40,
+        "p50_ms": 37.4,
+        "p95_ms": 59.9,
+        "p99_ms": 581.7,
+        "max_ms": 581.7
+      },
+      "page_switches": {
+        "switches": 50,
+        "switch_p50_ms": 1113.59,
+        "switch_p95_ms": 2987.52,
+        "switch_p99_ms": 3936.97,
+        "heap_start_mb": 10.25,
+        "heap_end_mb": 5.94,
+        "heap_delta_mb": -4.31,
+        "heap_slope_kb_per_switch": -88.3,
+        "dom_nodes_start": 3100,
+        "dom_nodes_end": 3108,
+        "dom_nodes_delta": 8
+      },
+      "host_load": {
+        "started": "2026-12-04T03:37:55.838325+07:00",
+        "finished": "2026-12-04T03:40:33.460829+07:00",
+        "rustc_at_start": 3,
+        "median_system_cpu_pct": 82.6,
+        "median_free_memory_mib": 1990,
+        "minimum_free_memory_mib": 1568
+      }
+    },
+    {
+      "sample": 5,
+      "version": "baseline",
+      "cold_start": {
+        "dom_ready_ms": 474.71,
+        "wasm_download_ms": 2312.79,
+        "wasm_bytes": 11504266,
+        "first_interactive_ms": 3307.68,
+        "login_to_synced_ms": 6822.16,
+        "initial_js_heap_mb": 4.03,
+        "initial_dom_nodes": 1298
+      },
+      "large_doc_scroll": {
+        "blocks": 2000,
+        "markdown_bytes": 251757,
+        "open_large_doc_ms": 6290.31,
+        "frames_sampled": 298,
+        "avg_fps": 33.3,
+        "p95_low_fps": 12,
+        "frame_p50_ms": 16.7,
+        "frame_p95_ms": 83.3,
+        "frame_p99_ms": 83.4,
+        "frame_max_ms": 1199.8,
+        "jank_frames_over_50ms": 36,
+        "jank_ratio_pct": 12.08
+      },
+      "large_doc_typing": {
+        "chars_typed": 40,
+        "p50_ms": 43.7,
+        "p95_ms": 72.6,
+        "p99_ms": 85.5,
+        "max_ms": 85.5
+      },
+      "page_switches": {
+        "switches": 50,
+        "switch_p50_ms": 760.17,
+        "switch_p95_ms": 2658.67,
+        "switch_p99_ms": 3579.83,
+        "heap_start_mb": 5.45,
+        "heap_end_mb": 6.14,
+        "heap_delta_mb": 0.69,
+        "heap_slope_kb_per_switch": 14.06,
+        "dom_nodes_start": 3093,
+        "dom_nodes_end": 3117,
+        "dom_nodes_delta": 24
+      },
+      "host_load": {
+        "started": "2026-12-04T03:40:36.740876+07:00",
+        "finished": "2026-12-04T03:42:57.149946+07:00",
+        "rustc_at_start": 3,
+        "median_system_cpu_pct": 71.5,
+        "median_free_memory_mib": 2281,
+        "minimum_free_memory_mib": 1271
+      }
+    },
+    {
+      "sample": 6,
+      "version": "candidate",
+      "cold_start": {
+        "dom_ready_ms": 625.81,
+        "wasm_download_ms": 4083.65,
+        "wasm_bytes": 12477927,
+        "first_interactive_ms": 2610.87,
+        "login_to_synced_ms": 13014.77,
+        "initial_js_heap_mb": 4.12,
+        "initial_dom_nodes": 1302
+      },
+      "large_doc_scroll": {
+        "blocks": 2000,
+        "markdown_bytes": 251757,
+        "open_large_doc_ms": 5967.95,
+        "frames_sampled": 442,
+        "avg_fps": 42.1,
+        "p95_low_fps": 12,
+        "frame_p50_ms": 16.7,
+        "frame_p95_ms": 83.3,
+        "frame_p99_ms": 99.9,
+        "frame_max_ms": 100.2,
+        "jank_frames_over_50ms": 44,
+        "jank_ratio_pct": 9.95
+      },
+      "large_doc_typing": {
+        "chars_typed": 40,
+        "p50_ms": 49.9,
+        "p95_ms": 91.3,
+        "p99_ms": 566.2,
+        "max_ms": 566.2
+      },
+      "page_switches": {
+        "switches": 50,
+        "switch_p50_ms": 809.81,
+        "switch_p95_ms": 2310.17,
+        "switch_p99_ms": 3879.3,
+        "heap_start_mb": 5.51,
+        "heap_end_mb": 6.03,
+        "heap_delta_mb": 0.52,
+        "heap_slope_kb_per_switch": 10.65,
+        "dom_nodes_start": 3104,
+        "dom_nodes_end": 3111,
+        "dom_nodes_delta": 7
+      },
+      "host_load": {
+        "started": "2026-12-04T03:42:57.844611+07:00",
+        "finished": "2026-12-04T03:45:30.288737+07:00",
+        "rustc_at_start": 3,
+        "median_system_cpu_pct": 78.53,
+        "median_free_memory_mib": 1723,
+        "minimum_free_memory_mib": 416
+      }
+    }
+  ],
+  "wasm_sha256": {
+    "baseline": "6bb7272b39494cb1820f69b905a9689751762a725eea35a83fa983f7d66f4888",
+    "candidate": "aefa81da99c066ca749154285e2a8aae20b117073ad5275ffc5195b9d880cca5"
+  },
+  "cargo_wasm_sha256": {
+    "baseline": "05579993926cf33042117d2ca0a7927c8f47d00bcb36d7e8dd99c135ebb1c2b0",
+    "candidate": "a4e19d1863f860f393fb551f28059ea2109b50eae81b30752bcdf5a81f3909c9"
+  }
+}
