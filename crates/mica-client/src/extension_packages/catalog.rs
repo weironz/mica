@@ -44,8 +44,8 @@ pub(super) fn verify(key: &str, signature: &str, domain: &[u8], value: &str) -> 
     .try_into()
     .map_err(|_| "签名公钥长度无效")?;
   let key = VerifyingKey::from_bytes(&public).map_err(|_| "签名公钥无效")?;
-  let signature = Signature::from_slice(&STANDARD.decode(signature).map_err(|_| "签名编码无效")?)
-    .map_err(|_| "签名长度无效")?;
+  let signature_bytes = STANDARD.decode(signature).map_err(|_| "签名编码无效")?;
+  let signature = Signature::try_from(signature_bytes.as_slice()).map_err(|_| "签名长度无效")?;
   let mut bytes = Vec::with_capacity(domain.len() + value.len());
   bytes.extend_from_slice(domain);
   bytes.extend_from_slice(value.as_bytes());
