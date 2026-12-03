@@ -1,4 +1,5 @@
 //! Device-local extension packages. Package bytes and registration are committed together.
+pub mod access;
 mod bundle;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -28,6 +29,9 @@ pub enum Source {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledPackage {
+  /// Opaque installation identity for consent dialogs. Old device records use nil until replaced.
+  #[serde(default)]
+  pub installation_id: uuid::Uuid,
   pub id: String,
   pub name: String,
   pub version: String,
@@ -42,6 +46,8 @@ struct Record {
   summary: InstalledPackage,
   fences: Vec<String>,
   envelope: String,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  grants: Vec<access::StoredGrant>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -71,17 +77,20 @@ impl Registry {
     }) {
       return Err("另一个已安装扩展已注册同一围栏".into());
     }
-    summary.enabled = self.packages.get(&summary.id).is_some_and(|old| {
-      old.summary.enabled
-        && old.summary.source == summary.source
-        && old.envelope == verified.envelope
-    });
+    if let Some(old) = self.packages.get(&summary.id)
+      && old.summary.source == summary.source
+      && old.envelope == verified.envelope
+    {
+      return Ok(old.summary.clone());
+    }
+    summary.enabled = false;
     self.packages.insert(
       summary.id.clone(),
       Record {
         summary: summary.clone(),
         fences: verified.fences,
         envelope: verified.envelope,
+        grants: Vec::new(),
       },
     );
     Ok(summary)
@@ -96,7 +105,7 @@ impl Registry {
   }
 }
 
-fn current_platform() -> Platform {
+pub fn current_platform() -> Platform {
   if cfg!(target_arch = "wasm32") {
     Platform::Web
   } else if cfg!(target_os = "windows") {
@@ -179,6 +188,11 @@ impl PackageStore {
       .backend
       .transact(true, move |r| {
         let record = r.packages.get_mut(&id).ok_or("扩展不存在")?;
+        if record.summary.enabled != enabled {
+          for grant in &mut record.grants {
+            grant.invalidate_calls();
+          }
+        }
         record.summary.enabled = enabled;
         Ok(())
       })
@@ -258,3 +272,6 @@ impl PackageStore {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod access_tests;

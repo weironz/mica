@@ -1,6 +1,6 @@
 //! Version 1 extension package manifests. Parsing is independent of the install device.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 pub const API_VERSION: u32 = 1;
@@ -47,7 +47,8 @@ pub enum Entrypoint {
   View,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "&'static str")]
 pub enum Permission {
   PagesMetadataRead,
   PagesOpen,
@@ -59,17 +60,41 @@ pub enum Permission {
 }
 
 impl Permission {
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::PagesMetadataRead => "pages.metadata.read",
+      Self::PagesOpen => "pages.open",
+      Self::EditorSelectionRead => "editor.selection.read",
+      Self::EditorPageRead => "editor.page.read",
+      Self::EditorInsert => "editor.insert",
+      Self::EditorReplace => "editor.replace",
+      Self::PagesCreate => "pages.create",
+    }
+  }
   fn from_name(name: &str) -> Option<Self> {
-    Some(match name {
-      "pages.metadata.read" => Self::PagesMetadataRead,
-      "pages.open" => Self::PagesOpen,
-      "editor.selection.read" => Self::EditorSelectionRead,
-      "editor.page.read" => Self::EditorPageRead,
-      "editor.insert" => Self::EditorInsert,
-      "editor.replace" => Self::EditorReplace,
-      "pages.create" => Self::PagesCreate,
-      _ => return None,
-    })
+    [
+      Self::PagesMetadataRead,
+      Self::PagesOpen,
+      Self::EditorSelectionRead,
+      Self::EditorPageRead,
+      Self::EditorInsert,
+      Self::EditorReplace,
+      Self::PagesCreate,
+    ]
+    .into_iter()
+    .find(|permission| permission.as_str() == name)
+  }
+}
+
+impl From<Permission> for &'static str {
+  fn from(permission: Permission) -> Self {
+    permission.as_str()
+  }
+}
+impl TryFrom<String> for Permission {
+  type Error = String;
+  fn try_from(name: String) -> Result<Self, Self::Error> {
+    Self::from_name(&name).ok_or_else(|| format!("unsupported permission {name}"))
   }
 }
 

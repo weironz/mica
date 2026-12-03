@@ -65,6 +65,17 @@ enum Operation {
   Uninstall(String, bool),
 }
 
+pub(crate) async fn open_store() -> Result<PackageStore, String> {
+  #[cfg(target_os = "android")]
+  {
+    PackageStore::open_at(&crate::android::profile_dir()?).await
+  }
+  #[cfg(not(target_os = "android"))]
+  {
+    PackageStore::open().await
+  }
+}
+
 async fn run(operation: Operation) -> Result<Vec<InstalledPackage>, String> {
   // Open the picker before an asynchronous store operation to preserve the
   // browser's user activation for file selection.
@@ -73,10 +84,7 @@ async fn run(operation: Operation) -> Result<Vec<InstalledPackage>, String> {
   } else {
     None
   };
-  #[cfg(target_os = "android")]
-  let store = PackageStore::open_at(&crate::android::profile_dir()?).await?;
-  #[cfg(not(target_os = "android"))]
-  let store = PackageStore::open().await?;
+  let store = open_store().await?;
   match operation {
     Operation::Refresh => {}
     Operation::Install => {
@@ -98,6 +106,7 @@ async fn run(operation: Operation) -> Result<Vec<InstalledPackage>, String> {
 
 #[derive(Clone, Copy)]
 struct Panel {
+  owner: Owner,
   packages: Signal<Vec<InstalledPackage>>,
   busy: Signal<bool>,
   error: Signal<String>,
@@ -109,24 +118,45 @@ impl Panel {
     if self.busy.get_untracked() {
       return;
     }
+    let access = use_context::<crate::extension_access::Host>()
+      .and_then(|host| host.session.get_untracked());
+    if let Some(session) = &access {
+      match &operation {
+        Operation::SetEnabled(id, false) | Operation::Uninstall(id, _) => session.cancel_package(id),
+        _ => {}
+      }
+    }
     self.busy.set(true);
     self.error.set(String::new());
     self.confirm.set(None);
-    spawn(async move {
-      match run(operation).await {
-        Ok(list) => {
-          let _ = self.packages.try_set(list);
+    // Confirmation buttons disappear as soon as a mutation starts. Keep its
+    // task alive until the enclosing settings panel closes.
+    self.owner.run(|| {
+      spawn(async move {
+        match run(operation).await {
+          Ok(list) => {
+          if let Some(session) = &access
+            && let Some(old) = self.packages.try_get()
+          {
+            for previous in old {
+              if list.iter().all(|now| now.installation_id != previous.installation_id) {
+                session.cancel_package(&previous.id);
+              }
+            }
+          }
+            let _ = self.packages.try_set(list);
+          }
+          Err(error) => {
+            let _ = self.error.try_set(error);
+          }
         }
-        Err(error) => {
-          let _ = self.error.try_set(error);
-        }
-      }
-      let _ = self.busy.try_set(false);
+        let _ = self.busy.try_set(false);
+      });
     });
   }
 }
 
-fn action(
+pub(crate) fn action(
   id: &str,
   label: &'static str,
   dm: Signal<bool>,
@@ -146,6 +176,7 @@ fn action(
 
 pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
   let panel = Panel {
+    owner: Owner::current(),
     packages: signal(Vec::new()),
     busy: signal(false),
     error: signal(String::new()),
@@ -196,7 +227,7 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
         );
       }
       for item in list {
-        let id = item.id;
+        let id = item.id.clone();
         let target = id.clone();
         let remove = id.clone();
         let title = format!("{} · {}", item.name, item.version);
@@ -235,6 +266,9 @@ pub(crate) fn panel(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
           dm,
           move || panel.submit(Operation::SetEnabled(target.clone(), !item.enabled)),
         ));
+        if item.enabled {
+          row = row.child(crate::extension_access::controls(item, dm));
+        }
         if panel.confirm.get().as_deref() == Some(&id) {
           let keep = id.clone();
           row = row

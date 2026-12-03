@@ -143,6 +143,7 @@ impl Verified {
       .map(|c| c.id.clone())
       .collect();
     let summary = InstalledPackage {
+      installation_id: uuid::Uuid::new_v4(),
       id: manifest.id,
       name: manifest.name,
       version: manifest.version.to_string(),

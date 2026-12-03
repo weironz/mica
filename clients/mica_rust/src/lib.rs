@@ -45,6 +45,7 @@ pub mod editor_positioning;
 pub mod editor_slash;
 pub mod editor_view;
 pub mod emoji_picker;
+mod extension_access;
 mod extension_settings;
 mod focus_utils;
 mod folder_overview;
@@ -706,6 +707,24 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let doc_fetch_gen = signal(0u64);
   let doc_save_gen = signal(0u64);
   let doc_dirty_gen = signal(0u64);
+  extension_access::mount(
+    move || {
+      let server = server_url.get();
+      let user = account_id.get();
+      extension_access::owner(
+        &active_origin.get(),
+        is_cloud_signed_in
+          .get()
+          .then_some((server.as_str(), user.as_str())),
+        allow_local,
+        auth_gen.get(),
+        active_workspace_id.get(),
+        active_doc.get(),
+        doc_fetch_gen.get(),
+      )
+    },
+    active_folder_id,
+  );
 
   // Share & AI dialogs state
   let share_sigs = ShareModalSignals::new();

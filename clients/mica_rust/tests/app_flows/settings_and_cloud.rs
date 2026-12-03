@@ -25,10 +25,10 @@ fn extension_settings_local_package_lifecycle() {
     );
     return;
   };
-  let manifest = include_str!("../../../../contracts/plugins/v1/theme.toml");
+  let manifest = include_str!("../../../../contracts/plugins/v1/workflow.toml");
   let bundle = serde_json::json!({
     "manifest": manifest, "manifest_sha256": mica_client::sha256_hex(manifest.as_bytes()),
-    "resources": {"themes/paper.json": {"base64":"e30=", "sha256":mica_client::sha256_hex(b"{}")}}
+    "resources": {"templates/reading-note.md": {"base64":"Iw==", "sha256":mica_client::sha256_hex(b"#")}}
   });
   let package = std::path::Path::new(&profile).join("paper.micaext");
   std::fs::write(&package, bundle.to_string()).unwrap();
@@ -46,6 +46,14 @@ fn extension_settings_local_package_lifecycle() {
   app.wait_for("example.reading · 已停用").unwrap();
   app.press("id:extension-toggle-example.reading").unwrap();
   app.wait_for("example.reading · 已启用").unwrap();
+  app.press("id:extension-permissions-example.reading").unwrap();
+  let grant = "id:extension-grant-example.reading-insert-reading-note-editor.insert";
+  let revoke = "id:extension-revoke-example.reading-insert-reading-note-editor.insert";
+  app.wait_for(grant).unwrap();
+  app.press(grant).unwrap();
+  app.wait_for(revoke).unwrap();
+  app.press(revoke).unwrap();
+  app.wait_for(grant).unwrap();
   app.press("id:settings-tab-appearance").unwrap();
   app.press("id:settings-tab-extensions").unwrap();
   app.wait_for("example.reading · 已启用").unwrap();

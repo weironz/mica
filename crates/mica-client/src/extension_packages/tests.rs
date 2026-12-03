@@ -2,9 +2,9 @@ use super::*;
 use base64::Engine;
 use std::path::PathBuf;
 
-struct Temp(PathBuf);
+pub(super) struct Temp(pub(super) PathBuf);
 impl Temp {
-  fn new() -> Self {
+  pub(super) fn new() -> Self {
     Self(std::env::temp_dir().join(format!("mica-extension-test-{}", uuid::Uuid::new_v4())))
   }
 }
@@ -15,7 +15,7 @@ impl Drop for Temp {
 }
 
 // Wait on the waker supplied to the native I/O worker.
-fn run<F: std::future::Future>(future: F) -> F::Output {
+pub(super) fn run<F: std::future::Future>(future: F) -> F::Output {
   struct Signal(std::thread::Thread);
   impl std::task::Wake for Signal {
     fn wake(self: std::sync::Arc<Self>) {
