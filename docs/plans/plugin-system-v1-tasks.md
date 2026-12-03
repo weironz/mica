@@ -2,7 +2,7 @@
 
 [系统设计与公开契约](plugin-system.md) · [文档索引](../README.md)
 
-**状态：待开发。** 每项任务交付一条能独立验证的路径。完成时在该项标题勾选，并附提交、测试命令、通过数或实机记录。下列“拟增”表示需要开发的模块或用例。读路径均以仓库根为起点。
+**状态：开发中。** 每项任务交付一条能独立验证的路径。完成时在该项标题勾选，并附提交、测试命令、通过数或实机记录。下列“拟增”表示需要开发的模块或用例。读路径均以仓库根为起点。
 
 | 里程碑 | 完成条件 | 可以并行的工作 |
 | --- | --- | --- |
@@ -10,7 +10,9 @@
 | B · Windows 完整宿主 | P06–P11 通过。用真实笔记演示日历、时间线与协作命令 | 摘要查询与运行时选型独立；三个可执行扩展入口共用 P06 的宿主 |
 | C · 可独立分发的 v1 | P12–P14 通过。外部作者仅用公开 SDK 完成样例，用户可安装、升级与恢复 | 分发可在本地安装与授权就绪后先做；最终验收覆盖实际打包的应用 |
 
-### P01　[ ] 定义扩展清单与 v1 协议
+### P01　[x] 定义扩展清单与 v1 协议
+
+**回执（2026-12-03，`f68739c6`）。** [协议与 5 份清单](../../contracts/plugins/v1/README.md)、[6 份消息样例](../../contracts/plugins/v1/wire.md)及 [Rust 实现](../../crates/mica-plugin-protocol/src/lib.rs)已接入 L2。`cargo_receipt 11 cargo test --locked -p mica-plugin-protocol --lib` 实跑 11 项通过；`node scripts/test-plugin-protocol.mjs` 在 Windows 和 Node 的 Wasm VM 分别执行同一批 11 份 fixture，两个计数一致。Wasm VM 使用空导入表。
 
 **依赖：** 无。**模块：** 根 [Cargo workspace](../../Cargo.toml)、[客户端内核](../../crates/mica-client/src)、拟增共享协议模块、[contracts](../../contracts)。
 
@@ -124,6 +126,6 @@
 
 ## 执行与留证
 
-- 每项以自有验收用例为准。在 Git Bash 中用 `source scripts/lib-receipt.sh`，再用 `cargo_receipt` 包装定向测试并指定实际最低通过数。实现共享 crate 时同时验证独立客户端 workspace。涉及数据库时使用项目测试数据库入口。
+- 每项以自有验收用例为准。在 Git Bash 中先执行 `source scripts/lib-local.sh` 和 `source scripts/lib-receipt.sh`，再用 `cargo_receipt` 包装定向测试并指定实际最低通过数。实现共享 crate 时同时验证独立客户端 workspace。涉及数据库时使用项目测试数据库入口。
 - 本地入口为 `just check-structure`、`just ci rust` 和 `just ci client`。Web 包用 `just build-web`；Web 功能场景接入 [web-e2e.sh](../../scripts/web-e2e.sh)。性能使用 `just bench-desktop` 和指向测试实例的 `just bench-web --base <测试地址> --json`。Android 构建、升级回执及跨端内容录屏分别记录。
 - 回执写在对应任务下，注明提交、平台、测试命令、通过数与实机结果。需要真机或同伴客户端的场景，标明已覆盖平台和仍待验证平台。发版另按[发布流程](../ops/release.md)执行。
