@@ -62,7 +62,7 @@
 
 ### P06　[ ] 选定并实现 Windows Wasm 执行宿主
 
-**本机进展（`1f3f3f01`）。** Windows 安装包真实调用的 7 项定向测试通过，覆盖循环、内存与输出上限、故障返回、导入拒绝和关闭视图时取消。另跑 1 项运行时测量。Web 客户端依赖树没有引入 wasmi。选型、预算与实测数据见[运行时对照](plugin-runtime-evaluation.md)。Windows 正式客户端包体增量等 P08 的实际 UI 调用接通后以同 profile 复测；完整 Web 应用构建单列验收。
+**本机进展（`1f3f3f01`）。** Windows 安装包真实调用的 7 项定向测试通过，覆盖循环、内存与输出上限、故障返回、导入拒绝和关闭视图时取消。另跑 1 项运行时测量。Web 客户端依赖树没有引入 wasmi。选型、预算与实测数据见[运行时对照](plugin-runtime-evaluation.md)。`03ee8f13` 的正式 Web 构建已通过，首屏 Brotli-11 为 3,164,181 / 4,194,304 字节；数学与 Mermaid 按需模块也分别在 1 MiB 和 2 MiB gzip 预算内。Web 目标的 683 行依赖树中 wasmi 为 0。服务器实际返回的 6 个资源与本地产物 SHA-256 一致，Chromium 的写者、只读者、主题、时间线四项回放均通过。Windows 正式安装包仍按同机同 profile 单独对照。
 
 **依赖：** P01 可启动选型；集成验收依赖 P02、P03。**模块：** 拟增 L2 宿主与平台适配器、[原生客户端 workspace](../../clients/mica_rust/Cargo.toml)、[性能基准](../../benchmarks)。
 
