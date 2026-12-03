@@ -42,11 +42,6 @@ async fn wipe(db: &PgPool) {
   sqlx::query("DELETE FROM users").execute(db).await.ok();
 }
 
-/// How long the stand-in for a slow read blocks for. It must exceed the
-/// refresh lap (5 s) plus the moment the concurrent write lands, or the cursor
-/// the old code took afterwards would still sit below that write.
-const SLOW_READ: Duration = Duration::from_secs(8);
-
 fn database_url() -> Option<String> {
   let url = mica_infra::test_database_url()?;
   Some(url)
@@ -134,9 +129,8 @@ async fn cleanup(db: &PgPool, ws: Uuid, user: Uuid) {
 /// then missed by the refresh that is supposed to fetch them and by every one
 /// after it (an idle refresh does not move the cursor at all).
 ///
-/// The slow read is a view shadowing `document_yrs_base` for one pool: its fix
-/// is a `pg_sleep` that runs AFTER the statement's snapshot, exactly the shape
-/// of a cold-cache or pool-starved SELECT that takes seconds.
+/// A shadow view waits on an advisory lock AFTER the SELECT's snapshot.
+/// The writer observes the blocked reader before it commits the new body.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_write_committed_during_a_slow_refresh_is_still_indexed() {
   let _guard = SERIAL.lock().await;
@@ -152,6 +146,7 @@ async fn a_write_committed_during_a_slow_refresh_is_still_indexed() {
   // The view is created only now: the full load above is an ordinary read, and
   // the shadow must outlive the slow refresh only.
   let schema = format!("search_slow_{}", doc.simple());
+  let barrier_key = doc.as_u128() as i64;
   sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
     .execute(&db)
     .await
@@ -160,23 +155,53 @@ async fn a_write_committed_during_a_slow_refresh_is_still_indexed() {
     "CREATE VIEW {schema}.document_yrs_base AS
        SELECT b.document_id, b.content_text, b.updated_at
        FROM public.document_yrs_base b,
-            LATERAL (SELECT pg_sleep({}) AS nap) slow",
-    SLOW_READ.as_secs_f64()
+            LATERAL (SELECT pg_advisory_xact_lock({barrier_key}::bigint)) barrier"
   )))
   .execute(&db)
   .await
   .unwrap();
   let slow_db = pool(&url, Some(&format!("{schema},public"))).await;
-  // Connect before the write lands, so the ONLY delay in the refresh below is
-  // the read itself.
-  sqlx::query("SELECT 1").execute(&slow_db).await.unwrap();
+  // Keep the incremental SELECT nonempty even if provisioning the pools took
+  // longer than the cursor's overlap. The indexed text is still unchanged.
+  write_body(&db, doc, "oldmarker").await;
+  let mut barrier = db.begin().await.unwrap();
+  sqlx::query("SELECT pg_advisory_xact_lock($1)")
+    .bind(barrier_key)
+    .execute(&mut *barrier)
+    .await
+    .unwrap();
+  let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+    .fetch_one(&mut *barrier)
+    .await
+    .unwrap();
 
   let refreshing = Arc::clone(&index);
   let slow_db_for_task = slow_db.clone();
   let slow_refresh = tokio::spawn(async move { refreshing.refresh(&slow_db_for_task).await });
 
-  tokio::time::sleep(Duration::from_secs(1)).await;
+  tokio::time::timeout(Duration::from_secs(60), async {
+    loop {
+      let arrived: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory'
+         AND NOT granted AND $1=ANY(pg_blocking_pids(pid)))",
+      )
+      .bind(blocker)
+      .fetch_one(&mut *barrier)
+      .await
+      .unwrap();
+      if arrived {
+        break;
+      }
+      tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+  })
+  .await
+  .expect("the incremental SELECT must be waiting inside the shadow view");
   write_body(&db, doc, "newmarker").await;
+  // A cursor taken after the SELECT would now skip this write even after its
+  // five-second overlap. Releasing late remains a valid interleaving.
+  tokio::time::sleep(Duration::from_secs(6)).await;
+  barrier.commit().await.unwrap();
   slow_refresh
     .await
     .unwrap()
