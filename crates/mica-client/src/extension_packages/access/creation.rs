@@ -3,8 +3,8 @@
 use super::{AccessContext, Account, FolderScope, Operation, Permission, SessionAccess, grant_for};
 use crate::extension_packages::PackageStore;
 use crate::{net::CloudConnector, normalize_server_url, storage::VaultStore};
-use mica_api_types::page_creation::CreateRequest;
 pub use mica_api_types::page_creation::{CreateOutcome, NewPage};
+use mica_api_types::{View, page_creation::CreateRequest};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -137,6 +137,21 @@ impl SessionAccess {
     operation: Uuid,
     source: CreateSource<'_>,
   ) -> Result<CreateOutcome, String> {
+    let view = self.retry_created_view(store, operation, source).await?;
+    Ok(CreateOutcome {
+      view_id: view.id,
+      document_id: view.object_id,
+    })
+  }
+
+  /// Obtain the authoritative sidebar row before acknowledging the durable intent.
+  /// If projection fails after the write, reconnect replays the same operation.
+  pub async fn retry_created_view(
+    &self,
+    store: &PackageStore,
+    operation: Uuid,
+    source: CreateSource<'_>,
+  ) -> Result<View, String> {
     let owner = self.lock().owner()?.clone();
     let host = self.clone();
     let selected = owner.clone();
@@ -199,7 +214,7 @@ impl SessionAccess {
         },
       )
       .await?;
-    let result = match source {
+    let (receipt, views) = match source {
       CreateSource::Local(vault) => {
         if owner.context.account != Account::Local {
           return Err("云端待创建页面需要原账号连接".into());
@@ -212,9 +227,10 @@ impl SessionAccess {
           let vault = vault.clone();
           let registry = store.clone();
           crate::net::run_blocking(move || {
-            vault.create_plugin_page(ws, scope, &page, &digest, |tx| {
+            let receipt = vault.create_plugin_page(ws, scope, &page, &digest, |tx| {
               host.commit_local_creation(&registry, &accepted, tx)
-            })
+            })?;
+            Ok::<_, String>((receipt, vault.list_workspace_views("local", ws)))
           })
           .await?
         }
@@ -235,7 +251,7 @@ impl SessionAccess {
         }
         self.consume(accepted)?;
         let expected_user = user.parse().map_err(|_| "无效的云端账号")?;
-        connector
+        let receipt = connector
           .create_plugin_page(
             ws,
             &CreateRequest {
@@ -244,12 +260,24 @@ impl SessionAccess {
               page: intent.page.clone(),
             },
           )
-          .await?
+          .await?;
+        self.ensure(&owner)?;
+        cancellation.check()?;
+        (receipt, connector.list_views(ws).await?)
       }
     };
-    // Once an authoritative result is known the matching intent is safe to
-    // acknowledge even if its UI has closed. A failed acknowledgement retries
-    // against the same immutable operation ID on the next launch.
+    let view = views
+      .into_iter()
+      .find(|view| {
+        view.id == receipt.view_id
+          && view.object_id == receipt.document_id
+          && view.workspace_id == ws
+          && !view.is_deleted
+          && view.is_note_page()
+      })
+      .ok_or("新建页面未出现在工作区")?;
+    self.ensure(&owner)?;
+    cancellation.check()?;
     let still_permitted = store
       .backend
       .transact(true, move |reg| {
@@ -279,7 +307,7 @@ impl SessionAccess {
     if !still_permitted {
       return Err("页面创建已提交，授权已变更".into());
     }
-    Ok(result)
+    Ok(view)
   }
   #[cfg(not(target_arch = "wasm32"))]
   fn commit_local_creation(

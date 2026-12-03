@@ -221,7 +221,7 @@ fn plugin_creation_cloud_disconnect_retains_exact_request_across_restart() {
   let op = page.operation;
   let service = std::thread::spawn(move || {
     let mut original = None;
-    for attempt in 0..2 {
+    for attempt in 0..3 {
       let (mut stream, _) = listener.accept().unwrap();
       stream
         .set_read_timeout(Some(std::time::Duration::from_secs(7)))
@@ -262,6 +262,39 @@ fn plugin_creation_cloud_disconnect_retains_exact_request_across_restart() {
       assert_eq!(Some(body), original);
       let result = serde_json::to_string(&expected).unwrap();
       write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",result.len(),result).unwrap();
+      drop(stream);
+      drop(input);
+
+      let (mut stream, _) = listener.accept().unwrap();
+      stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(7)))
+        .unwrap();
+      let mut input = BufReader::new(stream.try_clone().unwrap());
+      line.clear();
+      assert!(input.read_line(&mut line).unwrap() > 0);
+      assert!(line.starts_with(&format!("GET /api/workspaces/{ws}/views ")));
+      loop {
+        line.clear();
+        assert!(input.read_line(&mut line).unwrap() > 0);
+        if line == "\r\n" {
+          break;
+        }
+      }
+      if attempt == 1 {
+        stream
+          .write_all(
+            b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+          )
+          .unwrap();
+      } else {
+        let result = json!({"views": [{
+          "id": expected.view_id, "object_id": expected.document_id,
+          "workspace_id": ws, "parent_view_id": scope, "object_type": "document",
+          "name": "服务端页面标题", "position": "01"
+        }]})
+        .to_string();
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",result.len(),result).unwrap();
+      }
     }
   });
   assert!(run(alice.retry_creation(&packages, op, CreateSource::Online(&connector))).is_err());
@@ -270,10 +303,21 @@ fn plugin_creation_cloud_disconnect_retains_exact_request_across_restart() {
   let reopened = run(PackageStore::open_at(&root.0)).unwrap();
   let alice = cloud(user);
   assert_eq!(run(alice.pending_creations(&reopened)).unwrap(), vec![op]);
+  // The POST acknowledgement reached the client, but the sidebar row could not
+  // be read. Reopen the store again to exercise the actual reconnect source.
+  assert!(run(alice.retry_created_view(&reopened, op, CreateSource::Online(&connector))).is_err());
+  drop(alice);
+  drop(reopened);
+  let reopened = run(PackageStore::open_at(&root.0)).unwrap();
+  let alice = cloud(user);
+  assert_eq!(run(alice.pending_creations(&reopened)).unwrap(), vec![op]);
+  let row = run(alice.retry_created_view(&reopened, op, CreateSource::Online(&connector))).unwrap();
   assert_eq!(
-    run(alice.retry_creation(&reopened, op, CreateSource::Online(&connector))).unwrap(),
-    expected
+    (row.id, row.object_id),
+    (expected.view_id, expected.document_id)
   );
+  assert_eq!((row.workspace_id, row.parent_view_id), (ws, Some(scope)));
+  assert_eq!(row.name, "服务端页面标题");
   service.join().unwrap();
   assert!(run(alice.pending_creations(&reopened)).unwrap().is_empty());
 }

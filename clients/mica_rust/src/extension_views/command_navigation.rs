@@ -123,21 +123,7 @@ impl Views {
     } else {
       CreateSource::Local(&self.vault)
     };
-    let outcome = session.retry_creation(store, operation, source).await?;
-    let views = if online {
-      cloud.list_views(ws).await?
-    } else {
-      self.vault.list_views(&origin)
-    };
-    let view = views
-      .into_iter()
-      .find(|v| {
-        v.id == outcome.view_id
-          && v.object_id == outcome.document_id
-          && v.workspace_id == ws
-          && !v.is_deleted
-      })
-      .ok_or("新建页面未出现在工作区")?;
+    let view = session.retry_created_view(store, operation, source).await?;
     if !session.is_active()
       || self.workspace.try_get() != Some(ws)
       || self.origin.try_get().as_deref() != Some(origin.as_str())
