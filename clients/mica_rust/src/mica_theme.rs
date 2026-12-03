@@ -63,7 +63,7 @@ pub fn tr(zh: &'static str, en: &'static str) -> &'static str {
   if is_locale_zh() { zh } else { en }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct MicaPalette {
   pub surface_base: Rgba,
   pub surface_raised: Rgba,
@@ -83,6 +83,9 @@ pub struct MicaPalette {
   pub highlight_bg: Rgba,
   pub quote_bar: Rgba,
   pub accent: Rgba,
+  pub link: Rgba,
+  pub code_punctuation: Rgba,
+  pub code_type: Option<Rgba>,
   pub accent_hover: Rgba,
   pub accent_soft: Rgba,
   pub on_primary: Rgba,
@@ -159,6 +162,9 @@ pub fn light_palette() -> MicaPalette {
     highlight_bg: rgba_hex(0xFDE047, 0.42),
     quote_bar: rgb_hex(0xD3D2CE),
     accent: rgb_hex(0x2563EB),
+    link: rgb_hex(0x2563EB),
+    code_type: None,
+    code_punctuation: rgb_hex(0x37352F),
     accent_hover: rgb_hex(0x1D4ED8),
     accent_soft: rgb_hex(0xEFF6FF),
     on_primary: rgb_hex(0xFFFFFF),
@@ -218,6 +224,9 @@ pub fn dark_palette() -> MicaPalette {
     highlight_bg: rgba_hex(0xEAB308, 0.30),
     quote_bar: rgb_hex(0x3F3F3F),
     accent: rgb_hex(0x4C8DF6),
+    link: rgb_hex(0x4C8DF6),
+    code_type: None,
+    code_punctuation: rgb_hex(0xD4D4D4),
     accent_hover: rgb_hex(0x6BA1F8),
     accent_soft: rgba_hex(0x4C8DF6, 0.12),
     on_primary: rgb_hex(0x191919),
@@ -258,6 +267,9 @@ pub fn dark_palette() -> MicaPalette {
 }
 
 pub fn palette(dark_mode: bool) -> MicaPalette {
+  if let Some(custom) = crate::extension_themes::active_palette(dark_mode) {
+    return custom;
+  }
   if dark_mode {
     dark_palette()
   } else {
@@ -334,6 +346,46 @@ const MICA_NSH_THEME_JSON: &str = r##"{
 /// Installs Mica's warm-gray design tokens as the active `nsh_base` theme.
 pub fn install_mica_theme() {
   if let Ok(tokens) = nsh_base::tokens_of(Some(MICA_NSH_THEME_JSON)) {
+    set_tokens(tokens);
+  }
+}
+
+/// Set the native toolkit's semantic tokens for both appearance modes at once.
+pub(crate) fn apply_extension_tokens(file: Option<&mica_client::plugins::wire::ThemeFile>) {
+  let Some(file) = file else {
+    return install_mica_theme();
+  };
+  let mut json: serde_json::Value =
+    serde_json::from_str(MICA_NSH_THEME_JSON).expect("built-in Mica theme");
+  for (mode, variant) in [("light", &file.light), ("dark", &file.dark)] {
+    let Some(v) = variant else { continue };
+    for (role, value) in &v.colors {
+      let tokens: &[&str] = match role.as_str() {
+        "surface" => &["background", "card"],
+        "sidebar" => &["sidebar", "muted", "secondary"],
+        "overlay" => &["popover"],
+        "text" => &[
+          "foreground",
+          "card-foreground",
+          "popover-foreground",
+          "secondary-foreground",
+          "accent-foreground",
+          "sidebar-foreground",
+          "sidebar-primary",
+          "sidebar-accent-foreground",
+        ],
+        "text_muted" => &["muted-foreground"],
+        "border" => &["border", "input", "sidebar-border"],
+        "focus" => &["primary", "ring", "sidebar-ring"],
+        "error" => &["destructive"],
+        _ => &[],
+      };
+      for token in tokens {
+        json["cssVars"][mode][*token] = value.as_str().into();
+      }
+    }
+  }
+  if let Ok(tokens) = nsh_base::tokens_of(Some(&json.to_string())) {
     set_tokens(tokens);
   }
 }

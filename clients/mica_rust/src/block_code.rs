@@ -1398,6 +1398,31 @@ pub(crate) fn render_code_block_view(
     ))
 }
 
+// Token offsets come from md-core. Unclassified runs inherit the normal text
+// color and can additionally use a theme's punctuation ink.
+fn plain_code(mut root: Text, text_run: &str, p: &crate::mica_theme::MicaPalette) -> Text {
+  if p.code_punctuation == p.text_primary {
+    return root.child(text(text_run.to_owned()));
+  }
+  let mut remaining = text_run;
+  while let Some(first) = remaining.chars().next() {
+    let punctuation = first.is_ascii_punctuation();
+    let end = remaining
+      .char_indices()
+      .find(|(_, c)| c.is_ascii_punctuation() != punctuation)
+      .map_or(remaining.len(), |(end, _)| end);
+    root = root.child(
+      text(remaining[..end].to_owned()).text_color(if punctuation {
+        p.code_punctuation
+      } else {
+        p.text_primary
+      }),
+    );
+    remaining = &remaining[end..];
+  }
+  root
+}
+
 fn render_highlighted_code_text(code: &str, lang: &str, dark_mode: Signal<bool>) -> Text {
   let p = palette(dark_mode.get());
   let mut root = text("")
@@ -1419,7 +1444,7 @@ fn render_highlighted_code_text(code: &str, lang: &str, dark_mode: Signal<bool>)
   }
   let tokens = mica_md::highlight::highlight_code(code, lang);
   if tokens.is_empty() {
-    root = root.child(text(code.to_owned()));
+    root = plain_code(root, code, &p);
     if code.ends_with('\n') {
       root = root.child(text("\u{200B}"));
     }
@@ -1433,13 +1458,33 @@ fn render_highlighted_code_text(code: &str, lang: &str, dark_mode: Signal<bool>)
     if s > cursor {
       let plain = utf16_slice(code, cursor, s);
       if !plain.is_empty() {
-        root = root.child(text(plain.to_owned()));
+        root = plain_code(root, plain, &p);
       }
     }
     if e > s {
       let seg = utf16_slice(code, s, e);
       if !seg.is_empty() {
         let color = match tok.role {
+          mica_md::highlight::Role::Keyword
+            if matches!(
+              seg,
+              "bool"
+                | "byte"
+                | "char"
+                | "double"
+                | "float"
+                | "int"
+                | "long"
+                | "short"
+                | "signed"
+                | "unsigned"
+                | "void"
+                | "boolean"
+                | "string"
+            ) =>
+          {
+            p.code_type.unwrap_or(p.code_keyword)
+          }
           mica_md::highlight::Role::Keyword => p.code_keyword,
           mica_md::highlight::Role::String => p.code_string,
           mica_md::highlight::Role::Comment => p.code_comment,
@@ -1455,7 +1500,7 @@ fn render_highlighted_code_text(code: &str, lang: &str, dark_mode: Signal<bool>)
   if cursor < total_u16 {
     let tail = utf16_slice(code, cursor, total_u16);
     if !tail.is_empty() {
-      root = root.child(text(tail.to_owned()));
+      root = plain_code(root, tail, &p);
     }
   }
   if code.ends_with('\n') {

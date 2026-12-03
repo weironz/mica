@@ -80,18 +80,33 @@ mod bc {
   pub const DEFAULT_STROKE: Rgba = rgb_const(0x8C959F);
 
   pub fn canvas(d: bool) -> Rgba {
+    if let Some(color) = crate::extension_themes::role_rgba(d, "surface") {
+      return color;
+    }
     if d { CANVAS_DARK } else { CANVAS_LIGHT }
   }
   pub fn panel(d: bool) -> Rgba {
+    if let Some(color) = crate::extension_themes::role_rgba(d, "sidebar") {
+      return color;
+    }
     if d { PANEL_DARK } else { PANEL_LIGHT }
   }
   pub fn border(d: bool) -> Rgba {
+    if let Some(color) = crate::extension_themes::role_rgba(d, "border") {
+      return color;
+    }
     if d { BORDER_DARK } else { BORDER_LIGHT }
   }
   pub fn ink(d: bool) -> Rgba {
+    if let Some(color) = crate::extension_themes::role_rgba(d, "text") {
+      return color;
+    }
     if d { INK_DARK } else { INK_LIGHT }
   }
   pub fn muted(d: bool) -> Rgba {
+    if let Some(color) = crate::extension_themes::role_rgba(d, "text_muted") {
+      return color;
+    }
     if d { MUTED_DARK } else { MUTED_LIGHT }
   }
   pub fn chip(d: bool) -> Rgba {

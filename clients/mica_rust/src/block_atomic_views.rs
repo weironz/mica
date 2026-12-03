@@ -714,7 +714,10 @@ impl GraphicKind {
         } else {
           source.trim()
         };
-        let fg = if dark { "#f4f4f5" } else { "#18181b" };
+        let custom = crate::extension_themes::role(dark, "text");
+        let fg = custom
+          .as_deref()
+          .unwrap_or(if dark { "#f4f4f5" } else { "#18181b" });
         let formula = crate::preview_render::render_math_cached(latex, true, fg)?;
         Some((
           formula.svg,

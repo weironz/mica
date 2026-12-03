@@ -696,6 +696,13 @@ fn render_prose_block_view(
       )
     })
     .unwrap_or((16.0, ""));
+  let theme_fonts;
+  let font_family = if font_family == "theme" {
+    theme_fonts = crate::extension_themes::font_stack(kind == "heading");
+    theme_fonts.as_str()
+  } else {
+    font_family
+  };
   let (font_px, line_h, weight_num, css_font) =
     block_typography(&kind, heading_level, base_px, font_family);
   let font_weight = match weight_num {
@@ -1438,6 +1445,9 @@ fn render_prose_block_view(
             }
           });
 
+        if !font_family.is_empty() {
+          t = t.font_family(font_family.to_owned());
+        }
         let runs = build_inline_runs(&text_spans, &marks, None);
         if runs.is_empty() {
           // Keep 1 line height even on blank paragraphs (no placeholder hint text)
@@ -1903,7 +1913,7 @@ pub(crate) fn render_inline_span(
       .bg(move || palette(dark_mode.get()).accent_soft);
   } else {
     if run.link {
-      t = t.text_color(move || palette(dark_mode.get()).accent);
+      t = t.text_color(move || palette(dark_mode.get()).link);
     }
     if run.highlight {
       t = t.bg(move || palette(dark_mode.get()).highlight_bg);

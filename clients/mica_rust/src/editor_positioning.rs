@@ -572,9 +572,13 @@ pub fn inline_math_popover_view(
                   .text_size(px(12.0))
                   .text_color(p.text_faint)
                   .into_element()
-              } else if let Some(m) =
-                crate::preview_render::render_math_cached(src.trim(), false, p.text_primary_hex)
-              {
+              } else if let Some(m) = crate::preview_render::render_math_cached(
+                src.trim(),
+                false,
+                crate::extension_themes::role(dark_mode.get(), "text")
+                  .as_deref()
+                  .unwrap_or(p.text_primary_hex),
+              ) {
                 let w = (m.width * 18.0).clamp(16.0, 290.0) as f32;
                 let h = (m.height * 18.0).clamp(18.0, 84.0) as f32;
                 svg(ImageSrc::svg_markup(&m.svg))

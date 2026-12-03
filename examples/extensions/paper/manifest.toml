@@ -1,0 +1,12 @@
+id = "example.paper"
+name = "纸感"
+version = "1.0.0"
+api_version = 1
+
+[[themes]]
+id = "paper"
+path = "themes/paper.json"
+
+[[themes]]
+id = "contrast"
+path = "themes/contrast.json"

@@ -1,0 +1,19 @@
+[package]
+name = "mica-example-timeline"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mica-plugin-sdk = { path = "../../../sdk/plugins/rust" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

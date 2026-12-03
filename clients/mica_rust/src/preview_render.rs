@@ -21,12 +21,12 @@ const MAX_CACHE_ENTRIES: usize = 64;
 thread_local! {
   static PREVIEW_OWNER: RefCell<Option<Owner>> = const { RefCell::new(None) };
   static PREVIEW_REV: RefCell<Option<Signal<u64>>> = const { RefCell::new(None) };
-  static MERMAID_CACHE: RefCell<HashMap<(bool, String), Option<String>>> =
+  static MERMAID_CACHE: RefCell<HashMap<(String, String), Option<String>>> =
     RefCell::new(HashMap::new());
   static MATH_CACHE: RefCell<HashMap<(bool, String, String), Option<MathSvg>>> =
     RefCell::new(HashMap::new());
   #[cfg(target_arch = "wasm32")]
-  static MERMAID_INFLIGHT: RefCell<std::collections::HashSet<(bool, String)>> =
+  static MERMAID_INFLIGHT: RefCell<std::collections::HashSet<(String, String)>> =
     RefCell::new(std::collections::HashSet::new());
   #[cfg(target_arch = "wasm32")]
   static MATH_INFLIGHT: RefCell<std::collections::HashSet<(bool, String, String)>> =
@@ -84,7 +84,7 @@ fn bump_preview_rev() {
 
 /// Build the host-theme palette passed to `merman` (native or `mica_preview/mermaid.wasm`).
 pub fn mermaid_host_theme(dark_mode: bool) -> MermaidHostTheme {
-  MermaidHostTheme {
+  let mut theme = MermaidHostTheme {
     dark: dark_mode,
     canvas: if dark_mode { "#18181b" } else { "#ffffff" }.into(),
     surface: if dark_mode { "#27272a" } else { "#f4f4f5" }.into(),
@@ -96,7 +96,23 @@ pub fn mermaid_host_theme(dark_mode: bool) -> MermaidHostTheme {
     error: "#ef4444".into(),
     warning: "#f59e0b".into(),
     success: "#22c55e".into(),
+  };
+  for (role, field) in [
+    ("surface", &mut theme.canvas),
+    ("sidebar", &mut theme.surface),
+    ("overlay", &mut theme.surface_alt),
+    ("text", &mut theme.text),
+    ("text_muted", &mut theme.subtle_text),
+    ("border", &mut theme.border),
+    ("focus", &mut theme.line),
+    ("error", &mut theme.error),
+    ("success", &mut theme.success),
+  ] {
+    if let Some(color) = crate::extension_themes::role(dark_mode, role) {
+      *field = color;
+    }
   }
+  theme
 }
 
 /// Parse the JSON payload returned by `mica-md-wasm`'s `render_math(source, display, color)`.
@@ -113,14 +129,17 @@ pub fn render_mermaid_cached(src: &str, dark_mode: bool) -> Option<String> {
   } else {
     src.trim()
   };
-  let key = (dark_mode, clean.to_owned());
+  let host_theme = mermaid_host_theme(dark_mode);
+  let key = (
+    serde_json::to_string(&host_theme).expect("Mermaid host palette"),
+    clean.to_owned(),
+  );
   if let Some(cached) = MERMAID_CACHE.with(|c| c.borrow().get(&key).cloned()) {
     return cached;
   }
 
   #[cfg(not(target_arch = "wasm32"))]
   {
-    let host_theme = mermaid_host_theme(dark_mode);
     let rendered = mica_md::render_mermaid_svg(clean, Some(&host_theme));
     insert_mermaid_cache(key, rendered.clone());
     rendered
@@ -160,7 +179,7 @@ pub fn render_math_cached(latex: &str, display: bool, color: &str) -> Option<Mat
   }
 }
 
-fn insert_mermaid_cache(key: (bool, String), val: Option<String>) {
+fn insert_mermaid_cache(key: (String, String), val: Option<String>) {
   MERMAID_CACHE.with(|c| {
     let mut map = c.borrow_mut();
     if map.len() >= MAX_CACHE_ENTRIES {
@@ -181,13 +200,12 @@ fn insert_math_cache(key: (bool, String, String), val: Option<MathSvg>) {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn schedule_web_mermaid(key: (bool, String)) {
+fn schedule_web_mermaid(key: (String, String)) {
   let should_spawn = MERMAID_INFLIGHT.with(|set| set.borrow_mut().insert(key.clone()));
   if !should_spawn {
     return;
   }
-  let (dark_mode, src) = key.clone();
-  let theme_json = serde_json::to_string(&mermaid_host_theme(dark_mode)).unwrap_or_default();
+  let (theme_json, src) = key.clone();
   spawn_on_preview_runtime(async move {
     let rendered = call_js_preview_mermaid(&src, &theme_json).await;
     MERMAID_INFLIGHT.with(|set| {
