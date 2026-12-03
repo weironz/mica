@@ -136,7 +136,7 @@ fn plugin_creation_sqlite_restart_resolves_lost_ack_and_rechecks_folder_and_gran
     vault
       .list_workspace_views("local", ws)
       .iter()
-      .filter(|v| v.object_type == "document")
+      .filter(|v| v.object_type == "page")
       .count(),
     1
   );
@@ -157,7 +157,7 @@ fn plugin_creation_sqlite_restart_resolves_lost_ack_and_rechecks_folder_and_gran
     vault
       .list_workspace_views("local", ws)
       .iter()
-      .filter(|v| v.object_type == "document")
+      .filter(|v| v.object_type == "page")
       .count(),
     1
   );

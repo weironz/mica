@@ -79,7 +79,8 @@ impl LocalStore {
       let alive: bool = tx
         .query_row(
           "SELECT EXISTS(SELECT 1 FROM local_view WHERE origin='local' AND workspace_id=?1
-          AND id=?2 AND object_id=?3 AND parent_id IS ?4 AND trashed=0)",
+          AND id=?2 AND object_id=?3 AND parent_id IS ?4 AND trashed=0
+          AND object_type IN ('page','document'))",
           params![ws, view, doc, parent],
           |r| r.get(0),
         )
@@ -106,7 +107,7 @@ impl LocalStore {
         position: Uuid::now_v7().to_string(),
         trashed: false,
         origin: "local".into(),
-        object_type: "document".into(),
+        object_type: "page".into(),
       })
       .map_err(|e| e.to_string())?;
     self
