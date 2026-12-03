@@ -76,17 +76,15 @@ pub(crate) fn open_vault(profile: &Path) -> Result<VaultStore, String> {
   VaultStore::open_at(db.to_str().ok_or("Android 笔记库路径无效")?)
 }
 
-/// Android document providers return content URIs. Stream the export through the
-/// granted URI and report success only after the provider has closed its output.
 #[cfg(target_os = "android")]
-pub(crate) async fn save_document(
-  name: &str,
+async fn pick_document(
+  action: &str,
+  name: Option<&str>,
   mime: &str,
-  bytes: &[u8],
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<nsh::jni::objects::GlobalRef>, String> {
   use nsh::{activity, jni::objects::JValue};
   let started = nsh::with_env(|env| {
-    let action = env.new_string("android.intent.action.CREATE_DOCUMENT")?;
+    let action = env.new_string(action)?;
     let intent = env.new_object(
       "android/content/Intent",
       "(Ljava/lang/String;)V",
@@ -94,8 +92,6 @@ pub(crate) async fn save_document(
     )?;
     let mime = env.new_string(mime.split(';').next().unwrap_or(mime))?;
     let category = env.new_string("android.intent.category.OPENABLE")?;
-    let key = env.new_string("android.intent.extra.TITLE")?;
-    let title = env.new_string(name)?;
     env.call_method(
       &intent,
       "addCategory",
@@ -108,12 +104,16 @@ pub(crate) async fn save_document(
       "(Ljava/lang/String;)Landroid/content/Intent;",
       &[JValue::Object(&mime)],
     )?;
-    env.call_method(
-      &intent,
-      "putExtra",
-      "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-      &[JValue::Object(&key), JValue::Object(&title)],
-    )?;
+    if let Some(name) = name {
+      let key = env.new_string("android.intent.extra.TITLE")?;
+      let title = env.new_string(name)?;
+      env.call_method(
+        &intent,
+        "putExtra",
+        "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+        &[JValue::Object(&key), JValue::Object(&title)],
+      )?;
+    }
     // The NSH future owns its reply channel. Erase its opaque type while the JNI
     // frame is live so Rust 2024's implicit captures do not escape this callback.
     let reply: std::pin::Pin<
@@ -133,7 +133,71 @@ pub(crate) async fn save_document(
   if result.code != activity::RESULT_OK {
     return Err("系统未完成文件选择".into());
   }
-  let intent = result.data.ok_or("系统没有返回导出文件")?;
+  result
+    .data
+    .map(Some)
+    .ok_or_else(|| "系统没有返回所选文件".into())
+}
+
+/// Read through the OS-granted content URI; a document provider need not have a filesystem path.
+#[cfg(target_os = "android")]
+pub(crate) async fn pick_extension_file() -> Result<Option<String>, String> {
+  use nsh::jni::objects::JValue;
+  use std::os::fd::FromRawFd;
+  let Some(intent) = pick_document("android.intent.action.OPEN_DOCUMENT", None, "*/*").await?
+  else {
+    return Ok(None);
+  };
+  crate::net::run_blocking(move || {
+    let fd = nsh::with_env(|env| {
+      let ctx = application_context(env)?;
+      let resolver = env
+        .call_method(
+          ctx,
+          "getContentResolver",
+          "()Landroid/content/ContentResolver;",
+          &[],
+        )?
+        .l()?;
+      let uri = env
+        .call_method(&intent, "getData", "()Landroid/net/Uri;", &[])?
+        .l()?;
+      let mode = env.new_string("r")?;
+      let parcel = env
+        .call_method(
+          resolver,
+          "openFileDescriptor",
+          "(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;",
+          &[JValue::Object(&uri), JValue::Object(&mode)],
+        )?
+        .l()?;
+      env.call_method(parcel, "detachFd", "()I", &[])?.i()
+    })
+    .map_err(|e| e.to_string())?;
+    if fd < 0 {
+      return Err("系统没有返回有效的文件描述符".into());
+    }
+    // detachFd transfers ownership from ParcelFileDescriptor to this File.
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    crate::extension_settings::read_package(file).map(Some)
+  })
+  .await
+}
+
+/// Android document providers return content URIs. Stream the export through the
+/// granted URI and report success only after the provider has closed its output.
+#[cfg(target_os = "android")]
+pub(crate) async fn save_document(
+  name: &str,
+  mime: &str,
+  bytes: &[u8],
+) -> Result<Option<PathBuf>, String> {
+  use nsh::jni::objects::JValue;
+  let Some(intent) =
+    pick_document("android.intent.action.CREATE_DOCUMENT", Some(name), mime).await?
+  else {
+    return Ok(None);
+  };
   let bytes = bytes.to_vec();
   let location = crate::net::run_blocking(move || {
     let (stream, location) = nsh::with_env(|env| {

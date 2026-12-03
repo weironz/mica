@@ -52,7 +52,7 @@
 | 13 | [13-search-graph-and-ai.md](13-search-graph-and-ai.md) | 全局搜索（工作区/文件夹/页面 + 高亮片段 + 最近编辑）、力导向知识关系图谱、全局/行内/代码块 AI 改写与多服务商配置 |
 | 14 | [14-workspace-cloud-sync-sharing.md](14-workspace-cloud-sync-sharing.md) | 本地离线 Vault 与多云端服务器共存（世界切换分屏）、工作区切换与浮层菜单、成员邀请、账号头像与云端账户治理、公开分享 `/s/{token}`、API 令牌 |
 | 15 | [15-import-export-and-vault.md](15-import-export-and-vault.md) | `.mica.zip` 无损备份、Markdown+图片 ZIP、Notion 导入、文件夹递归导入、HTML/PDF 导出、CommonMark/GFM 规范化往返不变量 |
-| 16 | [16-settings-shortcuts-accessibility-mobile.md](16-settings-shortcuts-accessibility-mobile.md) | 9 标签设置中心与实时外观预览、全量快捷键与 `Ctrl+滚轮` 全局缩放、浅/深色主题、Web 端精简适配、移动端工具栏/设置/触摸选区与抽屉导航 |
+| 16 | [16-settings-shortcuts-accessibility-mobile.md](16-settings-shortcuts-accessibility-mobile.md) | 扩展管理、设置中心与实时外观预览、全量快捷键与 `Ctrl+滚轮` 全局缩放、浅/深色主题、Web 端精简适配、移动端工具栏/设置/触摸选区与抽屉导航 |
 
 ---
 

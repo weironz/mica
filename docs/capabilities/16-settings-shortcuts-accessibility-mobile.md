@@ -13,12 +13,13 @@
 ## 能力与交互规格
 
 ### 设置中心与主题外观
-- **`CAP-16-01` 9 标签设置中心与多端自适应**：桌面默认 `1120×840` 双栏布局，窄视口（`<720px`）自动切换为**顶部横向滚动胶囊导航 + 全宽单列详情滚动区**（杜绝手机端右侧页面被挤成半屏无法操作）；Web 端自动精简隐藏桌面专属能力（如诊断/崩溃日志、关闭窗口行为、本地目录路径框与离线镜像缓存、被浏览器劫持的标签页快捷键说明，并保留 `.md` 上传按钮）。左侧/顶部导航覆盖 9 个标签页：
-  - 通用：**外观**、**快捷键**
+- **`CAP-16-01` 10 标签设置中心与多端自适应**：桌面默认 `1120×840` 双栏布局，窄视口（`<720px`）自动切换为**顶部横向滚动胶囊导航 + 全宽单列详情滚动区**（杜绝手机端右侧页面被挤成半屏无法操作）；Web 端自动精简隐藏桌面专属能力（如诊断/崩溃日志、关闭窗口行为、本地目录路径框与离线镜像缓存、被浏览器劫持的标签页快捷键说明，并保留 `.md` 上传按钮）。左侧/顶部导航覆盖 10 个标签页：
+  - 通用：**外观**、**快捷键**、**扩展**
   - 账户：**账户**、**API 令牌**
   - 工作区：**数据**（导入导出与本机/云端存储）、**使用统计**（工作区/页面/字数/存储/知识健康度/写作趋势与 180 天热力图，云端与本地双模式同构；亦支持从左下角账号菜单一键直达）、**回收站**
   - 其他：**AI 服务商**、**诊断**（仅桌面端）
   - 底部固定「关于 v<ver>」弹窗入口。更新状态独占一行，检查、安装、关闭按钮在下方靠右排列。按钮文字水平和垂直居中，窄窗口中按钮可换行。
+  - 「扩展」列出本设备安装的包、版本、启用状态及可用贡献。用户可从设备文件导入扩展包，桌面开发者也可选本地目录。卸载时选择保留或清除插件私有设置；用户笔记继续保留。启用状态用于登记贡献，动态执行按[插件 v1 开发任务](../plans/plugin-system-v1-tasks.md)的后续里程碑验收。
 - **`CAP-16-02` 外观设置与实时预览**：
   - 支持语言（跟随系统 / 中文 / English）、主题（跟随系统 / 浅色 / 深色）、界面字号（小 / 标准 / 大）、页面宽度 11 档滑块与重置、正文字号（`13..22px`）、正文字体（系统默认 / Serif / Mono）、格式工具栏开关、页面标题开关。
   - 提供实时 `MicaAppearancePreview` 预览卡直观反馈排版变化。
@@ -50,7 +51,7 @@
 
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| `CAP-16-01` / `02` / `03` 9 标签设置中心、多端自适应与色板 | P0 | 全端 | ✅ | `settings_view::tests` + `usage_stats_view::tests` + `app_flows::regression_usage_statistics_dashboard_and_live_updates` + `wave2_settings_tests::regression_settings_mobile_responsive_layout_shows_full_width_detail_pane` + `wave2_settings_tests::regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions` + `storage::tests::prefs_round_trip_and_persist_to_json_file` |
+| `CAP-16-01` / `02` / `03` 10 标签设置中心、多端自适应与色板 | P0 | 全端 | ✅ | `settings_view::tests` + `usage_stats_view::tests` + `app_flows::regression_usage_statistics_dashboard_and_live_updates` + `wave2_settings_tests::regression_settings_mobile_responsive_layout_shows_full_width_detail_pane` + `wave2_settings_tests::regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions` + `storage::tests::prefs_round_trip_and_persist_to_json_file` |
 | `CAP-16-04` 快捷键体系、`Ctrl+滚轮` 全局缩放与设置页清单 | P0 | 桌面/Web | ✅ | [docs/features/shortcuts.md](../features/shortcuts.md) + `zoom_controller::tests::snap_zoom_clamps_and_quantizes_to_five_percent_steps` + `app_flows::regression_ctrl_wheel_and_shortcuts_zoom_within_bounds` + `app_flows::regression_escape_closes_settings_and_layered_about_modal` |
 | `CAP-16-05` 移动端 `<768px` 抽屉、`<640px` 溢出菜单与 `<720px` 横滑工具栏 | P1 | 移动端/窄屏 | ✅ | `responsive_shell.rs` + `app_flows::regression_narrow_viewport_drawers_and_touch_bar` + `app_flows::regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_more_menu` |
 | `CAP-16-06` 触摸选区、水滴手柄、操作栏与复制后自动收起 | P1 | 移动端/Web | ✅ | `touch_selection::tests` + `app_flows::regression_narrow_viewport_drawers_and_touch_bar` + `on_long_press` / `touch-handle-start` / `touch-handle-end` |

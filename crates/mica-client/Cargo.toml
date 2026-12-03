@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[[example]]
+name = "extension_registry_browser"
+crate-type = ["cdylib"]
+
 [features]
 default = []
 sqlite = ["mica-core/store", "mica-sync/sqlite"]
@@ -30,6 +34,7 @@ uuid.workspace = true
 mica-core = { path = "../mica-core", features = ["store"] }
 mica-sync = { path = "../mica-sync", features = ["sqlite"] }
 dirs-next = "2"
+rusqlite = { version = "0.41", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false }
 tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 ureq = { version = "3", features = ["json"] }

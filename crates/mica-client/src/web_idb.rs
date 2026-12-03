@@ -229,13 +229,21 @@ mod imp {
   }
 
   async fn open_db() -> Result<IdbDatabase, String> {
+    open_single_store(DB_NAME, DB_VERSION, STORE_DOCS).await
+  }
+
+  pub(crate) async fn open_single_store(
+    name: &str,
+    version: u32,
+    store_name: &'static str,
+  ) -> Result<IdbDatabase, String> {
     let window = web_sys::window().ok_or_else(|| "window unavailable".to_string())?;
     let factory = window
       .indexed_db()
       .map_err(|e| format!("indexedDB unavailable: {e:?}"))?
       .ok_or_else(|| "indexedDB is disabled in this browser context".to_string())?;
     let open_req: IdbOpenDbRequest = factory
-      .open_with_u32(DB_NAME, DB_VERSION)
+      .open_with_u32(name, version)
       .map_err(|e| format!("indexedDB.open failed: {e:?}"))?;
 
     let state = Rc::new(RefCell::new(ReqState {
@@ -252,9 +260,9 @@ mod imp {
           && let Ok(req) = target.dyn_into::<IdbOpenDbRequest>()
           && let Ok(val) = req.result()
           && let Ok(db) = val.dyn_into::<IdbDatabase>()
-          && !db.object_store_names().contains(STORE_DOCS)
+          && !db.object_store_names().contains(store_name)
         {
-          let _ = db.create_object_store(STORE_DOCS);
+          let _ = db.create_object_store(store_name);
         }
       });
 
@@ -786,6 +794,8 @@ mod legacy {
   }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use imp::open_single_store;
 #[cfg(target_arch = "wasm32")]
 pub use imp::{commit_mirror_ops, load_doc_snapshot, workspace_board_checkpoint};
 #[cfg(target_arch = "wasm32")]

@@ -51,7 +51,7 @@
 | [13-search-graph-and-ai.md](capabilities/13-search-graph-and-ai.md) | 全局搜索（工作区/文件夹/页面 + 高亮）、力导向知识关系图谱、多入口 AI 助手与服务商配置 |
 | [14-workspace-cloud-sync-sharing.md](capabilities/14-workspace-cloud-sync-sharing.md) | 本地离线 Vault 与多云端世界切换、工作区管理与成员邀请、公开分享 `/s/{token}`、API 令牌 |
 | [15-import-export-and-vault.md](capabilities/15-import-export-and-vault.md) | `.mica.zip` 备份、Markdown ZIP、Notion/文件夹导入、HTML/PDF 导出、CommonMark/GFM Round-Trip |
-| [16-settings-shortcuts-accessibility-mobile.md](capabilities/16-settings-shortcuts-accessibility-mobile.md) | 8 标签设置中心与外观预览、快捷键体系、主题色板、移动端阅读优先与触摸选区适配 |
+| [16-settings-shortcuts-accessibility-mobile.md](capabilities/16-settings-shortcuts-accessibility-mobile.md) | 设置中心与扩展管理、外观预览、快捷键体系、主题色板、移动端阅读优先与触摸选区适配 |
 
 ## architecture — 架构与核心机制
 

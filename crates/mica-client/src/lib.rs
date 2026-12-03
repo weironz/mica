@@ -13,6 +13,7 @@
 
 pub mod cache_origin;
 pub mod claim;
+pub mod extension_packages;
 pub mod net;
 pub mod protocol;
 pub mod runtime;

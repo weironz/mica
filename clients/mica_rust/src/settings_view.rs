@@ -1,8 +1,8 @@
-//! 1:1 Settings Modal Dialog (`settings_shell.dart` + all 8 tabs):
+//! 1:1 Settings Modal Dialog (`settings_shell.dart` + the settings tabs):
 //! - Responsive `1120×840` shell (`max_w(94%)`, `max_h(92%)`)
 //! - Full-width top header (`设置` + close `×`) spanning both panes
 //! - Left `200px` warm-gray nav rail with 4 groups (`通用` / `账户` / `工作区` / `其他`)
-//!   + 8 tabs + pinned bottom `关于` footer behind a `1px` divider
+//!   + tabs + pinned bottom `关于` footer behind a `1px` divider
 //! - Right scrollable detail pane (`28px` padding, `24px w600` title, `13px` subtitle)
 //! - [`SettingsViewProps`] + [`settings_modal_view_with_props`] entrypoint; legacy
 //!   [`SettingsCallbacks`] wrap into props via [`SettingsViewProps::from_legacy`].
@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::{mica_icons, mica_theme::palette, transfer};
 
-// ── Tab IDs (9 tabs across 4 groups) ─────────────────────────────────────────
+// ── Tab IDs (stable across releases) ─────────────────────────────────────────
 
 pub const TAB_APPEARANCE: u8 = 0;
 const TAB_SHORTCUTS: u8 = 1;
@@ -35,6 +35,7 @@ const TAB_TRASH: u8 = 5;
 const TAB_AI: u8 = 6;
 const TAB_DIAGNOSTICS: u8 = 7;
 pub const TAB_USAGE_STATS: u8 = 8;
+const TAB_EXTENSIONS: u8 = 9;
 
 /// 11 discrete page-width stops (680..=1880 px, step 120; last stop = 全宽).
 pub const PAGE_WIDTH_STOPS: [u32; 11] = [
@@ -176,7 +177,7 @@ pub type SettingsModelsCb = Rc<dyn Fn(Result<Vec<String>, String>)>;
 #[derive(Clone, Copy)]
 struct SettingsCompact(Memo<bool>);
 
-/// Full 1:1 Settings props covering all 8 tabs + pinned About footer.
+/// Full 1:1 Settings props covering the settings tabs + pinned About footer.
 #[allow(clippy::type_complexity)]
 pub struct SettingsViewProps {
   pub allow_local: bool,
@@ -518,7 +519,7 @@ fn ai_preset_label(id: &str) -> String {
 
 // ── Public Entrypoints ───────────────────────────────────────────────────────
 
-/// Full 1:1 `1120×840` Settings modal dialog with all 8 tabs and pinned About footer.
+/// Full 1:1 `1120×840` Settings modal dialog with the settings tabs and pinned About footer.
 pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl IntoElement {
   let active_tab = props.active_tab.unwrap_or_else(|| signal(TAB_APPEARANCE));
   let about_open = signal(false);
@@ -756,6 +757,10 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
                       move || appearance_tab(p.clone(), theme_choice, lang_choice)
                     }))
                     .child(when(
+                      move || active_tab.get() == TAB_EXTENSIONS,
+                      move || crate::extension_settings::panel(dm, allow_local),
+                    ))
+                    .child(when(
                       move || active_tab.get() == TAB_SHORTCUTS,
                       move || shortcuts_tab(dm, allow_local),
                     ))
@@ -863,6 +868,12 @@ fn mobile_nav_tabs(
         TAB_APPEARANCE,
       ),
       ("settings-tab-about", "快捷键", "Shortcuts", TAB_SHORTCUTS),
+      (
+        "settings-tab-extensions",
+        "扩展",
+        "Extensions",
+        TAB_EXTENSIONS,
+      ),
       ("settings-tab-account", "账户", "Account", TAB_ACCOUNT),
       ("settings-tab-tokens", "API 令牌", "Tokens", TAB_TOKENS),
       ("settings-tab-data", "数据", "Data", TAB_DATA),
@@ -890,6 +901,12 @@ fn mobile_nav_tabs(
         TAB_APPEARANCE,
       ),
       ("settings-tab-about", "快捷键", "Shortcuts", TAB_SHORTCUTS),
+      (
+        "settings-tab-extensions",
+        "扩展",
+        "Extensions",
+        TAB_EXTENSIONS,
+      ),
       ("settings-tab-account", "账户", "Account", TAB_ACCOUNT),
       ("settings-tab-tokens", "API 令牌", "Tokens", TAB_TOKENS),
       ("settings-tab-data", "数据", "Data", TAB_DATA),
@@ -1017,6 +1034,15 @@ fn left_nav_rail(
             active_tab,
             dm,
             mica_icons::keyboard_icon,
+          ))
+          .child(nav_item(
+            "settings-tab-extensions",
+            "扩展",
+            "Extensions",
+            TAB_EXTENSIONS,
+            active_tab,
+            dm,
+            mica_icons::settings_gear,
           ))
           .child(nav_group("账户", "Account", false, dm))
           .child(nav_item(
@@ -1181,6 +1207,8 @@ fn left_nav_rail(
 fn tab_title(tab: u8) -> &'static str {
   let zh = crate::mica_theme::is_locale_zh();
   match (tab, zh) {
+    (TAB_EXTENSIONS, true) => "扩展",
+    (TAB_EXTENSIONS, false) => "Extensions",
     (TAB_APPEARANCE, true) => "外观",
     (TAB_APPEARANCE, false) => "Appearance",
     (TAB_SHORTCUTS, true) => "快捷键",
@@ -1207,6 +1235,8 @@ fn tab_title(tab: u8) -> &'static str {
 fn tab_description(tab: u8) -> &'static str {
   let zh = crate::mica_theme::is_locale_zh();
   match (tab, zh) {
+    (TAB_EXTENSIONS, true) => "管理安装在此设备上的扩展包。",
+    (TAB_EXTENSIONS, false) => "Manage extension packages installed on this device.",
     (TAB_APPEARANCE, true) => "调整外观与语言、界面与正文阅读体验，修改会立即生效。",
     (TAB_APPEARANCE, false) => {
       "Customize theme, language, UI scale, and editor typography. Changes apply immediately."

@@ -637,6 +637,16 @@ pub async fn web_pick_files(
   accept: &str,
   multiple: bool,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
+  web_pick_files_with_limit(accept, multiple, None).await
+}
+
+/// Reject oversized files using the browser's size metadata before allocating a buffer.
+#[cfg(target_arch = "wasm32")]
+pub async fn web_pick_files_with_limit(
+  accept: &str,
+  multiple: bool,
+  max_bytes: Option<usize>,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
   use std::cell::RefCell;
   use std::future::Future;
   use std::pin::Pin;
@@ -744,6 +754,16 @@ pub async fn web_pick_files(
     let count = file_list.length() as usize;
     if count == 0 {
       st_change.borrow_mut().finish(Ok(Vec::new()));
+      return;
+    }
+    if let Some(limit) = max_bytes
+      && (0..file_list.length())
+        .filter_map(|idx| file_list.get(idx))
+        .any(|file| file.size() > limit as f64)
+    {
+      st_change
+        .borrow_mut()
+        .finish(Err(format!("文件超过 {limit} 字节上限")));
       return;
     }
 

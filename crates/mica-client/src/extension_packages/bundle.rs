@@ -1,0 +1,253 @@
+use super::{InstalledPackage, MAX_PACKAGE_BYTES, PackageError, Source, current_platform};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use mica_plugin_protocol::manifest::{ContributionKind, Manifest, valid_resource_path};
+use mica_plugin_protocol::wire::ThemeFile;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_MANIFEST_BYTES: usize = 128 * 1024;
+const MAX_RESOURCES: usize = 256;
+const MAX_RESOURCE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Byte payloads in .micaext are never extracted to a filesystem.
+#[derive(Serialize, Deserialize)]
+struct Envelope {
+  manifest: String,
+  manifest_sha256: String,
+  #[serde(deserialize_with = "unique_resources")]
+  resources: BTreeMap<String, Resource>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Resource {
+  base64: String,
+  sha256: String,
+}
+
+fn unique_resources<'de, D: serde::Deserializer<'de>>(
+  de: D,
+) -> Result<BTreeMap<String, Resource>, D::Error> {
+  struct Entries;
+  impl<'de> serde::de::Visitor<'de> for Entries {
+    type Value = BTreeMap<String, Resource>;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      f.write_str("a map of distinct relative file paths")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+      let mut values = BTreeMap::new();
+      while let Some(key) = map.next_key::<String>()? {
+        if values.len() == MAX_RESOURCES || values.contains_key(&key) {
+          return Err(serde::de::Error::custom("重复的资源路径或资源过多"));
+        }
+        values.insert(key, map.next_value()?);
+      }
+      Ok(values)
+    }
+  }
+  de.deserialize_map(Entries)
+}
+
+fn resource_paths(manifest: &Manifest) -> BTreeSet<&str> {
+  let mut refs: BTreeSet<&str> = manifest.module.as_deref().into_iter().collect();
+  for contribution in &manifest.contributions {
+    match &contribution.kind {
+      ContributionKind::Theme { path } => {
+        refs.insert(path);
+      }
+      ContributionKind::Command {
+        template: Some(path),
+        ..
+      } => {
+        refs.insert(path);
+      }
+      _ => {}
+    }
+  }
+  refs
+}
+
+pub(super) struct Verified {
+  pub summary: InstalledPackage,
+  pub fences: Vec<String>,
+  pub envelope: String,
+}
+
+impl Verified {
+  pub fn parse(raw: &str, source: Source) -> Result<Self, PackageError> {
+    if raw.len() > MAX_PACKAGE_BYTES {
+      return Err("扩展包超过 16 MiB".into());
+    }
+    let envelope: Envelope =
+      serde_json::from_str(raw).map_err(|e| format!("扩展包 JSON 无效：{e}"))?;
+    if envelope.manifest.len() > MAX_MANIFEST_BYTES
+      || !envelope
+        .manifest_sha256
+        .eq_ignore_ascii_case(&crate::sha256_hex(envelope.manifest.as_bytes()))
+    {
+      return Err("manifest.toml 过大或 SHA-256 不匹配".into());
+    }
+    let manifest = Manifest::parse(&envelope.manifest).map_err(|e| e.to_string())?;
+    let paths = resource_paths(&manifest);
+    if !paths
+      .iter()
+      .copied()
+      .eq(envelope.resources.keys().map(String::as_str))
+    {
+      return Err("扩展包资源与清单引用不一致".into());
+    }
+    let mut case_folded = BTreeSet::new();
+    case_folded.insert("manifest.toml".to_owned());
+    let mut decoded = BTreeMap::new();
+    for (path, resource) in &envelope.resources {
+      if !valid_resource_path(path) || !case_folded.insert(path.to_lowercase()) {
+        return Err(format!("资源路径无效或冲突：{path}"));
+      }
+      if resource.base64.len() > MAX_RESOURCE_BYTES.div_ceil(3) * 4 {
+        return Err(format!("资源超过 8 MiB：{path}"));
+      }
+      let bytes = STANDARD
+        .decode(&resource.base64)
+        .map_err(|_| format!("资源编码无效：{path}"))?;
+      if bytes.len() > MAX_RESOURCE_BYTES
+        || !crate::sha256_hex(&bytes).eq_ignore_ascii_case(&resource.sha256)
+      {
+        return Err(format!("资源过大或 SHA-256 不匹配：{path}"));
+      }
+      decoded.insert(path, bytes);
+    }
+    if let Some(path) = &manifest.module
+      && !decoded[path].starts_with(b"\0asm\x01\0\0\0")
+    {
+      return Err(format!("Wasm 模块文件头无效：{path}"));
+    }
+    let mut fences = Vec::new();
+    for contribution in &manifest.contributions {
+      match &contribution.kind {
+        ContributionKind::Theme { path } => {
+          serde_json::from_slice::<ThemeFile>(&decoded[path])
+            .map_err(|e| format!("主题 {path} 无效：{e}"))?;
+        }
+        ContributionKind::Command {
+          template: Some(path),
+          ..
+        } => {
+          std::str::from_utf8(&decoded[path]).map_err(|_| format!("模板 {path} 需要 UTF-8"))?;
+        }
+        ContributionKind::Renderer { fence } => fences.push(fence.clone()),
+        _ => {}
+      }
+    }
+    let contributions = manifest
+      .available_on(current_platform())
+      .map(|c| c.id.clone())
+      .collect();
+    let summary = InstalledPackage {
+      id: manifest.id,
+      name: manifest.name,
+      version: manifest.version.to_string(),
+      source,
+      enabled: false,
+      contributions,
+    };
+    // Persist the validated canonical package so whitespace does not cause spurious changes.
+    Ok(Self {
+      summary,
+      fences,
+      envelope: serde_json::to_string(&envelope).map_err(|e| e.to_string())?,
+    })
+  }
+}
+
+pub(super) fn read_resource(raw: &str, path: &str) -> Result<Vec<u8>, String> {
+  let envelope: Envelope = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+  let entry = envelope.resources.get(path).ok_or("扩展资源不存在")?;
+  STANDARD.decode(&entry.base64).map_err(|e| e.to_string())
+}
+
+pub(super) fn read_manifest(raw: &str) -> Result<Manifest, String> {
+  #[derive(Deserialize)]
+  struct Header {
+    manifest: String,
+  }
+  let header: Header = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+  Manifest::parse(&header.manifest).map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_dev_path(path: &std::path::Path) -> Result<(), PackageError> {
+  let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+  #[cfg(windows)]
+  let linked = {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+  };
+  #[cfg(not(windows))]
+  let linked = meta.file_type().is_symlink();
+  if linked {
+    return Err(format!("开发目录包含链接或重解析点：{}", path.display()));
+  }
+  Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn pack_directory(root: &std::path::Path) -> Result<String, PackageError> {
+  use std::{fs, io::Read};
+  check_dev_path(root)?;
+  let root = root.canonicalize().map_err(|e| e.to_string())?;
+  let read = |name: &str, limit: usize| -> Result<Vec<u8>, String> {
+    let mut leaf = root.clone();
+    for part in name.split('/') {
+      leaf.push(part);
+      check_dev_path(&leaf)?;
+    }
+    let resolved = leaf.canonicalize().map_err(|e| format!("{name}：{e}"))?;
+    if !resolved.starts_with(&root) {
+      return Err(format!("文件超出扩展目录：{name}"));
+    }
+    let file = fs::File::open(resolved).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > limit as u64 {
+      return Err(format!("文件过大或不是常规文件：{name}"));
+    }
+    let mut bytes = Vec::new();
+    file
+      .take(limit as u64 + 1)
+      .read_to_end(&mut bytes)
+      .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+      return Err(format!("文件超限：{name}"));
+    }
+    Ok(bytes)
+  };
+  let manifest =
+    String::from_utf8(read("manifest.toml", MAX_MANIFEST_BYTES)?).map_err(|e| e.to_string())?;
+  let parsed = Manifest::parse(&manifest).map_err(|e| e.to_string())?;
+  let mut resources = BTreeMap::new();
+  let mut size = manifest.len();
+  for path in resource_paths(&parsed) {
+    if resources.len() >= MAX_RESOURCES {
+      return Err("开发扩展文件过多".into());
+    }
+    let remaining = (MAX_PACKAGE_BYTES - size) / 4 * 3;
+    let bytes = read(path, MAX_RESOURCE_BYTES.min(remaining))?;
+    size += bytes.len().div_ceil(3) * 4;
+    if size > MAX_PACKAGE_BYTES {
+      return Err("扩展包超过 16 MiB".into());
+    }
+    resources.insert(
+      path.to_owned(),
+      Resource {
+        sha256: crate::sha256_hex(&bytes),
+        base64: STANDARD.encode(&bytes),
+      },
+    );
+  }
+  let envelope = Envelope {
+    manifest_sha256: crate::sha256_hex(manifest.as_bytes()),
+    manifest,
+    resources,
+  };
+  serde_json::to_string(&envelope).map_err(|e| e.to_string())
+}

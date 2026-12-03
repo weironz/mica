@@ -45,6 +45,7 @@ pub mod editor_positioning;
 pub mod editor_slash;
 pub mod editor_view;
 pub mod emoji_picker;
+mod extension_settings;
 mod focus_utils;
 mod folder_overview;
 pub mod graph_dialog;

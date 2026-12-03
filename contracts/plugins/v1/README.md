@@ -20,3 +20,9 @@
 | `[[commands]]` | `id`、非空 `entrypoints`（`palette`、`slash`、`context`、`view`）。静态命令声明 Markdown `template`，动态命令使用模块 | 静态模板须声明 `editor.insert`。动态命令按需选择 `pages.metadata.read`、`pages.open`、`pages.create`、`editor.selection.read`、`editor.page.read`、`editor.insert`、`editor.replace` |
 
 在仓库根目录运行 `node scripts/test-plugin-protocol.mjs`。脚本用同一个 Rust 入口在本机和 Wasm 虚拟机分别回放本目录的清单和 JSON 消息，比较执行回执。[开发任务与平台范围](../../../docs/plans/plugin-system-v1-tasks.md)
+
+## 本地安装包
+
+文件扩展名为 `.micaext`，内容为 UTF-8 JSON。将整个清单作为字符串写入 `manifest`，在 `manifest_sha256` 写入该字符串 UTF-8 字节的 SHA-256 十六进制摘要。`resources` 是从清单相对路径到资源对象的映射，每个对象的 `base64` 使用标准带填充 Base64，`sha256` 对解码后的原始字节计算。安装时校验清单、每个摘要及资源引用集合。此摘要用于检查包的完整性，目录发布者身份验证属于分发环节。
+
+整个文件最大 16 MiB，清单最大 128 KiB，每个资源最大 8 MiB，最多 256 个资源。资源路径须与清单引用一一对应，同一文件可被多项贡献引用。新安装或内容有变的本地包需要用户启用；设置中显示该设备支持的贡献。桌面开发时可从包含 `manifest.toml` 的目录导入快照。

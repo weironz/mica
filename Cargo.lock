@@ -2297,6 +2297,7 @@ dependencies = [
  "mica-md",
  "mica-plugin-protocol",
  "mica-sync",
+ "rusqlite",
  "rustls",
  "serde",
  "serde_json",

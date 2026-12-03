@@ -2,6 +2,63 @@ use nsh_core::geometry::{px, size};
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
 
+/// The child owns its profile, including the SQLite registry. Other headless
+/// tests can keep using their profiles concurrently.
+#[test]
+fn extension_settings_local_package_lifecycle() {
+  let marker = "MICA_TEST_EXTENSION_PROFILE";
+  let Ok(profile) = std::env::var(marker) else {
+    let profile = std::env::temp_dir().join(format!("mica-ui-extensions-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&profile).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+      .args(["extension_settings_local_package_lifecycle", "--nocapture"])
+      .env(marker, &profile)
+      .env("MICA_DATA_DIR", &profile)
+      .output()
+      .unwrap();
+    std::fs::remove_dir_all(profile).unwrap();
+    assert!(
+      output.status.success(),
+      "{}\n{}",
+      String::from_utf8_lossy(&output.stdout),
+      String::from_utf8_lossy(&output.stderr)
+    );
+    return;
+  };
+  let manifest = include_str!("../../../../contracts/plugins/v1/theme.toml");
+  let bundle = serde_json::json!({
+    "manifest": manifest, "manifest_sha256": mica_client::sha256_hex(manifest.as_bytes()),
+    "resources": {"themes/paper.json": {"base64":"e30=", "sha256":mica_client::sha256_hex(b"{}")}}
+  });
+  let package = std::path::Path::new(&profile).join("paper.micaext");
+  std::fs::write(&package, bundle.to_string()).unwrap();
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.), px(820.));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:open-settings-btn").unwrap();
+  app.press("id:open-settings-btn").unwrap();
+  app.press("id:settings-tab-extensions").unwrap();
+  app.wait_for("尚未安装扩展").unwrap();
+  app.on_pick_paths(vec![package]).unwrap();
+  app.press("id:extension-import").unwrap();
+  app.wait_for("example.reading · 已停用").unwrap();
+  app.press("id:extension-toggle-example.reading").unwrap();
+  app.wait_for("example.reading · 已启用").unwrap();
+  app.press("id:settings-tab-appearance").unwrap();
+  app.press("id:settings-tab-extensions").unwrap();
+  app.wait_for("example.reading · 已启用").unwrap();
+  app.press("id:extension-toggle-example.reading").unwrap();
+  app.wait_for("example.reading · 已停用").unwrap();
+  app.press("id:extension-remove-example.reading").unwrap();
+  app.press("id:extension-uninstall-cancel").unwrap();
+  app.wait_for("id:extension-remove-example.reading").unwrap();
+  app.press("id:extension-remove-example.reading").unwrap();
+  app.press("id:extension-uninstall-keep").unwrap();
+  app.wait_for("尚未安装扩展").unwrap();
+}
+
 #[test]
 fn regression_workspace_settings_modal_body_is_visible() {
   let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
@@ -520,6 +577,8 @@ mod wave2_settings_tests {
     app.press("id:settings-tab-account").unwrap();
     app.wait_for("id:settings-change-avatar-btn").unwrap();
     app.wait_for("id:settings-remove-avatar-btn").unwrap();
+
+    app.wait_for("id:settings-tab-extensions").unwrap();
 
     app.press("id:settings-tab-data").unwrap();
     app.wait_for("id:settings-upload-md-web-btn").unwrap();
