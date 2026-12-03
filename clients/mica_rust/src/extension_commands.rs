@@ -287,7 +287,9 @@ impl Commands {
           ..Default::default()
         },
         move |_| {
-          if !this.matching(Entrypoint::Palette, "", &br).is_empty() {
+          // The list refreshes asynchronously when switching notes or granting a command.
+          // Open the reactive palette immediately and let its rows follow that refresh.
+          if this.editable(&br) {
             this.open_palette();
           }
         },

@@ -45,6 +45,13 @@ fn extension_settings_local_package_lifecycle() {
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
   app.wait_for("id:open-settings-btn").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.type_text("id:mica-rich-editor", "空命令列表").unwrap();
+  app.wait_for("空命令列表").unwrap();
+  app.press_key("ctrl+shift+p").unwrap();
+  app.wait_for("没有可用命令").unwrap();
+  app.press("id:command-cancel").unwrap();
   app.press("id:open-settings-btn").unwrap();
   app.press("id:settings-tab-extensions").unwrap();
   app.wait_for("尚未安装扩展").unwrap();
