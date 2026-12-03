@@ -41,6 +41,14 @@ fn default_true() -> bool {
   true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginEdit {
+  Insert,
+  Replace,
+  Append,
+}
+
 /// One in-page find match (UTF-16 offsets within a block).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindMatch {
@@ -179,6 +187,13 @@ pub enum EditorCommand {
   TableOp { block_index: usize, op: TableOp },
   /// Structured paste (plain, literal, Markdown, or HTML tree).
   Paste { input: PasteInput },
+  /// Complete a single host-authorized Markdown proposal against its captured block range.
+  PluginMarkdown {
+    operation: String,
+    target: crate::insertion_target::TextTarget,
+    edit: PluginEdit,
+    markdown: String,
+  },
   /// Copy the current selection to `clipboard_out` (plain + Markdown + HTML).
   CopySelection {
     #[serde(default)]

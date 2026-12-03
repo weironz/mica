@@ -89,6 +89,7 @@ pub struct EditorSession {
   pub(crate) selection: Option<DocSelection>,
   pub(crate) content_revision: u64,
   pub(crate) history: EditorHistoryTracker,
+  applied_plugin_edits: std::collections::VecDeque<String>,
   pub(crate) prose_input: ProseInputState,
   pub(crate) slash_open: bool,
   pub(crate) page_link_open: bool,
@@ -129,6 +130,7 @@ impl EditorSession {
       selection,
       content_revision: 0,
       history: EditorHistoryTracker::new(),
+      applied_plugin_edits: Default::default(),
       prose_input: ProseInputState::default(),
       slash_open: false,
       page_link_open: false,
@@ -375,6 +377,39 @@ impl EditorSession {
         self.cmd_table_op(block_index, op, &mut ctx);
       }
       EditorCommand::Paste { input } => self.cmd_paste(input, &mut ctx),
+      EditorCommand::PluginMarkdown {
+        operation,
+        target,
+        edit,
+        markdown,
+      } => {
+        if operation.is_empty() || operation.len() > 64 || markdown.len() > 256 * 1024 {
+          ctx.error = Some("插件操作标识或正文长度无效".into());
+        } else if !self.applied_plugin_edits.contains(&operation) {
+          if let Some(selection) = target.resolve(&self.blocks) {
+            use crate::commands::PluginEdit;
+            self.selection = Some(match edit {
+              PluginEdit::Insert => {
+                DocSelection::from_positions(selection.focus_pos(), selection.focus_pos())
+              }
+              PluginEdit::Append => {
+                let end = selection.focus_pos().max(selection.anchor_pos());
+                DocSelection::caret(end.node, end.offset)
+              }
+              PluginEdit::Replace => selection,
+            });
+            self.apply_plugin_fragment(&markdown, edit, &mut ctx);
+            if ctx.error.is_none() {
+              if self.applied_plugin_edits.len() >= 1024 {
+                self.applied_plugin_edits.pop_front();
+              }
+              self.applied_plugin_edits.push_back(operation);
+            }
+          } else {
+            ctx.error = Some("插件的原目标已被编辑或移除".into());
+          }
+        }
+      }
       EditorCommand::CopySelection { image_urls } => {
         if let Some(sel) = &self.selection {
           ctx.clipboard_out = build_clipboard_payload(&self.blocks, sel, &image_urls);
@@ -1155,7 +1190,7 @@ impl EditorSession {
 
   // ── Split / Delete / Merge ───────────────────────────────────────────────
 
-  fn cmd_split_block(&mut self, ctx: &mut DispatchCtx) {
+  pub(crate) fn cmd_split_block(&mut self, ctx: &mut DispatchCtx) {
     self.prose_input.reset();
     let Some(sel) = self.selection.clone() else {
       return;

@@ -758,7 +758,70 @@ impl EditorSession {
     self.splice_range(&sel, text, &[], false, false, ctx);
   }
 
+  pub(crate) fn apply_plugin_fragment(
+    &mut self,
+    markdown: &str,
+    edit: crate::commands::PluginEdit,
+    ctx: &mut DispatchCtx,
+  ) {
+    let Some(selection) = self.selection.clone() else {
+      return;
+    };
+    let specs = crate::parse_paste_blocks(markdown);
+    if edit == crate::commands::PluginEdit::Append {
+      self.insert_at_focus(&specs, false, ctx);
+      return;
+    }
+    let inline = specs.len() == 1
+      && specs[0].kind == "paragraph"
+      && specs[0]
+        .data
+        .as_object()
+        .is_none_or(|o| o.keys().all(|k| k == "marks"));
+    if self.blocks[selection.focus_node()].is_code() || inline {
+      self.cmd_paste(
+        PasteInput::Markdown {
+          markdown: markdown.into(),
+          plain: String::new(),
+          rich: true,
+        },
+        ctx,
+      );
+      return;
+    }
+    if !selection.is_collapsed() {
+      self.delete_current_selection(ctx);
+    }
+    if specs.is_empty() {
+      return;
+    }
+    let Some(caret) = self.selection.as_ref().map(DocSelection::focus_pos) else {
+      return;
+    };
+    let block = &self.blocks[caret.node];
+    if block.text.is_empty() {
+      self.replace_focused_with_blocks(&specs, ctx);
+    } else if caret.offset == block.utf16_len() {
+      self.insert_at_focus(&specs, false, ctx);
+    } else {
+      let position = if caret.offset == 0 {
+        caret.node
+      } else {
+        self.cmd_split_block(ctx);
+        self
+          .selection
+          .as_ref()
+          .map_or(caret.node + 1, DocSelection::focus_node)
+      };
+      self.insert_before(position, &specs, ctx);
+    }
+  }
+
   fn insert_blocks_after_focus(&mut self, specs: &[BlockSpec], ctx: &mut DispatchCtx) {
+    self.insert_at_focus(specs, true, ctx);
+  }
+
+  fn insert_at_focus(&mut self, specs: &[BlockSpec], reuse_empty: bool, ctx: &mut DispatchCtx) {
     if specs.is_empty() {
       return;
     }
@@ -772,7 +835,8 @@ impl EditorSession {
       .min(self.blocks.len().saturating_sub(1));
 
     let mut first = 0usize;
-    if focus_idx < self.blocks.len()
+    if reuse_empty
+      && focus_idx < self.blocks.len()
       && self.blocks[focus_idx].text.is_empty()
       && self.blocks[focus_idx].kind == "paragraph"
     {
@@ -785,12 +849,16 @@ impl EditorSession {
       first = 1;
     }
 
-    let mut insert_at = if self.blocks.is_empty() {
+    let insert_at = if self.blocks.is_empty() {
       0
     } else {
       focus_idx + 1
     };
-    for spec in &specs[first..] {
+    self.insert_before(insert_at, &specs[first..], ctx);
+  }
+
+  fn insert_before(&mut self, mut insert_at: usize, specs: &[BlockSpec], ctx: &mut DispatchCtx) {
+    for spec in specs {
       let created =
         EditorBlock::new(self.gen_block_id(), &spec.kind, &spec.text).with_data(spec.data.clone());
       ctx.ops.push(self.insert_op(&created, insert_at));

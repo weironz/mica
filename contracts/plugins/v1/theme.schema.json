@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mica 主题 v1",
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$"
+    },
+    "variant": {
+      "type": "object",
+      "properties": {
+        "colors": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/color"
+          }
+        },
+        "syntax": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/color"
+          }
+        }
+      }
+    }
+  },
+  "type": "object",
+  "properties": {
+    "light": {
+      "$ref": "#/$defs/variant"
+    },
+    "dark": {
+      "$ref": "#/$defs/variant"
+    },
+    "body_fonts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "heading_fonts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

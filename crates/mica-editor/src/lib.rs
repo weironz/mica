@@ -5,6 +5,7 @@
 pub mod commands;
 pub mod diff_ops;
 pub mod history;
+pub mod insertion_target;
 pub mod interaction;
 pub mod marks;
 pub mod model;

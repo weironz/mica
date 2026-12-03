@@ -132,7 +132,10 @@ impl Verified {
           template: Some(path),
           ..
         } => {
-          std::str::from_utf8(&decoded[path]).map_err(|_| format!("模板 {path} 需要 UTF-8"))?;
+          let source =
+            std::str::from_utf8(&decoded[path]).map_err(|_| format!("模板 {path} 需要 UTF-8"))?;
+          mica_plugin_protocol::template::Template::parse(source)
+            .map_err(|e| format!("模板 {path}：{e}"))?;
         }
         ContributionKind::Renderer { fence } => fences.push(fence.clone()),
         _ => {}
@@ -148,6 +151,7 @@ impl Verified {
       name: manifest.name,
       version: manifest.version.to_string(),
       source,
+      publisher: None,
       enabled: false,
       contributions,
     };

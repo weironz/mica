@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mica 扩展清单 v1（解析后的 TOML）",
+  "$defs": {
+    "localId": {
+      "type": "string",
+      "pattern": "^[a-z](?:[a-z0-9-]*[a-z0-9])?$"
+    },
+    "platforms": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "windows",
+          "macos",
+          "linux",
+          "android",
+          "web"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "resource": {
+      "type": "string",
+      "minLength": 1,
+      "description": "UTF-8 包内相对路径，按仓库协议验证跨平台文件名。"
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "enum": [
+            "boolean",
+            "text",
+            "integer",
+            "choice"
+          ]
+        },
+        "default": {},
+        "min": {
+          "type": "integer"
+        },
+        "max": {
+          "type": "integer"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "type",
+        "default"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "boolean"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "integer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "choice"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "options"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z](?:[a-z0-9-]*[a-z0-9])?\\.[a-z](?:[a-z0-9-]*[a-z0-9])?$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "description": "SemVer 2.0.0"
+    },
+    "api_version": {
+      "const": 1
+    },
+    "platforms": {
+      "$ref": "#/$defs/platforms"
+    },
+    "module": {
+      "$ref": "#/$defs/resource"
+    },
+    "required_features": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "themes",
+          "views",
+          "renderers",
+          "commands",
+          "settings"
+        ]
+      }
+    },
+    "themes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/localId"
+          },
+          "permissions": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "platforms": {
+            "$ref": "#/$defs/platforms"
+          },
+          "path": {
+            "$ref": "#/$defs/resource"
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ]
+      }
+    },
+    "views": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/localId"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "pages.metadata.read",
+                "pages.open"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "platforms": {
+            "$ref": "#/$defs/platforms"
+          },
+          "placement": {
+            "enum": [
+              "tab",
+              "sidebar"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "placement"
+        ]
+      }
+    },
+    "renderers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/localId"
+          },
+          "permissions": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "platforms": {
+            "$ref": "#/$defs/platforms"
+          },
+          "fence": {
+            "type": "string",
+            "pattern": "^mica-[a-z0-9-]+$"
+          }
+        },
+        "required": [
+          "fence"
+        ]
+      }
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/localId"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "pages.metadata.read",
+                "pages.open",
+                "editor.selection.read",
+                "editor.page.read",
+                "editor.insert",
+                "editor.replace",
+                "pages.create"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "platforms": {
+            "$ref": "#/$defs/platforms"
+          },
+          "entrypoints": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "palette",
+                "slash",
+                "context",
+                "view"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "template": {
+            "$ref": "#/$defs/resource"
+          }
+        },
+        "required": [
+          "id",
+          "entrypoints"
+        ]
+      }
+    },
+    "settings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/settings"
+      },
+      "maxItems": 64
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "version",
+    "api_version"
+  ]
+}

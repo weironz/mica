@@ -155,6 +155,7 @@ pub struct Manifest {
   pub api_version: u32,
   pub module: Option<String>,
   pub platforms: Option<Vec<Platform>>,
+  pub settings: Vec<crate::settings::SettingField>,
   pub contributions: Vec<Contribution>,
 }
 
@@ -168,6 +169,8 @@ struct RawManifest {
   platforms: Option<Vec<Platform>>,
   #[serde(default)]
   required_features: Vec<String>,
+  #[serde(default)]
+  settings: Vec<crate::settings::SettingField>,
   #[serde(default)]
   themes: Vec<RawTheme>,
   #[serde(default)]
@@ -218,7 +221,7 @@ struct RawCommand {
   options: Options,
 }
 
-fn valid_id_part(value: &str) -> bool {
+pub(crate) fn valid_id_part(value: &str) -> bool {
   value.starts_with(|c: char| c.is_ascii_lowercase())
     && !value.ends_with('-')
     && value
@@ -313,7 +316,7 @@ impl Manifest {
     for (i, feature) in raw.required_features.iter().enumerate() {
       if !matches!(
         feature.as_str(),
-        "themes" | "views" | "renderers" | "commands"
+        "themes" | "views" | "renderers" | "commands" | "settings"
       ) {
         return Err(ManifestError::at(
           format!("required_features[{i}]"),
@@ -322,7 +325,10 @@ impl Manifest {
       }
     }
     let fence_prefix = format!("mica-{publisher}-{package}-");
+    crate::settings::validate_schema(&raw.settings)
+      .map_err(|(field, reason)| ManifestError::at(field, reason))?;
     let mut manifest = Self {
+      settings: raw.settings,
       id: raw.id,
       name: raw.name,
       version,
