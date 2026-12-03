@@ -76,3 +76,4 @@ e2e/*.png
 
 # The npm package's wasm builds (scripts/build-md-npm.sh) — generated, never committed.
 /packages/mica-md-js/dist/
+/examples/plugins/*/target/
