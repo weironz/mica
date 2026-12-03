@@ -1,14 +1,21 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 
 export async function windowsClient(executable, account, page) {
   const profile = await mkdtemp(join(tmpdir(), 'mica-timeline-sync-'));
+  const localExecutable = join(profile, 'timeline-client.exe');
+  try {
+    await copyFile(resolve(executable), localExecutable);
+  } catch (error) {
+    await rm(profile, { recursive: true, force: true });
+    throw error;
+  }
   const child = spawn(
-    resolve(executable),
+    localExecutable,
     [
       'extension_renderers::tests::live_timeline_receives_web_edit_and_uninstalls',
       '--exact',

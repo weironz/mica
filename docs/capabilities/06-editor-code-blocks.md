@@ -57,13 +57,14 @@
 | `CAP-06-09` 光标在 `(0,0)` 或空块按 Backspace/Delete 删除代码块 | P0 | 桌面/Web | ✅ | `app_flows::regression_code_block_backspace_and_delete_after_live_focus` + `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-06-10` 语法高亮主题适配与自动语言识别 | P1 | 全端 | ✅ | `block_views::tests::resolve_code_block_language_display_detects_bash_and_hides_auto` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_capability_gaps_closed` |
 | `CAP-06-11` 在相邻代码块之间插入和撤销正文段落 | P1 | 桌面/Web | ✅ | `app_flows::block_boundaries::adjacent_code_blocks_accept_a_paragraph_between_them` |
-| `CAP-06-12` 自定义围栏源码回退 | P1 | 共享编辑内核、服务端 | 见测试；三端实机联动列入 P14 | [编辑、复制与双副本增量回归](../../crates/mica-editor/tests/plugin_fences.rs) · [HTML 导出与公开分享处理器](../../crates/api-server/src/routes/documents/export_snapshot_pg_tests.rs) |
+| `CAP-06-12` 自定义围栏源码回退 | P1 | 共享编辑内核、Windows、Web、服务端 | Windows 与 Chromium 同页联动已验，Android 真机待验 | [同页时间线回放](../../e2e/extension_timeline.mjs) · [编辑与复制](../../crates/mica-editor/tests/plugin_fences.rs) · [HTML 导出与公开分享](../../crates/api-server/src/routes/documents/export_snapshot_pg_tests.rs) |
 
 ---
 
 ## 演进记录
 
 - **2026-12-04**：加入自定义围栏回退契约。反例是插件源码中包含 shell 的 shebang 时，粘贴语言识别会把围栏标签改成 `bash`；现将此修复限定在语法高亮器识别的语言。Markdown 写出同时保留闭合围栏前属于源码的换行。
+- 2026-12-04 在同一个 PostgreSQL 测试工作区验证时间线。Windows 原生无头界面安装样例并显示「春季书会」。Chromium 直接编辑围栏源码，Windows 在线收到修改后显示「春季书会确认」。两端分别卸载扩展后都能读到修改后的源码。
 
 - **2026-12-01**：为相邻代码块提供插入正文的直接入口，保留代码块内回车换行的行为（#201）。
 

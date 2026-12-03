@@ -97,6 +97,12 @@ fn timeline_updates_only_its_visible_cell_and_falls_back_to_source() {
       .output()
       .unwrap();
     std::fs::remove_dir_all(&path).unwrap();
+    for line in String::from_utf8_lossy(&output.stderr)
+      .lines()
+      .filter(|line| line.starts_with("timeline:"))
+    {
+      eprintln!("{line}");
+    }
     assert!(
       output.status.success(),
       "{}\n{}",
@@ -176,6 +182,7 @@ fn timeline_updates_only_its_visible_cell_and_falls_back_to_source() {
   updated["manifest_sha256"] = mica_client::sha256_hex(manifest.as_bytes()).into();
   updated["manifest"] = manifest.into();
   std::fs::write(&package, serde_json::to_vec(&updated).unwrap()).unwrap();
+  app.wait_for("example.timeline · 已启用").unwrap();
   app.on_pick_paths(vec![package]).unwrap();
   app.wait_for("id:extension-import").unwrap();
   app.press("id:extension-import").unwrap();
