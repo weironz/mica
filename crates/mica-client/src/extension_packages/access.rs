@@ -1,5 +1,6 @@
 //! Local host authorization. The persistent decision is taken inside the package
 //! storage transaction. UI delivery has a separate, synchronous session check.
+pub mod guest;
 use std::future::{Future, poll_fn};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{Poll, Waker};
@@ -130,7 +131,8 @@ impl StoredGrant {
 struct Operation {
   package: String,
   contribution: String,
-  permission: Permission,
+  // None identifies an intrinsic, data-free guest invocation.
+  permission: Option<Permission>,
 }
 
 impl Operation {
@@ -138,13 +140,13 @@ impl Operation {
     Self {
       package: package.into(),
       contribution: contribution.into(),
-      permission,
+      permission: Some(permission),
     }
   }
   fn matches(&self, grant: &StoredGrant, ctx: &AccessContext) -> bool {
     grant.context == *ctx
       && self.contribution == grant.info.contribution
-      && self.permission == grant.info.permission
+      && self.permission == Some(grant.info.permission)
   }
 }
 
@@ -407,7 +409,7 @@ impl SessionAccess {
         let manifest = bundle::read_manifest(&record.envelope)?;
         let declared = manifest
           .available_on(super::current_platform())
-          .any(|c| c.id == op.contribution && c.permissions.contains(&op.permission));
+          .any(|c| c.id == op.contribution && c.permissions.contains(&permission));
         if !declared {
           return Err("该贡献未声明此权限或在本平台不可用".into());
         }
@@ -416,7 +418,7 @@ impl SessionAccess {
           context: owner.context,
           info: GrantInfo {
             contribution: op.contribution,
-            permission: op.permission,
+            permission,
             scope,
           },
           revision: Uuid::new_v4(),
@@ -508,42 +510,56 @@ impl SessionAccess {
     invocation: Invocation,
     target: &AccessTarget,
   ) -> Result<AcceptedInvocation, String> {
-    self.ensure(&invocation.owner)?;
-    invocation.cancel.check()?;
-    let op = invocation.op.clone();
-    let owner = invocation.owner.clone();
+    let [accepted] = self.accept_all(store, [invocation], target).await?;
+    Ok(accepted)
+  }
+
+  /// An action requiring multiple capabilities checks all revisions against
+  /// the same registry snapshot and the same resolved target.
+  async fn accept_all<const N: usize>(
+    &self,
+    store: &PackageStore,
+    calls: [Invocation; N],
+    target: &AccessTarget,
+  ) -> Result<[AcceptedInvocation; N], String> {
     let guard = self.clone();
-    let cancel = invocation.cancel.clone();
-    let revision = invocation.grant_revision;
-    if target.workspace != owner.context.workspace {
-      return Err("目标不属于调用工作区".into());
-    }
+    let workspace = target.workspace;
     let ancestors = target.folders.clone();
-    store
+    let calls = store
       .backend
       .transact(false, move |reg| {
         let live = guard.lock();
-        if live.owner()? != &owner {
-          return Err("插件调用所属会话已切换".into());
+        for call in &calls {
+          if live.owner()? != &call.owner || workspace != call.owner.context.workspace {
+            return Err("插件调用的会话或目标工作区已变更".into());
+          }
+          call.cancel.check()?;
+          let grant = grant_for(reg.active(&call.op.package)?, &call.op, &call.owner.context)?;
+          if grant.revision != call.grant_revision || !grant.info.scope.permits(&ancestors) {
+            return Err("插件授权已更新或目标超出授权目录".into());
+          }
         }
-        cancel.check()?;
-        let grant = grant_for(reg.active(&op.package)?, &op, &owner.context)?;
-        if grant.revision != revision || !grant.info.scope.permits(&ancestors) {
-          return Err("插件授权已更新或目标超出授权目录".into());
-        }
-        Ok(())
+        Ok(calls)
       })
       .await?;
-    self.ensure(&invocation.owner)?;
-    invocation.cancel.check()?;
-    Ok(AcceptedInvocation(invocation))
+    let accepted = calls.map(AcceptedInvocation);
+    self.validate_accepted(&accepted)?;
+    Ok(accepted)
   }
 
   /// Called immediately in the owning UI turn. The host decides how to
   /// display the result after checking this move-only receipt.
   pub fn consume(&self, accepted: AcceptedInvocation) -> Result<(), String> {
-    self.ensure(&accepted.0.owner)?;
-    accepted.0.cancel.check()
+    self.validate_accepted(&[accepted])
+  }
+
+  fn validate_accepted(&self, accepted: &[AcceptedInvocation]) -> Result<(), String> {
+    let live = self.lock();
+    for call in accepted {
+      if live.owner()? != &call.0.owner { return Err("插件调用所属会话已切换".into()); }
+      call.0.cancel.check()?;
+    }
+    Ok(())
   }
 }
 
