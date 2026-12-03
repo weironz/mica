@@ -22,6 +22,8 @@
 
 ### P02　[ ] 从本地包装入并管理扩展
 
+**本机进展（2026-12-04，`0c01972a`）。** SQLite 的 8 项回归覆盖重启、并发安装、坏包回滚、目录快照和配置限额。`node e2e/extension_registry.mjs` 在 Chrome 的两个同源标签页完成混合包的并发安装、摘要失败回滚、重载和卸载。Windows 设置入口仍在验收。Android 真机待验。
+
 **依赖：** P01。**模块：** [客户端存储边界](../../crates/mica-client/src/storage.rs)、拟增设备侧扩展存储和注册表、[设置入口](../../clients/mica_rust/src/settings_view.rs)。扩展列表与详情拆入单独视图模块。
 
 **交付：** 从设置导入本地包，校验路径、解包体积、贡献冲突及资源摘要，暂存验证后再激活；开发模式支持加载本地目录。记录设备上的安装版本、启用状态、私有配置与限额。按平台挂载各项贡献，禁用时释放订阅和缓存。
@@ -76,7 +78,9 @@
 
 **验收：** Windows 用同一个插件生成七列笔记日历与侧栏近期清单；切月、筛选、分页、键盘打开页面均经公开 API。关闭后不再查询；重启能恢复视图，插件缺失时可关闭缺失标签；撤回授权后清除旧条目。超大组件树只使当前视图降级。
 
-### P09　[ ] 建立插件围栏源码的跨端与导出基线
+### P09　[x] 建立插件围栏源码的跨端与导出基线
+
+**回执（2026-12-04，`6b053140`）。** 9 项定向测试通过。`mica-editor --test plugin_fences` 2 项验证复制粘贴与两份独立编辑会话的增量同步；原有粘贴语言纠正 1 项、`mica-markdown` 的内置渲染导出 4 项与 CommonMark 记分牌 1 项通过。隔离 PostgreSQL 18.6 上，`plugin_fence_html_export_and_public_share_escape_the_source` 1 项通过，核对真实导出与公开分享处理器均返回转义内容。此处验收数据与编辑路径，三端 GUI 联动见 P14。
 
 **依赖：** P01。**模块：** [md-core](../../crates/md-core/src) 的解析、序列化及 HTML 管线、[导出](../../crates/api-server/src/routes/documents/export.rs)、[公开分享](../../crates/api-server/src/routes/documents/share.rs)、[规范记分牌](../architecture/commonmark-scoreboard.md)。
 
