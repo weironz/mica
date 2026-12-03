@@ -23,6 +23,8 @@ pub mod text_diff;
 pub mod tree_rules;
 /// Usage statistics DTOs and UTC hourly-to-local daily activity folding.
 pub mod usage_stats;
+#[cfg(feature = "store")]
+pub mod view_dates;
 /// Transactional page-tree (view) subtree operations over the local store —
 /// one recursive CTE + one transaction per operation (issue #67).
 #[cfg(feature = "store")]

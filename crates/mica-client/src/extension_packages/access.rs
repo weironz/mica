@@ -1,6 +1,8 @@
 //! Local host authorization. The persistent decision is taken inside the package
 //! storage transaction. UI delivery has a separate, synchronous session check.
 pub mod guest;
+#[path = "access/summaries.rs"]
+pub mod summaries;
 use std::future::{Future, poll_fn};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{Poll, Waker};
@@ -556,7 +558,9 @@ impl SessionAccess {
   fn validate_accepted(&self, accepted: &[AcceptedInvocation]) -> Result<(), String> {
     let live = self.lock();
     for call in accepted {
-      if live.owner()? != &call.0.owner { return Err("插件调用所属会话已切换".into()); }
+      if live.owner()? != &call.0.owner {
+        return Err("插件调用所属会话已切换".into());
+      }
       call.0.cancel.check()?;
     }
     Ok(())

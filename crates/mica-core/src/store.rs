@@ -905,6 +905,8 @@ impl LocalStore {
            ON local_writing_activity_hourly(origin, workspace_id, bucket_hour DESC);",
     )?;
 
+    crate::view_dates::init(&conn)?;
+
     // Every migration succeeded — stamp the version this app writes. (The
     // too-new gate ran up top, before anything could mutate the store.)
     conn.execute(

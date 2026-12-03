@@ -24,6 +24,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+pub mod page_summaries;
 
 /// Close code for "the token this socket was opened with has expired".
 ///

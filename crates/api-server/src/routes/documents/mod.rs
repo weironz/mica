@@ -147,13 +147,14 @@ macro_rules! view_columns {
   };
 }
 
-/// The same list qualified `v.`, for statements that alias views.
+/// Listing timestamps include persisted content edits; the device mirrors the
+/// same metadata that online summary queries use.
 macro_rules! prefixed_view_columns {
   () => {
     concat!(
       "v.id, v.workspace_id, v.parent_view_id, v.object_id, ",
       "v.object_type::text AS object_type, v.name, v.icon, v.position, v.is_deleted, ",
-      "v.created_by, v.created_at, v.updated_at",
+      "v.created_by, v.created_at, greatest(v.updated_at, d.updated_at) AS updated_at",
     )
   };
 }
@@ -335,6 +336,7 @@ async fn fetch_views_filtered(
     r#",
         octet_length(b.state)::bigint AS state_bytes
       FROM views v
+      LEFT JOIN documents d ON v.object_type='document' AND d.id=v.object_id AND d.workspace_id=v.workspace_id
       LEFT JOIN document_yrs_base b ON $5 AND b.document_id = v.object_id
       WHERE v.workspace_id = $1 AND v.is_deleted = false
       ORDER BY v.parent_view_id NULLS FIRST, v.position ASC, v.id
@@ -362,6 +364,7 @@ async fn fetch_views_filtered(
         octet_length(b.state)::bigint AS state_bytes
       FROM views v
       JOIN subtree ON subtree.id = v.id AND NOT subtree.is_cycle
+      LEFT JOIN documents d ON v.object_type='document' AND d.id=v.object_id AND d.workspace_id=v.workspace_id
       LEFT JOIN document_yrs_base b ON $5 AND b.document_id = v.object_id
       WHERE v.workspace_id = $1 AND v.is_deleted = false
       ORDER BY v.parent_view_id NULLS FIRST, v.position ASC, v.id
@@ -763,6 +766,10 @@ mod export;
 mod images;
 mod search;
 mod share;
+mod summaries;
+#[cfg(test)]
+mod summary_pg_tests;
+pub use summaries::list_page_summaries;
 mod transfer;
 mod trash;
 

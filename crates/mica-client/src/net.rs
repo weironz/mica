@@ -986,6 +986,23 @@ impl CloudConnector {
     Ok(())
   }
 
+  /// Fetch a page of projected metadata under the current workspace grant.
+  pub(crate) async fn page_summaries(
+    &self,
+    workspace: Uuid,
+    request: &mica_api_types::page_summaries::Request,
+  ) -> Result<mica_api_types::page_summaries::Page, String> {
+    let json = serde_json::to_value(request).map_err(|e| e.to_string())?;
+    let raw = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace}/page-summaries"),
+        &json,
+        VIEWS_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid page summary response: {e}"))
+  }
+
   /// Fetch all live views in a cloud workspace (`GET /api/workspaces/{ws}/views`).
   pub async fn list_views(&self, workspace_id: Uuid) -> Result<Vec<View>, String> {
     let body = self

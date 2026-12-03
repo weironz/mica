@@ -706,6 +706,45 @@ impl VaultStore {
       .collect()
   }
 
+  pub(crate) fn summary_views(&self, origin: &str, workspace: Uuid) -> Result<Vec<View>, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let rows = self
+        .lock_store()?
+        .workspace_dated_views(origin, &workspace.to_string())
+        .map_err(|e| e.to_string())?;
+      Ok(
+        rows
+          .into_iter()
+          .filter_map(|row| {
+            let mut v = local_view_to_api_view(row.view)?;
+            v.created_at = row
+              .created_us
+              .and_then(DateTime::from_timestamp_micros)
+              .unwrap_or(DateTime::UNIX_EPOCH);
+            v.updated_at = row
+              .updated_us
+              .and_then(DateTime::from_timestamp_micros)
+              .unwrap_or(DateTime::UNIX_EPOCH);
+            Some(v)
+          })
+          .collect(),
+      )
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      Ok(
+        self
+          .lock_memory()?
+          .views
+          .iter()
+          .filter(|((o, _), view)| o == origin && view.workspace_id == workspace)
+          .map(|(_, v)| v.clone())
+          .collect(),
+      )
+    }
+  }
+
   /// Mirror an authoritative cloud view list for `(origin, ws_id)` into the local
   /// vault: removes stale rows belonging to `(origin, ws_id)` that are absent from
   /// `views`, then upserts folders before pages so parent references stay valid.
@@ -778,17 +817,38 @@ impl VaultStore {
     #[cfg(not(target_arch = "wasm32"))]
     {
       let store = self.lock_store()?;
-      store
-        .save_view(&api_view_to_local_view(origin, view))
-        .map_err(|e| e.to_string())?;
+      let row = api_view_to_local_view(origin, view);
+      if origin == DEFAULT_ORIGIN {
+        store.save_view(&row)
+      } else {
+        let micros =
+          |dt: DateTime<chrono::Utc>| (dt != DateTime::UNIX_EPOCH).then(|| dt.timestamp_micros());
+        store.save_mirrored_view(&row, micros(view.created_at), micros(view.updated_at))
+      }
+      .map_err(|e| e.to_string())?;
     }
     #[cfg(target_arch = "wasm32")]
     {
       let mut mem = self.lock_memory()?;
       validate_memory_parent(&mem.views, origin, view.id, view.parent_view_id)?;
-      mem
-        .views
-        .insert((origin.to_string(), view.id), view.clone());
+      let key = (origin.to_string(), view.id);
+      let mut row = view.clone();
+      if origin == DEFAULT_ORIGIN {
+        let now = chrono::Utc::now();
+        if let Some(old) = mem.views.get(&key) {
+          row.created_at = old.created_at;
+          let changed = old.name != row.name
+            || old.position != row.position
+            || old.parent_view_id != row.parent_view_id
+            || old.workspace_id != row.workspace_id
+            || old.is_deleted != row.is_deleted;
+          row.updated_at = if changed { now } else { old.updated_at };
+        } else {
+          row.created_at = now;
+          row.updated_at = now;
+        }
+      }
+      mem.views.insert(key, row);
     }
     if let Some(icon) = view
       .icon
@@ -1939,6 +1999,17 @@ impl VaultStore {
       let mut mem = self.lock_memory()?;
       let state = doc.encode_state();
       let map_key = (origin.to_string(), doc_key.to_string());
+      if origin == DEFAULT_ORIGIN
+        && mem.docs.get(&map_key) != Some(&state)
+        && let Ok(doc_id) = Uuid::parse_str(doc_key)
+      {
+        let now = chrono::Utc::now();
+        for ((owner, _), row) in &mut mem.views {
+          if owner == origin && row.object_id == doc_id {
+            row.updated_at = now;
+          }
+        }
+      }
       mem.docs.insert(map_key.clone(), state.clone());
       let entry = mem.versions.entry(map_key).or_default();
       if entry.is_empty() {

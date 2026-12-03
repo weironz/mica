@@ -39,7 +39,7 @@ pub use crate::tree_rules::dedup_sibling_name;
 
 /// The full column list in the same order [`LocalStore::list_views`] reads
 /// them, shared by the row queries below.
-fn view_from_row(r: &Row<'_>) -> rusqlite::Result<LocalView> {
+pub(crate) fn view_from_row(r: &Row<'_>) -> rusqlite::Result<LocalView> {
   Ok(LocalView {
     id: r.get(0)?,
     workspace_id: r.get(1)?,

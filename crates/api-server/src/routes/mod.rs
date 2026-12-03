@@ -281,6 +281,10 @@ pub fn api_router() -> Router<AppState> {
       post(invitations::decline),
     )
     .route(
+      "/workspaces/{workspace_id}/page-summaries",
+      post(documents::list_page_summaries),
+    )
+    .route(
       "/workspaces/{workspace_id}/views",
       get(documents::list_views),
     )
