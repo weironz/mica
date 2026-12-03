@@ -1,0 +1,8 @@
+id = "example.reading"
+name = "阅读手帐"
+version = "1.0.0"
+api_version = 1
+
+[[themes]]
+id = "paper"
+path = "themes/paper.json"

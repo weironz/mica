@@ -58,6 +58,8 @@ if [ "$part" = all ] || [ "$part" = rust ]; then
   cargo_receipt 550 cargo test --workspace
   cargo_receipt 70 cargo test -p mica-editor
   cargo_receipt 30 cargo test -p mica-client
+  note "plugin protocol: native and Wasm fixture replay"
+  node scripts/test-plugin-protocol.mjs
   note "rust: mica-core gated SQLite store"
   cargo_receipt 1 cargo test -p mica-core --features store
   note "rust: mica-md shipped examples"

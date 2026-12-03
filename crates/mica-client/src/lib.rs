@@ -29,6 +29,7 @@ pub use cache_origin::{
   normalize_server_url, require_cloud_cache_origin,
 };
 pub use claim::{ClaimTracker, SessionClaim, WorldOrigin};
+pub use mica_plugin_protocol as plugins;
 pub use net::{
   TransferViewsReport, TransferViewsRequest, UploadedFile, build_avatar_url, build_file_blob_url,
   download_url_bytes, parse_mica_blob_link, sha256_hex,

@@ -2657,6 +2657,7 @@ dependencies = [
  "mica-core",
  "mica-editor",
  "mica-md",
+ "mica-plugin-protocol",
  "mica-sync",
  "rustls",
  "serde",
@@ -2745,6 +2746,16 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "mica-plugin-protocol"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "serde",
+ "thiserror 2.0.21",
+ "toml 1.2.2+spec-1.1.0",
 ]
 
 [[package]]

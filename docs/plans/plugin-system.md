@@ -63,29 +63,7 @@ Mica 采用自己的公开协议。现有 Obsidian 插件依赖的 DOM、CodeMir
 
 ## 五、一个包、两个版本、三种数据归属
 
-建议包中有 `manifest.toml`，可附 `themes/*.json`、`templates/*.md` 和 `plugin.wasm`。清单包含稳定的发布者与扩展 ID、名称、扩展版本、所需的宿主 API 主版本、各项贡献、权限和支持的平台。以下是接口形状示例，字段名供评审。
-
-~~~~toml
-id = "example.reading"
-name = "阅读手帐"
-version = "1.0.0"
-api_version = 1
-module = "plugin.wasm"
-
-[[views]]
-id = "calendar"
-placement = "tab"
-permissions = ["pages.metadata.read"]
-
-[[renderers]]
-fence = "mica-example-reading-timeline"
-
-[[commands]]
-id = "insert-reading-note"
-entrypoints = ["palette", "slash"]
-template = "templates/reading-note.md"
-permissions = ["editor.insert"]
-~~~~
+包中有 `manifest.toml`，可附 `themes/*.json`、`templates/*.md` 和 `plugin.wasm`。清单包含稳定的发布者与扩展 ID、名称、扩展版本、宿主 API 主版本、各项贡献、权限和支持的平台。可直接查看由测试回放的[阅读手帐混合包清单](../../contracts/plugins/v1/reading.toml)、[清单规范](../../contracts/plugins/v1/README.md)和[主题与调用协议](../../contracts/plugins/v1/wire.md)。
 
 插件作者独立提升包版本。Mica 单独管理协议版本；同一 API 主版本只增加可选字段并给出默认值。未知必需能力、重复标识、资源超限或不兼容主版本，在激活前给出原因。一个端只能运行包中部分贡献时，逐项标明可用性。例如 Web 仍可启用声明式主题和静态模板，依赖模块的日历视图显示平台要求。
 

@@ -181,6 +181,8 @@ jobs:
           cargo_receipt 550 cargo test --workspace --locked
           cargo_receipt 70 cargo test -p mica-editor --locked
           cargo_receipt 30 cargo test -p mica-client --locked
+      - name: Replay plugin protocol fixtures on native and Wasm
+        run: node scripts/test-plugin-protocol.mjs
       - name: Test mica-core gated SQLite store
         run: |
           source scripts/lib-local.sh && source scripts/lib-receipt.sh

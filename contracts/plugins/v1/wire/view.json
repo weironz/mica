@@ -1,0 +1,7 @@
+{
+  "type": "column",
+  "children": [
+    { "type": "text", "text": "阅读清单" },
+    { "type": "button", "label": "打开今天的笔记", "action": "open-today" }
+  ]
+}

@@ -17,6 +17,7 @@ base64 = "0.22"
 mica-board = { path = "../mica-board", features = ["crdt"] }
 mica-core = { path = "../mica-core" }
 mica-editor = { path = "../mica-editor" }
+mica-plugin-protocol = { path = "../mica-plugin-protocol" }
 mica-md = { path = "../md-core" }
 mica-sync = { path = "../mica-sync" }
 serde.workspace = true

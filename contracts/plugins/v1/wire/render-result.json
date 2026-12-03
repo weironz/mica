@@ -1,0 +1,10 @@
+{
+  "type": "view",
+  "root": {
+    "type": "row",
+    "children": [
+      { "type": "text", "text": "2026-12-03" },
+      { "type": "text", "text": "开始阅读" }
+    ]
+  }
+}

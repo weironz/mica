@@ -1,0 +1,5 @@
+{
+  "command": "insert-reading-note",
+  "target": "active-insertion",
+  "fields": { "book": "小王子" }
+}

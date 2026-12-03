@@ -1,0 +1,10 @@
+id = "example.reading"
+name = "阅读手帐"
+version = "1.0.0"
+api_version = 1
+
+[[commands]]
+id = "insert-reading-note"
+entrypoints = ["palette", "slash"]
+template = "templates/reading-note.md"
+permissions = ["editor.insert"]

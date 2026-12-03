@@ -17,6 +17,7 @@ members = [
   "crates/mica-core",
   "crates/mica-docx",
   "crates/mica-editor",
+  "crates/mica-plugin-protocol",
   "crates/mica-sync",
 ]
 resolver = "2"

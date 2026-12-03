@@ -17,7 +17,7 @@ classify() {
     case "$path" in
       docs/*|README*|CHANGELOG*|LICENSE*|AGENTS.md|CLAUDE.md)
         ;;
-      crates/md-core/*|crates/md-wasm/*|crates/mica-core/*|crates/mica-board/*|crates/mica-sync/*|crates/mica-editor/*|crates/mica-client/*|crates/api-types/*)
+      crates/md-core/*|crates/md-wasm/*|crates/mica-core/*|crates/mica-board/*|crates/mica-sync/*|crates/mica-editor/*|crates/mica-client/*|crates/mica-plugin-protocol/*|crates/api-types/*)
         rust=true client=true container=true mcp=true
         ;;
       crates/*|migrations/*)

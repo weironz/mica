@@ -20,6 +20,7 @@ check docs '' docs/ops/release.md README.md
 check client $'client\ncontainer' clients/mica_rust/src/editor_view.rs
 check backend $'rust\ncontainer\nmcp' crates/api-server/src/main.rs
 check shared-core "$all" crates/mica-editor/src/lib.rs
+check plugin-protocol "$all" crates/mica-plugin-protocol/src/manifest.rs
 check md-core "$all" crates/md-core/src/lib.rs
 check workflow "$all" .github/workflows/ci.yml
 check unknown "$all" new-module/build.config

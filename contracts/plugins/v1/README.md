@@ -1,0 +1,22 @@
+# Mica 扩展清单 v1
+
+在包根目录保存 UTF-8 编码的 `manifest.toml`。可以从[主题](theme.toml)、[独立视图](view.toml)、[围栏渲染器](renderer.toml)、[模板命令](workflow.toml)或[混合包](reading.toml)开始。消息与资源的 JSON 格式见[调用协议](wire.md)。
+
+| 根字段 | 含义 |
+| --- | --- |
+| `id`、`name` | 稳定 ID 使用 `publisher.package`，两段均以小写 ASCII 字母开头，可含数字、连字符，末尾不能为连字符。`name` 为非空显示名称。发布者命名空间由 ID 的第一段提供；验证实际发布身份在安装与分发时进行。 |
+| `version`、`api_version` | 包版本使用 SemVer 字符串。协议主版本为整数 1。 |
+| `module` | 可执行贡献所需的包内模块相对路径。数据模板与主题单独使用时可省略。所有资源路径用 `/` 分隔，各段须可移植，不得越出包根目录。 |
+| `platforms` | 可选的非空平台列表，取值为 `windows`、`macos`、`linux`、`web`、`android`。实际可用性取包、贡献与宿主支持范围的交集。 |
+| `required_features` | 依赖特定宿主能力时显式列出，v1 识别 `themes`、`views`、`renderers`、`commands`。新增可选字段向前兼容，未知必需能力会拒绝装入。 |
+
+每个包至少声明一项贡献，贡献 ID 在包内跨类型唯一。各贡献都可以进一步声明 `platforms` 和 `permissions`。缺省权限为空；权限声明仅表示所需操作，用户授权和写入时的最终校验由宿主承担。
+
+| 贡献 | 字段 | 可申请的权限 |
+| --- | --- | --- |
+| `[[themes]]` | `id`、`path` 指向主题 JSON | 无 |
+| `[[views]]` | `id`、`placement`（`tab` 或 `sidebar`），需模块 | `pages.metadata.read`、`pages.open` |
+| `[[renderers]]` | `fence` 形如 `mica-example-reading-timeline`，前缀取包 ID 并将点替换为连字符。`id` 可省略，缺省使用围栏标识，需模块 | 无额外权限，输入为当前块 |
+| `[[commands]]` | `id`、非空 `entrypoints`（`palette`、`slash`、`context`、`view`）。静态命令声明 Markdown `template`，动态命令使用模块 | 静态模板须声明 `editor.insert`。动态命令按需选择 `pages.metadata.read`、`pages.open`、`pages.create`、`editor.selection.read`、`editor.page.read`、`editor.insert`、`editor.replace` |
+
+在仓库根目录运行 `node scripts/test-plugin-protocol.mjs`。脚本用同一个 Rust 入口在本机和 Wasm 虚拟机分别回放本目录的清单和 JSON 消息，比较执行回执。[开发任务与平台范围](../../../docs/plans/plugin-system-v1-tasks.md)

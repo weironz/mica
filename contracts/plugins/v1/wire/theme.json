@@ -1,0 +1,8 @@
+{
+  "light": {
+    "colors": { "surface": "#F8F3E7", "text": "#25211E", "selection": "#5588AA55" },
+    "syntax": { "keyword": "#653177" }
+  },
+  "dark": { "colors": { "surface": "#282724", "text": "#F3EBDC" } },
+  "body_fonts": ["Georgia", "serif"]
+}
