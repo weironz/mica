@@ -1,0 +1,15 @@
+id = "example.calendar"
+name = "笔记日历"
+version = "1.0.0"
+api_version = 1
+module = "calendar.wasm"
+
+[[views]]
+id = "calendar"
+placement = "tab"
+permissions = ["pages.metadata.read", "pages.open"]
+
+[[views]]
+id = "recent"
+placement = "sidebar"
+permissions = ["pages.metadata.read", "pages.open"]

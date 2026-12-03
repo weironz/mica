@@ -1,0 +1,11 @@
+[package]
+name = "mica-plugin-sdk"
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Rust guest ABI for Mica v1 extension modules"
+
+[workspace]
+
+[dependencies]
+serde_json = "1"
