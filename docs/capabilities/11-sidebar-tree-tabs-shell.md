@@ -19,6 +19,9 @@
   - 从侧栏删除单页、批量删除、删除含已打开页面的文件夹，以及收到其他客户端的删除通知，均遵守同一规则。
 
 ### 侧边栏目录树与多选
+
+- **`CAP-11-11` Windows 扩展视图。** 已启用的视图可以从工作区侧栏打开为独立标签或折叠面板。宿主管理按钮、键盘焦点、可访问名称和虚拟列表。标签与整数导航字段按账号、工作区保存，安装实例变化时重新初始化导航字段。缺失标签提供关闭入口。目录授权撤回后，正在显示的摘要会退出视图。单个视图超过组件或执行限额时，仅该视图显示错误。
+- **边界反例。** 日历中已经出现的笔记移出授权目录后，再次点击仍需重新查询并验证打开权限。云端工作区的设备缓存会显示缓存范围。切换工作区和关闭面板都会终止旧挂载的回调。[视图 ABI](../../contracts/plugins/v1/runtime.md)
 - **`CAP-11-03` 可调宽侧边栏与定位创建**：默认宽 `280px`、支持 `220..480px` 拖拽并持久化；行高 `30px`、层级缩进 `depth * 16px`、固定展开箭头列、Emoji/类型图标、悬停操作条；支持定位创建（选中文件夹时创建在其内部末尾并自动展开、选中/激活页面时作为同级直接插入该页面下一行、点击树下方空白区进入根目录定位后在工作区根目录末尾创建，新建页与新建文件夹统一遵循此规则；点击具体文件夹行内 `+`/`folder+` 或右键「新建子页/子文件夹」时创建在该文件夹内，若当前定位页直属于该文件夹则直接插在该页下一行，否则追加到该文件夹末尾）与重命名（含 `F2`）；**新建空白页面后光标直接聚焦至新页面标题输入框（`page-title-input`）以便直接键入标题，新建文件夹后侧栏目录行立即进入内联重命名编辑态并自动滚动到可视区（Enter/失焦提交、Esc 取消）**。
 - **`CAP-11-04` 完整上下文右键菜单**：
   - 单页：新标签打开、重命名、设置图标、创建副本、移动/复制到工作区、删除。
@@ -54,10 +57,13 @@
 | `CAP-11-07` / `08` 收藏区与 Emoji 选择器 | P1 | 全端 | ✅ | `emoji_picker::tests` |
 | `CAP-11-09` 子树聚合回收站 | P1 | 全端 | ✅ | `settings_view::tests::trash_root_entries_collapse_subtrees_and_resolve_live_path` + `storage::tests::trash_restore_promote_purge_and_build_trash_entries` |
 | `CAP-11-10` 左下角可用更新按钮（#193） | P1 | 桌面端 | ✅ | `app_flows::regression_sidebar_update_button_shows_when_update_available_and_triggers_action` |
+| `CAP-11-11` 扩展标签、侧栏与导航恢复 | P1 | Windows | ✅ | `calendar_guest_mounts_queries_opens_and_restores_navigation`、`extension_view_button_accepts_keyboard_focus_and_enter` 和 `installed_calendar_lists_scoped_real_pages_and_paginates_with_host_cursor` |
 
 ---
 
 ## 演进记录
+
+- **2026-12-04** 加入 Windows 扩展标签、侧栏和七列笔记日历示例。页签持久化仅保留贡献身份和导航字段，页面摘要每次打开时重新查询。[示例源码](../../examples/plugins/calendar/src/lib.rs)
 
 - **2026-11-23**：沉淀应用外壳、多标签页、目录树 30/40/30 拖拽、多选与子树回收站规格。
 - **2026-11-25**：补齐 `clients/mica_rust` Windows PE 整数 ID `1` 图标资源嵌入（`build.rs` + `assets/app_icon.ico` + `mica.iss` `SetupIconFile`）及真机 Win32 `LoadIconW`/`LoadImageW` 回归测试。

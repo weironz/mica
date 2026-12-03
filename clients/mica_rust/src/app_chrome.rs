@@ -325,7 +325,9 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             }
             strip = strip.child(tab_el);
           }
-          strip.into_element()
+          strip
+            .child(crate::extension_views::tab_strip(dark_mode))
+            .into_element()
         }))
         .child(
           view()

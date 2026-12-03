@@ -549,6 +549,7 @@ pub fn sidebar_view(
     })
     .child(workspace_header(workspace_name, dark_mode, cb.clone()))
     .child(search_pill(dark_mode, cb.clone()))
+    .child(crate::extension_views::sidebar(dark_mode))
     .child(favorites_section(
       tree.clone(),
       tree_rev,
