@@ -1,5 +1,5 @@
 //! Measure the same long-document editing and virtualized scrolling sequence on two client revisions.
-use nsh_core::geometry::{point, px, size};
+use nsh_core::geometry::{px, size};
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
 use std::time::Instant;
@@ -69,7 +69,7 @@ fn main() {
   paste.text = markdown;
   app.paste("id:mica-editor-ime-sink", &paste).unwrap();
   // Pasting leaves the caret in the final paragraph. Inspect real mounted rows
-  // to exclude wheel events clamped against the document boundary.
+  // to exclude gestures clamped against the document boundary.
   let mut keys = Vec::new();
   for _ in 0..35 {
     let t = Instant::now();
@@ -83,18 +83,23 @@ fn main() {
     !before.is_empty(),
     "virtual list did not mount document rows"
   );
-  let mut delta = if before[0] > 500 { -480.0 } else { 480.0 };
+  println!("initial_rows={}..{}", before[0], before.last().unwrap());
+  let mut delta = if before[0] > 500 { -120.0 } else { 120.0 };
   let mut first = usize::MAX;
   let mut last = 0;
   for _ in 0..80 {
+    // Name a child of the actual virtual-list scroll host. The editor surface
+    // also contains the overlaid IME and toolbar, which can consume a wheel.
+    let row = format!("id:block-row-{}", before[before.len() / 2]);
     let t = Instant::now();
-    app
-      .wheel("id:mica-rich-editor", point(px(0.0), px(delta)))
-      .unwrap();
+    if let Err(error) = app.scroll(&row, px(delta)) {
+      assert!(error.contains("cannot scroll by"), "{error}");
+      delta = -delta;
+      continue;
+    }
     let elapsed = t.elapsed().as_secs_f64() * 1000.0;
     let now = rows(&app);
     if now == before {
-      delta = -delta;
       continue;
     }
     first = first.min(*now.first().unwrap());

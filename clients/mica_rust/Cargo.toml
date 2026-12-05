@@ -81,6 +81,14 @@ nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad
 # Standalone workspace root so the L3 UI shell stays isolated from server/CLI CI.
 [workspace]
 
+# Protocol time and fuel limits are also enforced by the integration tests.
+# Run the guest interpreter and its validator at a representative speed.
+[profile.test.package.wasmi]
+opt-level = 2
+
+[profile.test.package."wasmparser:0.228.0"]
+opt-level = 2
+
 [profile.web]
 inherits = "release"
 opt-level = "z"

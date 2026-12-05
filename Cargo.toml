@@ -65,6 +65,14 @@ uuid = { version = "1.11", features = ["serde", "v4", "v7"] }
 
 # G2: optimize the shipped binding for throughput. LTO is enabled only by
 # scripts/build-md-wasm.sh, so server release builds retain their own settings.
+# Protocol time and fuel limits are also enforced by the integration tests.
+# Run the guest interpreter and its validator at a representative speed.
+[profile.test.package.wasmi]
+opt-level = 2
+
+[profile.test.package."wasmparser:0.228.0"]
+opt-level = 2
+
 [profile.release.package.mica-md-wasm]
 opt-level = 3
 codegen-units = 1
