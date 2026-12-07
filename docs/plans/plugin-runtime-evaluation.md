@@ -85,6 +85,25 @@ cargo_receipt 9 cargo test --locked -p mica-client --lib extension_packages::acc
 
 普通字符进编辑会话时会重新检查光标前是否有斜杠查询，有查询才匹配插件命令。设备命令注册表监听扩展变更和会话切换，未订阅正文修改。原子块入口仅为代码围栏查询插件渲染器，普通段落保持文本渲染；主题颜色仍会从内存中的主题状态读取。本次运行未观察到每键访问扩展库或创建 Wasm 实例，还不能把在线差异归因于某个插件宿主调用。[输入路径](../../clients/mica_rust/src/editor_keys.rs) · [命令注册](../../clients/mica_rust/src/extension_commands.rs) · [原子块分派](../../clients/mica_rust/src/atomic_blocks.rs) · [围栏渲染](../../clients/mica_rust/src/extension_renderers.rs) · [主题颜色](../../clients/mica_rust/src/mica_theme.rs)
 
+### 空载复测（2026-12-07）
+
+2026-12-07 在同一台主机上于**零编译进程空载状态**（系统 CPU 中位数 15.4%–15.6%、可用内存 >3.3 GiB）重跑完整 6 轮在线长文 A/B（每版各 1 轮预热后按 `基线、候选、候选、基线、基线、候选` 交替）及 `offline`/`freeze` 两组 160 键逐键隔离复测。两端均使用相同的 `--profile web` + `wasm-bindgen 0.2.129` + `binaryen 123` `wasm-opt -Oz` 管线产物（基线 `96e7cffa` 为 9,861,843 B，候选 `03ee8f13` 为 10,710,529 B，+8.61%；与 `1fd1dd03` 及当前 `HEAD` 的 `wasm32` 字节码一致），Chromium 为 `158.0.8127.108`。[完整原始数据与主机负载](../reviews/assets/plugin-web-idle-benchmark.json)
+
+| 指标 | 基线中位数（范围） | 候选中位数（范围） | 变化 |
+| --- | ---: | ---: | ---: |
+| 主 Wasm 模块（`wasm-opt -Oz`） | 9,861,843 B | 10,710,529 B | +848,686 B（+8.61%） |
+| 冷启动至登录邮箱可填 | 396.30 ms（396.28–401.29） | 396.02 ms（301.62–422.15） | -0.28 ms |
+| 点击登录至第一个编辑页显示已同步 | 1,760.88 ms（1,713.30–1,794.28） | 1,763.15 ms（1,761.08–1,810.50） | +2.27 ms（+0.13%） |
+| 打开 2,000 块长文 | 30.41 ms（26.36–30.66） | 28.67 ms（23.66–28.86） | -1.74 ms |
+| 滚动平均帧率 / 帧间隔 P95 / >50 ms 占比 | 60.0 FPS / 17.0 ms / 0.00% | 60.0 FPS / 16.9 ms / 0.00% | 无退化（零掉帧） |
+| 在线普通字符输入 P50 / P95 | 15.1 / 33.6 ms | 20.4 / 34.0 ms | P95 +0.4 ms（+1.2%） |
+| 50 次切页 P95 | 170.54 ms（167.10–174.24） | 171.68 ms（170.84–176.50） | +1.14 ms（+0.67%） |
+| 50 次切页堆增量 | +0.56 MB | +0.57 MB | +0.01 MB |
+| 逐键隔离（`offline` 160 键）P50 / P95 | 29.7 / 34.0 ms | 31.5 / 33.8 ms | P95 -0.2 ms |
+| 逐键隔离（`freeze` 160 键）P50 / P95 | 24.6 / 34.0 ms | 30.7 / 33.7 ms | P95 -0.3 ms |
+
+`offline` 与 `freeze` 两组逐键采样窗口中，基线与候选的扩展库打开次数、扩展库事务数与新 Wasm 实例数**全部为 0**。结论明确：2026-12-04 观测到的在线输入 P95（+30.2%）与登录首同步（+31.9%）差值完全来源于当时后台 3–24 个 `rustc` 编译进程的 CPU/内存争抢，Web 空载宿主无性能回归。
+
 ## Windows 正式安装包与长文帧耗时对照
 
 2026-12-04 在同一台 Windows x64 笔记本（Core i7-12700H、16 GB 内存、Windows 10.0.26300）上，使用相同 release profile 和 Inno Setup 6 打包工具，对照插件开发前的 `96e7cffa` 与候选 `03ee8f13`。两版都安装到独立目录后测量包体、冷启动、长文编辑滚动以及四类样例的真实生命周期。[冷启动脚本](../../benchmarks/windows_plugin_startup.ps1) · [长文帧耗时探针](../../clients/mica_rust/examples/plugin_frame_bench.rs) · [正式包 UI 冒烟脚本](../../scripts/smoke-windows-plugin-packages.ps1) · [原始数据与摘要](../reviews/assets/plugin-windows-benchmark.json)

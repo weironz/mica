@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { launchBrowser } from './browser.mjs';
 
 function buildBindings() {
   const output = execFileSync('cargo', ['build', '--locked', '-p', 'mica-client', '--target',
@@ -35,7 +36,9 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 try {
-  browser = await chromium.launch({ channel: process.env.MICA_TEST_BROWSER_CHANNEL || undefined });
+  browser = process.env.MICA_TEST_BROWSER_CHANNEL
+    ? await chromium.launch({ channel: process.env.MICA_TEST_BROWSER_CHANNEL })
+    : await launchBrowser();
   const context = await browser.newContext();
   const first = await context.newPage();
   const second = await context.newPage();

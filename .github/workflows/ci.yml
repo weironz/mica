@@ -200,6 +200,7 @@ jobs:
     needs: [paths, structure]
     outputs:
       web_bundle_artifact: ${{ steps.web-artifact.outputs.name }}
+      registry_bindings_artifact: ${{ steps.registry-artifact.outputs.name }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -240,13 +241,27 @@ jobs:
         run: |
           bash scripts/test-web-csp-hashes.sh
           MICA_PREVIEW_CACHE_DIR="$HOME/.cache/mica-preview" bash scripts/build-web-rust.sh
+      - name: Build browser extension registry bindings for Web E2E
+        run: |
+          cargo build --locked -p mica-client --target wasm32-unknown-unknown --example extension_registry_browser
+          wasm-bindgen --target web --out-name registry --out-dir target/extension_registry_browser_bindings \
+            target/wasm32-unknown-unknown/debug/examples/extension_registry_browser.wasm
       - name: Record web bundle artifact name
         id: web-artifact
         run: echo "name=web-bundle-${{ inputs.source_sha || github.sha }}" >> "$GITHUB_OUTPUT"
+      - name: Record extension registry bindings artifact name
+        id: registry-artifact
+        run: echo "name=extension-registry-bindings-${{ inputs.source_sha || github.sha }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.web-artifact.outputs.name }}
           path: deploy/web
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.registry-artifact.outputs.name }}
+          path: target/extension_registry_browser_bindings
           retention-days: 1
           if-no-files-found: error
 
@@ -425,6 +440,12 @@ jobs:
         with:
           name: ${{ needs.client.outputs.web_bundle_artifact }}
           path: deploy/web
+      - name: Download prebuilt browser extension registry bindings from client job
+        if: ${{ needs.client.result == 'success' && needs.client.outputs.registry_bindings_artifact != '' }}
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.client.outputs.registry_bindings_artifact }}
+          path: target/extension_registry_browser_bindings
       - uses: ./.github/actions/setup-rust
         if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
       - name: Resolve Web cache keys
@@ -459,6 +480,9 @@ jobs:
           bash scripts/install-web-tools.sh
           bash scripts/test-web-csp-hashes.sh
           MICA_PREVIEW_CACHE_DIR="$HOME/.cache/mica-preview" bash scripts/build-web-rust.sh
+          cargo build --locked -p mica-client --target wasm32-unknown-unknown --example extension_registry_browser
+          wasm-bindgen --target web --out-name registry --out-dir target/extension_registry_browser_bindings \
+            target/wasm32-unknown-unknown/debug/examples/extension_registry_browser.wasm
       - name: Download prebuilt glibc-2.36 server binaries from server-bins job
         uses: actions/download-artifact@v7
         with:
@@ -488,6 +512,13 @@ jobs:
             (cd e2e && npx playwright install-deps chromium)
           fi
           node e2e/web_e2e.mjs --base http://127.0.0.1 --email e2e@mica.test --password E2ePassword123! --register
+          export MICA_E2E_BASE=http://127.0.0.1
+          export MICA_E2E_EMAIL=e2e@mica.test
+          export MICA_E2E_PASSWORD=E2ePassword123!
+          node e2e/extension_registry.mjs target/extension_registry_browser_bindings
+          node e2e/extension_themes.mjs
+          node e2e/extension_templates.mjs
+          node e2e/extension_timeline.mjs
       - name: Preserve mobile Word export for desktop acceptance
         uses: actions/upload-artifact@v6
         with:
