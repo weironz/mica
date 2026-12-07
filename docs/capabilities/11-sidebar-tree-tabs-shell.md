@@ -24,7 +24,7 @@
 - **边界反例。** 日历中已经出现的笔记移出授权目录后，再次点击仍需重新查询并验证打开权限。云端工作区的设备缓存会显示缓存范围。切换工作区和关闭面板都会终止旧挂载的回调。[视图 ABI](../../contracts/plugins/v1/runtime.md)
 - **`CAP-11-03` 可调宽侧边栏与定位创建**：默认宽 `280px`、支持 `220..480px` 拖拽并持久化；行高 `30px`、层级缩进 `depth * 16px`、固定展开箭头列、Emoji/类型图标、悬停操作条；支持定位创建（选中文件夹时创建在其内部末尾并自动展开、选中/激活页面时作为同级直接插入该页面下一行、点击树下方空白区进入根目录定位后在工作区根目录末尾创建，新建页与新建文件夹统一遵循此规则；点击具体文件夹行内 `+`/`folder+` 或右键「新建子页/子文件夹」时创建在该文件夹内，若当前定位页直属于该文件夹则直接插在该页下一行，否则追加到该文件夹末尾）与重命名（含 `F2`）；**新建空白页面后光标直接聚焦至新页面标题输入框（`page-title-input`）以便直接键入标题，新建文件夹后侧栏目录行立即进入内联重命名编辑态并自动滚动到可视区（Enter/失焦提交、Esc 取消）**。
 - **`CAP-11-04` 完整上下文右键菜单**：
-  - 单页：新标签打开、重命名、设置图标、创建副本、移动/复制到工作区、删除。
+  - 单页：新标签打开、重命名、设置图标、创建副本（云端工作区走 `POST /api/workspaces/{ws}/views/{view}/clone` 由服务端持久化后再刷新目录树并自动打开副本，绝不仅写本地缓存导致下次同步消失）、移动/复制到工作区、删除。
   - 文件夹：新建子页/子文件夹、重命名、设置图标、创建副本、展开/收起子项、Mica 备份、导出 Markdown、导入文件/文件夹、移动/复制到工作区、删除。
   - 多选：批量移动/复制到工作区、批量删除确认。
 - **`CAP-11-05` 30 / 40 / 30 拖拽排序、边缘自动滚动与跨层级弹出**：落点区按高度 `30%`（之前）/ `40%`（放入）/ `30%`（之后）划分；页面不支持 `into` 并显示明确禁止反馈；插入定位线为严格位于行边界内（`top(0)` / `bottom(0)`）的两端圆角 `2px` 水平线，不在首端探出会被列表行裁剪成半圆弯钩的跨界圆环；在 `after` 区域横向左拖可按祖先层级弹出（`reparent_level_for`）；支持底部空白区根拖放与多选堆叠预览卡；拖拽光标靠近或越过目录树视口上下边缘（`44px` 触发带）时以 60fps 平滑渐进自动滚动列表并实时刷新光标下方的落点指示线，松手 / `Esc` / 移出侧栏立即停止计时器。
@@ -52,7 +52,7 @@
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
 | `CAP-11-01` / `02` 无边框顶栏、桌面图标、应用菜单与多标签 | P0 | 桌面/Web | ✅ | `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` + `windows_app_icon` |
-| `CAP-11-03` / `04` 侧边栏几何、右键菜单与定位创建 | P0 | 全端 | ✅ | `tree_dnd::tests::placement_*` / `ordered_siblings_placing_after_*` + `storage::tests::views_enforce_folder_parent_and_purge` + `app_flows::regression_sidebar_located_creation_placement` + `app_flows::regression_new_page_focuses_title_and_new_folder_starts_inline_rename` |
+| `CAP-11-03` / `04` 侧边栏几何、右键菜单、云端克隆与定位创建 | P0 | 全端 | ✅ | `tree_dnd::tests::placement_*` / `ordered_siblings_placing_after_*` + `storage::tests::views_enforce_folder_parent_and_purge` + `mica_client::net::tests::clone_view_posts_to_clone_endpoint_and_parses_report` + `app_flows::regression_sidebar_located_creation_placement` + `app_flows::regression_new_page_focuses_title_and_new_folder_starts_inline_rename` |
 | `CAP-11-05` / `06` 30/40/30 拖拽排序与树多选 | P0 | 桌面/Web | ✅ | `tree_dnd::tests`（8 项全绿） + `sidebar::tests::tree_row_bg_preserves_blue_selection_tint_on_hover` + `cloud_sync::tests` + `app_flows::regression_sidebar_multi_select_preserves_blue_bg_on_hover` + `app_flows::regression_untitled_placeholder_folder_rename_and_batch_delete` + `storage::tests::reorder_views_renumbers_reparents_and_enforces_tree_rules` |
 | `CAP-11-07` / `08` 收藏区与 Emoji 选择器 | P1 | 全端 | ✅ | `emoji_picker::tests` |
 | `CAP-11-09` 子树聚合回收站 | P1 | 全端 | ✅ | `settings_view::tests::trash_root_entries_collapse_subtrees_and_resolve_live_path` + `storage::tests::trash_restore_promote_purge_and_build_trash_entries` |
@@ -63,6 +63,7 @@
 
 ## 演进记录
 
+- **2026-12-07**（#204，`CAP-11-04`）：修复云端工作区右键「创建副本」仅写入本地 SQLite 缓存而未请求服务端导致副本在下次同步/刷新后消失的问题——在 `mica-client` 新增 `CloudConnector::clone_view` 调用 `POST /api/workspaces/{ws}/views/{view}/clone`，桌面/Web 壳通过 `CloudSessionHandles::clone_cloud_view`（含 `ViewOpGuard` 与代际归属校验）落库服务端、同步刷新目录树并定位打开新副本，补充协议与解析单元测试 `clone_view_posts_to_clone_endpoint_and_parses_report`。
 - **2026-12-04** 加入 Windows 扩展标签、侧栏和七列笔记日历示例。页签持久化仅保留贡献身份和导航字段，页面摘要每次打开时重新查询。[示例源码](../../examples/plugins/calendar/src/lib.rs)
 
 - **2026-11-23**：沉淀应用外壳、多标签页、目录树 30/40/30 拖拽、多选与子树回收站规格。

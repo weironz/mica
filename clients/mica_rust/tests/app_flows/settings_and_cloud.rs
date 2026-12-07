@@ -913,3 +913,97 @@ fn reading_mode_locks_and_unlocks_from_the_page_menu() {
   app.press("id:exit-reading-mode").unwrap();
   app.wait_for("id:ed-undo").unwrap();
 }
+
+#[test]
+fn startup_preferences_remember_last_page_and_respect_default_page_settings() {
+  let marker = "MICA_TEST_STARTUP_PREFS_PROFILE";
+  if std::env::var_os(marker).is_none() {
+    let dir = std::env::temp_dir().join(format!("mica-startup-prefs-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+      .args([
+        "startup_preferences_remember_last_page_and_respect_default_page_settings",
+        "--nocapture",
+      ])
+      .env(marker, "1")
+      .env("MICA_DATA_DIR", &dir)
+      .output()
+      .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(
+      output.status.success(),
+      "{}\n{}",
+      String::from_utf8_lossy(&output.stdout),
+      String::from_utf8_lossy(&output.stderr)
+    );
+    return;
+  }
+
+  let start_app = || {
+    let mut cfg = EngineConfig::new(windowed_root::<mica_rust::MicaApp>());
+    cfg.viewport = size(px(1280.0), px(820.0));
+    cfg.environment.os = nsh_core::platform::Os::Windows;
+    Headless::start(cfg).unwrap()
+  };
+
+  // 1. Launch #1: create a 2nd page, title it "上次记忆页", write content, then close.
+  let mut app = start_app();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:page-title-input").unwrap();
+  app.type_text("id:page-title-input", "上次记忆页").unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "记住上次停留页面正文")
+    .unwrap();
+  app.wait_for("记住上次停留页面正文").unwrap();
+  // Flush the 300ms debounced local persist synchronously before simulating app exit.
+  app.press("id:open-settings-btn").unwrap();
+  app.press("id:settings-tab-data").unwrap();
+  app.press("id:settings-save-snapshot").unwrap();
+  app.press("id:settings-close-btn").unwrap();
+  drop(app);
+
+  // 2. Launch #2 (default: ContinuePrevious): must reopen "上次记忆页", NOT the first page!
+  let mut app = start_app();
+  app.wait_for("记住上次停留页面正文").unwrap();
+
+  // 3. Switch Settings -> 启动时 = 我的默认页面 + 默认页面 = 工作区首页, then restart.
+  app.press("id:open-settings-btn").unwrap();
+  app.wait_for("id:settings-startup-default-page").unwrap();
+  app.press("id:settings-startup-default-page").unwrap();
+  app.press("id:settings-default-page-home").unwrap();
+  app.press("id:settings-close-btn").unwrap();
+  drop(app);
+
+  // 4. Launch #3: must open workspace home (no page title input active).
+  let mut app = start_app();
+  app.wait_for("Mica 本地工作区").unwrap();
+  app.settle();
+  assert!(
+    app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .all(|n| n.test_id.as_deref() != Some("page-title-input")),
+    "DefaultPageChoice::WorkspaceHome must not auto-open a document on startup"
+  );
+
+  // 5. Switch 默认页面 = 侧边栏中的第一页, then restart -> opens "欢迎使用 Mica".
+  app.press("id:open-settings-btn").unwrap();
+  app.wait_for("id:settings-default-page-first").unwrap();
+  app.press("id:settings-default-page-first").unwrap();
+  app.press("id:settings-close-btn").unwrap();
+  drop(app);
+
+  let mut app = start_app();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  assert!(
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("记住上次停留页面正文")),
+    "FirstInSidebar must open the first sidebar page instead of the last visited page"
+  );
+}

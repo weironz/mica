@@ -452,3 +452,67 @@ fn regression_table_default_fits_page_live_column_drag_and_right_edge_resize() {
     title_box.size.width.0
   );
 }
+
+#[test]
+fn regression_wide_many_column_table_auto_overflows_with_bottom_scrollbar() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+
+  // Issue #205: a 10-column table must automatically exceed page width rather than
+  // crushing every column, and display the bottom horizontal scrollbar.
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = concat!(
+    "| C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 |\n",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+    "| SXM1 | PCI-97 | NVSwitch-1 | Link71 | Fatal | Down | FW-01 | Rack-A | Node-01 | Checked |\n",
+  )
+  .into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:node-view-table").unwrap();
+  app.wait_for("id:table-cell-0-0-9").unwrap();
+  app.settle();
+
+  let nodes = app.screen().layout_nodes();
+  let title_w = nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("page-title-input"))
+    .expect("title input present")
+    .bounds
+    .size
+    .width
+    .0;
+  let total_w: f32 = (0..10)
+    .map(|c| {
+      nodes
+        .iter()
+        .find(|n| n.test_id.as_deref() == Some(&format!("table-cell-0-0-{c}")))
+        .expect("cell present")
+        .bounds
+        .size
+        .width
+        .0
+    })
+    .sum();
+  let sb_h = nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("table-horizontal-scrollbar"))
+    .expect("bottom scrollbar present")
+    .bounds
+    .size
+    .height
+    .0;
+  assert!(
+    total_w > title_w + 50.0,
+    "10-column table ({total_w}) must overflow page width ({title_w}) to keep columns readable"
+  );
+  assert!(
+    sb_h >= 10.0,
+    "wide 10-column table must show visible bottom horizontal scrollbar (got height {sb_h})"
+  );
+}

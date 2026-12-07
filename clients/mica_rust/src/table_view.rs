@@ -493,10 +493,13 @@ pub(crate) fn render_table_block_view(
   let row_handle_refs: Vec<ElementRef> = (0..row_count).map(|_| element_ref()).collect();
 
   // Exact reactive per-column pixel widths and total table grid width:
-  // - Default (`model_table_width == 1.0`) fits the page column cleanly (`avail`), never
-  //   overflowing horizontally.
+  // - Default (`model_table_width == 1.0`) fits the page column cleanly (`avail`) for
+  //   normal tables, and automatically expands past `avail` (activating the bottom
+  //   horizontal scrollbar) when there are too many columns or the viewport is narrow
+  //   so no column is crushed below a readable width (`MIN_AUTO_READABLE_COL_PX`).
   // - While dragging any inner divider or the rightmost edge, `live_drag` drives column
   //   widths and text reflow at 60fps in real time without touching the CRDT undo stack.
+  const MIN_AUTO_READABLE_COL_PX: f32 = 100.0;
   let shares_for_memo = col_shares.clone();
   let live_col_pxs = computed(move || {
     if let Some(drag) = live_drag.get() {
@@ -505,8 +508,9 @@ pub(crate) fn render_table_block_view(
     let avail = (viewport_w.get() - LEFT_GUTTER_PX - RIGHT_ADD_W_PX).max(240.0);
     let min_grid_w = (avail * 0.15).max(120.0).min(avail);
     let max_grid_w = (avail * MAX_TABLE_WIDTH_FACTOR).max(avail);
+    let auto_min_grid_w = (col_count as f32 * MIN_AUTO_READABLE_COL_PX).min(max_grid_w);
     let base_grid_w = if (model_table_width - 1.0).abs() <= 1e-4 {
-      avail
+      avail.max(auto_min_grid_w)
     } else {
       (avail * model_table_width).clamp(min_grid_w, max_grid_w)
     };
@@ -817,7 +821,7 @@ pub(crate) fn render_table_block_view(
             return;
           };
           let avail = (viewport_w.get_untracked() - LEFT_GUTTER_PX - RIGHT_ADD_W_PX).max(240.0);
-          let min_col_px = (avail / col_count as f32).clamp(24.0, 48.0);
+          let min_col_px = (avail / col_count as f32).clamp(48.0, 72.0);
           let max_grid_w = (avail * MAX_TABLE_WIDTH_FACTOR).max(avail);
           let dx = f32::from(e.page.x) - drag.start_page_x;
           drag.current_col_pxs =
@@ -834,7 +838,7 @@ pub(crate) fn render_table_block_view(
             return;
           }
           let avail = (viewport_w.get_untracked() - LEFT_GUTTER_PX - RIGHT_ADD_W_PX).max(240.0);
-          let min_col_px = (avail / col_count as f32).clamp(24.0, 48.0);
+          let min_col_px = (avail / col_count as f32).clamp(48.0, 72.0);
           let max_grid_w = (avail * MAX_TABLE_WIDTH_FACTOR).max(avail);
           let final_pxs =
             compute_live_column_drag(&drag.start_col_pxs, c, dx, min_col_px, max_grid_w);
@@ -1036,8 +1040,8 @@ pub(crate) fn render_table_block_view(
   let needs_hscroll =
     computed(move || LEFT_GUTTER_PX + grid_w.get() + RIGHT_ADD_W_PX > viewport_w.get() + 1.0);
 
-  // Horizontal scroll wrapper + proportional horizontal scrollbar (occupies vertical
-  // height only when the table actually overflows the viewport width).
+  // Horizontal scroll wrapper + proportional horizontal scrollbar with visible track
+  // and pill thumb (occupies vertical height only when the table overflows viewport width).
   let scrollable_body = view()
     .w_full()
     .flex_col()
@@ -1050,48 +1054,79 @@ pub(crate) fn render_table_block_view(
         .child(table_canvas),
     )
     .child(
-      scrollbar()
-        .test_id("table-horizontal-scrollbar")
-        .scroll(h_scroll_ref)
-        .axis(Axis::Horizontal)
-        .mode(ScrollbarMode::Always)
-        .min_thumb_length(px(40.0))
-        .thumb_style(move |s| {
-          let dark = dark_mode.get();
-          let color = if dark {
-            Rgba {
-              r: 1.0,
-              g: 1.0,
-              b: 1.0,
-              a: 0.28,
-            }
-          } else {
-            Rgba {
-              r: 0.09,
-              g: 0.11,
-              b: 0.15,
-              a: 0.26,
-            }
-          };
-          s.bg(color).rounded(px(4.0))
-        })
+      view()
         .w_full()
         .pl(px(LEFT_GUTTER_PX))
         .pr(px(RIGHT_ADD_W_PX))
-        .h(move || {
+        .mt(move || {
           if needs_hscroll.get() {
-            px(8.0)
-          } else {
-            px(1.0)
-          }
-        })
-        .py(move || {
-          if needs_hscroll.get() {
-            px(1.0)
+            px(4.0)
           } else {
             px(0.0)
           }
-        }),
+        })
+        .child(
+          scrollbar()
+            .test_id("table-horizontal-scrollbar")
+            .scroll(h_scroll_ref)
+            .axis(Axis::Horizontal)
+            .mode(ScrollbarMode::Always)
+            .min_thumb_length(px(48.0))
+            .thumb_style(move |s| {
+              let dark = dark_mode.get();
+              let color = if dark {
+                Rgba {
+                  r: 1.0,
+                  g: 1.0,
+                  b: 1.0,
+                  a: 0.36,
+                }
+              } else {
+                Rgba {
+                  r: 0.09,
+                  g: 0.11,
+                  b: 0.15,
+                  a: 0.34,
+                }
+              };
+              s.bg(color).rounded(px(4.0))
+            })
+            .w_full()
+            .rounded(px(6.0))
+            .bg(move || {
+              if !needs_hscroll.get() {
+                TRANSPARENT_RGBA
+              } else if dark_mode.get() {
+                Rgba {
+                  r: 1.0,
+                  g: 1.0,
+                  b: 1.0,
+                  a: 0.08,
+                }
+              } else {
+                Rgba {
+                  r: 0.09,
+                  g: 0.11,
+                  b: 0.15,
+                  a: 0.06,
+                }
+              }
+            })
+            .h(move || {
+              if needs_hscroll.get() {
+                px(12.0)
+              } else {
+                px(1.0)
+              }
+            })
+            .p(move || {
+              if needs_hscroll.get() {
+                px(2.0)
+              } else {
+                px(0.0)
+              }
+            }),
+        ),
     );
 
   // ── 4. Top-level `overlay()` Menus (Table / Row / Column) ──

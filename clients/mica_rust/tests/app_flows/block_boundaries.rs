@@ -67,6 +67,24 @@ fn adjacent_code_blocks_accept_a_paragraph_between_them() {
   app.paste("id:mica-editor-ime-sink", &paste).unwrap();
   app.wait_for("first sample").unwrap();
   app.wait_for("second sample").unwrap();
+  // Issue #203: no visible "＋ 插入段落" prompt text, tight clickable gap (<= 12px).
+  assert!(
+    !app.screen().texts().iter().any(|t| t.contains("插入段落")),
+    "inter-code gap must not show visible prompt text: {:?}",
+    app.screen().texts()
+  );
+  let gap_bounds = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("insert-between-code-blocks"))
+    .expect("inter-code clickable gap must exist")
+    .bounds;
+  assert!(
+    gap_bounds.size.height.0 <= 12.5,
+    "inter-code gap should stay tight (<= 12.5px, got {})",
+    gap_bounds.size.height.0
+  );
   app.press("id:insert-between-code-blocks").unwrap();
   app
     .wait_for_gone(
@@ -99,4 +117,52 @@ fn adjacent_code_blocks_accept_a_paragraph_between_them() {
     .collect();
   assert_eq!(cards.len(), 2);
   assert!(cards.iter().any(|&y| y < paragraph_y) && cards.iter().any(|&y| y > paragraph_y));
+}
+
+#[test]
+fn mobile_code_block_does_not_wrap_long_lines_by_default() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(375.0), px(812.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:toggle-sidebar-btn").unwrap();
+  app.wait_for("id:mobile-left-drawer").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text =
+    "```text\nconfig system global\n    set gui-auto-upgrade-setup-warning disable\nend\n```"
+      .into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:code-block-scroll").unwrap();
+  app.wait_for("id:code-block-editor").unwrap();
+  app.settle();
+
+  let nodes = app.screen().layout_nodes();
+  let scroll_box = nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("code-block-scroll"))
+    .expect("horizontal code scroll container must exist")
+    .bounds;
+  let editor_box = nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("code-block-editor"))
+    .expect("code editor box must exist")
+    .bounds;
+  // 3 code lines * 22px = 66px; if the long line wrapped onto 3 lines, height would jump to >= 110px.
+  assert!(
+    editor_box.size.height.0 <= 80.0,
+    "long code line must not soft-wrap on narrow mobile viewport by default (height={}, scroll_w={}, editor_w={})",
+    editor_box.size.height.0,
+    scroll_box.size.width.0,
+    editor_box.size.width.0
+  );
+  assert!(
+    editor_box.size.width.0 > scroll_box.size.width.0,
+    "unwrapped code editor ({}) should overflow narrow scroll viewport ({}) horizontally",
+    editor_box.size.width.0,
+    scroll_box.size.width.0
+  );
 }

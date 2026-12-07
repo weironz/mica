@@ -72,6 +72,7 @@ pub mod settings_view;
 pub mod share_dialog;
 pub mod sidebar;
 pub mod single_instance;
+pub mod startup_prefs;
 pub mod table_view;
 pub mod text_geometry;
 pub mod toast;
@@ -250,6 +251,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let initial_doc_id: Option<Uuid>;
   let initial_title: String;
   let initial_folder_name: String;
+  let mut initial_tabs: Vec<OpenTab> = Vec::new();
+  let mut initial_tab_idx: usize = 0;
 
   if !allow_local {
     ws_id = Uuid::nil();
@@ -279,21 +282,34 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     initial_doc_id = Some(doc_id);
     initial_title = "欢迎使用 Mica".to_string();
     initial_folder_name = "知识库".to_string();
+    initial_tabs = vec![OpenTab::single(doc_id, initial_title.clone())];
   } else {
-    ws_id = views[0].workspace_id;
+    let remembered_ws = startup_prefs::load_last_workspace(&vault, &initial_origin)
+      .filter(|&id| views.iter().any(|v| v.workspace_id == id && !v.is_deleted));
+    ws_id = remembered_ws.unwrap_or(views[0].workspace_id);
+    views.retain(|v| v.workspace_id == ws_id);
     let folder = views
       .iter()
       .find(|v| v.object_type == "folder" && !v.is_deleted);
     default_folder_id = folder.map(|v| v.id).unwrap_or_else(Uuid::new_v4);
     let fallback_folder_name = folder.map(|v| v.name.clone()).unwrap_or_default();
-    if let Some(page) = views
+    if views
       .iter()
-      .find(|v| cloud_sync::is_page_view(v) && !v.is_deleted)
+      .any(|v| cloud_sync::is_page_view(v) && !v.is_deleted)
     {
-      initial_doc_id = Some(page.object_id);
-      initial_title = page.name.clone();
-      initial_folder_name = page
-        .parent_view_id
+      let plan =
+        startup_prefs::resolve_opening_plan(&vault, &initial_origin, ws_id, &views, None, true);
+      initial_doc_id = plan.active_doc_id();
+      initial_title = plan.active_title();
+      initial_tabs = plan.tabs;
+      initial_tab_idx = plan.active_idx;
+      initial_folder_name = initial_doc_id
+        .and_then(|did| {
+          views
+            .iter()
+            .find(|v| cloud_sync::is_page_view(v) && !v.is_deleted && v.object_id == did)
+        })
+        .and_then(|page| page.parent_view_id)
         .and_then(|pid| {
           views
             .iter()
@@ -317,6 +333,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       initial_doc_id = Some(doc_id);
       initial_title = "新页面".to_string();
       initial_folder_name = fallback_folder_name;
+      initial_tabs = vec![OpenTab::single(doc_id, initial_title.clone())];
     }
   }
 
@@ -487,6 +504,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let show_properties = signal(false);
   let ai_enabled = signal(vault.bool_pref("aiEnabled", true));
   let rehost_images_sig = signal(vault.bool_pref("rehostImages", true));
+  let startup_behavior_sig = signal(startup_prefs::load_startup_behavior(&vault));
+  let default_page_sig = signal(startup_prefs::load_default_page(&vault));
   let dark_mode = signal(init_dark);
   let locale_zh = signal(init_locale_zh);
   let init_ui_scale = match vault.get_pref("uiFontScale").as_deref() {
@@ -601,18 +620,54 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     });
   }
 
+  {
+    let v_sb = vault.clone();
+    effect(move || {
+      startup_prefs::save_startup_behavior(&v_sb, startup_behavior_sig.get());
+    });
+  }
+  {
+    let v_dp = vault.clone();
+    effect(move || {
+      startup_prefs::save_default_page(&v_dp, default_page_sig.get());
+    });
+  }
+
   // Root owner for long-lived async tasks (native OS file dialogs, exports, imports,
   // backups, cloud sync) so closing a context menu or popover NEVER cancels them.
   let app_owner = Owner::current();
   preview_render::init_preview_owner(app_owner);
 
   // Tabs (with per-tab history)
-  let open_tabs = signal(
-    initial_doc_id
-      .map(|id| vec![OpenTab::single(id, initial_title.clone())])
-      .unwrap_or_default(),
-  );
-  let active_tab_idx = signal(0usize);
+  let open_tabs = signal(initial_tabs);
+  let active_tab_idx = signal(initial_tab_idx);
+  {
+    let v_nav = vault.clone();
+    effect(move || {
+      let orig = active_origin.get();
+      let cur_ws = active_workspace_id.get();
+      if !cur_ws.is_nil() {
+        startup_prefs::save_last_workspace(&v_nav, &orig, cur_ws);
+      }
+      if let Some(doc_id) = active_doc.get()
+        && !cur_ws.is_nil()
+      {
+        startup_prefs::save_last_doc(&v_nav, &orig, cur_ws, doc_id);
+      }
+    });
+  }
+  {
+    let v_tabs = vault.clone();
+    effect(move || {
+      let tabs = open_tabs.get();
+      let idx = active_tab_idx.get();
+      let orig = active_origin.get_untracked();
+      let cur_ws = active_workspace_id.get_untracked();
+      if !cur_ws.is_nil() && !tabs.is_empty() {
+        startup_prefs::save_open_tabs(&v_tabs, &orig, cur_ws, &tabs, idx);
+      }
+    });
+  }
   let can_go_back = computed(move || {
     if active_mode.get() == extension_views::MODE {
       return false;
@@ -2025,15 +2080,26 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let v = vault.clone();
     let tree_ref = tree.clone();
     let reload = reload_tree_from_vault.clone();
+    let cs = cloud_session.clone();
+    let b = bridge.clone();
     Rc::new(move |vid: Uuid| {
       let orig = active_origin.get_untracked();
+      let cur_ws = active_workspace_id.get_untracked();
       let base_name = tree_ref
         .borrow()
         .get(vid)
         .map(|r| format!("{} (副本)", r.name))
         .unwrap_or_else(|| "未命名副本".to_string());
-      if v.clone_view(&orig, vid, &base_name).is_ok() {
+      if cloud_sync::is_cloud_origin(&orig) {
+        cs.clone_cloud_view(orig, cur_ws, vid, base_name);
+        return;
+      }
+      if let Ok(cloned) = v.clone_view(&orig, vid, &base_name) {
         reload();
+        tree_ref.borrow_mut().reveal(cloned.id);
+        root_focused.set(false);
+        focused_nav_id.set(Some(cloned.id));
+        b.set_status_flash(format!("已创建副本：{}", cloned.name));
       }
     })
   };
@@ -2335,7 +2401,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     Rc::new(move || {
       if let Some(doc_id) = active_doc.get_untracked() {
         ref_snaps(doc_id);
-        if let Some(first_id) = id_map.borrow().first().cloned() {
+        let first_id = id_map.borrow().first().cloned();
+        if let Some(first_id) = first_id {
           load_prev(first_id);
         }
       }
@@ -2395,7 +2462,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let id_map = snapshot_id_map.clone();
     let restore_id = on_restore_version_by_id.clone();
     Rc::new(move |idx: i64| {
-      if let Some(ver_id) = id_map.borrow().get(idx as usize).cloned() {
+      let ver_id = id_map.borrow().get(idx as usize).cloned();
+      if let Some(ver_id) = ver_id {
         restore_id(ver_id);
       }
     })
@@ -3117,6 +3185,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     show_page_title,
     ai_enabled,
     rehost_images: rehost_images_sig,
+    startup_behavior: startup_behavior_sig,
+    default_page: default_page_sig,
     active_origin,
     active_folder_id,
     server_url,

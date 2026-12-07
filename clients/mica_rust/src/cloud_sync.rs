@@ -527,24 +527,23 @@ type ViewsAndOpeningDoc = (Vec<View>, Option<(Uuid, String)>);
 async fn fetch_views_and_first_doc(
   conn: &CloudConnector,
   ws_id: Uuid,
-  preferred_doc: Option<Uuid>,
+  preferred_doc: crate::startup_prefs::BootstrapDocHint,
 ) -> Result<ViewsAndOpeningDoc, String> {
   let live = conn.list_views(ws_id).await?;
   let trash = conn.list_trash(ws_id).await.unwrap_or_default();
   let merged = merge_live_and_trash(live, trash, ws_id);
 
-  let target_doc_id = preferred_doc
-    .filter(|&did| {
-      merged
-        .iter()
-        .any(|v| is_page_view(v) && !v.is_deleted && v.object_id == did)
-    })
-    .or_else(|| {
-      merged
-        .iter()
-        .find(|v| is_page_view(v) && !v.is_deleted)
-        .map(|v| v.object_id)
-    });
+  let target_doc_id = match preferred_doc {
+    crate::startup_prefs::BootstrapDocHint::WorkspaceHome => None,
+    crate::startup_prefs::BootstrapDocHint::FirstInSidebar => {
+      crate::startup_prefs::first_sidebar_page(&merged).map(|v| v.object_id)
+    }
+    crate::startup_prefs::BootstrapDocHint::Specific(did) => merged
+      .iter()
+      .any(|v| is_page_view(v) && !v.is_deleted && v.object_id == did)
+      .then_some(did)
+      .or_else(|| crate::startup_prefs::first_sidebar_page(&merged).map(|v| v.object_id)),
+  };
 
   let initial_doc = if let Some(doc_id) = target_doc_id {
     let md = conn
@@ -564,6 +563,14 @@ async fn fetch_views_and_first_doc(
 pub async fn fetch_cloud_bootstrap(
   conn: &mut CloudConnector,
   preferred_ws: Option<Uuid>,
+) -> Result<CloudBootstrapPayload, String> {
+  fetch_cloud_bootstrap_with_prefs(conn, preferred_ws, None).await
+}
+
+pub async fn fetch_cloud_bootstrap_with_prefs(
+  conn: &mut CloudConnector,
+  preferred_ws: Option<Uuid>,
+  prefs_hint: Option<(&VaultStore, &str, bool)>,
 ) -> Result<CloudBootstrapPayload, String> {
   let (account_id, display_name, avatar_version) =
     if let (Some(uid), Some(dname)) = (conn.user_id(), conn.display_name()) {
@@ -594,13 +601,32 @@ pub async fn fetch_cloud_bootstrap(
 
   let (workspaces, _) =
     with_auto_refresh(conn, |c| async move { c.list_workspaces().await }).await?;
+  let scoped_origin = prefs_hint.and_then(|(_, raw_url, _)| {
+    let norm = mica_client::normalize_server_url(raw_url)
+      .unwrap_or_else(|_| canonicalize_cloud_url(raw_url));
+    mica_client::cloud_cache_origin(&norm, &account_id).ok()
+  });
+  let remembered_ws =
+    prefs_hint
+      .zip(scoped_origin.as_deref())
+      .and_then(|((vault, _, _), cache_origin)| {
+        crate::startup_prefs::load_last_workspace(vault, cache_origin)
+      });
   let target_ws_id = preferred_ws
+    .or(remembered_ws)
     .filter(|&id| workspaces.iter().any(|w| w.id == id))
     .or_else(|| workspaces.first().map(|w| w.id));
 
+  let preferred_doc = match (target_ws_id, prefs_hint, scoped_origin.as_deref()) {
+    (Some(ws_id), Some((vault, _, is_startup)), Some(cache_origin)) => {
+      crate::startup_prefs::preferred_bootstrap_doc(vault, cache_origin, ws_id, is_startup)
+    }
+    _ => crate::startup_prefs::BootstrapDocHint::FirstInSidebar,
+  };
+
   let (views, initial_doc) = if let Some(ws_id) = target_ws_id {
     let ((v, d), _) = with_auto_refresh(conn, move |c| async move {
-      fetch_views_and_first_doc(&c, ws_id, None).await
+      fetch_views_and_first_doc(&c, ws_id, preferred_doc).await
     })
     .await?;
     (v, d)
@@ -1034,6 +1060,28 @@ impl CloudSessionHandles {
     initial_doc: Option<(Uuid, String)>,
     mirror_to_vault: bool,
   ) {
+    self.apply_workspace_views_with_mode(
+      origin,
+      ws_id,
+      ws_name,
+      views,
+      initial_doc,
+      mirror_to_vault,
+      false,
+    );
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn apply_workspace_views_with_mode(
+    &self,
+    origin: String,
+    ws_id: Uuid,
+    ws_name: String,
+    views: Vec<View>,
+    initial_doc: Option<(Uuid, String)>,
+    mirror_to_vault: bool,
+    is_startup: bool,
+  ) {
     self.bridge.flush_pending_persist();
     self
       .views_refresh_gen
@@ -1052,14 +1100,24 @@ impl CloudSessionHandles {
       }
     }
 
-    let opening_page = initial_doc
-      .as_ref()
-      .and_then(|(did, _)| {
-        views
-          .iter()
-          .find(|r| is_page_view(r) && !r.is_deleted && r.object_id == *did)
-      })
-      .or_else(|| views.iter().find(|r| is_page_view(r) && !r.is_deleted));
+    let explicit_doc = if is_startup {
+      None
+    } else {
+      initial_doc.as_ref().map(|(did, _)| *did)
+    };
+    let plan = crate::startup_prefs::resolve_opening_plan(
+      &self.vault,
+      &origin,
+      ws_id,
+      &views,
+      explicit_doc,
+      is_startup,
+    );
+    let opening_page = plan.active_doc_id().and_then(|did| {
+      views
+        .iter()
+        .find(|r| is_page_view(r) && !r.is_deleted && r.object_id == did)
+    });
 
     // Avoid synchronously reading thousands of SQLite snapshots on the UI thread
     // when switching large cloud workspaces (e.g. 3,000+ pages). Cloud pages are
@@ -1070,7 +1128,9 @@ impl CloudSessionHandles {
     if is_cloud {
       if let Some((did, md)) = initial_doc.clone() {
         next_docs.insert(did, md);
-      } else if let Some(page) = opening_page
+      }
+      if let Some(page) = opening_page
+        && !next_docs.contains_key(&page.object_id)
         && let Some(md) = self.vault.load_markdown(&origin, page.object_id)
       {
         next_docs.insert(page.object_id, md);
@@ -1136,8 +1196,14 @@ impl CloudSessionHandles {
         self.doc_load_error.set(None);
       }
       self.bridge.load_markdown(&active_md);
-      self.open_tabs.set(vec![OpenTab::single(doc_id, title)]);
-      self.active_tab_idx.set(0);
+      let tabs = if plan.tabs.is_empty() {
+        vec![OpenTab::single(doc_id, title)]
+      } else {
+        plan.tabs
+      };
+      let active_idx = plan.active_idx.min(tabs.len().saturating_sub(1));
+      self.open_tabs.set(tabs);
+      self.active_tab_idx.set(active_idx);
       if is_cloud_signed {
         let srv_url = self.server_url.get_untracked();
         self.doc_sync.open_cloud_doc(
@@ -1456,6 +1522,7 @@ impl CloudSessionHandles {
     email: String,
     mut conn: CloudConnector,
     payload: CloudBootstrapPayload,
+    is_startup: bool,
   ) {
     let server_url = mica_client::normalize_server_url(&raw_server_url)
       .unwrap_or_else(|_| canonicalize_cloud_url(&raw_server_url));
@@ -1553,13 +1620,14 @@ impl CloudSessionHandles {
         .find(|w| w.id == ws_id)
         .map(|w| w.name.clone())
         .unwrap_or_else(|| "云端工作区".to_string());
-      self.apply_workspace_views(
+      self.apply_workspace_views_with_mode(
         cache_origin,
         ws_id,
         ws_name,
         payload.views,
         payload.initial_doc,
         true,
+        is_startup,
       );
       self.cloud_status.set(format!(
         "已连接云端：{}（{} 个工作区）",
@@ -1608,7 +1676,8 @@ impl CloudSessionHandles {
           email: Some(email_req.clone()),
         });
         let logged_email = conn.login(&email_req, &password).await?;
-        let boot = fetch_cloud_bootstrap(&mut conn, None).await?;
+        let boot =
+          fetch_cloud_bootstrap_with_prefs(&mut conn, None, Some((&h.vault, &url, false))).await?;
         Ok::<_, String>((conn, logged_email, boot))
       }
       .await;
@@ -1616,7 +1685,7 @@ impl CloudSessionHandles {
         return;
       }
       match outcome {
-        Ok((conn, logged_email, boot)) => h.apply_bootstrap(url, logged_email, conn, boot),
+        Ok((conn, logged_email, boot)) => h.apply_bootstrap(url, logged_email, conn, boot, false),
         Err(err) => {
           h.cloud_status.set(format!("登录失败：{err}"));
           h.world_error.set(err);
@@ -1687,7 +1756,11 @@ impl CloudSessionHandles {
       .as_deref()
       .map(|key| self.vault.list_workspaces(key))
       .unwrap_or_default();
-    let preferred_ws = cached_ws.first().map(|(id, _)| *id);
+    let remembered_ws = scoped_cache
+      .as_deref()
+      .and_then(|key| crate::startup_prefs::load_last_workspace(&self.vault, key))
+      .filter(|id| cached_ws.iter().any(|(wid, _)| wid == id));
+    let preferred_ws = remembered_ws.or_else(|| cached_ws.first().map(|(id, _)| *id));
     let uid_req = (!saved_account_id.trim().is_empty()).then(|| saved_account_id.clone());
     let mut conn = CloudConnector::new(CloudConfig {
       server_url: origin.clone(),
@@ -1729,15 +1802,19 @@ impl CloudSessionHandles {
         })
         .collect();
       self.workspaces.set(entries);
-      if let Some((first_id, first_name)) = cached_ws.first() {
-        let cached_views = self.vault.list_workspace_views(cache_key, *first_id);
-        self.apply_workspace_views(
+      if let Some((target_id, target_name)) = preferred_ws
+        .and_then(|pid| cached_ws.iter().find(|(id, _)| *id == pid))
+        .or_else(|| cached_ws.first())
+      {
+        let cached_views = self.vault.list_workspace_views(cache_key, *target_id);
+        self.apply_workspace_views_with_mode(
           cache_key.clone(),
-          *first_id,
-          first_name.clone(),
+          *target_id,
+          target_name.clone(),
           cached_views,
           None,
           false,
+          true,
         );
       }
     }
@@ -1748,7 +1825,12 @@ impl CloudSessionHandles {
         if conn.access_token().is_none() {
           let _ = refresh_session_single_flight(&mut conn).await?;
         }
-        let boot = fetch_cloud_bootstrap(&mut conn, preferred_ws).await?;
+        let boot = fetch_cloud_bootstrap_with_prefs(
+          &mut conn,
+          preferred_ws,
+          Some((&h.vault, &origin, !interactive)),
+        )
+        .await?;
         Ok::<_, String>((conn, boot))
       }
       .await;
@@ -1756,7 +1838,7 @@ impl CloudSessionHandles {
         return;
       }
       match outcome {
-        Ok((conn, boot)) => h.apply_bootstrap(origin, email, conn, boot),
+        Ok((conn, boot)) => h.apply_bootstrap(origin, email, conn, boot, !interactive),
         Err(err) => {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&origin, interactive);
@@ -1817,7 +1899,9 @@ impl CloudSessionHandles {
         return;
       }
       match outcome {
-        Ok(Some((conn, logged_email, boot))) => h.apply_bootstrap(url, logged_email, conn, boot),
+        Ok(Some((conn, logged_email, boot))) => {
+          h.apply_bootstrap(url, logged_email, conn, boot, false)
+        }
         Ok(None) => {
           h.world_info
             .set("注册成功，请查收验证邮件完成激活后再登录".to_string());
@@ -2221,6 +2305,101 @@ impl CloudSessionHandles {
     });
   }
 
+  /// Duplicate a cloud view (page or folder subtree) via
+  /// `POST /api/workspaces/{ws}/views/{view}/clone` and refresh the live tree
+  /// from the server so the newly created copy is persisted and revealed.
+  pub(crate) fn clone_cloud_view(
+    &self,
+    origin: String,
+    ws_id: Uuid,
+    view_id: Uuid,
+    desired_name: String,
+  ) {
+    if !is_cloud_origin(&origin) || !self.is_cloud_signed_in.get_untracked() || ws_id.is_nil() {
+      return;
+    }
+    let srv_url = self.server_url.get_untracked();
+    let mut conn = self.cloud_connector.borrow().clone();
+    let auth_epoch = self.active_auth_epoch.get_untracked();
+    let h = self.clone();
+    let guard = ViewOpGuard::enter(self.clone());
+    self.spawn_on_app(async move {
+      let _guard = guard;
+      let res = async {
+        let name_c = desired_name.clone();
+        let (report, _) = with_auto_refresh(&mut conn, move |c| {
+          let n = name_c.clone();
+          async move { c.clone_view(ws_id, view_id, None, Some(&n)).await }
+        })
+        .await?;
+        let (live_views, _) =
+          with_auto_refresh(&mut conn, move |c| async move { c.list_views(ws_id).await }).await?;
+        let trashed_views =
+          with_auto_refresh(&mut conn, move |c| async move { c.list_trash(ws_id).await })
+            .await
+            .map(|(v, _)| v)
+            .unwrap_or_default();
+        Ok::<_, String>((report, live_views, trashed_views))
+      }
+      .await;
+      if h.active_auth_epoch.get_untracked() != auth_epoch
+        || h.active_origin.get_untracked() != origin
+        || h.active_workspace_id.get_untracked() != ws_id
+      {
+        return;
+      }
+      match res {
+        Ok((report, live_views, trashed_views)) => {
+          let mut merged = live_views;
+          for mut t in trashed_views {
+            t.is_deleted = true;
+            if !merged.iter().any(|v| v.id == t.id) {
+              merged.push(t);
+            }
+          }
+          for v in &mut merged {
+            if v.workspace_id.is_nil() {
+              v.workspace_id = ws_id;
+            }
+          }
+          let _ = h.vault.replace_workspace_views(&origin, ws_id, &merged);
+          let page_cnt = merged
+            .iter()
+            .filter(|v| is_page_view(v) && !v.is_deleted)
+            .count();
+          let mut all = h.workspaces.get_untracked();
+          for w in &mut all {
+            if w.id == ws_id {
+              w.page_count = Some(page_cnt);
+            }
+          }
+          h.workspaces.set(all);
+          if let Some(new_id) = report.new_root_view_id {
+            Self::reload_tree_preserving_expanded(&h.tree, &h.vault, &origin, ws_id, new_id, false);
+            h.root_focused.set(false);
+            h.focused_nav_id.set(Some(new_id));
+          } else {
+            h.tree.borrow_mut().replace_views(merged);
+          }
+          (h.sync_tree_snapshots)();
+          if !report.new_name.is_empty() {
+            h.bridge
+              .set_status_flash(format!("已创建副本：{}", report.new_name));
+          }
+        }
+        Err(err) => {
+          if is_session_expired_error(&err) {
+            h.mark_cloud_session_expired(&srv_url, false);
+          } else {
+            let msg = format!("云端创建副本失败：{err}");
+            h.cloud_status.set(msg.clone());
+            h.bridge.set_status_flash(msg);
+          }
+        }
+      }
+    });
+  }
+
   /// Create a cloud workspace via `POST /api/workspaces` and switch into it.
   pub(crate) fn create_cloud_workspace(&self, origin: String, name: String) {
     let mut conn = self.cloud_connector.borrow().clone();
@@ -2423,7 +2602,9 @@ impl CloudSessionHandles {
           Some(e) => e,
           None => conn.refresh_session_cookie().await?,
         };
-        let boot = fetch_cloud_bootstrap(&mut conn, None).await?;
+        let boot =
+          fetch_cloud_bootstrap_with_prefs(&mut conn, None, Some((&h.vault, &origin, true)))
+            .await?;
         Ok::<_, String>((conn, email, boot))
       }
       .await;
@@ -2431,7 +2612,7 @@ impl CloudSessionHandles {
         return;
       }
       match outcome {
-        Ok((conn, email, boot)) => h.apply_bootstrap(origin, email, conn, boot),
+        Ok((conn, email, boot)) => h.apply_bootstrap(origin, email, conn, boot, true),
         Err(_) => {
           h.is_cloud_signed_in.set(false);
           h.cloud_status.set("请登录云端账户".to_string());

@@ -22,7 +22,12 @@ use nsh_core::{
 };
 use uuid::Uuid;
 
-use crate::{mica_icons, mica_theme::palette, transfer};
+use crate::{
+  mica_icons,
+  mica_theme::palette,
+  startup_prefs::{DefaultPageChoice, StartupBehavior},
+  transfer,
+};
 
 // ── Tab IDs (stable across releases) ─────────────────────────────────────────
 
@@ -191,6 +196,8 @@ pub struct SettingsViewProps {
   pub show_format_bar: Signal<bool>,
   pub show_page_title: Signal<bool>,
   pub rehost_images: Signal<bool>,
+  pub startup_behavior: Signal<StartupBehavior>,
+  pub default_page: Signal<DefaultPageChoice>,
   pub close_behavior: Signal<WindowCloseBehavior>,
   pub on_toggle_theme: Rc<dyn Fn()>,
   pub on_toggle_locale: Rc<dyn Fn()>,
@@ -295,6 +302,8 @@ impl SettingsViewProps {
       show_format_bar: signal(true),
       show_page_title: signal(true),
       rehost_images: signal(true),
+      startup_behavior: signal(StartupBehavior::ContinuePrevious),
+      default_page: signal(DefaultPageChoice::LastVisited),
       close_behavior: signal(WindowCloseBehavior::Quit),
       on_toggle_theme: on_toggle_theme.clone(),
       on_toggle_locale: on_toggle_locale.clone(),
@@ -1640,7 +1649,61 @@ fn appearance_tab(
       "粘贴的图片链接会被保存到 Mica 存储中。关闭时：保留为标准的外部 Markdown 链接。",
       props.rehost_images,
       dm,
-    ));
+    ))
+    .child(pref_group_heading("启动时", dm))
+    .child({
+      let sb = props.startup_behavior;
+      view()
+        .w_full()
+        .gap_2()
+        .child(radio_row(
+          "settings-startup-continue",
+          "继续之前的操作",
+          "启动 Mica 时自动恢复上次打开的工作区、标签页与页面",
+          move || sb.get() == StartupBehavior::ContinuePrevious,
+          dm,
+          move || sb.set(StartupBehavior::ContinuePrevious),
+        ))
+        .child(radio_row(
+          "settings-startup-default-page",
+          "我的默认页面",
+          "启动时不恢复旧标签页，按下方默认页面设置打开",
+          move || sb.get() == StartupBehavior::DefaultPage,
+          dm,
+          move || sb.set(StartupBehavior::DefaultPage),
+        ))
+    })
+    .child(pref_group_heading("默认页面", dm))
+    .child({
+      let dp = props.default_page;
+      view()
+        .w_full()
+        .gap_2()
+        .child(radio_row(
+          "settings-default-page-last",
+          "上次访问的页面",
+          "切换工作区或按默认页面启动时，打开上次访问的页面",
+          move || dp.get() == DefaultPageChoice::LastVisited,
+          dm,
+          move || dp.set(DefaultPageChoice::LastVisited),
+        ))
+        .child(radio_row(
+          "settings-default-page-first",
+          "侧边栏中的第一页",
+          "始终定位到侧边栏目录中的第一个页面",
+          move || dp.get() == DefaultPageChoice::FirstInSidebar,
+          dm,
+          move || dp.set(DefaultPageChoice::FirstInSidebar),
+        ))
+        .child(radio_row(
+          "settings-default-page-home",
+          "工作区首页",
+          "打开工作区欢迎首页，不自动定位到具体页面",
+          move || dp.get() == DefaultPageChoice::WorkspaceHome,
+          dm,
+          move || dp.set(DefaultPageChoice::WorkspaceHome),
+        ))
+    });
 
   if props.allow_local {
     let cb = props.close_behavior;
@@ -4140,6 +4203,13 @@ fn tr_setting(zh: &'static str) -> &'static str {
     "页面标题" => "Page Title",
     "粘贴与图片" => "Paste & Images",
     "转存网络图片" => "Rehost Remote Images",
+    "启动时" => "On Startup",
+    "继续之前的操作" => "Continue where you left off",
+    "我的默认页面" => "My default page",
+    "默认页面" => "Default Page",
+    "上次访问的页面" => "Last visited page",
+    "侧边栏中的第一页" => "First page in sidebar",
+    "工作区首页" => "Workspace home",
     "关闭窗口时" => "When Closing Window",
     _ => zh,
   }

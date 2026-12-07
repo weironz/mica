@@ -19,6 +19,7 @@ use crate::{
     self, AiProviderEntry, ApiTokenItem, EditorFontFamily, SettingsCallbacks, SettingsModelsCb,
     SettingsResultCb, SettingsStringCb, SettingsViewProps, UiFontScale,
   },
+  startup_prefs::{DefaultPageChoice, StartupBehavior},
   storage::VaultStore,
   transfer::{self, ArchiveExportFormat},
   usage_stats_view, user_avatar,
@@ -40,6 +41,8 @@ pub struct SettingsCloudOpsCtx {
   pub show_page_title: Signal<bool>,
   pub ai_enabled: Signal<bool>,
   pub rehost_images: Signal<bool>,
+  pub startup_behavior: Signal<StartupBehavior>,
+  pub default_page: Signal<DefaultPageChoice>,
   pub active_origin: Signal<String>,
   pub active_folder_id: Signal<Uuid>,
   pub server_url: Signal<String>,
@@ -255,6 +258,8 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
   props.avatar_busy = avatar_busy;
   props.ai_enabled = ctx.ai_enabled;
   props.rehost_images = ctx.rehost_images;
+  props.startup_behavior = ctx.startup_behavior;
+  props.default_page = ctx.default_page;
   props.trashed_views = ctx.trashed_views;
   props.live_views = ctx.live_views;
 

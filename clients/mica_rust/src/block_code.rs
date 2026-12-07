@@ -12,8 +12,8 @@ use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
   color::Rgba,
-  element::{Align, ElementRef, Placement, element_ref, overlay, text_measurer},
-  geometry::{Bounds, Point, Points, px},
+  element::{Align, ElementRef, Placement, element_ref, overlay, scroll, text_measurer},
+  geometry::{Bounds, Length, Point, Points, px, relative},
   prelude::*,
 };
 use serde_json::Value;
@@ -204,6 +204,29 @@ pub(crate) fn render_code_block_view(
   let code_font = "14px monospace";
   let code_line_h = 22.0_f32;
 
+  let gap_bridge_prev = bridge.clone();
+  let preceded_by_code = computed(move || {
+    gap_bridge_prev.structure_rev_signal().get();
+    let idx = at.index();
+    idx > 0
+      && gap_bridge_prev.with_blocks(|blocks| {
+        blocks.get(idx - 1).is_some_and(|prev| {
+          gap_bridge_prev.block_rev_signal(&prev.id).get();
+          prev.is_code()
+        })
+      })
+  });
+  let gap_bridge = bridge.clone();
+  let followed_by_code = computed(move || {
+    gap_bridge.structure_rev_signal().get();
+    gap_bridge.with_blocks(|blocks| {
+      blocks.get(at.index() + 1).is_some_and(|next| {
+        gap_bridge.block_rev_signal(&next.id).get();
+        next.is_code()
+      })
+    })
+  });
+
   let code_text_box = {
     let layouts_f = layouts.clone();
     let layouts_l = layouts.clone();
@@ -281,16 +304,27 @@ pub(crate) fn render_code_block_view(
       .test_id("code-block-editor")
       .role(AccessibilityRole::Button)
       .label("代码块编辑器")
-      .flex_1()
-      .min_w(px(0.0))
+      .min_w(relative(1.0))
+      .w(move || {
+        if live_wrap.get() {
+          Length::from(relative(1.0))
+        } else {
+          Length::Auto
+        }
+      })
       .min_h(px(code_line_h))
       .relative()
       .cursor(Cursor::Text)
       .on_layout(move |b: &Bounds<Points>| {
-        // Account for `my_2()` (8px) on `node-view-code-block` so row-level
+        // Account for top margin on `node-view-code-block` so row-level
         // cross-block mouse dragging aligns with the exact code line coordinates.
+        let top_margin = if preceded_by_code.get_untracked() {
+          0.0
+        } else {
+          8.0
+        };
         let adjusted = Bounds {
-          origin: point(b.origin.x, px(b.origin.y.0 + 8.0)),
+          origin: point(b.origin.x, px(b.origin.y.0 + top_margin)),
           size: b.size,
         };
         if layouts_f.borrow_mut().update_text_frame(&bid_f, adjusted) {
@@ -719,22 +753,26 @@ pub(crate) fn render_code_block_view(
       .child(dynamic(move || {
         let text_render = live_src.get();
         let (lang_hl, _) = live_lang.get();
-        render_highlighted_code_text(&text_render, &lang_hl, dark_mode).on(EventKind::TextLayout, {
-          let layouts_tl = layouts_l.clone();
-          let bid_tl = bid_l.clone();
-          move |p: &EventPayload| {
-            if let EventPayload::TextLayout(lines) = p
-              && layouts_tl.borrow_mut().update_lines(
-                &bid_tl,
-                lines.clone(),
-                code_font.to_owned(),
-                code_line_h,
-              )
-            {
-              layout_rev.update(|v| *v = v.wrapping_add(1));
+        let wrap = live_wrap.get();
+        render_highlighted_code_text(&text_render, &lang_hl, wrap, dark_mode).on(
+          EventKind::TextLayout,
+          {
+            let layouts_tl = layouts_l.clone();
+            let bid_tl = bid_l.clone();
+            move |p: &EventPayload| {
+              if let EventPayload::TextLayout(lines) = p
+                && layouts_tl.borrow_mut().update_lines(
+                  &bid_tl,
+                  lines.clone(),
+                  code_font.to_owned(),
+                  code_line_h,
+                )
+              {
+                layout_rev.update(|v| *v = v.wrapping_add(1));
+              }
             }
-          }
-        })
+          },
+        )
       }))
   };
 
@@ -773,26 +811,25 @@ pub(crate) fn render_code_block_view(
           )
       },
     ))
-    .child(code_text_box);
+    .child(
+      scroll()
+        .test_id("code-block-scroll")
+        .horizontal()
+        .scrollbar(true)
+        .flex_1()
+        .min_w(px(0.0))
+        .child(code_text_box),
+    );
 
   let layouts_row = layouts;
-  let gap_bridge = bridge.clone();
-  let followed_by_code = computed(move || {
-    gap_bridge.structure_rev_signal().get();
-    gap_bridge.with_blocks(|blocks| {
-      blocks.get(at.index() + 1).is_some_and(|next| {
-        gap_bridge.block_rev_signal(&next.id).get();
-        next.is_code()
-      })
-    })
-  });
   let bid_row = block_id;
 
   view()
     .test_id("node-view-code-block")
     .relative()
     .w_full()
-    .my_2()
+    .mt(move || px(if preceded_by_code.get() { 0.0 } else { 8.0 }))
+    .mb(move || px(if followed_by_code.get() { 0.0 } else { 8.0 }))
     .on_layout(move |b: &Bounds<Points>| {
       layouts_row.borrow_mut().update_row_frame(&bid_row, *b);
     })
@@ -1378,10 +1415,8 @@ pub(crate) fn render_code_block_view(
           .test_id("insert-between-code-blocks")
           .accessibility_label("在代码块之间插入段落")
           .w_full()
-          .h(px(24.0))
-          .items_center()
-          .justify_center()
-          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+          .h(px(10.0))
+          .cursor(Cursor::Text)
           .on_press(move || {
             bridge.dispatch(EditorCommand::InsertEmptyParagraphAfter {
               block_index: live_index(at),
@@ -1389,11 +1424,6 @@ pub(crate) fn render_code_block_view(
             focused_code.set(None);
             bridge.request_focus();
           })
-          .child(
-            text("＋ 插入段落")
-              .text_size(px(11.5))
-              .text_color(move || palette(dark_mode.get()).text_muted),
-          )
       },
     ))
 }
@@ -1423,14 +1453,23 @@ fn plain_code(mut root: Text, text_run: &str, p: &crate::mica_theme::MicaPalette
   root
 }
 
-fn render_highlighted_code_text(code: &str, lang: &str, dark_mode: Signal<bool>) -> Text {
+fn render_highlighted_code_text(
+  code: &str,
+  lang: &str,
+  wrap: bool,
+  dark_mode: Signal<bool>,
+) -> Text {
   let p = palette(dark_mode.get());
   let mut root = text("")
-    .w_full()
     .text_size(px(14.0))
     .line_height(px(22.0))
     .font_family("monospace")
     .text_color(p.text_primary);
+  root = if wrap {
+    root.w_full().whitespace_normal()
+  } else {
+    root.min_w(relative(1.0)).whitespace_nowrap()
+  };
   if code.is_empty() {
     return root;
   }

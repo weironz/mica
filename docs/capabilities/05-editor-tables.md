@@ -16,7 +16,7 @@
 - **`CAP-05-01` 内容自适应列宽**：
   - 未手动拖拽列宽时，根据整张表每列内容的视觉宽度（区分 CJK 宽字符与 ASCII 窄字符，表头略加权）自动分配各列占比：内容少的短列（如「项」「编号」「优先级」）保持紧凑，内容多的长列自动占据更多宽度（例如 2 列键值表自动约 18%/82%），严禁无脑均分导致大面积空白。
   - 若用户在 `model.widths` 中保存了自定义列宽比例，优先尊重用户调整值。
-- **`CAP-05-02` 默认贴合页宽与拖拽超宽横向滚动**：默认创建的任意列数表格（`table_width == 1.0`）一律自适应当前页面内容宽度、不默认超出页面宽度且隐藏横向滚动条；当用户向右拖拽最右侧边缘或把中间列拖超相邻列最小宽而超出页面宽度（`table_width > 1.0`，最高 `4.0` 倍页宽）时，实时开启独立横向滚动并在表格下方展示比例自适应横向滚动条，向左拖回页宽内后自动隐藏。
+- **`CAP-05-02` 自适应页宽与超宽横向滚动**：常规列数表格（`table_width == 1.0` 且 `col_count * 100px <= avail`）默认自适应贴合页面宽度并隐藏横向滚动条；当列数过多导致最小可读总宽超出页面宽度，或用户向右拖拽最右侧边缘/把中间列拖超相邻列最小宽（`table_width > 1.0`，最高 `4.0` 倍页宽）时，实时开启独立横向滚动并在表格底部展示高辨识度的圆角轨道与比例自适应滑块滚动条，向左拖回页宽内后自动隐藏。
   - 手指拖动列分隔线时可预览列宽，松手后保存，随后可在同一张表上再次拖动。提交列宽会重建表格视图，松手回调须先结束本次拖动，再提交文档。
 - **`CAP-05-03` 单元格所见即所得无跳变编辑**：展示态与点击聚焦编辑态共享同一套自动换行富文本渲染（含加粗、斜体、行内代码、删除线、链接、表头加粗与灰底色），仅叠加闪烁光标、浅蓝选区高亮与透明光标锚定 IME 代理；点击多行或表头单元格绝不塌陷为单行、绝不截断、绝不出现白底框或丢粗体，编辑文本时自动偏移保留已有行内 marks。
   - 手机轻点单元格定位光标并进入编辑。双击同一处，拉丁字母连续词整词选中，连续中文按正文规则选取 1–2 个字；可见高亮与原生输入框中可编辑的选区一致。从正在编辑的单元格向上慢滑可滚动页面并收起单元格输入。
@@ -54,7 +54,7 @@
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
 | `CAP-05-01` 内容自适应列宽 | P0 | 全端 | ✅ | `table_view::tests::adaptive_table_column_widths_give_long_content_more_space` |
-| `CAP-05-02` 默认贴合页宽与拖拽超宽横向滚动 | P0 | 全端 | ✅ | `table_view::tests::wide_five_column_table_fits_page_width_by_default_and_overflows_only_after_drag` + `app_flows::regression_table_default_fits_page_live_column_drag_and_right_edge_resize` |
+| `CAP-05-02` 自适应页宽与超宽横向滚动 | P0 | 全端 | ✅ | `table_view::tests::wide_five_column_table_fits_page_width_by_default_and_overflows_only_after_drag` + `app_flows::regression_table_default_fits_page_live_column_drag_and_right_edge_resize` + `app_flows::regression_wide_many_column_table_auto_overflows_with_bottom_scrollbar` |
 | `CAP-05-03` 单元格所见即所得无跳变编辑与 marks 保留 | P0 | 全端 | ✅ | `table_view::tests::splice_cell_marks_preserves_and_shifts_bold_marks_across_edits` + `app_flows::regression_table_wysiwyg_chrome_handles_expand_bars_and_hscroll` |
 | `CAP-05-04` 自由上下左右拖选多单元格 | P0 | 桌面/Web | ✅ | `table_view.rs::render_table_cell` |
 | `CAP-05-05` 多格复制/剪切/清空 | P0 | 桌面/Web | ✅ | `mica-editor::table_model_crud_alignment_navigation_and_area_copy` + `editor_view.rs` |
@@ -72,3 +72,4 @@
 - **2026-11-27（默认贴合页宽、实时列宽跟随与最右边缘拖拽）**：① 移除 4+/5+ 列表格默认撑超页面宽度的强行扩展，默认一律按 `avail` 贴合页面宽度；② 扩展 `TableModel::table_width` 支持 `0.15..=4.0` 倍率并新增单步原子 `TableOp::SetLayout`，根治旧版像素值与 `clamp(0.15, 1.0)` 错配导致最右边缘拖拽完全无效的缺陷；③ 将 `resize_layer` 移至 `middle_row` 并预留 4px 右缘命中区，结合 `live_col_pxs` 响应式信号实现拖动中 60fps 实时重排内容与横向滚动条显隐，补齐单元及 `drag_and_hold` 端到端回归测试。
 - **2026-12-01**（#197）移动 Web 提交列宽后可继续编辑。浏览器回归使用真实触摸事件连续调宽、调窄同一分隔线，并检查列宽和运行时异常。
 - **2026-12-02** 移动 Web 的单元格沿用正文触摸连击计数。窄屏浏览器回归分别检查英文词和中文词的可见高亮、原生输入焦点和 UTF-16 选区。
+- **2026-12-07**（#205，`CAP-05-02`）列数过多或窄屏下按最小可读列宽（`100px/列`）自动触发超宽横向滚动，同时抬高中间列分隔线拖拽最小列宽下限并在表格底部提供带清晰浅/深色轨道与圆角比例滑块的横向滚动条；新增 10 列表格无头回归测试 `regression_wide_many_column_table_auto_overflows_with_bottom_scrollbar`。

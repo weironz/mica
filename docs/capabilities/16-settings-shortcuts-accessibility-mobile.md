@@ -20,8 +20,9 @@
   - 其他：**AI 服务商**、**诊断**（仅桌面端）
   - 底部固定「关于 v<ver>」弹窗入口。更新状态独占一行，检查、安装、关闭按钮在下方靠右排列。按钮文字水平和垂直居中，窄窗口中按钮可换行。
   - 「扩展」列出本设备安装的包、版本、启用状态及可用贡献。用户可从设备文件导入扩展包，桌面开发者也可选本地目录。卸载时选择保留或清除插件私有设置；用户笔记继续保留。启用后按平台登记贡献。在权限面板按工作区和贡献授权或撤回，支持限制到文件夹。插件可声明开关、选项、整数和文本设置，宿主验证字段并按设备保存。精选目录在替换前校验签名和权限增量，可在设置回滚或用启动恢复入口停用执行模块。[各平台实测](../plans/plugin-system-v1-tasks.md)
-- **`CAP-16-02` 外观设置与实时预览**：
+- **`CAP-16-02` 外观设置、启动行为与实时预览**：
   - 支持语言（跟随系统 / 中文 / English）、主题（跟随系统 / 浅色 / 深色）、界面字号（小 / 标准 / 大）、页面宽度 11 档滑块与重置、正文字号（`13..22px`）、正文字体（系统默认 / Serif / Mono）、格式工具栏开关、页面标题开关。
+  - 支持「启动时」（`继续之前的操作` 默认 / `我的默认页面`）与「默认页面」（`上次访问的页面` 默认 / `侧边栏中的第一页` / `工作区首页`）偏好设置，按来源与工作区持久化上次工作区、已打开标签页及上次访问页面，跨重启与工作区切换一致生效。
   - 提供实时 `MicaAppearancePreview` 预览卡直观反馈排版变化。
 - **`CAP-16-03` 统一主题色板**：浅色纸感底色与深色护眼色板（如 `surface_overlay=#252525`、`code_bg=#202020`、`accent=#4C8DF6`、`favorite_amber=#F5B400`、`copy_done=#16A34A`、5 色 Callout 与 6 色代码高亮 Token）在主界面、白板、Mermaid、公式、灯箱之间保持高度一致。
   - 在「设置 → 扩展」导入并启用主题包，再到「外观 → 扩展主题」试用。试用即时改变界面，取消或离开外观页恢复原主题。点「应用主题」才保存选择，重启后继续使用。停用、卸载正在使用的包或点击「恢复内置主题」都会回到内置外观。
@@ -54,7 +55,7 @@
 
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| `CAP-16-01` / `02` / `03` 10 标签设置中心、多端自适应与色板 | P0 | 全端 | ✅ | `settings_view::tests` + `usage_stats_view::tests` + `app_flows::regression_usage_statistics_dashboard_and_live_updates` + `wave2_settings_tests::regression_settings_mobile_responsive_layout_shows_full_width_detail_pane` + `wave2_settings_tests::regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions` + `storage::tests::prefs_round_trip_and_persist_to_json_file` |
+| `CAP-16-01` / `02` / `03` 10 标签设置中心、启动偏好、多端自适应与色板 | P0 | 全端 | ✅ | `settings_view::tests` + `startup_prefs::tests` + `usage_stats_view::tests` + `app_flows::startup_preferences_remember_last_page_and_respect_default_page_settings` + `app_flows::regression_usage_statistics_dashboard_and_live_updates` + `wave2_settings_tests::regression_settings_mobile_responsive_layout_shows_full_width_detail_pane` + `wave2_settings_tests::regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions` + `storage::tests::prefs_round_trip_and_persist_to_json_file` |
 | `CAP-16-04` 快捷键体系、`Ctrl+滚轮` 全局缩放与设置页清单 | P0 | 桌面/Web | ✅ | [docs/features/shortcuts.md](../features/shortcuts.md) + `zoom_controller::tests::snap_zoom_clamps_and_quantizes_to_five_percent_steps` + `app_flows::regression_ctrl_wheel_and_shortcuts_zoom_within_bounds` + `app_flows::regression_escape_closes_settings_and_layered_about_modal` |
 | `CAP-16-05` 移动端 `<768px` 抽屉、`<640px` 溢出菜单与 `<720px` 横滑工具栏 | P1 | 移动端/窄屏 | ✅ | `responsive_shell.rs` + `app_flows::regression_narrow_viewport_drawers_and_touch_bar` + `app_flows::regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_more_menu` |
 | `CAP-16-06` 触摸选区、水滴手柄、操作栏与复制后自动收起 | P1 | 移动端/Web | ✅ | `touch_selection::tests` + `app_flows::regression_narrow_viewport_drawers_and_touch_bar` + `on_long_press` / `touch-handle-start` / `touch-handle-end` |
@@ -64,6 +65,7 @@
 
 ## 演进记录
 
+- **2026-12-07**（#206，`CAP-16-02`）：新增 `startup_prefs.rs` 并在设置页「外观」提供「启动时」（继续之前的操作 / 我的默认页面）与「默认页面」（上次访问的页面 / 侧边栏中的第一页 / 工作区首页）选项，按来源和工作区持久化上次工作区、标签页及上次访问页面，修复每次重启都固定落回侧栏第一页的问题；新增跨进程重启无头回归测试 `startup_preferences_remember_last_page_and_respect_default_page_settings` 与 3 项单元测试。
 - **2026-12-03 · ARM64 启动**：原生端从 Android 应用上下文读取私有目录，沿用原有笔记库路径。升级测试记录实际运行的 ABI，并在 ARM64 程序上验证笔记能够写入并在重启后读回。
 
 - **2026-12-03 · Android 系统栏**：顶部按钮、侧栏和弹窗避让状态栏、导航栏与屏幕切口。旋转屏幕或弹出输入法时重新计算编辑区，键盘覆盖底部导航时仅扣除实际遮挡高度。

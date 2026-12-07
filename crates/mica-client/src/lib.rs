@@ -32,8 +32,8 @@ pub use cache_origin::{
 pub use claim::{ClaimTracker, SessionClaim, WorldOrigin};
 pub use mica_plugin_protocol as plugins;
 pub use net::{
-  TransferViewsReport, TransferViewsRequest, UploadedFile, build_avatar_url, build_file_blob_url,
-  download_url_bytes, parse_mica_blob_link, sha256_hex,
+  CloneViewReport, TransferViewsReport, TransferViewsRequest, UploadedFile, build_avatar_url,
+  build_file_blob_url, download_url_bytes, parse_mica_blob_link, sha256_hex,
 };
 pub use protocol::ApiEndpoints;
 pub use runtime::MicaClientRuntime;

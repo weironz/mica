@@ -292,6 +292,36 @@ fn percent_encode_path_segment(seg: &str) -> String {
   out
 }
 
+/// Summary returned by `POST /api/workspaces/{ws}/views/{view}/clone`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CloneViewReport {
+  pub new_root_view_id: Option<Uuid>,
+  pub new_name: String,
+  pub documents: usize,
+  pub folders: usize,
+  pub dry_run: bool,
+}
+
+fn parse_clone_view_report(raw: &str) -> Result<CloneViewReport, String> {
+  let val: Value = serde_json::from_str(raw).map_err(|e| format!("invalid clone JSON: {e}"))?;
+  let new_root_view_id = val
+    .get("new_root_view_id")
+    .and_then(Value::as_str)
+    .and_then(|s| Uuid::parse_str(s).ok());
+  let new_name = val
+    .get("new_name")
+    .and_then(Value::as_str)
+    .unwrap_or("")
+    .to_string();
+  Ok(CloneViewReport {
+    new_root_view_id,
+    new_name,
+    documents: val.get("documents").and_then(Value::as_u64).unwrap_or(0) as usize,
+    folders: val.get("folders").and_then(Value::as_u64).unwrap_or(0) as usize,
+    dry_run: val.get("dry_run").and_then(Value::as_bool).unwrap_or(false),
+  })
+}
+
 /// Request payload for `POST /api/workspaces/{ws}/views/batch-transfer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferViewsRequest {
@@ -1274,6 +1304,29 @@ impl CloudConnector {
       )
       .await?;
     parse_transfer_views_report(&body)
+  }
+
+  /// Duplicate a view (and its live subtree, if a folder) inside the same cloud
+  /// workspace (`POST /api/workspaces/{ws}/views/{view}/clone`).
+  pub async fn clone_view(
+    &self,
+    workspace_id: Uuid,
+    view_id: Uuid,
+    parent_view_id: Option<Uuid>,
+    name: Option<&str>,
+  ) -> Result<CloneViewReport, String> {
+    let body = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace_id}/views/{view_id}/clone"),
+        &json!({
+          "parent_view_id": parent_view_id,
+          "name": name,
+          "dry_run": false,
+        }),
+        API_TIMEOUT_SECS.max(60),
+      )
+      .await?;
+    parse_clone_view_report(&body)
   }
 
   /// Register a new account via `POST /api/auth/register`.
@@ -3771,6 +3824,43 @@ mod tests {
         "da_req: {da_req}"
       );
       assert!(da_req.contains("\"confirm-pass\""), "da_req: {da_req}");
+    });
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn clone_view_posts_to_clone_endpoint_and_parses_report() {
+    block_on_test(async {
+      let ws_id = Uuid::new_v4();
+      let view_id = Uuid::new_v4();
+      let new_root = Uuid::new_v4();
+      let expected_body = serde_json::json!({
+        "new_root_view_id": new_root,
+        "new_name": "测试页 (副本)",
+        "documents": 1,
+        "folders": 0,
+        "dry_run": false,
+      })
+      .to_string();
+      let (conn, _, handle) = mock_conn("200 OK", &expected_body, true);
+      let report = conn
+        .clone_view(ws_id, view_id, None, Some("测试页 (副本)"))
+        .await
+        .unwrap();
+      let req = handle.join().unwrap();
+      assert!(
+        req.starts_with(&format!(
+          "POST /api/workspaces/{ws_id}/views/{view_id}/clone "
+        )),
+        "unexpected request: {req}"
+      );
+      assert!(
+        req.contains("测试页 (副本)"),
+        "request body missing name: {req}"
+      );
+      assert_eq!(report.new_root_view_id, Some(new_root));
+      assert_eq!(report.new_name, "测试页 (副本)");
+      assert_eq!(report.documents, 1);
     });
   }
 }
