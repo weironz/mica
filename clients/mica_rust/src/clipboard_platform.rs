@@ -10,6 +10,59 @@
 
 use std::path::Path;
 
+#[cfg(target_os = "windows")]
+mod windows_clipboard_lock {
+  use std::ffi::c_void;
+  use std::sync::{Mutex, MutexGuard};
+
+  #[link(name = "user32")]
+  unsafe extern "system" {
+    fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
+    fn CloseClipboard() -> i32;
+  }
+
+  /// Process-wide serialization for Win32 clipboard access.
+  ///
+  /// `OpenClipboard(NULL)` binds the open clipboard to the current *process* rather
+  /// than the calling thread, and `user32!GetClipboardData` mutates process-global
+  /// client-side handle wrappers. Without mutual exclusion across threads in the
+  /// same process (e.g. background image copy vs UI paste, or parallel headless
+  /// tests), concurrent `OpenClipboard`/`GetClipboardData`/`CloseClipboard` calls
+  /// corrupt the process heap (`STATUS_HEAP_CORRUPTION 0xC0000374`).
+  static WINDOWS_CLIPBOARD_LOCK: Mutex<()> = Mutex::new(());
+
+  pub(super) struct WindowsClipboardSession {
+    _guard: MutexGuard<'static, ()>,
+  }
+
+  impl WindowsClipboardSession {
+    pub(super) fn open() -> Option<Self> {
+      let guard = WINDOWS_CLIPBOARD_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+      // Retry briefly when Windows clipboard history (Win+V), antivirus, or the
+      // preceding `nsh-platform-windows` text/image read momentarily holds the lock.
+      for _ in 0..8 {
+        if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+          return Some(Self { _guard: guard });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(8));
+      }
+      None
+    }
+  }
+
+  impl Drop for WindowsClipboardSession {
+    fn drop(&mut self) {
+      // CloseClipboard runs in Drop::drop *before* `_guard` is dropped, so the
+      // mutex stays held until the OS clipboard handle is fully released.
+      unsafe {
+        let _ = CloseClipboard();
+      }
+    }
+  }
+}
+
 /// Reads Windows clipboard `HTML Format` (`CF_HTML`) when present and slices it
 /// down to the selected HTML fragment. Returns `None` on non-Windows platforms
 /// or when no valid `CF_HTML` payload is on the clipboard.
@@ -26,9 +79,7 @@ pub fn read_windows_cf_html(expected_text: &str) -> Option<String> {
   unsafe extern "system" {
     fn RegisterClipboardFormatW(lpsz_format: *const u16) -> u32;
     fn IsClipboardFormatAvailable(format: u32) -> i32;
-    fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
     fn GetClipboardData(u_format: u32) -> *mut c_void;
-    fn CloseClipboard() -> i32;
   }
 
   #[link(name = "kernel32")]
@@ -48,19 +99,7 @@ pub fn read_windows_cf_html(expected_text: &str) -> Option<String> {
     if fmt == 0 || IsClipboardFormatAvailable(fmt) == 0 {
       return None;
     }
-    // Retry briefly when Windows clipboard history (Win+V), antivirus, or the
-    // preceding `nsh-platform-windows` text/image read momentarily holds the lock.
-    let mut opened = false;
-    for _ in 0..8 {
-      if OpenClipboard(std::ptr::null_mut()) != 0 {
-        opened = true;
-        break;
-      }
-      std::thread::sleep(std::time::Duration::from_millis(8));
-    }
-    if !opened {
-      return None;
-    }
+    let _session = windows_clipboard_lock::WindowsClipboardSession::open()?;
 
     let text_matches = if expected_text.is_empty() {
       true
@@ -113,7 +152,7 @@ pub fn read_windows_cf_html(expected_text: &str) -> Option<String> {
         }
       }
     };
-    let _ = CloseClipboard();
+    drop(_session);
     let bytes = raw_bytes?;
     let text = String::from_utf8_lossy(&bytes);
     extract_cf_html_fragment(&text)
@@ -691,10 +730,8 @@ fn write_windows_clipboard_image(png: Option<&[u8]>, dib: Option<&[u8]>) -> bool
   #[link(name = "user32")]
   unsafe extern "system" {
     fn RegisterClipboardFormatW(lpsz_format: *const u16) -> u32;
-    fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
     fn EmptyClipboard() -> i32;
     fn SetClipboardData(u_format: u32, h_mem: *mut c_void) -> *mut c_void;
-    fn CloseClipboard() -> i32;
   }
 
   #[link(name = "kernel32")]
@@ -712,19 +749,10 @@ fn write_windows_clipboard_image(png: Option<&[u8]>, dib: Option<&[u8]>) -> bool
   let png_name: Vec<u16> = "PNG".encode_utf16().chain(std::iter::once(0)).collect();
   unsafe {
     let png_fmt = RegisterClipboardFormatW(png_name.as_ptr());
-    let mut opened = false;
-    for _ in 0..8 {
-      if OpenClipboard(std::ptr::null_mut()) != 0 {
-        opened = true;
-        break;
-      }
-      std::thread::sleep(std::time::Duration::from_millis(8));
-    }
-    if !opened {
+    let Some(_session) = windows_clipboard_lock::WindowsClipboardSession::open() else {
       return false;
-    }
+    };
     if EmptyClipboard() == 0 {
-      let _ = CloseClipboard();
       return false;
     }
 
@@ -757,7 +785,6 @@ fn write_windows_clipboard_image(png: Option<&[u8]>, dib: Option<&[u8]>) -> bool
     if let Some(d) = dib {
       wrote_any |= put_fmt(CF_DIB, d);
     }
-    let _ = CloseClipboard();
     wrote_any
   }
 }
@@ -856,5 +883,22 @@ mod tests {
     assert!(t_out_png.is_some());
     let t_dib = t_out_dib.expect("transparent CF_DIB");
     assert_eq!(&t_dib[40..44], &[0xFF, 0xFF, 0xFF, 0xFF]);
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn concurrent_windows_cf_html_reads_are_serialized_without_heap_corruption() {
+    let handles: Vec<_> = (0..12)
+      .map(|i| {
+        std::thread::spawn(move || {
+          for j in 0..25 {
+            let _ = read_windows_cf_html(&format!("probe-{i}-{j}"));
+          }
+        })
+      })
+      .collect();
+    for handle in handles {
+      handle.join().expect("worker thread must not panic");
+    }
   }
 }
