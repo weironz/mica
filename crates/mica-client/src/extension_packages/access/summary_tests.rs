@@ -1,5 +1,5 @@
 use super::*;
-use crate::extension_packages::tests::{Temp, run};
+use crate::extension_packages::tests::Temp;
 use mica_api_types::View;
 use serde_json::json;
 
@@ -69,6 +69,7 @@ fn page_summaries_sqlite_keeps_unknown_historical_dates_and_real_cloud_dates() {
 #[test]
 fn page_summaries_host_rechecks_scopes_after_move_click_and_revoke() {
   use crate::extension_packages::access::AccessContext;
+  use crate::extension_packages::tests::run;
   use crate::{ClaimTracker, WorldOrigin};
   use base64::Engine;
   let root = Temp::new();
