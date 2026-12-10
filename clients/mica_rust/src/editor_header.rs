@@ -815,7 +815,35 @@ pub(crate) fn editor_header_view(
           move || !reading_mode.get() && show_format_bar.get() && header_single_row.get(),
           {
             let fb = fmt_bar_inline.clone();
-            move || fb()
+            move || {
+              view()
+                .flex_shrink_0()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                  view()
+                    .test_id("ed-format-bar-inline")
+                    .flex_shrink_0()
+                    .h(px(32.0))
+                    .px(px(4.0))
+                    .flex_row()
+                    .items_center()
+                    .rounded(px(8.0))
+                    .bg(move || palette(dark_mode.get()).surface_sunken)
+                    .border_1()
+                    .border_color(move || palette(dark_mode.get()).border_subtle)
+                    .child(fb()),
+                )
+                .child(
+                  view()
+                    .test_id("ed-header-toolbar-sep")
+                    .flex_shrink_0()
+                    .w(px(1.0))
+                    .h(px(20.0))
+                    .bg(move || palette(dark_mode.get()).border_normal),
+                )
+            }
           },
         ))
         .child(

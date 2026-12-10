@@ -1380,11 +1380,15 @@ fn regression_header_sync_status_fixed_width_and_floating_toast() {
     "ed-sync-status must have fixed 28px width, got {status_w_before}"
   );
   let (bold_x_before, bold_y_before, _) = node_rect(&app, "ed-bold");
+  let (sep_x, _, sep_w) = node_rect(&app, "ed-header-toolbar-sep");
   assert!(
     (bold_y_before - status_y_before).abs() < 8.0,
     "ed-bold must be inlined on the single-row header before testing (bold_y={bold_y_before}, status_y={status_y_before})"
   );
-
+  assert!(
+    sep_w > 0.0 && bold_x_before < sep_x && sep_x < status_x_before,
+    "visual separator must sit between inline format bar and right page actions (bold_x={bold_x_before}, sep_x={sep_x}, status_x={status_x_before})"
+  );
   // Trigger a transient status flash; it must surface as a floating toast without
   // shifting the fixed-width sync icon or horizontal format toolbar position.
   app.press("id:ed-copy-path").unwrap();
