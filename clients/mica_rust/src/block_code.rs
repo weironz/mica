@@ -255,6 +255,7 @@ pub(crate) fn render_code_block_view(
     let last_ptr_touch_code_lp = env.last_pointer_is_touch;
     let touch_sel_code_press = env.touch_selection_active;
     let touch_sel_code_lp = env.touch_selection_active;
+    let touch_lp_drag_code = env.touch_long_press_drag.clone();
     let tap_tracker_code_down = env.touch_tap_tracker.clone();
     let tap_tracker_code_press = env.touch_tap_tracker.clone();
     let pending_code_touch_tap: Rc<RefCell<Option<crate::touch_selection::PendingTouchTap>>> =
@@ -414,10 +415,12 @@ pub(crate) fn render_code_block_view(
         let idx = live_index(at);
         let (ws, we) = crate::touch_selection::touch_word_bounds(&text_code_lp, off);
         if we > ws {
-          let sel =
-            DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
+          let ws_pos = DocPosition::new(idx, ws);
+          let we_pos = DocPosition::new(idx, we);
+          let sel = DocSelection::from_positions(ws_pos, we_pos);
           touch_sel_code_lp.set(true);
           br_code_lp.set_selection(sel);
+          touch_lp_drag_code.arm(ws_pos, we_pos, (0.0, 0.0));
         }
       })
       .on_press(move || {

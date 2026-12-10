@@ -134,6 +134,7 @@ export async function mobileEditorGestures(page, cdp, drag) {
     const other = table.locator('[data-testid^="table-cell-"][data-testid$="-1-1"]').first();
     await doubleTapCellWord(page, other, '中文');
     const divider = table.locator('[data-testid^="table-col-resize-"][data-testid$="-1"]').first();
+    await scrollWithoutIme(page, cdp, drag, divider);
     for (const delta of [35, -20]) {
       await divider.evaluate((el) => el.scrollIntoView({ block: 'center' }));
       const before = (await cell.boundingBox()).width;

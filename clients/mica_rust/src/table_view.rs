@@ -29,7 +29,7 @@ use mica_editor::{
 };
 use nsh_base::{ScrollbarMode, button, scrollbar};
 use nsh_core::{
-  SubmitBehavior, TextLine, TouchEvent, TouchPhase,
+  PanActivation, SubmitBehavior, TextLine, TouchEvent, TouchPhase,
   color::Rgba,
   element::{
     Align, Composition, ElementRef, EventKind, EventPayload, Placement, PointerEvents, Selection,
@@ -784,6 +784,11 @@ pub(crate) fn render_table_block_view(
 
   for c in 1..=col_count {
     let br_r = bridge.clone();
+    let start_down_x: Rc<Cell<Option<f32>>> = Rc::new(Cell::new(None));
+    let start_down_x_touch = start_down_x.clone();
+    let start_down_x_grant = start_down_x.clone();
+    let start_down_x_rel = start_down_x.clone();
+    let start_down_x_term = start_down_x;
 
     resize_layer = resize_layer.child(
       view()
@@ -805,14 +810,46 @@ pub(crate) fn render_table_block_view(
             hovered_resize_col.set(None);
           }
         })
-        .claim_touches(TouchClaim::on_start())
+        .on_touch(move |e: &TouchEvent| match e.phase {
+          TouchPhase::Start => {
+            if let Some(pt) = e
+              .points
+              .iter()
+              .find(|p| p.changed)
+              .or_else(|| e.points.first())
+            {
+              start_down_x_touch.set(Some(f32::from(pt.page.x)));
+            }
+          }
+          TouchPhase::End | TouchPhase::Cancel => {
+            start_down_x_touch.set(None);
+          }
+          _ => {}
+        })
+        // Require intentional horizontal travel (`>10px` horizontally before `>6px`
+        // vertically) so vertical page scrolling over a table never hijacks or
+        // accidentally drags an inner column divider (`#207`). On Web this also
+        // marks the divider with `touch-action: pan-y` for native compositor scroll.
+        .claim_touches(TouchClaim::on_pan(PanActivation::horizontal(
+          px(10.0),
+          px(6.0),
+        )))
         .keep_touches(true)
         .on_responder_grant(move |e: &ResponderEvent| {
           let start_col_pxs = live_col_pxs.get_untracked();
+          let start_page_x = start_down_x_grant
+            .get()
+            .unwrap_or_else(|| f32::from(e.page.x));
+          let avail = (viewport_w.get_untracked() - LEFT_GUTTER_PX - RIGHT_ADD_W_PX).max(240.0);
+          let min_col_px = (avail / col_count as f32).clamp(48.0, 72.0);
+          let max_grid_w = (avail * MAX_TABLE_WIDTH_FACTOR).max(avail);
+          let dx = f32::from(e.page.x) - start_page_x;
+          let current_col_pxs =
+            compute_live_column_drag(&start_col_pxs, c, dx, min_col_px, max_grid_w);
           live_drag.set(Some(LiveResizeDrag {
             divider_col: c,
-            start_page_x: f32::from(e.page.x),
-            current_col_pxs: start_col_pxs.clone(),
+            start_page_x,
+            current_col_pxs,
             start_col_pxs,
           }));
         })
@@ -829,6 +866,7 @@ pub(crate) fn render_table_block_view(
           live_drag.set(Some(drag));
         })
         .on_responder_release(move |e: &ResponderEvent| {
+          start_down_x_rel.set(None);
           let Some(drag) = live_drag.get_untracked() else {
             return;
           };
@@ -864,6 +902,7 @@ pub(crate) fn render_table_block_view(
           );
         })
         .on_responder_terminate(move |_: &ResponderEvent| {
+          start_down_x_term.set(None);
           live_drag.set(None);
         })
         .child(

@@ -455,8 +455,8 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     await page.waitForTimeout(250);
     const mobileCopied = await page.evaluate(() => navigator.clipboard.readText());
     assert(
-      mobileCopied.length >= 2 && /[中文触摸选区测试段落OmegaDragTail]/.test(mobileCopied),
-      `mobile touch selection + handle drag must copy selected prose; got: ${JSON.stringify(mobileCopied)}`,
+      mobileCopied.length >= 4 && /[中文触摸选区测试段落OmegaDragTail]/.test(mobileCopied),
+      `mobile touch selection + handle drag must expand beyond initial 2-char word; got: ${JSON.stringify(mobileCopied)}`,
     );
     console.log(`    Mobile touch long-press + handle drag copied: ${JSON.stringify(mobileCopied)}`);
     await mobileEditorGestures(page, cdp, touchDrag);

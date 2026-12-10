@@ -307,15 +307,31 @@ pub fn schedule_touch_handles_update(
   bridge: &MicaDocumentBridge,
   layouts: &Rc<RefCell<VisibleLayoutCache>>,
   paper_ref: ElementRef,
+  page_width: f32,
   sel: DocSelection,
+  keep_collapsed: bool,
   anchors: Signal<crate::touch_selection::TouchHandleAnchors>,
 ) {
-  if sel.is_collapsed() {
+  thread_local! {
+    static TOUCH_HANDLES_GEN: Cell<u64> = const { Cell::new(0) };
+  }
+  let seq = TOUCH_HANDLES_GEN.with(|c| {
+    let next = c.get().wrapping_add(1);
+    c.set(next);
+    next
+  });
+  if sel.is_collapsed() && !keep_collapsed {
     anchors.set(crate::touch_selection::TouchHandleAnchors::default());
     return;
   }
   let start_p = sel.start_pos();
   let end_p = sel.end_pos();
+  let collapsed = sel.is_collapsed();
+  let fallback_w = if crate::page_width::is_full_width(page_width) {
+    820.0
+  } else {
+    (page_width - 48.0).max(200.0)
+  };
 
   struct HandleEndpointRef {
     row_ref: Option<ElementRef>,
@@ -335,28 +351,34 @@ pub fn schedule_touch_handles_update(
       .unwrap_or_default();
     let b_len = utf16_len(&block_text);
     let local_pt = cache.blocks.get(&bid).and_then(|info| {
+      let font = if info.font.is_empty() {
+        "16px sans-serif"
+      } else {
+        info.font.as_str()
+      };
+      let lh = info.line_height.max(24.0);
+      let lines = cache.resolve_lines_cached(&bid, &block_text, fallback_w, font, lh, &measure);
+      if collapsed || (start_p.node != end_p.node && !is_start && end_p.offset == 0) {
+        let (cx, cy, ch) = caret_rect_for_offset(&lines, pos.offset, font, lh, &measure);
+        return Some((cx, cy + ch));
+      }
       let (s_u16, e_u16) = if start_p.node == end_p.node {
         (start_p.offset, end_p.offset)
       } else if is_start {
         (start_p.offset, b_len.max(start_p.offset.saturating_add(1)))
       } else {
-        (0, end_p.offset.max(1))
+        (0, end_p.offset)
       };
-      let lines = resolve_lines_for_block(
-        Some(info),
-        &block_text,
-        760.0,
-        &info.font,
-        info.line_height.max(24.0),
-        &measure,
-      );
-      let rects =
-        selection_rects_for_range(&lines, s_u16, e_u16, &info.font, info.line_height, &measure);
-      if is_start {
+      let rects = selection_rects_for_range(&lines, s_u16, e_u16, font, lh, &measure);
+      let from_rect = if is_start {
         rects.first().map(|&(rx, ry, _, rh)| (rx, ry + rh))
       } else {
         rects.last().map(|&(rx, ry, rw, rh)| (rx + rw, ry + rh))
-      }
+      };
+      from_rect.or_else(|| {
+        let (cx, cy, ch) = caret_rect_for_offset(&lines, pos.offset, font, lh, &measure);
+        Some((cx, cy + ch))
+      })
     });
     Some(HandleEndpointRef {
       row_ref,
@@ -368,22 +390,61 @@ pub fn schedule_touch_handles_update(
   let start_ep = endpoint_info(start_p, true);
   let end_ep = endpoint_info(end_p, false);
 
+  // Queue all measurements up front so they resolve in a single layout commit
+  // instead of 3 sequential async round-trips.
+  let pm_fut = paper_ref.measure();
+  let start_t_fut = start_ep
+    .as_ref()
+    .and_then(|e| e.text_ref)
+    .map(|r| r.measure());
+  let start_r_fut = start_ep
+    .as_ref()
+    .and_then(|e| e.row_ref)
+    .map(|r| r.measure());
+  let end_t_fut = end_ep
+    .as_ref()
+    .and_then(|e| e.text_ref)
+    .map(|r| r.measure());
+  let end_r_fut = end_ep.as_ref().and_then(|e| e.row_ref).map(|r| r.measure());
+  let start_local = start_ep.as_ref().and_then(|e| e.local_pt);
+  let end_local = end_ep.as_ref().and_then(|e| e.local_pt);
+
   spawn(async move {
-    let Some(pm) = paper_ref.measure().await else {
+    let Some(pm) = pm_fut.await else {
       return;
     };
+    if TOUCH_HANDLES_GEN.with(Cell::get) != seq {
+      return;
+    }
     let vw = pm.frame.size.width.0.max(200.0);
     let vh = pm.frame.size.height.0.max(120.0);
 
-    let resolve_ep = async |ep: Option<HandleEndpointRef>, is_start: bool| -> Option<(f32, f32)> {
-      let HandleEndpointRef {
-        row_ref,
-        text_ref,
-        local_pt,
-      } = ep?;
-      let (ex, ey) = if let Some(tref) = text_ref
-        && let Some(tm) = tref.measure().await
-      {
+    let st_m = match start_t_fut {
+      Some(f) => f.await,
+      None => None,
+    };
+    let sr_m = match start_r_fut {
+      Some(f) => f.await,
+      None => None,
+    };
+    let et_m = match end_t_fut {
+      Some(f) => f.await,
+      None => None,
+    };
+    let er_m = match end_r_fut {
+      Some(f) => f.await,
+      None => None,
+    };
+    if TOUCH_HANDLES_GEN.with(Cell::get) != seq {
+      return;
+    }
+
+    let resolve_ep = |tm: Option<nsh_core::Measurement>,
+                      rm: Option<nsh_core::Measurement>,
+                      local_pt: Option<(f32, f32)>,
+                      is_start: bool|
+     -> Option<(f32, f32)> {
+      let (ex, ey) = if let Some(tm) = tm {
         let bx = tm.page.x.0 - pm.page.x.0;
         let by = tm.page.y.0 - pm.page.y.0;
         match local_pt {
@@ -391,9 +452,8 @@ pub fn schedule_touch_handles_update(
           None if is_start => (bx, by + tm.frame.size.height.0.min(28.0)),
           None => (bx + tm.frame.size.width.0, by + tm.frame.size.height.0),
         }
-      } else if let Some(rref) = row_ref
-        && let Some(rm) = rref.measure().await
-      {
+      } else {
+        let rm = rm?;
         let bx = rm.page.x.0 - pm.page.x.0;
         let by = rm.page.y.0 - pm.page.y.0;
         if is_start {
@@ -404,8 +464,6 @@ pub fn schedule_touch_handles_update(
             by + rm.frame.size.height.0,
           )
         }
-      } else {
-        return None;
       };
       if ey < -12.0 || ey > vh + 12.0 {
         return None;
@@ -413,8 +471,8 @@ pub fn schedule_touch_handles_update(
       Some((ex.clamp(8.0, (vw - 8.0).max(8.0)), ey.clamp(0.0, vh)))
     };
 
-    let start = resolve_ep(start_ep, true).await;
-    let end = resolve_ep(end_ep, false).await;
+    let start = resolve_ep(st_m, sr_m, start_local, true);
+    let end = resolve_ep(et_m, er_m, end_local, false);
     anchors.set(crate::touch_selection::TouchHandleAnchors { start, end });
   });
 }

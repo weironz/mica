@@ -104,6 +104,104 @@ fn regression_narrow_viewport_drawers_and_touch_bar() {
 }
 
 #[test]
+fn regression_mobile_touch_drag_selection_follows_finger_right_and_down_without_jumping() {
+  use nsh_core::geometry::point;
+  use nsh_testing::DragOptions;
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(390.0), px(844.0));
+  config.environment.os = nsh_core::platform::Os::Ios;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:toggle-sidebar-btn").unwrap();
+  app.wait_for("id:new-page-btn").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  if app.press("id:mobile-left-drawer-backdrop").is_ok() {
+    app.settle();
+  }
+
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = concat!(
+    "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda.\n\n",
+    "泰国算力交付清单第二段测试文本，继续向右延伸选择内容验证不跳回。\n\n",
+    "第三段跨行继续向下拖动选择验证端点紧跟手指位置平滑扩展。\n\n",
+    "第四段尾部段落确保选区手柄有充足向下扩展空间。"
+  )
+  .into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:block-text-0").unwrap();
+  app.wait_for("id:block-text-3").unwrap();
+  app.settle();
+
+  let bounds_of = |app: &Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("{tid} must exist in layout tree"))
+      .bounds
+  };
+
+  // 1. Long-press on prose and immediately drag right + down WITHOUT lifting
+  //    finger (#171): selection must expand smoothly from pressed word across
+  //    wrapped lines and into the next paragraph.
+  app
+    .drag(
+      "id:block-text-0",
+      point(px(60.0), px(30.0)),
+      DragOptions::default().hold(Duration::from_millis(600)),
+    )
+    .unwrap();
+  app.wait_for("id:touch-selection-bar").unwrap();
+  app.wait_for("id:touch-handle-start").unwrap();
+  app.wait_for("id:touch-handle-end").unwrap();
+  app.settle();
+
+  let start_b1 = bounds_of(&app, "touch-handle-start");
+  let end_b1 = bounds_of(&app, "touch-handle-end");
+  assert!(
+    end_b1.origin.y.0 > start_b1.origin.y.0 + 16.0,
+    "long-press + downward drag must extend selection across lines/blocks: start={start_b1:?}, end={end_b1:?}"
+  );
+
+  // 2. Dragging `touch-handle-end` further right/down must follow the finger
+  //    continuously without jumping back, and crossing `touch-handle-start`
+  //    must NEVER unmount the handles mid-drag.
+  app
+    .drag_and_hold(
+      "id:touch-handle-end",
+      point(px(20.0), px(72.0)),
+      DragOptions::default(),
+    )
+    .unwrap();
+  app.settle();
+  let end_b2 = bounds_of(&app, "touch-handle-end");
+  assert!(
+    end_b2.origin.y.0 > end_b1.origin.y.0 + 30.0,
+    "dragging end handle down must extend selection across paragraphs without jumping back: before={end_b1:?}, after={end_b2:?}"
+  );
+  app.drop_held().unwrap();
+  app.wait_for("id:touch-selection-bar").unwrap();
+
+  // Crossing past the start anchor mid-drag must keep handles mounted (never aborting drag).
+  app
+    .drag_and_hold(
+      "id:touch-handle-end",
+      point(px(-140.0), px(-90.0)),
+      DragOptions::default(),
+    )
+    .unwrap();
+  app.wait_for("id:touch-handle-end").unwrap();
+  app.drop_held().unwrap();
+  app.wait_for("id:touch-handle-start").unwrap();
+  app.wait_for("id:touch-handle-end").unwrap();
+}
+
+#[test]
 fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports() {
   let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));

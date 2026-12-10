@@ -139,6 +139,7 @@ fn TableCellMidCaretHarness() -> impl nsh_core::prelude::IntoElement {
     touch_tap_tracker: Rc::new(RefCell::new(
       mica_rust::touch_selection::TouchTapTracker::default(),
     )),
+    touch_long_press_drag: Default::default(),
   };
   let structure_rev = bridge.structure_rev_signal();
   let br_count = bridge.clone();
@@ -514,5 +515,96 @@ fn regression_wide_many_column_table_auto_overflows_with_bottom_scrollbar() {
   assert!(
     sb_h >= 10.0,
     "wide 10-column table must show visible bottom horizontal scrollbar (got height {sb_h})"
+  );
+}
+
+#[test]
+fn regression_vertical_scroll_over_table_divider_never_triggers_column_resize() {
+  use nsh_core::geometry::point;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(390.0), px(844.0));
+  config.environment.os = nsh_core::platform::Os::Android;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:toggle-sidebar-btn").unwrap();
+  app.wait_for("id:new-page-btn").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  if app.press("id:mobile-left-drawer-backdrop").is_ok() {
+    app.settle();
+  }
+
+  // Build a scrollable document with a 2-column table (center divider right in the
+  // natural vertical thumb-scrolling lane — issue #207).
+  let mut md = String::from("| 左侧栏目 | 右侧详情内容说明 |\n| --- | --- |\n");
+  for i in 0..8 {
+    md.push_str(&format!(
+      "| 项目 {i} | 较长的右侧说明文字用于展示上下滑动表格场景 {i} |\n"
+    ));
+  }
+  for i in 0..24 {
+    md.push_str(&format!(
+      "\n第 {i} 段用于撑起页面垂直滚动高度的测试正文。\n"
+    ));
+  }
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = md;
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:table-col-resize-0-1").unwrap();
+  app.settle();
+
+  let bounds_of = |app: &Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("{tid} must exist in layout tree"))
+      .bounds
+  };
+
+  let col0_before = bounds_of(&app, "table-cell-0-0-0").size.width.0;
+  let col1_before = bounds_of(&app, "table-cell-0-0-1").size.width.0;
+  let table_y_before = bounds_of(&app, "node-view-table").origin.y.0;
+
+  // 1. Vertical touch swipe starting directly on the center divider (with slight
+  //    natural thumb horizontal drift) MUST scroll the page and NEVER resize columns.
+  app
+    .drag(
+      "id:table-col-resize-0-1",
+      point(px(6.0), px(-160.0)),
+      DragOptions::default(),
+    )
+    .unwrap();
+  app.settle();
+
+  let col0_after_scroll = bounds_of(&app, "table-cell-0-0-0").size.width.0;
+  let col1_after_scroll = bounds_of(&app, "table-cell-0-0-1").size.width.0;
+  let table_y_after_scroll = bounds_of(&app, "node-view-table").origin.y.0;
+  assert!(
+    (col0_after_scroll - col0_before).abs() <= 0.5
+      && (col1_after_scroll - col1_before).abs() <= 0.5,
+    "vertical swipe on center divider must not resize columns: col0 {col0_before}->{col0_after_scroll}, col1 {col1_before}->{col1_after_scroll}"
+  );
+  assert!(
+    table_y_after_scroll < table_y_before - 40.0,
+    "vertical swipe on center divider must scroll document vertically: y {table_y_before}->{table_y_after_scroll}"
+  );
+
+  // 2. Intentional horizontal drag on the same divider MUST still resize columns smoothly.
+  app
+    .drag(
+      "id:table-col-resize-0-1",
+      point(px(44.0), px(0.0)),
+      DragOptions::default(),
+    )
+    .unwrap();
+  app.settle();
+  let col0_after_resize = bounds_of(&app, "table-cell-0-0-0").size.width.0;
+  assert!(
+    col0_after_resize > col0_before + 25.0,
+    "intentional horizontal drag on divider must resize column: {col0_before}->{col0_after_resize}"
   );
 }

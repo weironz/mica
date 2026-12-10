@@ -9,7 +9,10 @@
 //! Selecting the tapped character plus one neighbor (grapheme/UTF-16 safe)
 //! makes touch long-press and double-tap predictable and easy to refine.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+  cell::{Cell, RefCell},
+  rc::Rc,
+};
 
 use mica_editor::{DocPosition, DocSelection, utf16::utf16_len};
 use nsh_base::button;
@@ -225,6 +228,7 @@ pub struct TouchHandleAnchors {
 pub struct MeasuredBlockRow {
   pub block_idx: usize,
   pub block_id: String,
+  pub block_text: String,
   pub non_prose: bool,
   pub row_top: f32,
   pub row_bottom: f32,
@@ -292,20 +296,56 @@ where
     return Some(DocPosition::new(row.block_idx, off));
   }
 
-  let off = if let Some(info) = layouts.blocks.get(&row.block_id)
-    && !info.lines.is_empty()
+  if row.text_u16_len == 0 {
+    return Some(DocPosition::new(row.block_idx, 0));
+  }
+
+  let (font, lh) = match layouts.blocks.get(&row.block_id) {
+    Some(info) => (
+      if info.font.is_empty() {
+        "16px sans-serif"
+      } else {
+        info.font.as_str()
+      },
+      if info.line_height > 1.0 {
+        info.line_height
+      } else {
+        24.0
+      },
+    ),
+    None => ("16px sans-serif", 24.0),
+  };
+  let fallback_w = (row.text_right - row.text_left).max(120.0);
+  let resolved_lines = if !row.block_text.is_empty() {
+    Some(layouts.resolve_lines_cached(
+      &row.block_id,
+      &row.block_text,
+      fallback_w,
+      font,
+      lh,
+      measure,
+    ))
+  } else {
+    layouts
+      .blocks
+      .get(&row.block_id)
+      .filter(|info| !info.lines.is_empty())
+      .map(|info| crate::text_geometry::ResolvedLines::Borrowed(info.lines.as_slice()))
+  };
+
+  let off = if let Some(lines) = resolved_lines
+    && !lines.is_empty()
   {
     let local_x = target_x - row.text_left;
     let local_y = (target_y - row.text_top).max(0.0);
     if target_x <= row.text_left {
-      offset_at_point(&info.lines, 0.0, local_y, &info.font, measure).min(row.text_u16_len)
+      offset_at_point(&lines, 0.0, local_y, font, measure).min(row.text_u16_len)
     } else if row.text_right > row.text_left && target_x >= row.text_right {
       // Clamp to the end of the visual line at `local_y` so dragging to the
       // right margin always selects the final characters cleanly.
-      offset_at_point(&info.lines, f32::MAX * 0.25, local_y, &info.font, measure)
-        .min(row.text_u16_len)
+      offset_at_point(&lines, f32::MAX * 0.25, local_y, font, measure).min(row.text_u16_len)
     } else {
-      offset_at_point(&info.lines, local_x, local_y, &info.font, measure).min(row.text_u16_len)
+      offset_at_point(&lines, local_x, local_y, font, measure).min(row.text_u16_len)
     }
   } else if row.block_idx < fixed_anchor.node {
     0
@@ -319,18 +359,319 @@ where
 /// Diameter of each teardrop handle knob and its 44px finger-friendly grab box.
 pub const TOUCH_HANDLE_KNOB: f32 = 18.0;
 pub const TOUCH_HANDLE_GRAB: f32 = 44.0;
-/// Vertical lift mapping a finger sitting on the teardrop below the line back up
-/// to the center of the text line so grabbing a handle never jumps down a line.
-const HANDLE_GRAB_LIFT_Y: f32 = 24.0;
+/// Half of a typical prose line height used to anchor a dragged teardrop handle
+/// to the vertical midpoint of its line on contact (`#171`).
+const HANDLE_LINE_MID_OFFSET_Y: f32 = 12.0;
 
 #[derive(Clone)]
 struct ActiveHandleDrag {
   fixed: DocPosition,
+  anchor_local: (f32, f32),
+  start_page: (f32, f32),
+  last_page: Option<(f32, f32)>,
   paper_origin_page: (f32, f32),
   scroll_start_y: f32,
+  last_measured_scroll_y: f32,
   grab_offset_x: f32,
   grab_offset_y: f32,
   rows: Vec<MeasuredBlockRow>,
+  measuring: bool,
+}
+
+/// Measures `paper_ref` and all currently mounted visible rows/text boxes in a
+/// single layout commit (queuing every `.measure()` before awaiting any of them).
+async fn batch_measure_visible_rows(
+  bridge: Rc<MicaDocumentBridge>,
+  layouts: Rc<RefCell<VisibleLayoutCache>>,
+  paper_ref: ElementRef,
+) -> Option<((f32, f32), Vec<MeasuredBlockRow>)> {
+  let (row_refs, text_refs_map) = {
+    let cache = layouts.borrow();
+    (cache.snapshot_row_refs(), cache.text_refs.clone())
+  };
+  let pm_fut = paper_ref.measure();
+  let mut pending = Vec::with_capacity(row_refs.len());
+  for (bid, idx, rref) in row_refs {
+    let Some(block) = bridge.block_at(idx) else {
+      continue;
+    };
+    let rm_fut = rref.measure();
+    let tm_fut = text_refs_map.get(&bid).copied().map(|tref| tref.measure());
+    pending.push((bid, idx, block, rm_fut, tm_fut));
+  }
+
+  let pm = pm_fut.await?;
+  let mut measured = Vec::with_capacity(pending.len());
+  for (bid, idx, block, rm_fut, tm_fut) in pending {
+    let Some(rm) = rm_fut.await else {
+      continue;
+    };
+    let tm = match tm_fut {
+      Some(f) => f.await,
+      None => None,
+    };
+    let row_top = rm.page.y.0 - pm.page.y.0;
+    let row_bottom = row_top + rm.frame.size.height.0;
+    if row_bottom <= row_top {
+      continue;
+    }
+    let (text_left, text_top, text_right) = if let Some(t) = tm {
+      let tl = t.page.x.0 - pm.page.x.0;
+      let tt = t.page.y.0 - pm.page.y.0;
+      (tl, tt, tl + t.frame.size.width.0)
+    } else {
+      let rl = rm.page.x.0 - pm.page.x.0;
+      (
+        rl + 24.0,
+        row_top,
+        rl + (rm.frame.size.width.0 - 24.0).max(24.0),
+      )
+    };
+    let text_u16_len = utf16_len(&block.text);
+    let non_prose = is_atomic_selection_kind(effective_block_kind(&block));
+    measured.push(MeasuredBlockRow {
+      block_idx: idx,
+      block_id: bid,
+      block_text: block.text,
+      non_prose,
+      row_top,
+      row_bottom,
+      text_left,
+      text_top,
+      text_right,
+      text_u16_len,
+    });
+  }
+  measured.sort_by_key(|r| r.block_idx);
+  Some(((pm.page.x.0, pm.page.y.0), measured))
+}
+
+#[derive(Clone)]
+struct LongPressDragState {
+  word_start: DocPosition,
+  word_end: DocPosition,
+  paper_origin_page: (f32, f32),
+  scroll_start_y: f32,
+  last_measured_scroll_y: f32,
+  last_page: Option<(f32, f32)>,
+  rows: Vec<MeasuredBlockRow>,
+  measuring: bool,
+}
+
+/// Coordinates continuous touch selection after a long-press on prose or code
+/// blocks when the user keeps their finger down and drags rightward/downward
+/// without lifting (`#171`).
+#[derive(Clone, Default)]
+pub struct TouchLongPressDrag {
+  inner: Option<Rc<TouchLongPressDragInner>>,
+}
+
+struct TouchLongPressDragInner {
+  state: RefCell<Option<LongPressDragState>>,
+  bridge: Rc<MicaDocumentBridge>,
+  layouts: Rc<RefCell<VisibleLayoutCache>>,
+  paper_ref: ElementRef,
+  paper_bounds: Signal<(f32, f32)>,
+  scroll_offset_y: Signal<f32>,
+  autoscroll_speed: Signal<f32>,
+  bubble_recalc_rev: Signal<u64>,
+  touch_handle_dragging: Signal<bool>,
+}
+
+impl TouchLongPressDrag {
+  #[allow(clippy::too_many_arguments)]
+  pub fn new(
+    bridge: Rc<MicaDocumentBridge>,
+    layouts: Rc<RefCell<VisibleLayoutCache>>,
+    paper_ref: ElementRef,
+    paper_bounds: Signal<(f32, f32)>,
+    scroll_offset_y: Signal<f32>,
+    autoscroll_speed: Signal<f32>,
+    bubble_recalc_rev: Signal<u64>,
+    touch_handle_dragging: Signal<bool>,
+  ) -> Self {
+    Self {
+      inner: Some(Rc::new(TouchLongPressDragInner {
+        state: RefCell::new(None),
+        bridge,
+        layouts,
+        paper_ref,
+        paper_bounds,
+        scroll_offset_y,
+        autoscroll_speed,
+        bubble_recalc_rev,
+        touch_handle_dragging,
+      })),
+    }
+  }
+
+  pub fn is_armed(&self) -> bool {
+    self
+      .inner
+      .as_ref()
+      .is_some_and(|i| i.state.borrow().is_some())
+  }
+
+  pub fn arm(&self, word_start: DocPosition, word_end: DocPosition, paper_origin: (f32, f32)) {
+    let Some(inner) = self.inner.as_ref() else {
+      return;
+    };
+    let scroll_y = inner.scroll_offset_y.get_untracked();
+    *inner.state.borrow_mut() = Some(LongPressDragState {
+      word_start,
+      word_end,
+      paper_origin_page: paper_origin,
+      scroll_start_y: scroll_y,
+      last_measured_scroll_y: scroll_y,
+      last_page: None,
+      rows: Vec::new(),
+      measuring: true,
+    });
+    self.refresh_rows();
+  }
+
+  pub fn begin_responder(&self) {
+    if let Some(inner) = self.inner.as_ref()
+      && inner.state.borrow().is_some()
+    {
+      inner.touch_handle_dragging.set(true);
+    }
+  }
+
+  pub fn move_to(&self, page_x: f32, page_y: f32) {
+    let Some(inner) = self.inner.as_ref() else {
+      return;
+    };
+    let state_opt = {
+      let mut slot = inner.state.borrow_mut();
+      if let Some(st) = slot.as_mut() {
+        st.last_page = Some((page_x, page_y));
+        Some(st.clone())
+      } else {
+        None
+      }
+    };
+    let Some(state) = state_opt else {
+      return;
+    };
+    if state.rows.is_empty() {
+      return;
+    }
+    let (_, vh) = inner.paper_bounds.get_untracked();
+    inner
+      .autoscroll_speed
+      .set(crate::editor_positioning::edge_autoscroll_speed(
+        page_y - state.paper_origin_page.1,
+        vh,
+      ));
+    Self::apply_point(inner, &state, page_x, page_y);
+  }
+
+  pub fn on_scroll_tick(&self) {
+    let Some(inner) = self.inner.as_ref() else {
+      return;
+    };
+    let (state_opt, need_refresh) = {
+      let mut slot = inner.state.borrow_mut();
+      let Some(st) = slot.as_mut() else {
+        return;
+      };
+      let cur_scroll = inner.scroll_offset_y.get_untracked();
+      let refresh = !st.measuring && (cur_scroll - st.last_measured_scroll_y).abs() >= 32.0;
+      if refresh {
+        st.measuring = true;
+      }
+      (Some(st.clone()), refresh)
+    };
+    if let Some(state) = state_opt
+      && let Some((px, py)) = state.last_page
+      && !state.rows.is_empty()
+    {
+      Self::apply_point(inner, &state, px, py);
+    }
+    if need_refresh {
+      self.refresh_rows();
+    }
+  }
+
+  pub fn clear(&self) {
+    let Some(inner) = self.inner.as_ref() else {
+      return;
+    };
+    let was_armed = inner.state.borrow_mut().take().is_some();
+    if was_armed && inner.touch_handle_dragging.get_untracked() {
+      inner.touch_handle_dragging.set(false);
+      inner.autoscroll_speed.set(0.0);
+      inner.bubble_recalc_rev.update(|v| *v = v.wrapping_add(1));
+    }
+  }
+
+  fn apply_point(
+    inner: &TouchLongPressDragInner,
+    state: &LongPressDragState,
+    page_x: f32,
+    page_y: f32,
+  ) {
+    let scroll_delta = inner.scroll_offset_y.get_untracked() - state.scroll_start_y;
+    let local_x = page_x - state.paper_origin_page.0;
+    let target_y = (page_y - state.paper_origin_page.1) + scroll_delta;
+    let measure = text_measurer();
+    let focus_pos = {
+      let cache = inner.layouts.borrow();
+      resolve_doc_position_at_paper_point(
+        &state.rows,
+        &cache,
+        state.word_start,
+        local_x,
+        target_y,
+        &|f, t| measure(f, t),
+      )
+    };
+    if let Some(focus_pos) = focus_pos {
+      let next = if focus_pos < state.word_start {
+        DocSelection::from_positions(state.word_end, focus_pos)
+      } else if focus_pos > state.word_end {
+        DocSelection::from_positions(state.word_start, focus_pos)
+      } else {
+        DocSelection::from_positions(state.word_start, state.word_end)
+      };
+      if inner.bridge.selection().as_ref() != Some(&next) {
+        inner.bridge.set_selection(next);
+      }
+    }
+  }
+
+  fn refresh_rows(&self) {
+    let Some(inner) = self.inner.as_ref().cloned() else {
+      return;
+    };
+    spawn(async move {
+      let scroll_at_measure = inner.scroll_offset_y.get_untracked();
+      let res =
+        batch_measure_visible_rows(inner.bridge.clone(), inner.layouts.clone(), inner.paper_ref)
+          .await;
+      let applied = {
+        let mut slot = inner.state.borrow_mut();
+        if let Some(active) = slot.as_mut() {
+          active.measuring = false;
+          if let Some((origin, rows)) = res {
+            active.paper_origin_page = origin;
+            active.scroll_start_y = scroll_at_measure;
+            active.last_measured_scroll_y = scroll_at_measure;
+            active.rows = rows;
+            active.last_page.map(|(px, py)| (active.clone(), px, py))
+          } else {
+            None
+          }
+        } else {
+          None
+        }
+      };
+      if let Some((state, px, py)) = applied {
+        Self::apply_point(&inner, &state, px, py);
+      }
+    });
+  }
 }
 
 /// Inputs required to render and drive the draggable start/end teardrop handles
@@ -349,6 +690,7 @@ pub struct TouchHandlesProps {
   pub touch_selection_active: Signal<bool>,
   pub touch_handle_dragging: Signal<bool>,
   pub touch_handle_anchors: Signal<TouchHandleAnchors>,
+  pub touch_long_press_drag: TouchLongPressDrag,
   pub dark_mode: Signal<bool>,
 }
 
@@ -360,10 +702,126 @@ pub struct TouchHandlesProps {
 /// browser vertical scrolling.
 pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoElement {
   let drag_state: Rc<RefCell<Option<ActiveHandleDrag>>> = Rc::new(RefCell::new(None));
+  let active_drag_is_start: Signal<Option<bool>> = signal(None);
   let measure = Rc::new(text_measurer());
 
+  // Refresh handle/long-press drag targets continuously as edge auto-scroll
+  // shifts `scroll_offset_y` and mounts new virtual_list rows (`#171`).
+  {
+    let ds_scroll = drag_state.clone();
+    let br_scroll = props.bridge.clone();
+    let lay_scroll = props.layouts.clone();
+    let pref_scroll = props.paper_ref;
+    let mm_scroll = measure.clone();
+    let scroll_y_sig = props.scroll_offset_y;
+    let dragging_sig = props.touch_handle_dragging;
+    let lp_scroll = props.touch_long_press_drag.clone();
+    effect(move || {
+      if !dragging_sig.get() {
+        return;
+      }
+      let cur_scroll = scroll_y_sig.get();
+      lp_scroll.on_scroll_tick();
+      let (state_opt, need_refresh) = {
+        let mut slot = ds_scroll.borrow_mut();
+        let Some(st) = slot.as_mut() else {
+          return;
+        };
+        let refresh = !st.measuring && (cur_scroll - st.last_measured_scroll_y).abs() >= 32.0;
+        if refresh {
+          st.measuring = true;
+        }
+        (Some(st.clone()), refresh)
+      };
+      if let Some(state) = state_opt
+        && let Some((px, py)) = state.last_page
+        && !state.rows.is_empty()
+      {
+        let scroll_delta = cur_scroll - state.scroll_start_y;
+        let local_x = px - state.paper_origin_page.0 - state.grab_offset_x;
+        let target_y = (py - state.paper_origin_page.1 - state.grab_offset_y) + scroll_delta;
+        let focus_pos = {
+          let cache = lay_scroll.borrow();
+          resolve_doc_position_at_paper_point(
+            &state.rows,
+            &cache,
+            state.fixed,
+            local_x,
+            target_y,
+            &|f, t| mm_scroll(f, t),
+          )
+        };
+        if let Some(focus_pos) = focus_pos
+          && focus_pos != state.fixed
+        {
+          let next = DocSelection::from_positions(state.fixed, focus_pos);
+          if br_scroll.selection().as_ref() != Some(&next) {
+            br_scroll.set_selection(next);
+          }
+        }
+      }
+      if need_refresh {
+        let ds_re = ds_scroll.clone();
+        let br_re = br_scroll.clone();
+        let lay_re = lay_scroll.clone();
+        let mm_re = mm_scroll.clone();
+        spawn(async move {
+          let scroll_at_measure = scroll_y_sig.get_untracked();
+          let res = batch_measure_visible_rows(br_re.clone(), lay_re.clone(), pref_scroll).await;
+          let applied = {
+            let mut slot = ds_re.borrow_mut();
+            if let Some(active) = slot.as_mut() {
+              active.measuring = false;
+              if let Some((origin, rows)) = res {
+                active.paper_origin_page = origin;
+                active.scroll_start_y = scroll_at_measure;
+                active.last_measured_scroll_y = scroll_at_measure;
+                active.rows = rows;
+                active.last_page.map(|(px, py)| (active.clone(), px, py))
+              } else {
+                None
+              }
+            } else {
+              None
+            }
+          };
+          if let Some((state, px, py)) = applied {
+            let scroll_delta = scroll_y_sig.get_untracked() - state.scroll_start_y;
+            let local_x = px - state.paper_origin_page.0 - state.grab_offset_x;
+            let target_y = (py - state.paper_origin_page.1 - state.grab_offset_y) + scroll_delta;
+            let focus_pos = {
+              let cache = lay_re.borrow();
+              resolve_doc_position_at_paper_point(
+                &state.rows,
+                &cache,
+                state.fixed,
+                local_x,
+                target_y,
+                &|f, t| mm_re(f, t),
+              )
+            };
+            if let Some(focus_pos) = focus_pos
+              && focus_pos != state.fixed
+            {
+              let next = DocSelection::from_positions(state.fixed, focus_pos);
+              if br_re.selection().as_ref() != Some(&next) {
+                br_re.set_selection(next);
+              }
+            }
+          }
+        });
+      }
+    });
+  }
+
   let visible = computed(move || {
-    if !props.has_text_selection.get() || props.drag_anchor.get().is_some() {
+    if props.drag_anchor.get().is_some() {
+      return false;
+    }
+    if props.touch_handle_dragging.get() {
+      return true;
+    }
+    if !props.has_text_selection.get() {
       return false;
     }
     let pw = props.paper_bounds.get().0;
@@ -391,6 +849,7 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
     let drag_move = drag_state.clone();
     let drag_end_r = drag_state.clone();
     let drag_end_t = drag_state.clone();
+    let measure_start = measure.clone();
     let measure_move = measure.clone();
     let pref_start = props.paper_ref;
     let anchors_sig = props.touch_handle_anchors;
@@ -400,6 +859,7 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
     let bubble_recalc_rev = props.bubble_recalc_rev;
     let dragging_sig = props.touch_handle_dragging;
     let dark_mode = props.dark_mode;
+    let last_anchor: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
 
     let pos_sig = computed(move || {
       let a = anchors_sig.get();
@@ -407,7 +867,9 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
     });
 
     when(
-      move || visible.get() && pos_sig.get().is_some(),
+      move || {
+        visible.get() && (pos_sig.get().is_some() || active_drag_is_start.get() == Some(is_start))
+      },
       move || {
         let br_s = br_start.clone();
         let br_m = br_move.clone();
@@ -417,10 +879,15 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
         let dm = drag_move.clone();
         let der = drag_end_r.clone();
         let det = drag_end_t.clone();
+        let ms = measure_start.clone();
         let mm = measure_move.clone();
+        let last_anchor_x = last_anchor.clone();
+        let last_anchor_y = last_anchor.clone();
+        let last_anchor_grant = last_anchor.clone();
 
         let finish_drag = move |slot: &Rc<RefCell<Option<ActiveHandleDrag>>>| {
           *slot.borrow_mut() = None;
+          active_drag_is_start.set(None);
           dragging_sig.set(false);
           autoscroll_speed.set(0.0);
           bubble_recalc_rev.update(|v| *v = v.wrapping_add(1));
@@ -457,12 +924,23 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
           .label(label)
           .absolute()
           .left(move || {
-            let (ex, _) = pos_sig.get().unwrap_or((0.0, 0.0));
+            let (ex, ey) = if let Some(p) = pos_sig.get() {
+              last_anchor_x.set(p);
+              p
+            } else {
+              last_anchor_x.get()
+            };
+            let _ = ey;
             let x = if is_start { ex - TOUCH_HANDLE_GRAB } else { ex };
             px(x)
           })
           .top(move || {
-            let (_, ey) = pos_sig.get().unwrap_or((0.0, 0.0));
+            let (_, ey) = if let Some(p) = pos_sig.get() {
+              last_anchor_y.set(p);
+              p
+            } else {
+              last_anchor_y.get()
+            };
             px((ey - 2.0).max(0.0))
           })
           .w(px(TOUCH_HANDLE_GRAB))
@@ -472,7 +950,7 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
           .justify_start()
           .claim_touches(TouchClaim::on_start().block_native(true))
           .keep_touches(true)
-          .on_responder_start(move |e: &ResponderEvent| {
+          .on_responder_grant(move |e: &ResponderEvent| {
             let Some(sel) = br_s.selection() else {
               return;
             };
@@ -481,11 +959,15 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
             } else {
               sel.start_pos()
             };
+            active_drag_is_start.set(Some(is_start));
             dragging_sig.set(true);
 
-            // Approximate grab offset from handle anchor to touch point so initial
-            // contact never jumps the selection edge onto the next line.
-            let anchor_local = pos_sig.get_untracked().unwrap_or((0.0, 0.0));
+            // Anchor grab offsets to the exact contact point on the teardrop box
+            // relative to the text line's vertical midpoint so grabbing anywhere
+            // inside the 44x44px hit target never jumps up or down a line (`#171`).
+            let anchor_local = pos_sig
+              .get_untracked()
+              .unwrap_or_else(|| last_anchor_grant.get());
             let scroll_start_y = scroll_offset_y.get_untracked();
             let start_page = (e.page.x.0, e.page.y.0);
             let handle_origin_local_x = if is_start {
@@ -498,79 +980,92 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
               start_page.0 - (handle_origin_local_x + e.location.x.0),
               start_page.1 - (handle_origin_local_y + e.location.y.0),
             );
+            let line_mid_y = (anchor_local.1 - HANDLE_LINE_MID_OFFSET_Y).max(0.0);
             let grab_offset_x = (start_page.0 - approx_paper_origin.0) - anchor_local.0;
-            let grab_offset_y = HANDLE_GRAB_LIFT_Y;
+            let grab_offset_y = (start_page.1 - approx_paper_origin.1) - line_mid_y;
 
             *ds.borrow_mut() = Some(ActiveHandleDrag {
               fixed,
+              anchor_local,
+              start_page,
+              last_page: None,
               paper_origin_page: approx_paper_origin,
               scroll_start_y,
+              last_measured_scroll_y: scroll_start_y,
               grab_offset_x,
               grab_offset_y,
               rows: Vec::new(),
+              measuring: true,
             });
 
-            // Snapshot mounted rows & text boxes asynchronously once at drag start.
-            let row_refs = lay_s.borrow().snapshot_row_refs();
-            let text_refs_map: std::collections::HashMap<String, ElementRef> =
-              lay_s.borrow().text_refs.clone();
+            // Snapshot all mounted rows & text boxes in ONE layout commit.
             let br_snap = br_s.clone();
+            let lay_snap = lay_s.clone();
             let ds_snap = ds.clone();
+            let mm_snap = ms.clone();
             spawn(async move {
-              let Some(pm) = pref_start.measure().await else {
-                return;
-              };
-              let mut measured = Vec::with_capacity(row_refs.len());
-              for (bid, idx, rref) in row_refs {
-                let Some(block) = br_snap.block_at(idx) else {
-                  continue;
-                };
-                let Some(rm) = rref.measure().await else {
-                  continue;
-                };
-                let row_top = rm.page.y.0 - pm.page.y.0;
-                let row_bottom = row_top + rm.frame.size.height.0;
-                if row_bottom <= row_top {
-                  continue;
-                }
-                let tm = if let Some(tref) = text_refs_map.get(&bid).copied() {
-                  tref.measure().await
+              let scroll_at_measure = scroll_offset_y.get_untracked();
+              let res =
+                batch_measure_visible_rows(br_snap.clone(), lay_snap.clone(), pref_start).await;
+              let applied = {
+                let mut slot = ds_snap.borrow_mut();
+                if let Some(active) = slot.as_mut() {
+                  active.measuring = false;
+                  if let Some((origin, rows)) = res {
+                    active.paper_origin_page = origin;
+                    active.scroll_start_y = scroll_at_measure;
+                    active.last_measured_scroll_y = scroll_at_measure;
+                    let mid_y = (active.anchor_local.1 - HANDLE_LINE_MID_OFFSET_Y).max(0.0);
+                    active.grab_offset_x = (active.start_page.0 - origin.0) - active.anchor_local.0;
+                    active.grab_offset_y = (active.start_page.1 - origin.1) - mid_y;
+                    active.rows = rows;
+                    active.last_page.map(|(px, py)| (active.clone(), px, py))
+                  } else {
+                    None
+                  }
                 } else {
                   None
-                };
-                let (text_left, text_top, text_right) = if let Some(t) = tm {
-                  let tl = t.page.x.0 - pm.page.x.0;
-                  let tt = t.page.y.0 - pm.page.y.0;
-                  (tl, tt, tl + t.frame.size.width.0)
-                } else {
-                  let rl = rm.page.x.0 - pm.page.x.0;
-                  (
-                    rl + 24.0,
-                    row_top,
-                    rl + (rm.frame.size.width.0 - 24.0).max(24.0),
+                }
+              };
+              // If the finger already moved before the single-commit measurement
+              // finished, immediately apply the latest pointer position.
+              if let Some((state, px, py)) = applied {
+                let scroll_delta = scroll_offset_y.get_untracked() - state.scroll_start_y;
+                let local_x = px - state.paper_origin_page.0 - state.grab_offset_x;
+                let target_y =
+                  (py - state.paper_origin_page.1 - state.grab_offset_y) + scroll_delta;
+                let focus_pos = {
+                  let cache = lay_snap.borrow();
+                  resolve_doc_position_at_paper_point(
+                    &state.rows,
+                    &cache,
+                    state.fixed,
+                    local_x,
+                    target_y,
+                    &|f, t| mm_snap(f, t),
                   )
                 };
-                measured.push(MeasuredBlockRow {
-                  block_idx: idx,
-                  block_id: bid,
-                  non_prose: is_atomic_selection_kind(effective_block_kind(&block)),
-                  row_top,
-                  row_bottom,
-                  text_left,
-                  text_top,
-                  text_right,
-                  text_u16_len: utf16_len(&block.text),
-                });
-              }
-              measured.sort_by_key(|r| r.block_idx);
-              if let Some(active) = ds_snap.borrow_mut().as_mut() {
-                active.paper_origin_page = (pm.page.x.0, pm.page.y.0);
-                active.rows = measured;
+                if let Some(focus_pos) = focus_pos
+                  && focus_pos != state.fixed
+                {
+                  let next = DocSelection::from_positions(state.fixed, focus_pos);
+                  if br_snap.selection().as_ref() != Some(&next) {
+                    br_snap.set_selection(next);
+                  }
+                }
               }
             });
           })
           .on_responder_move(move |e: &ResponderEvent| {
-            let state_opt = dm.borrow().clone();
+            let state_opt = {
+              let mut slot = dm.borrow_mut();
+              if let Some(st) = slot.as_mut() {
+                st.last_page = Some((e.page.x.0, e.page.y.0));
+                Some(st.clone())
+              } else {
+                None
+              }
+            };
             let Some(state) = state_opt else {
               return;
             };
@@ -602,7 +1097,9 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
                 &|f, t| mm(f, t),
               )
             };
-            if let Some(focus_pos) = focus_pos {
+            if let Some(focus_pos) = focus_pos
+              && focus_pos != state.fixed
+            {
               let next = DocSelection::from_positions(state.fixed, focus_pos);
               if br_m.selection().as_ref() != Some(&next) {
                 br_m.set_selection(next);
@@ -852,6 +1349,7 @@ mod tests {
       MeasuredBlockRow {
         block_idx: 0,
         block_id: "p0".into(),
+        block_text: "hello world".into(),
         non_prose: false,
         row_top: 0.0,
         row_bottom: 30.0,
@@ -863,6 +1361,7 @@ mod tests {
       MeasuredBlockRow {
         block_idx: 1,
         block_id: "c1".into(),
+        block_text: "let x = 1;\nprintln!(x);".into(),
         non_prose: false,
         row_top: 34.0,
         row_bottom: 110.0,
@@ -874,6 +1373,7 @@ mod tests {
       MeasuredBlockRow {
         block_idx: 2,
         block_id: "p2".into(),
+        block_text: "tail line".into(),
         non_prose: false,
         row_top: 114.0,
         row_bottom: 144.0,
@@ -908,6 +1408,94 @@ mod tests {
       resolve_doc_position_at_paper_point(&rows, &layouts, anchor, 100.0, 220.0, &fixed_measure)
         .expect("below clamps to end");
     assert_eq!(below, DocPosition::new(2, 9));
+  }
+
+  #[test]
+  fn resolve_doc_position_synthesizes_wrapped_lines_when_native_text_layout_is_missing() {
+    // Empty VisibleLayoutCache (simulating blocks before EventKind::TextLayout
+    // arrives or right after an edit): dragging right/down must resolve exact
+    // character offsets instead of jumping to 0 or block end (`#171`).
+    let layouts = VisibleLayoutCache::default();
+    let rows = vec![
+      MeasuredBlockRow {
+        block_idx: 0,
+        block_id: "p0".into(),
+        block_text: "泰国算力交付清单，继续向右延伸".into(),
+        non_prose: false,
+        row_top: 0.0,
+        row_bottom: 60.0,
+        text_left: 24.0,
+        text_top: 4.0,
+        // 160px wide -> 10 CJK chars (16px each) per wrapped line
+        text_right: 184.0,
+        text_u16_len: 15,
+      },
+      MeasuredBlockRow {
+        block_idx: 1,
+        block_id: "p1".into(),
+        block_text: "第二段继续向下选择".into(),
+        non_prose: false,
+        row_top: 64.0,
+        row_bottom: 94.0,
+        text_left: 24.0,
+        text_top: 68.0,
+        text_right: 184.0,
+        text_u16_len: 9,
+      },
+    ];
+
+    let anchor = DocPosition::new(0, 2);
+    let mid_line1 = resolve_doc_position_at_paper_point(
+      &rows,
+      &layouts,
+      anchor,
+      24.0 + 64.0,
+      12.0,
+      &fixed_measure,
+    )
+    .expect("mid line 1");
+    let further_right = resolve_doc_position_at_paper_point(
+      &rows,
+      &layouts,
+      anchor,
+      24.0 + 112.0,
+      12.0,
+      &fixed_measure,
+    )
+    .expect("further right");
+    let wrapped_line2 = resolve_doc_position_at_paper_point(
+      &rows,
+      &layouts,
+      anchor,
+      24.0 + 48.0,
+      36.0,
+      &fixed_measure,
+    )
+    .expect("wrapped line 2");
+    let next_block = resolve_doc_position_at_paper_point(
+      &rows,
+      &layouts,
+      anchor,
+      24.0 + 64.0,
+      76.0,
+      &fixed_measure,
+    )
+    .expect("next block");
+
+    assert!(
+      mid_line1.node == 0 && mid_line1.offset > 2 && mid_line1.offset < further_right.offset,
+      "rightward drag must advance monotonically without jumping to block end: {mid_line1:?} -> {further_right:?}"
+    );
+    assert!(
+      wrapped_line2.node == 0
+        && wrapped_line2.offset > further_right.offset
+        && wrapped_line2.offset < 15,
+      "downward drag onto wrapped line 2 must advance cleanly: {further_right:?} -> {wrapped_line2:?}"
+    );
+    assert!(
+      next_block.node == 1 && next_block.offset > 0 && next_block.offset < 9,
+      "dragging into next block must land mid-block at finger x: {next_block:?}"
+    );
   }
 
   #[test]

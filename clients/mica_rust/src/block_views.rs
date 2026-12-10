@@ -247,6 +247,9 @@ pub struct BlockRenderEnv {
   /// Multi-tap counter for touch pointers (Web `nsh.js` reports `clicks = 1`
   /// for touch events).
   pub touch_tap_tracker: Rc<RefCell<crate::touch_selection::TouchTapTracker>>,
+  /// Coordinates continuous touch selection when the user long-presses on prose
+  /// or code and immediately drags without lifting their finger (`#171`).
+  pub touch_long_press_drag: crate::touch_selection::TouchLongPressDrag,
 }
 
 fn is_non_prose_block(block: &EditorBlock) -> bool {
@@ -775,6 +778,7 @@ fn render_prose_block_view(
     let last_ptr_touch_lp = env.last_pointer_is_touch;
     let touch_sel_down = env.touch_selection_active;
     let touch_sel_lp = env.touch_selection_active;
+    let touch_lp_drag = env.touch_long_press_drag.clone();
     let tap_tracker_down = env.touch_tap_tracker.clone();
     let layouts_lp = layouts.clone();
     let bid_lp = block_id.clone();
@@ -1133,10 +1137,12 @@ fn render_prose_block_view(
         let idx = live_index(at);
         let (ws, we) = crate::touch_selection::touch_word_bounds(&text_lp, off);
         if we > ws {
-          let sel =
-            DocSelection::from_positions(DocPosition::new(idx, ws), DocPosition::new(idx, we));
+          let ws_pos = DocPosition::new(idx, ws);
+          let we_pos = DocPosition::new(idx, we);
+          let sel = DocSelection::from_positions(ws_pos, we_pos);
           touch_sel_lp.set(true);
           br_lp.set_selection(sel);
+          touch_lp_drag.arm(ws_pos, we_pos, (0.0, 0.0));
         }
       })
       .on_mouse_move(move |e: &MouseEvent| {

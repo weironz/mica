@@ -530,6 +530,7 @@ cloudinit文件\n";
     touch_tap_tracker: Rc::new(RefCell::new(
       mica_rust::touch_selection::TouchTapTracker::default(),
     )),
+    touch_long_press_drag: Default::default(),
   };
   let structure_rev = bridge.structure_rev_signal();
   let br_count = bridge.clone();
@@ -708,6 +709,7 @@ fn EditorLinkClickHarness() -> impl nsh_core::prelude::IntoElement {
     touch_tap_tracker: Rc::new(RefCell::new(
       mica_rust::touch_selection::TouchTapTracker::default(),
     )),
+    touch_long_press_drag: Default::default(),
   };
   let structure_rev = bridge.structure_rev_signal();
   let br_count = bridge.clone();

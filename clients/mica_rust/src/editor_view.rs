@@ -28,8 +28,8 @@ use nsh_core::{
   PointerType, SubmitBehavior, TouchEvent, TouchPhase,
   color::Rgba,
   element::{
-    ElementRef, KeyOptions, Spawned, element_ref, on_key_with, set_interval, text_measurer,
-    virtual_list,
+    ClaimRequest, ElementRef, KeyOptions, ResponderEvent, Spawned, TouchClaim, element_ref,
+    on_key_with, set_interval, text_measurer, virtual_list,
   },
   geometry::{Bounds, Points, px},
   keymap::When,
@@ -51,7 +51,8 @@ use crate::{
   mica_theme::palette,
   text_geometry::{VisibleLayoutCache, caret_rect_for_offset},
   touch_selection::{
-    TouchHandleAnchors, TouchHandlesProps, TouchTapTracker, touch_selection_handles_layer,
+    TouchHandleAnchors, TouchHandlesProps, TouchLongPressDrag, TouchTapTracker,
+    touch_selection_handles_layer,
   },
 };
 
@@ -203,6 +204,7 @@ pub fn editor_view(
         close_slash(slash);
       }
       if let Some(s) = sel {
+        let dragging_handles = touch_handle_dragging.get_untracked();
         if !s.is_collapsed() {
           schedule_bubble_anchor_update(
             &b_bub,
@@ -212,12 +214,32 @@ pub fn editor_view(
             s.clone(),
             bubble_anchor,
           );
-          schedule_touch_handles_update(&b_bub, &l_bub, pref_bub, s, touch_handle_anchors);
+          schedule_touch_handles_update(
+            &b_bub,
+            &l_bub,
+            pref_bub,
+            pw_bub.get_untracked(),
+            s,
+            false,
+            touch_handle_anchors,
+          );
         } else {
-          if touch_selection_active.get_untracked() && !touch_handle_dragging.get_untracked() {
+          if touch_selection_active.get_untracked() && !dragging_handles {
             touch_selection_active.set(false);
           }
-          touch_handle_anchors.set(TouchHandleAnchors::default());
+          if dragging_handles {
+            schedule_touch_handles_update(
+              &b_bub,
+              &l_bub,
+              pref_bub,
+              pw_bub.get_untracked(),
+              s.clone(),
+              true,
+              touch_handle_anchors,
+            );
+          } else {
+            touch_handle_anchors.set(TouchHandleAnchors::default());
+          }
           // Keep hidden native IME proxy pinned beside the active caret so OS
           // CJK candidate windows open right next to where the user is typing.
           schedule_ime_sink_pos_update(&b_bub, &l_bub, pref_bub, s.focus_pos(), ime_sink_pos);
@@ -226,7 +248,9 @@ pub fn editor_view(
         if touch_selection_active.get_untracked() && !touch_handle_dragging.get_untracked() {
           touch_selection_active.set(false);
         }
-        touch_handle_anchors.set(TouchHandleAnchors::default());
+        if !touch_handle_dragging.get_untracked() {
+          touch_handle_anchors.set(TouchHandleAnchors::default());
+        }
       }
     });
   }
@@ -494,7 +518,10 @@ pub fn editor_view(
     let sref = sink_ref;
     let st_blur = sink_state.clone();
     effect(move || {
-      if focused_code_block.get().is_some() || focused_table_cell.get().is_some() {
+      if focused_code_block.get().is_some()
+        || focused_table_cell.get().is_some()
+        || touch_selection_active.get()
+      {
         empty_ime_sink(&st_blur, sink_value);
         sref.blur();
         editor_focused.set(false);
@@ -1206,6 +1233,16 @@ pub fn editor_view(
   let image_ctx_menu = header.image_ctx.clone();
   let image_ctx_cap = header.image_ctx.clone();
   let image_ctx_touch = header.image_ctx.clone();
+  let touch_long_press_drag = TouchLongPressDrag::new(
+    bridge.clone(),
+    layouts.clone(),
+    paper_ref,
+    paper_bounds,
+    scroll_offset_y,
+    autoscroll_speed,
+    bubble_recalc_rev,
+    touch_handle_dragging,
+  );
   let block_env = BlockRenderEnv {
     presence_users: header.presence_users,
     bridge: bridge.clone(),
@@ -1232,6 +1269,7 @@ pub fn editor_view(
     last_pointer_is_touch,
     touch_selection_active,
     touch_tap_tracker,
+    touch_long_press_drag: touch_long_press_drag.clone(),
   };
 
   let b_slash_menu = bridge.clone();
@@ -1448,6 +1486,7 @@ pub fn editor_view(
         });
       }
 
+      let lp_touch = touch_long_press_drag.clone();
       view()
         .element_ref(&paper_ref)
         .test_id("mica-rich-editor")
@@ -1552,6 +1591,9 @@ pub fn editor_view(
           let is_touch_ptr = matches!(pt.pointer_type, PointerType::Touch | PointerType::Pen);
           match e.phase {
             TouchPhase::Start => {
+              if is_touch_ptr {
+                lp_touch.clear();
+              }
               last_pointer_is_touch.set(is_touch_ptr);
               let pref = paper_ref;
               spawn(async move {
@@ -1589,7 +1631,46 @@ pub fn editor_view(
               body_blank_marquee_ready.set(false);
               table_drag_anchor.set(None);
             }
+            TouchPhase::End | TouchPhase::Cancel if is_touch_ptr => {
+              lp_touch.clear();
+            }
             _ => {}
+          }
+        })
+        // Seamless mobile long-press-and-drag: ONLY claims touches when a touch
+        // long-press just selected a word on prose/code, leaving ordinary scroll
+        // gestures completely untouched (`#171`).
+        .claim_touches(TouchClaim::on_move().block_native(true).ask({
+          let lp_ask = touch_long_press_drag.clone();
+          move |req: &ClaimRequest| {
+            if lp_ask.is_armed() {
+              req.claim();
+            }
+          }
+        }))
+        .keep_touches(true)
+        .on_responder_grant({
+          let lp_grant = touch_long_press_drag.clone();
+          move |_: &ResponderEvent| {
+            lp_grant.begin_responder();
+          }
+        })
+        .on_responder_move({
+          let lp_move = touch_long_press_drag.clone();
+          move |e: &ResponderEvent| {
+            lp_move.move_to(e.page.x.0, e.page.y.0);
+          }
+        })
+        .on_responder_release({
+          let lp_rel = touch_long_press_drag.clone();
+          move |_: &ResponderEvent| {
+            lp_rel.clear();
+          }
+        })
+        .on_responder_terminate({
+          let lp_term = touch_long_press_drag.clone();
+          move |_: &ResponderEvent| {
+            lp_term.clear();
           }
         })
         .on_mouse_move(move |e: &MouseEvent| {
@@ -2071,6 +2152,7 @@ pub fn editor_view(
           touch_selection_active,
           touch_handle_dragging,
           touch_handle_anchors,
+          touch_long_press_drag: touch_long_press_drag.clone(),
           dark_mode,
         }))
         .child(when(
