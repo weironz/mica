@@ -1389,6 +1389,48 @@ fn regression_header_sync_status_fixed_width_and_floating_toast() {
     sep_w > 0.0 && bold_x_before < sep_x && sep_x < status_x_before,
     "visual separator must sit between inline format bar and right page actions (bold_x={bold_x_before}, sep_x={sep_x}, status_x={status_x_before})"
   );
+  // Every button inside the inline format pill must share an identical 26px square
+  // geometry and uniform 2px intra-group gap (28px center-to-center pitch).
+  let format_groups: &[&[&str]] = &[
+    &["ed-undo", "ed-redo"],
+    &["ed-para", "ed-h1", "ed-h2", "ed-h3"],
+    &[
+      "ed-bold",
+      "ed-italic",
+      "ed-strike",
+      "ed-highlight",
+      "ed-code",
+      "ed-link",
+    ],
+    &[
+      "ed-list",
+      "ed-ordered",
+      "ed-todo",
+      "ed-outdent",
+      "ed-indent",
+      "ed-quote",
+      "ed-code-block",
+    ],
+    &["ed-divider", "ed-table-quick", "ed-image", "ed-slash-open"],
+  ];
+  for group in format_groups {
+    let mut prev_right: Option<f32> = None;
+    for &tid in *group {
+      let (x, _, w) = node_rect(&app, tid);
+      assert!(
+        (w - 26.0).abs() < 0.5,
+        "format button {tid} must have uniform 26px width, got {w}"
+      );
+      if let Some(pr) = prev_right {
+        let gap = x - pr;
+        assert!(
+          (gap - 2.0).abs() < 0.5,
+          "gap before {tid} must be uniform 2px, got {gap}"
+        );
+      }
+      prev_right = Some(x + w);
+    }
+  }
   // Trigger a transient status flash; it must surface as a floating toast without
   // shifting the fixed-width sync icon or horizontal format toolbar position.
   app.press("id:ed-copy-path").unwrap();

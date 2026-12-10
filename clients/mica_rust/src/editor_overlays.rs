@@ -10,6 +10,7 @@ use mica_editor::{EditorCommand, FindMatch};
 use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
+  color::rgba,
   element::{Align, ElementRef, ImageSrc, Placement, Svg, clipboard_string, overlay, svg},
   geometry::{Point, Points, point, px},
   prelude::*,
@@ -1028,6 +1029,29 @@ pub(crate) fn math_icon(color: &str) -> Svg {
   )
 }
 
+const FORMAT_BTN_SIZE: f32 = 26.0;
+const HEADER_BTN_SIZE: f32 = 28.0;
+
+fn toolbar_btn_bg(dark: bool, active: bool) -> nsh_core::Rgba {
+  if active {
+    if dark {
+      rgba(0xFFFFFF24)
+    } else {
+      rgba(0x37352F1A)
+    }
+  } else {
+    rgba(0x00000000)
+  }
+}
+
+fn toolbar_btn_hover_bg(dark: bool) -> nsh_core::Rgba {
+  if dark {
+    rgba(0xFFFFFF14)
+  } else {
+    rgba(0x37352F0F)
+  }
+}
+
 pub(crate) fn toolbar_btn<F, I>(
   tid: &'static str,
   a11y: &'static str,
@@ -1040,7 +1064,42 @@ where
   F: Fn(&'static str) -> I + 'static,
   I: IntoElement + 'static,
 {
-  toolbar_btn_inner(tid, a11y, None, dark_mode, active, on_click, icon_fn)
+  toolbar_btn_inner(
+    tid,
+    a11y,
+    None,
+    HEADER_BTN_SIZE,
+    dark_mode,
+    active,
+    on_click,
+    icon_fn,
+  )
+}
+
+/// Compact `26×26` toolbar button for the formatting bar so every button in the
+/// sunken pill has identical dimensions and integer-aligned pitch across DPI scales.
+pub(crate) fn format_bar_btn<F, I>(
+  tid: &'static str,
+  a11y: &'static str,
+  dark_mode: Signal<bool>,
+  active: Signal<bool>,
+  on_click: impl Fn() + 'static,
+  icon_fn: F,
+) -> impl IntoElement
+where
+  F: Fn(&'static str) -> I + 'static,
+  I: IntoElement + 'static,
+{
+  toolbar_btn_inner(
+    tid,
+    a11y,
+    None,
+    FORMAT_BTN_SIZE,
+    dark_mode,
+    active,
+    on_click,
+    icon_fn,
+  )
 }
 
 /// Variant of [`toolbar_btn`] that binds an [`ElementRef`] to the button so a
@@ -1062,6 +1121,7 @@ where
     tid,
     a11y,
     Some(el_ref),
+    HEADER_BTN_SIZE,
     dark_mode,
     active,
     on_click,
@@ -1069,10 +1129,12 @@ where
   )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn toolbar_btn_inner<F, I>(
   tid: &'static str,
   a11y: &'static str,
   el_ref: Option<&ElementRef>,
+  size_px: f32,
   dark_mode: Signal<bool>,
   active: Signal<bool>,
   on_click: impl Fn() + 'static,
@@ -1085,20 +1147,14 @@ where
   let mut btn = button()
     .test_id(tid)
     .accessibility_label(a11y)
-    .w(px(28.0))
-    .h(px(28.0))
+    .flex_shrink_0()
+    .w(px(size_px))
+    .h(px(size_px))
     .items_center()
     .justify_center()
-    .rounded(px(5.0))
-    .bg(move || {
-      let p = palette(dark_mode.get());
-      if active.get() {
-        p.surface_hover
-      } else {
-        p.surface_base
-      }
-    })
-    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+    .rounded(px(6.0))
+    .bg(move || toolbar_btn_bg(dark_mode.get(), active.get()))
+    .hover(move |s| s.bg(toolbar_btn_hover_bg(dark_mode.get_untracked())))
     .on_press(move || {
       crate::tooltip::hide_tooltip();
       on_click();
@@ -1133,20 +1189,14 @@ where
     button()
       .test_id(tid)
       .accessibility_label(a11y)
-      .w(px(28.0))
-      .h(px(28.0))
+      .flex_shrink_0()
+      .w(px(FORMAT_BTN_SIZE))
+      .h(px(FORMAT_BTN_SIZE))
       .items_center()
       .justify_center()
-      .rounded(px(5.0))
-      .bg(move || {
-        let p = palette(dark_mode.get());
-        if active.get() {
-          p.surface_hover
-        } else {
-          p.surface_base
-        }
-      })
-      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+      .rounded(px(6.0))
+      .bg(move || toolbar_btn_bg(dark_mode.get(), active.get()))
+      .hover(move |s| s.bg(toolbar_btn_hover_bg(dark_mode.get_untracked())))
       .on_press(move || {
         crate::tooltip::hide_tooltip();
         on_click();
@@ -1179,12 +1229,14 @@ where
     button()
       .test_id(tid)
       .accessibility_label(a11y)
-      .w(px(28.0))
-      .h(px(28.0))
+      .flex_shrink_0()
+      .w(px(FORMAT_BTN_SIZE))
+      .h(px(FORMAT_BTN_SIZE))
       .items_center()
       .justify_center()
-      .rounded(px(5.0))
-      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+      .rounded(px(6.0))
+      .bg(move || toolbar_btn_bg(dark_mode.get(), false))
+      .hover(move |s| s.bg(toolbar_btn_hover_bg(dark_mode.get_untracked())))
       .on_press(move || {
         crate::tooltip::hide_tooltip();
         on_click();
@@ -1203,10 +1255,17 @@ where
 
 pub(crate) fn toolbar_sep(dark_mode: Signal<bool>) -> impl IntoElement {
   view()
-    .w(px(1.0))
+    .flex_shrink_0()
+    .w(px(8.0))
     .h(px(14.0))
-    .mx(px(2.0))
-    .bg(move || palette(dark_mode.get()).border_normal)
+    .items_center()
+    .justify_center()
+    .child(
+      view()
+        .w(px(1.0))
+        .h(px(14.0))
+        .bg(move || palette(dark_mode.get()).border_normal),
+    )
 }
 
 fn menu_sep(dark_mode: Signal<bool>) -> impl IntoElement {

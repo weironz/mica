@@ -13,8 +13,8 @@ use crate::{
   editor_bridge::MicaDocumentBridge,
   editor_keys::{close_slash, toggle_block_type, update_slash_anchor},
   editor_overlays::{
-    image_icon, lock_icon, terminal_icon, toolbar_btn, toolbar_btn_active, toolbar_btn_dim,
-    toolbar_btn_with_ref, toolbar_sep,
+    format_bar_btn, image_icon, lock_icon, terminal_icon, toolbar_btn, toolbar_btn_active,
+    toolbar_btn_dim, toolbar_btn_with_ref, toolbar_sep,
   },
   editor_view::SlashMenuSignals,
   mica_icons,
@@ -231,7 +231,7 @@ pub(crate) fn editor_header_view(
         .flex_shrink_0()
         .flex_row()
         .items_center()
-        .gap(px(1.0))
+        .gap(px(2.0))
         .child(toolbar_btn_dim(
           "ed-undo",
           "撤销 (Ctrl+Z)",
@@ -368,7 +368,7 @@ pub(crate) fn editor_header_view(
           move || toggle_block_type(&b_todo, "todo", None),
           mica_icons::todo_box,
         ))
-        .child(toolbar_btn(
+        .child(format_bar_btn(
           "ed-outdent",
           "减少缩进 (Shift+Tab)",
           dark_mode,
@@ -379,7 +379,7 @@ pub(crate) fn editor_header_view(
           },
           mica_icons::indent_decrease,
         ))
-        .child(toolbar_btn(
+        .child(format_bar_btn(
           "ed-indent",
           "增加缩进 (Tab)",
           dark_mode,
@@ -407,7 +407,7 @@ pub(crate) fn editor_header_view(
           terminal_icon,
         ))
         .child(toolbar_sep(dark_mode))
-        .child(toolbar_btn(
+        .child(format_bar_btn(
           "ed-divider",
           "插入分割线",
           dark_mode,
@@ -415,7 +415,7 @@ pub(crate) fn editor_header_view(
           move || b_div.insert_divider(),
           mica_icons::divider_icon,
         ))
-        .child(toolbar_btn(
+        .child(format_bar_btn(
           "ed-table-quick",
           "插入表格",
           dark_mode,
@@ -423,7 +423,7 @@ pub(crate) fn editor_header_view(
           move || b_tbl.insert_table(2, 2),
           mica_icons::table_icon,
         ))
-        .child(toolbar_btn(
+        .child(format_bar_btn(
           "ed-image",
           "插入图片",
           dark_mode,
@@ -431,7 +431,7 @@ pub(crate) fn editor_header_view(
           move || (h_img.on_insert_image)(),
           image_icon,
         ))
-        .child(toolbar_btn(
+        .child(format_bar_btn(
           "ed-slash-open",
           "插入块菜单 (/)",
           dark_mode,
