@@ -32,8 +32,8 @@ pub use cache_origin::{
 pub use claim::{ClaimTracker, SessionClaim, WorldOrigin};
 pub use mica_plugin_protocol as plugins;
 pub use net::{
-  CloneViewReport, TransferViewsReport, TransferViewsRequest, UploadedFile, build_avatar_url,
-  build_file_blob_url, download_url_bytes, parse_mica_blob_link, sha256_hex,
+  CloneViewReport, CloudSearchResult, TransferViewsReport, TransferViewsRequest, UploadedFile,
+  build_avatar_url, build_file_blob_url, download_url_bytes, parse_mica_blob_link, sha256_hex,
 };
 pub use protocol::ApiEndpoints;
 pub use runtime::MicaClientRuntime;
@@ -41,4 +41,5 @@ pub use search::{
   BacklinkEdge, SearchHit, build_backlink_graph, extract_document_search_text,
   search_cached_documents,
 };
+pub use storage::VaultSearchHit;
 pub use tree::{PageTreeModel, TreeRow};

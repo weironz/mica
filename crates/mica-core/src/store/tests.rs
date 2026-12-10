@@ -2308,6 +2308,52 @@ mod local_data_correctness {
   }
 
   #[test]
+  fn search_origin_spans_workspaces_prefers_active_and_indexes_tables_and_front_matter() {
+    let store = three_worlds();
+    // Add a table + front-matter page in w2 under origin='local'
+    let table_doc = MicaDoc::from_blocks(
+      "root",
+      &[
+        Block::new("root", "page")
+          .with_data(serde_json::json!({ "front_matter": "tags:\n  - kea" })),
+        Block::new("t1", "table").with_data(serde_json::json!({
+          "rows": [["组件", "协议"], ["Kea-DHCP4", "UDP 67"]]
+        })),
+      ],
+    );
+    put(
+      &store,
+      ("local", "w2"),
+      "v_table",
+      "d_table",
+      "网络组件清单",
+      &table_doc,
+    );
+    // Cross-workspace search under 'local' finds both w1 and w2, preferring w1,
+    // and never leaks cloud mirror rows.
+    let hits = store
+      .search_origin("local", Some("w1"), "部署", 20)
+      .unwrap();
+    let ids: Vec<&str> = hits.iter().map(|h| h.view_id.as_str()).collect();
+    assert_eq!(ids, vec!["v1", "v2"]);
+
+    // Table cell text and front-matter `#kea` tag are both searchable via SQLite projection.
+    let table_hits = store
+      .search_origin("local", Some("w1"), "Kea-DHCP4", 20)
+      .unwrap();
+    assert_eq!(table_hits.len(), 1);
+    assert_eq!(table_hits[0].view_id, "v_table");
+    assert_eq!(table_hits[0].workspace_id, "w2");
+    assert!(table_hits[0].snippet.contains("Kea-DHCP4"));
+
+    let tag_hits = store
+      .search_origin("local", Some("w1"), "#kea", 20)
+      .unwrap();
+    assert_eq!(tag_hits.len(), 1);
+    assert_eq!(tag_hits[0].view_id, "v_table");
+  }
+
+  #[test]
   fn backlinks_stay_inside_the_open_local_workspace() {
     let store = three_worlds();
     let ids: Vec<String> = store

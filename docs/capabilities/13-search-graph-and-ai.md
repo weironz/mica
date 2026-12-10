@@ -31,7 +31,7 @@
 
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| `CAP-13-01` / `02` 全局搜索（工作区/文件夹/页面 + 高亮 + 键盘） | P0 | 全端 | ✅ | `search_view::tests` |
+| `CAP-13-01` / `02` 全局搜索（工作区/文件夹/页面 + 云端跨工作区检索 + 表格/标签索引 + 高亮 + 键盘） | P0 | 全端 | ✅ | `search_view::tests` + `app_flows::board_and_e2e::regression_cloud_search_*` + `mica_core::search_text::tests` + `mica_client::net::tests` |
 | `CAP-13-03` 知识关系图谱（力导向布局 + 缩放/平移/跳转） | P1 | 桌面/Web | ✅ | `graph_dialog::tests` + `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` |
 | `CAP-13-04` / `05` 全局/行内/代码块 AI 与服务商配置 | P1 | 桌面/Web | 🟡 | `ai_dialog::tests` + `mica-editor::ai_block_edits_apply_atomically_and_reject_stale_snapshot` + `net::tests` + `routes::ai*`；2026-11-28 已使用真实 DeepSeek API 完成非流式（HTTP 200）与 SSE 流式（8 chunks + `[DONE]`）协议兼容实测，待生产环境配置管理员 Key 后端到端页面操作复验 |
 
@@ -40,3 +40,4 @@
 ## 演进记录
 
 - **2026-11-23**：沉淀全局搜索、知识关系图谱与多入口 AI 助手规格。
+- **2026-12-10**（#208）：`search_view` 接入云端 `GET /api/search?q=...&include_folders=true&prefer_workspace=...` 异步检索（120 ms 防抖、请求序号 + 账号/origin 代际防陈旧、加载态提示、断网自动回退本地 SQLite 缓存并保留未保存编辑）及跨工作区命中直达；L1/L2 统一通过 `mica_core::search_text::content_text_from_blocks` 索引表格单元格、YAML front-matter 标签与内嵌白板文本。

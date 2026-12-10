@@ -189,6 +189,19 @@ struct MemoryVault {
   activity: Vec<(String, String, mica_core::HourlyActivityRow)>,
 }
 
+/// One cross-workspace search result loaded from [`VaultStore`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultSearchHit {
+  pub view_id: Uuid,
+  pub object_id: Uuid,
+  pub workspace_id: Uuid,
+  pub name: String,
+  pub parent_view_id: Option<Uuid>,
+  pub is_folder: bool,
+  pub title_match: bool,
+  pub snippet: String,
+}
+
 /// Unified cross-platform local vault for views, Markdown CRDT documents,
 /// embedded whiteboards, version checkpoints, client preferences, and
 /// `mica-sync` storage adapters.
@@ -1840,6 +1853,97 @@ impl VaultStore {
     Some(markdown_from_doc(
       &self.load_raw_doc(origin, &doc_id.to_string())?,
     ))
+  }
+
+  /// Search all cached views and document snapshots under `origin` (across all
+  /// workspaces belonging to that origin), preferring `prefer_workspace`.
+  pub fn search_origin(
+    &self,
+    origin: &str,
+    prefer_workspace: Option<Uuid>,
+    query: &str,
+    limit: usize,
+  ) -> Vec<VaultSearchHit> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() || limit == 0 {
+      return Vec::new();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let pref_str = prefer_workspace.map(|id| id.to_string());
+      let Ok(store) = self.lock_store() else {
+        return Vec::new();
+      };
+      let Ok(rows) = store.search_origin(origin, pref_str.as_deref(), trimmed, limit) else {
+        return Vec::new();
+      };
+      rows
+        .into_iter()
+        .filter_map(|h| {
+          Some(VaultSearchHit {
+            view_id: Uuid::parse_str(&h.view_id).ok()?,
+            object_id: Uuid::parse_str(&h.object_id).ok()?,
+            workspace_id: Uuid::parse_str(&h.workspace_id).ok()?,
+            name: h.name,
+            parent_view_id: h.parent_id.and_then(|s| Uuid::parse_str(&s).ok()),
+            is_folder: h.is_folder,
+            title_match: h.title_match,
+            snippet: h.snippet,
+          })
+        })
+        .collect()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      let Ok(mem) = self.lock_memory() else {
+        return Vec::new();
+      };
+      let needle = trimmed.to_lowercase();
+      let mut out = Vec::new();
+      for ((orig, _), v) in &mem.views {
+        if orig != origin || v.is_deleted {
+          continue;
+        }
+        let is_folder = v.object_type == "folder";
+        let title_match = v.name.to_lowercase().contains(&needle);
+        let mut body_snippet = String::new();
+        if !is_folder
+          && let Some(bytes) = mem.docs.get(&(origin.to_string(), v.object_id.to_string()))
+          && let Ok(doc) = MicaDoc::from_update(bytes)
+        {
+          let blocks = doc.to_blocks();
+          let text =
+            mica_core::search_text::content_text_from_blocks(&blocks, Some(&doc.root_block_id()));
+          if let Some(snip) = mica_core::search_text::snippet(&text, trimmed) {
+            body_snippet = snip;
+          }
+        }
+        if title_match || !body_snippet.is_empty() {
+          out.push(VaultSearchHit {
+            view_id: v.id,
+            object_id: v.object_id,
+            workspace_id: v.workspace_id,
+            name: v.name.clone(),
+            parent_view_id: v.parent_view_id,
+            is_folder,
+            title_match,
+            snippet: body_snippet,
+          });
+        }
+      }
+      out.sort_by(|a, b| {
+        b.title_match
+          .cmp(&a.title_match)
+          .then_with(|| {
+            (Some(b.workspace_id) == prefer_workspace)
+              .cmp(&(Some(a.workspace_id) == prefer_workspace))
+          })
+          .then_with(|| b.is_folder.cmp(&a.is_folder))
+          .then_with(|| a.name.cmp(&b.name))
+      });
+      out.truncate(limit);
+      out
+    }
   }
 
   /// Persist whiteboard JSON inside a dedicated [`MicaDoc`] (single `"board"`

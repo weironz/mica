@@ -8,7 +8,12 @@
 //! - Wrapping `↑` / `↓` navigation across workspace + page/folder hits
 //! - `Enter` opens selected hit, `Ctrl/Cmd+Enter` opens selected page in a new tab
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+  cell::{Cell, RefCell},
+  collections::{HashMap, HashSet},
+  rc::Rc,
+  time::Duration,
+};
 
 use chrono::Utc;
 use mica_client::{PageTreeModel, search_cached_documents};
@@ -23,7 +28,14 @@ const MAX_WORKSPACE_CHIPS: usize = 8;
 const MAX_WORKSPACE_HITS: usize = 5;
 const MAX_RECENT_ITEMS: usize = 6;
 const SEARCH_ROW_HEIGHT: f32 = 82.0;
+const REMOTE_SEARCH_DEBOUNCE_MS: u64 = 120;
 
+/// Async remote search callback: `(trimmed_query, on_results)`.
+pub type RemoteSearchFn = Rc<dyn Fn(String, Rc<dyn Fn(Result<Vec<RichSearchHit>, String>)>)>;
+/// Synchronous supplemental search callback (e.g. local SQLite vault across workspaces).
+pub type SupplementalLocalSearchFn = Rc<dyn Fn(&str) -> Vec<RichSearchHit>>;
+/// Cross-workspace page open callback: `(workspace_id, document_id, title, in_new_tab)`.
+pub type OpenDocInWorkspaceFn = Rc<dyn Fn(Uuid, Uuid, String, bool)>;
 /// Workspace chip / match entry shown in the search dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchWorkspaceChip {
@@ -46,6 +58,7 @@ pub struct SearchRecentItem {
 pub struct RichSearchHit {
   pub view_id: Uuid,
   pub document_id: Uuid,
+  pub workspace_id: Option<Uuid>,
   pub title: String,
   pub is_folder: bool,
   pub title_match: bool,
@@ -72,24 +85,36 @@ pub struct SearchViewProps {
   pub initial_query: Option<String>,
   pub on_open_doc: Rc<dyn Fn(Uuid, String)>,
   pub on_open_doc_new_tab: Option<Rc<dyn Fn(Uuid, String)>>,
+  pub on_open_doc_in_workspace: Option<OpenDocInWorkspaceFn>,
   pub on_reveal_folder: Option<Rc<dyn Fn(Uuid)>>,
+  pub on_reveal_folder_in_workspace: Option<Rc<dyn Fn(Uuid, Uuid)>>,
   pub on_switch_workspace: Option<Rc<dyn Fn(Uuid)>>,
+  pub supplemental_local_search: Option<SupplementalLocalSearchFn>,
+  pub remote_search: Option<RemoteSearchFn>,
   pub on_close: Rc<dyn Fn()>,
 }
 
 /// Full 1:1 `600×440` Search dialog supporting workspaces, recents, folders, highlights,
-/// wrapping keyboard navigation, and `Ctrl/Cmd+Enter` new-tab open.
+/// wrapping keyboard navigation, async cloud search, and `Ctrl/Cmd+Enter` new-tab open.
 pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElement {
   let initial_q = props.initial_query.clone().unwrap_or_default();
-  let initial_hits = if initial_q.trim().is_empty() {
+  let initial_live_hits = if initial_q.trim().is_empty() {
     Vec::new()
   } else {
-    run_rich_workspace_search(
+    run_rich_workspace_search_in(
       &props.tree.borrow(),
       &props.docs.borrow(),
+      props.current_workspace_id,
       props.current_workspace_name.as_deref(),
       &initial_q,
     )
+  };
+  let initial_hits = if initial_q.trim().is_empty() {
+    Vec::new()
+  } else if let Some(extra) = &props.supplemental_local_search {
+    merge_search_hits(initial_live_hits.clone(), extra(initial_q.trim()))
+  } else {
+    initial_live_hits.clone()
   };
   let initial_ws_hits = matching_workspaces(
     &props.workspaces,
@@ -98,10 +123,18 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
     props.on_switch_workspace.is_some(),
   );
 
-  let query = signal(initial_q);
+  let query = signal(initial_q.clone());
   let hits: Signal<Vec<RichSearchHit>> = signal(initial_hits);
   let ws_hits: Signal<Vec<SearchWorkspaceChip>> = signal(initial_ws_hits);
   let selected_idx: Signal<usize> = signal(0);
+  let remote_searching = signal(!initial_q.trim().is_empty() && props.remote_search.is_some());
+  let remote_error: Signal<Option<String>> = signal(None);
+  let req_seq = signal(0u64);
+  let alive = Rc::new(Cell::new(true));
+  {
+    let alive_cleanup = alive.clone();
+    cleanup(move || alive_cleanup.set(false));
+  }
 
   let dark_mode = props.dark_mode;
   let tree_q = props.tree.clone();
@@ -110,7 +143,70 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
   let workspaces_q = props.workspaces.clone();
   let current_ws_id = props.current_workspace_id;
   let has_ws_switch = props.on_switch_workspace.is_some();
+  let supplemental_q = props.supplemental_local_search.clone();
+  let remote_q = props.remote_search.clone();
+  let alive_q = alive.clone();
 
+  let dispatch_remote_search: Rc<dyn Fn(String, u64, Vec<RichSearchHit>, bool)> = {
+    let remote_fn_opt = remote_q.clone();
+    let alive_r = alive_q.clone();
+    Rc::new(
+      move |trimmed_q: String, seq: u64, live_hits: Vec<RichSearchHit>, immediate: bool| {
+        let Some(remote_fn) = remote_fn_opt.clone() else {
+          remote_searching.set(false);
+          remote_error.set(None);
+          return;
+        };
+        if trimmed_q.is_empty() {
+          remote_searching.set(false);
+          remote_error.set(None);
+          return;
+        }
+        remote_searching.set(true);
+        remote_error.set(None);
+        let alive_t = alive_r.clone();
+        spawn(async move {
+          if !immediate {
+            timer(Duration::from_millis(REMOTE_SEARCH_DEBOUNCE_MS)).await;
+          }
+          if !alive_t.get() || req_seq.get_untracked() != seq {
+            return;
+          }
+          let alive_cb = alive_t.clone();
+          remote_fn(
+            trimmed_q,
+            Rc::new(move |res| {
+              if !alive_cb.get() || req_seq.get_untracked() != seq {
+                return;
+              }
+              remote_searching.set(false);
+              match res {
+                Ok(remote_hits) => {
+                  remote_error.set(None);
+                  let merged = merge_search_hits(remote_hits, live_hits.clone());
+                  let total = ws_hits.get_untracked().len() + merged.len();
+                  hits.set(merged);
+                  if total == 0 {
+                    selected_idx.set(0);
+                  } else if selected_idx.get_untracked() >= total {
+                    selected_idx.set(total - 1);
+                  }
+                }
+                Err(err) => {
+                  remote_error.set(Some(err));
+                }
+              }
+            }),
+          );
+        });
+      },
+    )
+  };
+
+  // If opened with a pre-filled query (e.g. clicking `#tag`), kick off cloud search immediately.
+  if !initial_q.trim().is_empty() && props.remote_search.is_some() {
+    dispatch_remote_search(initial_q.trim().to_owned(), 0, initial_live_hits, true);
+  }
   let recents = if props.recents.is_empty() {
     derive_recents_from_tree(&props.tree.borrow())
   } else {
@@ -224,18 +320,34 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                 .text_color(move || palette(dark_mode.get()).text_primary)
                 .bg(move || palette(dark_mode.get()).surface_overlay)
                 .value(move || query.get())
-                .on_change(move |q: &str| {
-                  query.set(q.to_owned());
-                  let w_hits = matching_workspaces(&workspaces_q, current_ws_id, q, has_ws_switch);
-                  let r_hits = run_rich_workspace_search(
-                    &tree_q.borrow(),
-                    &docs_q.borrow(),
-                    ws_name_q.as_deref(),
-                    q,
-                  );
-                  selected_idx.set(0);
-                  ws_hits.set(w_hits);
-                  hits.set(r_hits);
+                .on_change({
+                  let dispatch_remote = dispatch_remote_search.clone();
+                  move |q: &str| {
+                    let next_seq = req_seq.get_untracked().wrapping_add(1);
+                    req_seq.set(next_seq);
+                    query.set(q.to_owned());
+                    let trimmed = q.trim();
+                    let w_hits =
+                      matching_workspaces(&workspaces_q, current_ws_id, q, has_ws_switch);
+                    let live_hits = run_rich_workspace_search_in(
+                      &tree_q.borrow(),
+                      &docs_q.borrow(),
+                      current_ws_id,
+                      ws_name_q.as_deref(),
+                      q,
+                    );
+                    let sync_hits = if trimmed.is_empty() {
+                      Vec::new()
+                    } else if let Some(extra) = &supplemental_q {
+                      merge_search_hits(live_hits.clone(), extra(trimmed))
+                    } else {
+                      live_hits.clone()
+                    };
+                    selected_idx.set(0);
+                    ws_hits.set(w_hits);
+                    hits.set(sync_hits);
+                    dispatch_remote(trimmed.to_owned(), next_seq, live_hits, false);
+                  }
                 })
                 .on_key_press(move |k: &str| match k {
                   "ArrowDown" => {
@@ -288,8 +400,16 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
               text(move || {
                 let q = query.get();
                 let count = hits.get().len();
+                let searching = remote_searching.get();
+                let err = remote_error.get();
                 if q.trim().is_empty() {
                   "输入关键词实时检索当前工作区全部文档".to_string()
+                } else if searching && count == 0 {
+                  format!("正在搜索与 \"{q}\" 相关的云端内容…")
+                } else if err.is_some() {
+                  format!(
+                    "找到 {count} 条与 \"{q}\" 相关的结果（云端搜索暂不可用，仅显示本地缓存）"
+                  )
                 } else {
                   format!("找到 {count} 条与 \"{q}\" 相关的结果")
                 }
@@ -303,6 +423,8 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
           query,
           ws_hits,
           hits,
+          remote_searching,
+          remote_error,
           selected_idx,
           other_workspaces,
           recents,
@@ -378,6 +500,25 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
 }
 
 fn activate_hit(props: &SearchViewProps, hit: &RichSearchHit, in_new_tab: bool) {
+  let is_other_ws = hit
+    .workspace_id
+    .is_some_and(|wid| props.current_workspace_id.is_some_and(|cur| cur != wid));
+  if is_other_ws && let Some(target_ws) = hit.workspace_id {
+    if hit.is_folder {
+      if let Some(cb) = &props.on_reveal_folder_in_workspace {
+        cb(target_ws, hit.view_id);
+      } else if let Some(cb) = &props.on_switch_workspace {
+        cb(target_ws);
+      }
+      (props.on_close)();
+      return;
+    }
+    if let Some(cb) = &props.on_open_doc_in_workspace {
+      cb(target_ws, hit.document_id, hit.title.clone(), in_new_tab);
+      (props.on_close)();
+      return;
+    }
+  }
   if hit.is_folder {
     props.tree.borrow_mut().reveal(hit.view_id);
     if let Some(cb) = &props.on_reveal_folder {
@@ -415,6 +556,8 @@ fn render_search_body(
   query: Signal<String>,
   ws_hits: Signal<Vec<SearchWorkspaceChip>>,
   hits: Signal<Vec<RichSearchHit>>,
+  remote_searching: Signal<bool>,
+  remote_error: Signal<Option<String>>,
   selected_idx: Signal<usize>,
   other_workspaces: Vec<SearchWorkspaceChip>,
   recents: Vec<SearchRecentItem>,
@@ -602,12 +745,23 @@ fn render_search_body(
 
     // 2. Page + Folder hits (fixed 82px 3-line rows)
     if current_hits.is_empty() && current_ws_hits.is_empty() {
+      let empty_msg = if remote_searching.get() {
+        format!("正在云端搜索“{}”…", q.trim())
+      } else if remote_error.get().is_some() {
+        format!(
+          "云端搜索暂不可用，本地缓存中未找到与“{}”匹配的内容。",
+          q.trim()
+        )
+      } else {
+        format!("没有找到与“{}”匹配的内容。", q.trim())
+      };
       return list.child(
-        view().py_8().items_center().justify_center().gap_1().child(
-          text(format!("没有找到与“{}”匹配的内容。", q.trim()))
-            .text_size(px(13.0))
-            .text_color(p.text_ghost),
-        ),
+        view()
+          .py_8()
+          .items_center()
+          .justify_center()
+          .gap_1()
+          .child(text(empty_msg).text_size(px(13.0)).text_color(p.text_ghost)),
       );
     }
 
@@ -890,11 +1044,47 @@ fn ancestor_segments(
   segs
 }
 
-/// Search both FOLDERS (by name) and PAGES (by title + body/board content),
+/// Deduplicate and merge `primary` hits (authoritative ordering) with
+/// `supplemental` hits (e.g. unsaved local edits or cached vault hits).
+pub fn merge_search_hits(
+  primary: Vec<RichSearchHit>,
+  supplemental: Vec<RichSearchHit>,
+) -> Vec<RichSearchHit> {
+  let mut seen: HashSet<(Option<Uuid>, Uuid)> = HashSet::with_capacity(primary.len());
+  let mut seen_views: HashSet<Uuid> = HashSet::with_capacity(primary.len());
+  let mut out = Vec::with_capacity(primary.len() + supplemental.len());
+  for hit in primary {
+    seen.insert((hit.workspace_id, hit.view_id));
+    seen_views.insert(hit.view_id);
+    out.push(hit);
+  }
+  for hit in supplemental {
+    if seen.contains(&(hit.workspace_id, hit.view_id)) || seen_views.contains(&hit.view_id) {
+      continue;
+    }
+    seen.insert((hit.workspace_id, hit.view_id));
+    seen_views.insert(hit.view_id);
+    out.push(hit);
+  }
+  out
+}
+
+/// Search both FOLDERS (by name) and PAGES (by title + body/table/board/front-matter),
 /// returning enriched hits with full ancestor path (`Workspace / Folder`).
 pub fn run_rich_workspace_search(
   tree: &PageTreeModel,
   docs: &HashMap<Uuid, String>,
+  workspace_name: Option<&str>,
+  query: &str,
+) -> Vec<RichSearchHit> {
+  run_rich_workspace_search_in(tree, docs, None, workspace_name, query)
+}
+
+/// Like [`run_rich_workspace_search`], tagging every hit with `workspace_id`.
+pub fn run_rich_workspace_search_in(
+  tree: &PageTreeModel,
+  docs: &HashMap<Uuid, String>,
+  workspace_id: Option<Uuid>,
   workspace_name: Option<&str>,
   query: &str,
 ) -> Vec<RichSearchHit> {
@@ -918,6 +1108,7 @@ pub fn run_rich_workspace_search(
       out.push(RichSearchHit {
         view_id: row.view_id,
         document_id: row.object_id,
+        workspace_id,
         title: row.name.clone(),
         is_folder: true,
         title_match: true,
@@ -927,7 +1118,7 @@ pub fn run_rich_workspace_search(
     }
   }
 
-  // 2. Page hits (title + body + embedded board via `search_cached_documents`)
+  // 2. Page hits (title + body + tables + embedded boards + YAML front-matter tags)
   let mut corpus = Vec::new();
   let mut view_by_doc: HashMap<Uuid, Uuid> = HashMap::new();
   for row in &all_rows {
@@ -936,21 +1127,30 @@ pub fn run_rich_workspace_search(
     }
     view_by_doc.insert(row.object_id, row.view_id);
     let md = docs.get(&row.object_id).map(String::as_str).unwrap_or("");
-    let md_blocks = parse_body(md, ParseMode::Document);
-    let core_blocks: Vec<mica_core::Block> = md_blocks
-      .into_iter()
-      .map(|b| mica_core::Block {
-        id: b.id,
-        kind: b.kind,
-        text: b.text,
-        data: b.data,
+    let (front_matter, body_md) = mica_md::compat::split_front_matter(md);
+    let md_blocks = parse_body(body_md, ParseMode::Document);
+    let mut core_blocks: Vec<mica_core::Block> = Vec::with_capacity(md_blocks.len() + 1);
+    if let Some(fm) = front_matter {
+      core_blocks.push(mica_core::Block {
+        id: "front_matter".to_string(),
+        kind: "page".to_string(),
+        text: String::new(),
+        data: serde_json::json!({ "front_matter": fm }),
         children: Vec::new(),
-      })
-      .collect();
+      });
+    }
+    core_blocks.extend(md_blocks.into_iter().map(|b| mica_core::Block {
+      id: b.id,
+      kind: b.kind,
+      text: b.text,
+      data: b.data,
+      children: Vec::new(),
+    }));
     corpus.push((row.object_id, row.name.clone(), core_blocks));
   }
 
-  let page_hits = search_cached_documents(&corpus, q_trimmed, 20);
+  let page_hits = search_cached_documents(&corpus, q_trimmed, 50);
+  let mut pages: Vec<RichSearchHit> = Vec::with_capacity(page_hits.len());
   for hit in page_hits {
     let view_id = view_by_doc
       .get(&hit.document_id)
@@ -963,9 +1163,10 @@ pub fn run_rich_workspace_search(
     } else {
       hit.snippet
     };
-    out.push(RichSearchHit {
+    pages.push(RichSearchHit {
       view_id,
       document_id: hit.document_id,
+      workspace_id,
       title: hit.title,
       is_folder: false,
       title_match,
@@ -973,7 +1174,16 @@ pub fn run_rich_workspace_search(
       ancestor_path: ancestor_segments(tree, view_id, workspace_name),
     });
   }
-
+  pages.sort_by(|a, b| {
+    let rank = |h: &RichSearchHit| {
+      let tl = h.title.to_lowercase();
+      let exact = tl == q_lower;
+      let prefix = tl.starts_with(&q_lower);
+      (!h.title_match, !exact, !prefix)
+    };
+    rank(a).cmp(&rank(b)).then_with(|| a.title.cmp(&b.title))
+  });
+  out.extend(pages);
   out
 }
 
@@ -1081,5 +1291,67 @@ mod tests {
     let hits = matching_workspaces(&list, Some(cur), "project", true);
     assert_eq!(hits.len(), 5);
     assert!(hits.iter().all(|w| w.id != cur));
+  }
+
+  #[test]
+  fn rich_search_finds_markdown_table_cells_and_front_matter_tags_and_ranks_title_first() {
+    let ws_id = Uuid::new_v4();
+    let doc_body_v = Uuid::new_v4();
+    let doc_body_o = Uuid::new_v4();
+    let doc_title_v = Uuid::new_v4();
+    let doc_title_o = Uuid::new_v4();
+    let tree = PageTreeModel::new(vec![
+      mk_view(doc_body_v, doc_body_o, None, "page", "内网服务清单"),
+      mk_view(doc_title_v, doc_title_o, None, "page", "kea"),
+    ]);
+    let mut docs = HashMap::new();
+    docs.insert(
+      doc_body_o,
+      "---\ntags:\n  - dhcp\n---\n\n| 服务 | 备注 |\n| --- | --- |\n| Kea DHCP | 自动分配 |\n"
+        .to_string(),
+    );
+    docs.insert(doc_title_o, "配置说明".to_string());
+
+    let hits = run_rich_workspace_search_in(&tree, &docs, Some(ws_id), Some("ai"), "kea");
+    assert_eq!(hits.len(), 2);
+    // Exact title match ranks ahead of table-body match
+    assert_eq!(hits[0].view_id, doc_title_v);
+    assert!(hits[0].title_match);
+    assert_eq!(hits[0].workspace_id, Some(ws_id));
+    assert_eq!(hits[1].view_id, doc_body_v);
+    assert!(hits[1].snippet.contains("Kea DHCP"), "{:?}", hits[1]);
+
+    // Front-matter `#dhcp` tag is searchable
+    let tag_hits = run_rich_workspace_search_in(&tree, &docs, Some(ws_id), Some("ai"), "#dhcp");
+    assert_eq!(tag_hits.len(), 1);
+    assert_eq!(tag_hits[0].view_id, doc_body_v);
+  }
+
+  #[test]
+  fn merge_search_hits_keeps_primary_order_and_retains_unsaved_local_hits() {
+    let ws_a = Uuid::new_v4();
+    let ws_b = Uuid::new_v4();
+    let v1 = Uuid::new_v4();
+    let v2 = Uuid::new_v4();
+    let v_unsaved = Uuid::new_v4();
+    let mk = |ws: Uuid, vid: Uuid, title: &str| RichSearchHit {
+      view_id: vid,
+      document_id: vid,
+      workspace_id: Some(ws),
+      title: title.to_string(),
+      is_folder: false,
+      title_match: true,
+      snippet: String::new(),
+      ancestor_path: vec![],
+    };
+    let merged = merge_search_hits(
+      vec![mk(ws_b, v2, "Remote Exact"), mk(ws_a, v1, "Remote Local")],
+      vec![
+        mk(ws_a, v1, "Local Dup"),
+        mk(ws_a, v_unsaved, "Unsaved Edit"),
+      ],
+    );
+    let titles: Vec<&str> = merged.iter().map(|h| h.title.as_str()).collect();
+    assert_eq!(titles, vec!["Remote Exact", "Remote Local", "Unsaved Edit"]);
   }
 }

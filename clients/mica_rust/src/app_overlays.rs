@@ -20,7 +20,7 @@ use crate::{
   emoji_picker, graph_dialog,
   net::CloudConnector,
   responsive_shell,
-  search_view::{self, SearchRecentItem, SearchViewProps, SearchWorkspaceChip},
+  search_view::{self, RichSearchHit, SearchRecentItem, SearchViewProps, SearchWorkspaceChip},
   settings_view::{self, SettingsViewProps},
   share_dialog::{self, ShareDialogState},
   sidebar::{self, WorkspaceSwitcherCallbacks, WorkspaceSwitcherItem},
@@ -352,11 +352,11 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
     .child(ai_dialog::inline_ai_dialog(p.inline_ai_state, dark_mode))
     // 9. Cross-Workspace Transfer Dialog (440px)
     .child(when(move || transfer_modal_open.get(), {
-      let vt = p.vault;
+      let vt = p.vault.clone();
       let br = p.bridge.clone();
       let docs = p.docs_store.clone();
       let cc = p.cloud_connector;
-      let cs = p.cloud_session;
+      let cs = p.cloud_session.clone();
       let rel = p.reload_tree_from_vault;
       let app_owner = p.app_owner;
       let is_cloud_signed_in = p.is_cloud_signed_in;
@@ -429,17 +429,24 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
     .child(when(move || search_modal_open.get(), {
       let ts = p.tree;
       let ds = p.docs_store;
+      let vault_s = p.vault.clone();
+      let cs_s = p.cloud_session.clone();
+      let origin_sig = p.active_origin;
+      let signed_in_sig = p.is_cloud_signed_in;
       let od = p.on_select_doc;
       let od_new = p.on_open_in_new_tab;
       let sw = p.on_switch_workspace;
       move || {
         let cur_ws = active_workspace_id.get_untracked();
-        let ws_chips: Vec<SearchWorkspaceChip> = workspaces
-          .get_untracked()
-          .into_iter()
+        let cur_origin = origin_sig.get_untracked();
+        let ws_entries = workspaces.get_untracked();
+        let ws_name_by_id: HashMap<Uuid, String> =
+          ws_entries.iter().map(|w| (w.id, w.name.clone())).collect();
+        let ws_chips: Vec<SearchWorkspaceChip> = ws_entries
+          .iter()
           .map(|w| SearchWorkspaceChip {
             id: w.id,
-            name: w.name,
+            name: w.name.clone(),
           })
           .collect();
         let recents: Vec<SearchRecentItem> = ts
@@ -462,7 +469,113 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
         } else {
           od.clone()
         };
+        let resolve_hit_path = {
+          let ts_p = ts.clone();
+          let vault_p = vault_s.clone();
+          let orig_p = cur_origin.clone();
+          let ws_names_p = ws_name_by_id.clone();
+          Rc::new(
+            move |hit_ws_id: Uuid, view_id: Uuid, parent_view_id: Option<Uuid>| -> Vec<String> {
+              let mut segs = Vec::new();
+              if let Some(ws_label) = ws_names_p.get(&hit_ws_id)
+                && !ws_label.trim().is_empty()
+              {
+                segs.push(ws_label.trim().to_string());
+              }
+              if hit_ws_id == cur_ws {
+                let tree_ref = ts_p.borrow();
+                let crumbs = tree_ref.breadcrumbs(view_id);
+                if !crumbs.is_empty() {
+                  for crumb in crumbs {
+                    if crumb.id != view_id {
+                      segs.push(crumb.name.clone());
+                    }
+                  }
+                  return segs;
+                }
+                if let Some(pid) = parent_view_id {
+                  for crumb in tree_ref.breadcrumbs(pid) {
+                    segs.push(crumb.name.clone());
+                  }
+                }
+                return segs;
+              }
+              let cached_views = vault_p.list_workspace_views(&orig_p, hit_ws_id);
+              if !cached_views.is_empty() {
+                let other_tree = PageTreeModel::new(cached_views);
+                let crumbs = other_tree.breadcrumbs(view_id);
+                if !crumbs.is_empty() {
+                  for crumb in crumbs {
+                    if crumb.id != view_id {
+                      segs.push(crumb.name.clone());
+                    }
+                  }
+                } else if let Some(pid) = parent_view_id {
+                  for crumb in other_tree.breadcrumbs(pid) {
+                    segs.push(crumb.name.clone());
+                  }
+                }
+              }
+              segs
+            },
+          )
+        };
+        let supplemental_local_search: Option<search_view::SupplementalLocalSearchFn> = {
+          let vault_q = vault_s.clone();
+          let orig_q = cur_origin.clone();
+          let path_q = resolve_hit_path.clone();
+          Some(Rc::new(move |q: &str| {
+            vault_q
+              .search_origin(&orig_q, Some(cur_ws), q, 50)
+              .into_iter()
+              .map(|h| RichSearchHit {
+                view_id: h.view_id,
+                document_id: h.object_id,
+                workspace_id: Some(h.workspace_id),
+                title: h.name,
+                is_folder: h.is_folder,
+                title_match: h.title_match,
+                snippet: h.snippet,
+                ancestor_path: path_q(h.workspace_id, h.view_id, h.parent_view_id),
+              })
+              .collect()
+          }))
+        };
+        let remote_search: Option<search_view::RemoteSearchFn> =
+          if crate::cloud_sync::is_cloud_origin(&cur_origin) && signed_in_sig.get_untracked() {
+            let cs_r = cs_s.clone();
+            let path_r = resolve_hit_path.clone();
+            Some(Rc::new(move |q: String, on_done| {
+              let path_cb = path_r.clone();
+              cs_r.search_cloud_all_workspaces(
+                q,
+                Some(cur_ws),
+                Rc::new(move |res| {
+                  let mapped = res.map(|rows| {
+                    rows
+                      .into_iter()
+                      .map(|r| RichSearchHit {
+                        view_id: r.view_id,
+                        document_id: r.object_id,
+                        workspace_id: Some(r.workspace_id),
+                        title: r.name,
+                        is_folder: r.is_folder,
+                        title_match: r.title_match,
+                        snippet: r.snippet,
+                        ancestor_path: path_cb(r.workspace_id, r.view_id, r.parent_view_id),
+                      })
+                      .collect()
+                  });
+                  on_done(mapped);
+                }),
+              );
+            }))
+          } else {
+            None
+          };
         let sw_c = sw.clone();
+        let cs_open_doc = cs_s.clone();
+        let cs_reveal_folder = cs_s.clone();
         search_view::search_modal_view_with_props(Rc::new(SearchViewProps {
           tree: ts.clone(),
           docs: ds.clone(),
@@ -474,6 +587,17 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           initial_query: search_initial_query.get_untracked(),
           on_open_doc: on_open_primary,
           on_open_doc_new_tab: Some(od_new.clone()),
+          on_open_doc_in_workspace: Some(Rc::new(
+            move |ws_id: Uuid, doc_id: Uuid, _title: String, _in_new_tab: bool| {
+              if let Some(entry) = workspaces
+                .get_untracked()
+                .into_iter()
+                .find(|w| w.id == ws_id)
+              {
+                cs_open_doc.switch_workspace_and_open_doc(entry, doc_id);
+              }
+            },
+          )),
           on_reveal_folder: Some({
             let t_rev = ts.clone();
             Rc::new(move |fid: Uuid| {
@@ -481,6 +605,15 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
               tree_rev.set(tree_rev.get_untracked() + 1);
             })
           }),
+          on_reveal_folder_in_workspace: Some(Rc::new(move |ws_id: Uuid, fid: Uuid| {
+            if let Some(entry) = workspaces
+              .get_untracked()
+              .into_iter()
+              .find(|w| w.id == ws_id)
+            {
+              cs_reveal_folder.switch_workspace_and_reveal_folder(entry, fid);
+            }
+          })),
           on_switch_workspace: Some(Rc::new(move |ws_id: Uuid| {
             if let Some(entry) = workspaces
               .get_untracked()
@@ -490,6 +623,8 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
               sw_c(entry);
             }
           })),
+          supplemental_local_search,
+          remote_search,
           on_close: Rc::new(move || search_modal_open.set(false)),
         }))
       }

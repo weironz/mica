@@ -42,7 +42,7 @@ pub use quote_match::QuoteIndex;
 #[cfg(feature = "store")]
 pub use store::{
   Identity, LocalBacklink, LocalGraph, LocalGraphEdge, LocalGraphNode, LocalSearchHit, LocalStore,
-  LocalVersion, LocalView, LocalWorkspace, StoreError, SyncCursor,
+  LocalVersion, LocalView, LocalWorkspace, OriginSearchHit, StoreError, SyncCursor,
 };
 #[cfg(feature = "store")]
 pub use store_stats::LocalWorkspaceMedia;

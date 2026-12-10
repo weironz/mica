@@ -292,6 +292,52 @@ fn percent_encode_path_segment(seg: &str) -> String {
   out
 }
 
+/// One hit returned by `GET /api/search` or `GET /api/workspaces/{ws}/search`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct CloudSearchResult {
+  pub view_id: Uuid,
+  pub object_id: Uuid,
+  pub workspace_id: Uuid,
+  pub name: String,
+  #[serde(default)]
+  pub snippet: String,
+  #[serde(default)]
+  pub title_match: bool,
+  #[serde(default)]
+  pub parent_view_id: Option<Uuid>,
+  #[serde(default)]
+  pub is_folder: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct CloudSearchResponse {
+  #[serde(default)]
+  results: Vec<CloudSearchResult>,
+}
+
+fn decode_search_results(raw: &str) -> Result<Vec<CloudSearchResult>, String> {
+  let resp: CloudSearchResponse =
+    serde_json::from_str(raw.trim()).map_err(|e| format!("invalid search response: {e}"))?;
+  Ok(resp.results)
+}
+
+fn build_search_all_path(
+  query: &str,
+  include_folders: bool,
+  prefer_workspace: Option<Uuid>,
+) -> String {
+  let mut path = format!(
+    "/api/search?q={}&include_folders={}",
+    percent_encode_path_segment(query),
+    if include_folders { "true" } else { "false" }
+  );
+  if let Some(ws_id) = prefer_workspace
+    && !ws_id.is_nil()
+  {
+    path.push_str(&format!("&prefer_workspace={ws_id}"));
+  }
+  path
+}
 /// Summary returned by `POST /api/workspaces/{ws}/views/{view}/clone`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CloneViewReport {
@@ -1070,6 +1116,23 @@ impl CloudConnector {
       )
       .await?;
     decode_views(&body).map_err(|e| format!("invalid trash views response: {e}"))
+  }
+
+  /// Search pages and folders across every cloud workspace the signed-in user
+  /// belongs to (`GET /api/search?q=...&include_folders=...&prefer_workspace=...`).
+  pub async fn search_all_workspaces(
+    &self,
+    query: &str,
+    include_folders: bool,
+    prefer_workspace: Option<Uuid>,
+  ) -> Result<Vec<CloudSearchResult>, String> {
+    let needle = query.trim();
+    if needle.is_empty() {
+      return Ok(Vec::new());
+    }
+    let path = build_search_all_path(needle, include_folders, prefer_workspace);
+    let body = self.authed_get(&path, API_TIMEOUT_SECS).await?;
+    decode_search_results(&body)
   }
 
   /// Read a cloud document's Markdown (`GET /api/workspaces/{ws}/documents/{doc}/markdown`,
@@ -3984,5 +4047,29 @@ mod tests {
       .expect("GET should recover on retry after transient socket drop");
     handle.join().unwrap();
     assert_eq!(body, r#"{"ok":true}"#);
+  }
+
+  #[test]
+  fn search_path_encodes_query_and_decodes_gold_contract() {
+    let ws = Uuid::parse_str("00000000-0000-0000-0000-000000000002").unwrap();
+    let path = build_search_all_path("kea #标签", true, Some(ws));
+    assert_eq!(
+      path,
+      "/api/search?q=kea%20%23%E6%A0%87%E7%AD%BE&include_folders=true&prefer_workspace=00000000-0000-0000-0000-000000000002"
+    );
+    assert_eq!(
+      build_search_all_path("kea", false, None),
+      "/api/search?q=kea&include_folders=false"
+    );
+
+    let gold = include_str!("../../../contracts/search.json");
+    let hits = decode_search_results(gold).expect("contracts/search.json must decode");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].name, "部署手册");
+    assert_eq!(hits[0].workspace_id, ws);
+    assert!(!hits[0].is_folder);
+    assert!(hits[0].title_match);
+    assert_eq!(hits[1].name, "部署资料");
+    assert!(hits[1].is_folder);
   }
 }

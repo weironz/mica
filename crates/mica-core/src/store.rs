@@ -90,6 +90,20 @@ pub struct LocalSearchHit {
   pub snippet: String,
 }
 
+/// One cross-workspace search hit under a single `origin` (`"local"` or a cloud
+/// cache origin). Same shape as [`LocalSearchHit`] plus `workspace_id`.
+#[derive(Debug, Clone)]
+pub struct OriginSearchHit {
+  pub view_id: String,
+  pub object_id: String,
+  pub workspace_id: String,
+  pub name: String,
+  pub parent_id: Option<String>,
+  pub is_folder: bool,
+  pub title_match: bool,
+  pub snippet: String,
+}
+
 /// Both index projections of a stored state from ONE decode + ONE flatten:
 /// `content_text` (plain body text, for search — the same projection the cloud
 /// keeps in `document_yrs_base.content_text`, so a page reads the same either
@@ -131,12 +145,8 @@ fn derive_projections(doc_id: &str, state: &[u8]) -> DocProjections {
 fn derive_projections_from_doc(doc: &MicaDoc) -> DocProjections {
   let blocks = doc.to_blocks();
   let counts = crate::word_count::count_blocks(&blocks);
-  let content_text = blocks
-    .iter()
-    .map(|b| b.text.trim_end_matches('\n'))
-    .filter(|t| !t.is_empty())
-    .collect::<Vec<_>>()
-    .join("\n");
+  let content_text =
+    crate::search_text::content_text_from_blocks(&blocks, Some(&doc.root_block_id()));
   let mut targets: Vec<String> = blocks
     .iter()
     .flat_map(|b| crate::page_link_targets(&b.data))
@@ -1130,6 +1140,80 @@ impl LocalStore {
     Ok(hits)
   }
 
+  /// Full-text search across ALL workspaces under `origin` (`"local"` or a
+  /// cloud cache origin), preferring hits from `prefer_workspace` inside each
+  /// relevance tier.
+  pub fn search_origin(
+    &self,
+    origin: &str,
+    prefer_workspace: Option<&str>,
+    query: &str,
+    limit: usize,
+  ) -> Result<Vec<OriginSearchHit>, StoreError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() || limit == 0 {
+      return Ok(Vec::new());
+    }
+    let escaped = trimmed
+      .replace('\\', "\\\\")
+      .replace('%', "\\%")
+      .replace('_', "\\_");
+    let pattern = format!("%{escaped}%");
+    let prefix_pattern = format!("{escaped}%");
+    self.refresh_origin_projections(origin)?;
+
+    let mut stmt = self.conn.prepare(
+      "SELECT v.id, v.object_id, v.workspace_id, v.name, v.parent_id, v.object_type,
+              COALESCE(s.content_text, '')
+       FROM local_view v
+       LEFT JOIN doc_snapshot s
+              ON s.doc_id = v.object_id AND s.origin = v.origin
+       WHERE v.trashed = 0
+         AND v.origin = ?1
+         AND (v.name LIKE ?2 ESCAPE '\\' OR s.content_text LIKE ?2 ESCAPE '\\')
+       ORDER BY (v.name LIKE ?2 ESCAPE '\\') DESC,
+                (v.workspace_id = ?4) DESC,
+                (v.object_type = 'folder') DESC,
+                (lower(v.name) = lower(?5)) DESC,
+                (v.name LIKE ?6 ESCAPE '\\') DESC,
+                v.name
+       LIMIT ?3",
+    )?;
+    let pref = prefer_workspace.unwrap_or("");
+    let rows = stmt.query_map(
+      params![origin, pattern, limit as i64, pref, trimmed, prefix_pattern],
+      |r| {
+        Ok((
+          r.get::<_, String>(0)?,
+          r.get::<_, String>(1)?,
+          r.get::<_, String>(2)?,
+          r.get::<_, String>(3)?,
+          r.get::<_, Option<String>>(4)?,
+          r.get::<_, String>(5)?,
+          r.get::<_, String>(6)?,
+        ))
+      },
+    )?;
+
+    let needle = trimmed.to_lowercase();
+    let mut hits = Vec::new();
+    for row in rows {
+      let (view_id, object_id, workspace_id, name, parent_id, object_type, body) = row?;
+      let title_match = name.to_lowercase().contains(&needle);
+      hits.push(OriginSearchHit {
+        view_id,
+        object_id,
+        workspace_id,
+        snippet: crate::search_text::snippet(&body, trimmed).unwrap_or_default(),
+        name,
+        parent_id,
+        is_folder: object_type == "folder",
+        title_match,
+      });
+    }
+    Ok(hits)
+  }
+
   /// The pages that link TO `view_id` — the local backlinks panel.
   ///
   /// One statement over the maintained `link_targets`, the same way
@@ -1369,6 +1453,30 @@ impl LocalStore {
       return Ok(());
     }
     self.with_savepoint("mica_refresh_ws_proj", || {
+      for (row_origin, doc_id) in stale {
+        self.reindex_doc(&row_origin, &doc_id)?;
+      }
+      Ok(())
+    })
+  }
+
+  fn refresh_origin_projections(&self, origin: &str) -> Result<(), StoreError> {
+    let mut stmt = self.conn.prepare(
+      "SELECT DISTINCT s.origin, s.doc_id
+       FROM local_view v
+       JOIN doc_snapshot s ON s.doc_id = v.object_id AND s.origin = v.origin
+       WHERE v.origin = ?1 AND s.projection_stale <> 0",
+    )?;
+    let stale: Vec<(String, String)> = stmt
+      .query_map(params![origin], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+      })?
+      .collect::<Result<_, _>>()?;
+    drop(stmt);
+    if stale.is_empty() {
+      return Ok(());
+    }
+    self.with_savepoint("mica_refresh_orig_proj", || {
       for (row_origin, doc_id) in stale {
         self.reindex_doc(&row_origin, &doc_id)?;
       }

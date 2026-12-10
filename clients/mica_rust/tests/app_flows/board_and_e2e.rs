@@ -342,3 +342,336 @@ fn regression_board_inspector_never_collapses_empty_after_edit_and_drag() {
     );
   }
 }
+
+#[test]
+fn regression_cloud_search_finds_unopened_and_cross_workspace_pages_and_opens_target() {
+  use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    sync::{
+      Arc,
+      atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+  };
+  use uuid::Uuid;
+
+  let ws_ai = Uuid::new_v4();
+  let ws_linux = Uuid::new_v4();
+  let v_ai_home = Uuid::new_v4();
+  let d_ai_home = Uuid::new_v4();
+  let v_ai_unopened = Uuid::new_v4();
+  let d_ai_unopened = Uuid::new_v4();
+  let v_linux_kea = Uuid::new_v4();
+  let d_linux_kea = Uuid::new_v4();
+  let user_id = Uuid::new_v4();
+
+  let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock cloud server");
+  listener.set_nonblocking(true).unwrap();
+  let addr = listener.local_addr().unwrap();
+  let stop = Arc::new(AtomicBool::new(false));
+  let search_called = Arc::new(AtomicBool::new(false));
+  let stop_bg = stop.clone();
+  let search_called_bg = search_called.clone();
+
+  let now = "2026-12-10T00:00:00Z";
+  let server = std::thread::spawn(move || {
+    while !stop_bg.load(Ordering::Relaxed) {
+      match listener.accept() {
+        Ok((mut stream, _)) => {
+          let _ = stream.set_nonblocking(false);
+          let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+          let mut buf = [0u8; 4096];
+          let n = stream.read(&mut buf).unwrap_or(0);
+          let req = String::from_utf8_lossy(&buf[..n]);
+          let first_line = req.lines().next().unwrap_or("");
+          let mut parts = first_line.split_whitespace();
+          let method = parts.next().unwrap_or("");
+          let path = parts.next().unwrap_or("");
+
+          let (status, body) = if method == "POST" && path == "/api/auth/login" {
+            (
+              "200 OK",
+              serde_json::json!({
+                "access_token": "tok-access-1",
+                "token_type": "Bearer",
+                "expires_at": now,
+                "refresh_token": "tok-refresh-1",
+                "user": { "id": user_id, "email": "demo@mica.dev", "display_name": "Demo", "created_at": now }
+              })
+              .to_string(),
+            )
+          } else if method == "GET" && path == "/api/auth/me" {
+            (
+              "200 OK",
+              serde_json::json!({
+                "id": user_id, "email": "demo@mica.dev", "display_name": "Demo", "created_at": now
+              })
+              .to_string(),
+            )
+          } else if method == "GET" && path == "/api/workspaces" {
+            (
+              "200 OK",
+              serde_json::json!({
+                "workspaces": [
+                  { "id": ws_ai, "name": "ai", "owner_id": user_id, "role": "owner", "created_at": now, "updated_at": now, "page_count": 2 },
+                  { "id": ws_linux, "name": "linux", "owner_id": user_id, "role": "owner", "created_at": now, "updated_at": now, "page_count": 1 }
+                ]
+              })
+              .to_string(),
+            )
+          } else if method == "GET" && path == format!("/api/workspaces/{ws_ai}/views") {
+            (
+              "200 OK",
+              serde_json::json!({
+                "views": [
+                  {
+                    "id": v_ai_home, "workspace_id": ws_ai, "parent_view_id": null,
+                    "object_id": d_ai_home, "object_type": "document", "name": "AI 首页",
+                    "position": "0000000010", "is_deleted": false,
+                    "created_by": user_id, "created_at": now, "updated_at": now
+                  },
+                  {
+                    "id": v_ai_unopened, "workspace_id": ws_ai, "parent_view_id": null,
+                    "object_id": d_ai_unopened, "object_type": "document", "name": "集群笔记",
+                    "position": "0000000020", "is_deleted": false,
+                    "created_by": user_id, "created_at": now, "updated_at": now
+                  }
+                ]
+              })
+              .to_string(),
+            )
+          } else if method == "GET" && path == format!("/api/workspaces/{ws_linux}/views") {
+            (
+              "200 OK",
+              serde_json::json!({
+                "views": [
+                  {
+                    "id": v_linux_kea, "workspace_id": ws_linux, "parent_view_id": null,
+                    "object_id": d_linux_kea, "object_type": "document", "name": "Kea DHCP 服务",
+                    "position": "0000000010", "is_deleted": false,
+                    "created_by": user_id, "created_at": now, "updated_at": now
+                  }
+                ]
+              })
+              .to_string(),
+            )
+          } else if method == "GET" && path.ends_with("/trash") {
+            ("200 OK", r#"{"views":[]}"#.to_string())
+          } else if method == "GET"
+            && path == format!("/api/workspaces/{ws_ai}/documents/{d_ai_home}/markdown")
+          {
+            (
+              "200 OK",
+              serde_json::json!({ "markdown": "当前只打开了 AI 首页。" }).to_string(),
+            )
+          } else if method == "GET"
+            && path == format!("/api/workspaces/{ws_linux}/documents/{d_linux_kea}/markdown")
+          {
+            (
+              "200 OK",
+              serde_json::json!({ "markdown": "Kea DHCP4 配置与高可用指南" }).to_string(),
+            )
+          } else if method == "GET" && path.starts_with("/api/search?") {
+            search_called_bg.store(true, Ordering::Relaxed);
+            assert!(
+              path.contains(&format!("prefer_workspace={ws_ai}")),
+              "cloud search should prefer active workspace, got {path}"
+            );
+            (
+              "200 OK",
+              serde_json::json!({
+                "results": [
+                  {
+                    "view_id": v_linux_kea,
+                    "object_id": d_linux_kea,
+                    "workspace_id": ws_linux,
+                    "name": "Kea DHCP 服务",
+                    "snippet": "Kea DHCP4 配置与高可用指南",
+                    "title_match": true,
+                    "parent_view_id": null,
+                    "is_folder": false
+                  },
+                  {
+                    "view_id": v_ai_unopened,
+                    "object_id": d_ai_unopened,
+                    "workspace_id": ws_ai,
+                    "name": "集群笔记",
+                    "snippet": "内网采用 kea 动态分配 IP 地址",
+                    "title_match": false,
+                    "parent_view_id": null,
+                    "is_folder": false
+                  }
+                ]
+              })
+              .to_string(),
+            )
+          } else {
+            ("404 Not Found", "{}".to_string())
+          };
+
+          let resp = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+          );
+          let _ = stream.write_all(resp.as_bytes());
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+          std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(_) => break,
+      }
+    }
+  });
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Sign in to the mock cloud server (only `AI 首页` is loaded in `docs_store`;
+  // `集群笔记` and `linux / Kea DHCP 服务` are never opened locally before searching).
+  app.press("id:open-settings-btn").unwrap();
+  app.press("id:settings-tab-account").unwrap();
+  app.wait_for("id:settings-server-url").unwrap();
+  app.type_text("id:settings-server-url", "").unwrap();
+  app.press_key("ctrl+a").unwrap();
+  app.press_key("backspace").unwrap();
+  app
+    .type_text("id:settings-server-url", &format!("http://{addr}"))
+    .unwrap();
+  app
+    .type_text("id:settings-email-input", "demo@mica.dev")
+    .unwrap();
+  app
+    .type_text("id:settings-password-input", "secret123")
+    .unwrap();
+  app.press("id:settings-login-btn").unwrap();
+  app
+    .wait_for_within("AI 首页", Duration::from_secs(10))
+    .unwrap();
+  app.press("id:settings-close-btn").unwrap();
+
+  // Open global search and type "kea" — must hit `/api/search` and display both
+  // the cross-workspace page (`linux / Kea DHCP 服务`) and the unopened page (`ai / 集群笔记`).
+  app.press("id:open-search-btn").unwrap();
+  app.wait_for("id:search-query-input").unwrap();
+  app.type_text("id:search-query-input", "kea").unwrap();
+  app
+    .wait_for_within("Kea DHCP 服务", Duration::from_secs(5))
+    .unwrap();
+  app.wait_for("集群笔记").unwrap();
+  assert!(
+    search_called.load(Ordering::Relaxed),
+    "cloud search modal must query GET /api/search"
+  );
+
+  // Clicking the cross-workspace hit must close the modal, switch to `linux`, and open `Kea DHCP 服务`.
+  app.press("id:search-hit-0").unwrap();
+  app
+    .wait_for_gone("id:search-panel", Duration::from_secs(3))
+    .unwrap();
+  app
+    .wait_for_within("Kea DHCP 服务", Duration::from_secs(10))
+    .unwrap();
+  app.wait_for("linux").unwrap();
+  stop.store(true, Ordering::Relaxed);
+  let _ = server.join();
+}
+
+#[test]
+fn regression_search_modal_discards_stale_out_of_order_remote_results() {
+  use mica_client::PageTreeModel;
+  use mica_rust::search_view::{RichSearchHit, SearchViewProps, search_modal_view_with_props};
+  use nsh_core::{element::Scope, prelude::*};
+  use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+  use uuid::Uuid;
+
+  type PendingCallback = Rc<dyn Fn(Result<Vec<RichSearchHit>, String>)>;
+
+  struct TestSearchHost;
+  impl Component for TestSearchHost {
+    type Props = ();
+    type Event = NoEvent;
+
+    fn view(_: (), _: Scope<Self::Event>) -> impl IntoElement {
+      let dark_mode = signal(false);
+      let tree = Rc::new(RefCell::new(PageTreeModel::new(Vec::new())));
+      let docs = Rc::new(RefCell::new(HashMap::new()));
+      let pending: Rc<RefCell<Vec<(String, PendingCallback)>>> = Rc::new(RefCell::new(Vec::new()));
+      let slot = pending.clone();
+      let remote: mica_rust::search_view::RemoteSearchFn = Rc::new(move |q, cb| {
+        slot.borrow_mut().push((q, cb));
+      });
+      let deliver_slot = pending;
+      view()
+        .w_full()
+        .h_full()
+        .child(search_modal_view_with_props(Rc::new(SearchViewProps {
+          tree,
+          docs,
+          dark_mode,
+          current_workspace_id: None,
+          current_workspace_name: Some("ai".into()),
+          workspaces: Vec::new(),
+          recents: Vec::new(),
+          initial_query: Some("old".into()),
+          on_open_doc: Rc::new(|_, _| {}),
+          on_open_doc_new_tab: None,
+          on_open_doc_in_workspace: None,
+          on_reveal_folder: None,
+          on_reveal_folder_in_workspace: None,
+          on_switch_workspace: None,
+          supplemental_local_search: None,
+          remote_search: Some(remote),
+          on_close: Rc::new(|| {}),
+        })))
+        .child(
+          nsh_base::button()
+            .test_id("deliver-out-of-order")
+            .absolute()
+            .top(px(8.0))
+            .left(px(8.0))
+            .z_index(100)
+            .on_press(move || {
+              let items = deliver_slot.borrow().clone();
+              // Deliver newest query ("oldkea") FIRST, then stale query ("old") SECOND.
+              for (q, cb) in items.iter().rev() {
+                let vid = Uuid::new_v4();
+                cb(Ok(vec![RichSearchHit {
+                  view_id: vid,
+                  document_id: vid,
+                  workspace_id: None,
+                  title: format!("Result-{q}"),
+                  is_folder: false,
+                  title_match: true,
+                  snippet: String::new(),
+                  ancestor_path: vec!["ai".into()],
+                }]));
+              }
+            })
+            .child(text("deliver")),
+        )
+    }
+  }
+
+  let mut config = EngineConfig::new(windowed_root::<TestSearchHost>());
+  config.viewport = size(px(900.0), px(640.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:search-query-input").unwrap();
+  // Let initial "old" remote search enqueue, then type "kea" (making query "oldkea") and wait past debounce.
+  std::thread::sleep(Duration::from_millis(50));
+  app.settle();
+  app.type_text("id:search-query-input", "kea").unwrap();
+  std::thread::sleep(Duration::from_millis(220));
+  app.settle();
+  app.press("id:deliver-out-of-order").unwrap();
+  app.wait_for("Result-oldkea").unwrap();
+  assert!(
+    !app.screen().texts().contains(&"Result-old"),
+    "stale out-of-order response must never overwrite newer query results: {:?}",
+    app.screen().texts()
+  );
+}

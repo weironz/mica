@@ -1060,12 +1060,13 @@ impl CloudSessionHandles {
     initial_doc: Option<(Uuid, String)>,
     mirror_to_vault: bool,
   ) {
-    self.apply_workspace_views_with_mode(
+    self.apply_workspace_views_with_options(
       origin,
       ws_id,
       ws_name,
       views,
       initial_doc,
+      None,
       mirror_to_vault,
       false,
     );
@@ -1079,6 +1080,30 @@ impl CloudSessionHandles {
     ws_name: String,
     views: Vec<View>,
     initial_doc: Option<(Uuid, String)>,
+    mirror_to_vault: bool,
+    is_startup: bool,
+  ) {
+    self.apply_workspace_views_with_options(
+      origin,
+      ws_id,
+      ws_name,
+      views,
+      initial_doc,
+      None,
+      mirror_to_vault,
+      is_startup,
+    );
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn apply_workspace_views_with_options(
+    &self,
+    origin: String,
+    ws_id: Uuid,
+    ws_name: String,
+    views: Vec<View>,
+    initial_doc: Option<(Uuid, String)>,
+    explicit_doc_id: Option<Uuid>,
     mirror_to_vault: bool,
     is_startup: bool,
   ) {
@@ -1103,7 +1128,7 @@ impl CloudSessionHandles {
     let explicit_doc = if is_startup {
       None
     } else {
-      initial_doc.as_ref().map(|(did, _)| *did)
+      explicit_doc_id.or_else(|| initial_doc.as_ref().map(|(did, _)| *did))
     };
     let plan = crate::startup_prefs::resolve_opening_plan(
       &self.vault,
@@ -1453,6 +1478,17 @@ impl CloudSessionHandles {
     ws_name: String,
     preferred_doc: Option<Uuid>,
   ) {
+    self.refresh_workspace_with_target(origin, ws_id, ws_name, preferred_doc, None);
+  }
+
+  fn refresh_workspace_with_target(
+    &self,
+    origin: String,
+    ws_id: Uuid,
+    ws_name: String,
+    preferred_doc: Option<Uuid>,
+    preferred_folder: Option<Uuid>,
+  ) {
     if !is_cloud_origin(&origin) || !self.is_cloud_signed_in.get_untracked() {
       self.doc_loading.set(false);
       return;
@@ -1496,7 +1532,21 @@ impl CloudSessionHandles {
           h.workspaces.set(all);
           let initial_hint =
             preferred_doc.and_then(|did| h.vault.load_markdown(&origin, did).map(|md| (did, md)));
-          h.apply_workspace_views(origin, ws_id, ws_name.clone(), merged, initial_hint, true);
+          h.apply_workspace_views_with_options(
+            origin,
+            ws_id,
+            ws_name.clone(),
+            merged,
+            initial_hint,
+            preferred_doc,
+            true,
+            false,
+          );
+          if let Some(fid) = preferred_folder {
+            h.tree.borrow_mut().reveal(fid);
+            h.tree.borrow_mut().set_expanded(fid, true);
+            (h.sync_tree_snapshots)();
+          }
           h.cloud_status.set(format!("已同步云端工作区：{ws_name}"));
         }
         Err(err) => {
@@ -1519,6 +1569,124 @@ impl CloudSessionHandles {
             }
             h.bridge.set_status_flash("同步云端工作区失败");
           }
+        }
+      }
+    });
+  }
+
+  /// Switch to `entry` and immediately open `doc_id` (even when `doc_id` is not
+  /// yet cached in the local SQLite vault).
+  pub(crate) fn switch_workspace_and_open_doc(&self, entry: WorkspaceEntry, doc_id: Uuid) {
+    let ws_views = self.vault.list_workspace_views(&entry.origin, entry.id);
+    let initial_hint = self
+      .vault
+      .load_markdown(&entry.origin, doc_id)
+      .map(|md| (doc_id, md));
+    if is_cloud_origin(&entry.origin) {
+      if ws_views.is_empty() {
+        self.begin_cloud_workspace_switch(entry.origin.clone(), entry.id, entry.name.clone());
+      } else {
+        self.apply_workspace_views_with_options(
+          entry.origin.clone(),
+          entry.id,
+          entry.name.clone(),
+          ws_views,
+          initial_hint,
+          Some(doc_id),
+          false,
+          false,
+        );
+      }
+      self.refresh_workspace(entry.origin, entry.id, entry.name, Some(doc_id));
+      return;
+    }
+    self.apply_workspace_views_with_options(
+      entry.origin,
+      entry.id,
+      entry.name,
+      ws_views,
+      initial_hint,
+      Some(doc_id),
+      false,
+      false,
+    );
+  }
+
+  /// Switch to `entry` and reveal `folder_view_id` in the sidebar once its
+  /// workspace tree is mounted.
+  pub(crate) fn switch_workspace_and_reveal_folder(
+    &self,
+    entry: WorkspaceEntry,
+    folder_view_id: Uuid,
+  ) {
+    let ws_views = self.vault.list_workspace_views(&entry.origin, entry.id);
+    if is_cloud_origin(&entry.origin) {
+      if ws_views.is_empty() {
+        self.begin_cloud_workspace_switch(entry.origin.clone(), entry.id, entry.name.clone());
+      } else {
+        self.apply_workspace_views(
+          entry.origin.clone(),
+          entry.id,
+          entry.name.clone(),
+          ws_views,
+          None,
+          false,
+        );
+        self.tree.borrow_mut().reveal(folder_view_id);
+        self.tree.borrow_mut().set_expanded(folder_view_id, true);
+        (self.sync_tree_snapshots)();
+      }
+      self.refresh_workspace_with_target(
+        entry.origin,
+        entry.id,
+        entry.name,
+        None,
+        Some(folder_view_id),
+      );
+      return;
+    }
+    self.apply_workspace_views(entry.origin, entry.id, entry.name, ws_views, None, false);
+    self.tree.borrow_mut().reveal(folder_view_id);
+    self.tree.borrow_mut().set_expanded(folder_view_id, true);
+    (self.sync_tree_snapshots)();
+  }
+
+  /// Run full-text search across every signed-in cloud workspace (`GET /api/search`),
+  /// guarded by `active_auth_epoch` + `active_origin` ownership checks across await.
+  pub(crate) fn search_cloud_all_workspaces(
+    &self,
+    query: String,
+    prefer_workspace: Option<Uuid>,
+    on_done: Rc<dyn Fn(Result<Vec<mica_client::CloudSearchResult>, String>)>,
+  ) {
+    let origin = self.active_origin.get_untracked();
+    if !is_cloud_origin(&origin) || !self.is_cloud_signed_in.get_untracked() {
+      on_done(Ok(Vec::new()));
+      return;
+    }
+    let srv_url = self.server_url.get_untracked();
+    let mut conn = self.cloud_connector.borrow().clone();
+    let auth_epoch = self.active_auth_epoch.get_untracked();
+    let h = self.clone();
+    self.spawn_on_app(async move {
+      let res = with_auto_refresh(&mut conn, move |c| {
+        let q = query.clone();
+        async move { c.search_all_workspaces(&q, true, prefer_workspace).await }
+      })
+      .await;
+      // Async ownership guard: discard results if account/origin changed mid-flight.
+      if h.active_auth_epoch.get_untracked() != auth_epoch
+        || h.active_origin.get_untracked() != origin
+      {
+        return;
+      }
+      match res {
+        Ok((results, _)) => on_done(Ok(results)),
+        Err(err) => {
+          if is_session_expired_error(&err) {
+            h.mark_cloud_session_expired(&srv_url, false);
+          }
+          on_done(Err(err));
         }
       }
     });

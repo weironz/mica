@@ -89,6 +89,103 @@ pub fn snippet(text: &str, needle: &str) -> Option<String> {
   Some(out)
 }
 
+/// Extract plain searchable text from a `table` block's `data.rows`.
+///
+/// Each non-empty row becomes one newline-separated line with cells separated by
+/// a single space so snippet boundaries stay within a row. Supports both plain
+/// string cells (`"foo"`) and rich cell objects (`{"text": "foo", "marks": [...]}`).
+pub fn table_block_text(data: &serde_json::Value) -> String {
+  let Some(rows) = data.get("rows").and_then(|v| v.as_array()) else {
+    return String::new();
+  };
+  let mut lines = Vec::new();
+  for row in rows {
+    let Some(cells) = row.as_array() else {
+      continue;
+    };
+    let mut row_parts = Vec::new();
+    for cell in cells {
+      let cell_text = cell
+        .as_str()
+        .or_else(|| cell.get("text").and_then(|t| t.as_str()))
+        .unwrap_or("");
+      let trimmed = cell_text.trim();
+      if !trimmed.is_empty() {
+        row_parts.push(trimmed);
+      }
+    }
+    if !row_parts.is_empty() {
+      lines.push(row_parts.join(" "));
+    }
+  }
+  lines.join("\n")
+}
+
+/// Flatten a page's YAML front-matter property values into a space-joined string
+/// for full-text and `#tag` search.
+///
+/// List items (tags) are emitted with a leading `#` (`#work`) so tag clicks
+/// (`#work`) match only pages carrying that tag while plain queries (`work`)
+/// still match by substring. Booleans and keys themselves are omitted.
+pub fn searchable_metadata(front_matter: &str) -> String {
+  use mica_md::properties::PropertyValue;
+  let mut parts: Vec<String> = Vec::new();
+  for prop in mica_md::properties::parse_properties(front_matter) {
+    match prop.value {
+      PropertyValue::List(items) => parts.extend(items.into_iter().map(|it| format!("#{it}"))),
+      PropertyValue::Text(s) if !s.is_empty() => parts.push(s),
+      PropertyValue::Date(s) => parts.push(s),
+      PropertyValue::Number(n) => parts.push(if n.fract() == 0.0 && n.abs() < 1e15 {
+        (n as i64).to_string()
+      } else {
+        n.to_string()
+      }),
+      PropertyValue::Text(_) | PropertyValue::Checkbox(_) => {}
+    }
+  }
+  parts.join(" ")
+}
+
+/// Project flattened document blocks into searchable plain text (`content_text`).
+///
+/// Shared by cloud (`mica-app-core`), local SQLite (`mica-core::store`), and
+/// client-side search (`mica-client`). Newlines separate blocks and table rows
+/// so needles never match spuriously across block boundaries.
+pub fn content_text_from_blocks(blocks: &[crate::Block], root_id: Option<&str>) -> String {
+  let mut parts: Vec<String> = Vec::with_capacity(blocks.len());
+  for b in blocks {
+    let trimmed = b.text.trim_end_matches('\n');
+    if !trimmed.is_empty() {
+      parts.push(trimmed.to_string());
+    }
+    if b.kind == "table" {
+      let table_text = table_block_text(&b.data);
+      if !table_text.is_empty() {
+        parts.push(table_text);
+      }
+    }
+  }
+
+  let front_matter = match root_id {
+    Some(rid) => blocks
+      .iter()
+      .find(|b| b.id == rid)
+      .and_then(|b| b.data.get("front_matter"))
+      .and_then(|v| v.as_str()),
+    None => blocks
+      .iter()
+      .find_map(|b| b.data.get("front_matter").and_then(|v| v.as_str())),
+  };
+  if let Some(fm) = front_matter {
+    let meta = searchable_metadata(fm);
+    if !meta.is_empty() {
+      parts.push(meta);
+    }
+  }
+
+  parts.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -146,5 +243,45 @@ mod tests {
     let s = snippet(&body, "x").unwrap();
     assert!(s.starts_with('…') && s.ends_with('…'), "{s}");
     assert!(s.contains("x y"), "{s}");
+  }
+
+  #[test]
+  fn content_text_extracts_table_cells_and_front_matter_tags() {
+    let blocks = vec![
+      crate::Block {
+        id: "root".into(),
+        kind: "page".into(),
+        text: String::new(),
+        data: serde_json::json!({
+          "front_matter": "tags:\n  - kea\n  - dhcp\nstatus: active"
+        }),
+        children: vec![],
+      },
+      crate::Block {
+        id: "p1".into(),
+        kind: "paragraph".into(),
+        text: "架构说明".into(),
+        data: serde_json::json!({}),
+        children: vec![],
+      },
+      crate::Block {
+        id: "t1".into(),
+        kind: "table".into(),
+        text: String::new(),
+        data: serde_json::json!({
+          "rows": [
+            ["Service", "Port"],
+            [{"text": "Kea DHCP4", "marks": [{"type": "bold", "start": 0, "end": 3}]}, "67"]
+          ]
+        }),
+        children: vec![],
+      },
+    ];
+    let text = content_text_from_blocks(&blocks, Some("root"));
+    assert!(text.contains("架构说明"), "{text}");
+    assert!(text.contains("Kea DHCP4 67"), "{text}");
+    assert!(text.contains("#kea #dhcp active"), "{text}");
+    assert!(snippet(&text, "kea dhcp4").is_some());
+    assert!(snippet(&text, "#kea").is_some());
   }
 }

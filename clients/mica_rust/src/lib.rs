@@ -2495,7 +2495,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
 
   let on_open_search_with: Rc<dyn Fn(Option<String>, bool)> = {
     let close_p = close_all_popovers.clone();
+    let br_s = bridge.clone();
     Rc::new(move |query: Option<String>, in_new_tab: bool| {
+      br_s.flush_pending_persist();
       close_p();
       settings_modal_open.set(false);
       search_initial_query.set(query);

@@ -139,59 +139,7 @@ pub fn content_text_from_doc(doc: &MicaDoc) -> String {
 
 /// [content_text_from_doc] over already-flattened blocks.
 pub fn content_text_from_blocks(blocks: &[mica_core::Block], root_id: &str) -> String {
-  let mut text = blocks
-    .iter()
-    .map(|b| b.text.trim_end_matches('\n'))
-    .filter(|t| !t.is_empty())
-    .collect::<Vec<_>>()
-    .join("\n");
-
-  // Append searchable front-matter property values (tags, status, etc.). The
-  // front matter is the raw string on the root block's data; parse it with the
-  // markdown authority's property parser and flatten the values.
-  if let Some(fm) = blocks
-    .iter()
-    .find(|b| b.id == root_id)
-    .and_then(|b| b.data.get("front_matter"))
-    .and_then(|v| v.as_str())
-  {
-    let meta = searchable_metadata(fm);
-    if !meta.is_empty() {
-      if !text.is_empty() {
-        text.push('\n');
-      }
-      text.push_str(&meta);
-    }
-  }
-  text
-}
-
-/// Flatten a page's front-matter property VALUES into a space-joined string for
-/// the search index: list items (tags) and Text/Number/Date scalars, in order.
-/// Booleans and the keys themselves are dropped — a search for `done` should
-/// find a page tagged `done`, not every page with a `done: false` checkbox.
-///
-/// List items (tags) are emitted with a leading `#` — `#work`. This makes a
-/// TAG CLICK precise: the client searches `#work`, which matches only a page
-/// that carries the tag, not one whose body merely mentions "work". A plain typed
-/// search for `work` still finds it, because `work` is a substring of `#work`.
-fn searchable_metadata(front_matter: &str) -> String {
-  use mica_md::properties::PropertyValue;
-  let mut parts: Vec<String> = Vec::new();
-  for prop in mica_md::properties::parse_properties(front_matter) {
-    match prop.value {
-      PropertyValue::List(items) => parts.extend(items.into_iter().map(|it| format!("#{it}"))),
-      PropertyValue::Text(s) if !s.is_empty() => parts.push(s),
-      PropertyValue::Date(s) => parts.push(s),
-      PropertyValue::Number(n) => parts.push(if n.fract() == 0.0 && n.abs() < 1e15 {
-        (n as i64).to_string()
-      } else {
-        n.to_string()
-      }),
-      PropertyValue::Text(_) | PropertyValue::Checkbox(_) => {}
-    }
-  }
-  parts.join(" ")
+  mica_core::search_text::content_text_from_blocks(blocks, Some(root_id))
 }
 
 /// Re-exported so api-server keeps one import path. The definition lives in
