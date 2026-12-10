@@ -1506,7 +1506,17 @@ impl CloudSessionHandles {
           } else {
             let msg = format!("同步云端工作区「{ws_name}」失败：{err}");
             h.cloud_status.set(msg.clone());
-            h.doc_load_error.set(Some(msg));
+            // Preserve an already-readable cached/synced document on transient
+            // network/DNS failures instead of covering it with a full-pane error
+            // overlay; only block the pane when no readable body exists yet.
+            let has_readable_doc = h.active_doc.get_untracked().is_some_and(|did| {
+              h.docs_store.borrow().contains_key(&did)
+                || h.vault.load_markdown(&origin, did).is_some()
+                || h.doc_sync.is_ready_for(&origin, ws_id, did)
+            });
+            if !has_readable_doc {
+              h.doc_load_error.set(Some(msg));
+            }
             h.bridge.set_status_flash("同步云端工作区失败");
           }
         }

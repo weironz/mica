@@ -365,3 +365,163 @@ fn only_confirmed_authentication_failures_expire_sessions() {
     assert!(!is_session_expired_error(error), "{error}");
   }
 }
+
+#[test]
+fn workspace_refresh_failure_keeps_cached_page_readable_without_error_overlay() {
+  let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+  let server = format!("http://{}", listener.local_addr().unwrap());
+  let user = Uuid::new_v4();
+  let ws1 = Uuid::new_v4();
+  let ws2 = Uuid::new_v4();
+  let doc1 = Uuid::new_v4();
+  let doc2 = Uuid::new_v4();
+
+  let (tx_failed, rx_failed) = std::sync::mpsc::channel::<()>();
+  let fixture = std::thread::spawn(move || {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut sent_fail = false;
+    while Instant::now() < deadline {
+      let Ok((stream, _)) = listener.accept() else {
+        std::thread::sleep(Duration::from_millis(2));
+        continue;
+      };
+      let (path, _) = request(&stream);
+      match path.as_str() {
+        "/api/auth/me" => reply(
+          stream,
+          "200 OK",
+          &serde_json::json!({"id":user,"display_name":"A"}).to_string(),
+        ),
+        "/api/workspaces" => reply(
+          stream,
+          "200 OK",
+          &serde_json::json!({
+            "workspaces": [
+              {"id": ws1, "name": "工作区一", "page_count": 1, "role": "owner"},
+              {"id": ws2, "name": "linux", "page_count": 1, "role": "owner"}
+            ]
+          })
+          .to_string(),
+        ),
+        p if p == format!("/api/workspaces/{ws1}/views") => reply(
+          stream,
+          "200 OK",
+          &serde_json::json!({
+            "views": [
+              {"id": doc1, "workspace_id": ws1, "object_id": doc1, "object_type": "page", "name": "首页", "parent_view_id": null, "position": "0000000010", "is_deleted": false}
+            ]
+          })
+          .to_string(),
+        ),
+        p if p == format!("/api/workspaces/{ws1}/trash") => {
+          reply(stream, "200 OK", r#"{"views":[]}"#)
+        }
+        p if p == format!("/api/workspaces/{ws2}/views") => {
+          reply(stream, "503 Service Unavailable", r#"{"error":"dns timeout"}"#);
+          if !sent_fail {
+            sent_fail = true;
+            let _ = tx_failed.send(());
+          }
+        }
+        _ => reply(stream, "404 Not Found", "{}"),
+      }
+    }
+  });
+
+  struct TwoWsApp;
+  #[derive(Clone, PartialEq, Props)]
+  struct TwoWsProps {
+    server: String,
+    user: String,
+    ws1: String,
+    ws2: String,
+    doc1: String,
+    doc2: String,
+  }
+  impl Component for TwoWsApp {
+    type Props = TwoWsProps;
+    type Event = NoEvent;
+    fn view(props: Self::Props, _scope: Scope<Self::Event>) -> impl IntoElement {
+      crate::install_mica_theme();
+      let user = Uuid::parse_str(&props.user).unwrap();
+      let ws1 = Uuid::parse_str(&props.ws1).unwrap();
+      let ws2 = Uuid::parse_str(&props.ws2).unwrap();
+      let doc1 = Uuid::parse_str(&props.doc1).unwrap();
+      let doc2 = Uuid::parse_str(&props.doc2).unwrap();
+      let vault = VaultStore::in_memory();
+      let origin = mica_client::cloud_cache_origin(&props.server, &user.to_string()).unwrap();
+      vault.set_active_origin(&props.server).unwrap();
+      vault
+        .save_server_credential_full(
+          &props.server,
+          "a@example.test",
+          &user.to_string(),
+          "tok",
+          "r0",
+        )
+        .unwrap();
+      vault
+        .replace_origin_workspaces(&origin, &[(ws1, "工作区一".into()), (ws2, "linux".into())])
+        .unwrap();
+      vault
+        .save_view(
+          &origin,
+          &crate::app_modals::make_view(ws1, doc1, "首页", "page", None, "0000000010"),
+        )
+        .unwrap();
+      vault.save_markdown(&origin, doc1, "首页正文内容").unwrap();
+      vault
+        .save_view(
+          &origin,
+          &crate::app_modals::make_view(ws2, doc2, "前言", "page", None, "0000000010"),
+        )
+        .unwrap();
+      vault
+        .save_markdown(&origin, doc2, "前言离线正文内容")
+        .unwrap();
+      crate::render_mica_app(vault)
+    }
+  }
+
+  let mut cfg = EngineConfig::new(windowed_root_with::<TwoWsApp>(move || TwoWsProps {
+    server: server.clone(),
+    user: user.to_string(),
+    ws1: ws1.to_string(),
+    ws2: ws2.to_string(),
+    doc1: doc1.to_string(),
+    doc2: doc2.to_string(),
+  }));
+  cfg.viewport = size(px(1024.0), px(768.0));
+  let mut app = Headless::start(cfg).unwrap();
+
+  app
+    .wait_for_within("首页正文内容", Duration::from_secs(8))
+    .unwrap();
+  app.press("id:workspace-switcher-btn").unwrap();
+  app.wait_for("linux").unwrap();
+  app.press("linux").unwrap();
+  app
+    .wait_for_within("前言离线正文内容", Duration::from_secs(5))
+    .unwrap();
+
+  rx_failed
+    .recv_timeout(Duration::from_secs(8))
+    .expect("refresh_workspace must have attempted GET /views for ws2");
+  let until = Instant::now() + Duration::from_millis(400);
+  while Instant::now() < until {
+    app.settle();
+    assert!(
+      app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .all(|n| n.test_id.as_deref() != Some("doc-load-error-overlay")),
+      "failed background workspace refresh must NOT cover a readable cached page with doc-load-error-overlay"
+    );
+    std::thread::sleep(Duration::from_millis(10));
+  }
+  app.wait_for("前言离线正文内容").unwrap();
+  drop(app);
+  drop(fixture);
+}

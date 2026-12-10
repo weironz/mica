@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HEALTH_TIMEOUT_SECS: u64 = 5;
 const LOGIN_TIMEOUT_SECS: u64 = 10;
@@ -2376,6 +2376,33 @@ async fn send_http(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+const GET_RETRY_DELAYS_MS: [u64; 2] = [250, 600];
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_retryable_get_error(err: &ureq::Error) -> bool {
+  match err {
+    ureq::Error::HostNotFound => true,
+    ureq::Error::Io(io_err) => {
+      // Windows Winsock WSATRY_AGAIN (11002): temporary DNS lookup failure
+      // frequently hit after laptop wake or Wi-Fi/VPN handover.
+      if io_err.raw_os_error() == Some(11002) {
+        return true;
+      }
+      matches!(
+        io_err.kind(),
+        std::io::ErrorKind::ConnectionReset
+          | std::io::ErrorKind::ConnectionAborted
+          | std::io::ErrorKind::BrokenPipe
+          | std::io::ErrorKind::UnexpectedEof
+          | std::io::ErrorKind::Interrupted
+          | std::io::ErrorKind::TimedOut
+      )
+    }
+    _ => false,
+  }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn http_error(err: ureq::Error) -> String {
   match err {
     ureq::Error::StatusCode(code) => format!("HTTP {code}"),
@@ -2392,22 +2419,54 @@ fn send_http_blocking(
   timeout_secs: u64,
 ) -> Result<String, String> {
   let agent = shared_http_agent();
-  let timeout = Some(Duration::from_secs(timeout_secs));
+  let timeout = Duration::from_secs(timeout_secs);
   let auth_header = bearer_token
     .map(str::trim)
     .filter(|t| !t.is_empty())
     .map(|t| format!("Bearer {t}"));
-  let mut resp = match method {
-    "GET" => {
-      let mut req = agent.get(url).config().timeout_global(timeout).build();
-      if let Some(ref h) = auth_header {
+
+  if method == "GET" {
+    let deadline = Instant::now() + timeout;
+    let mut attempt = 0usize;
+    loop {
+      let remaining = deadline.saturating_duration_since(Instant::now());
+      if remaining.is_zero() {
+        return Err("timeout".to_string());
+      }
+      let mut req = agent
+        .get(url)
+        .config()
+        .timeout_global(Some(remaining))
+        .build();
+      if let Some(h) = &auth_header {
         req = req.header("Authorization", h);
       }
-      req.call().map_err(http_error)?
+      match req.call() {
+        Ok(mut resp) => return Ok(resp.body_mut().read_to_string().unwrap_or_default()),
+        Err(err) => {
+          if attempt < GET_RETRY_DELAYS_MS.len() && is_retryable_get_error(&err) {
+            let delay = Duration::from_millis(GET_RETRY_DELAYS_MS[attempt]);
+            attempt += 1;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left > delay + Duration::from_millis(500) {
+              std::thread::sleep(delay);
+              continue;
+            }
+          }
+          return Err(http_error(err));
+        }
+      }
     }
+  }
+
+  let mut resp = match method {
     "DELETE" => {
-      let mut req = agent.delete(url).config().timeout_global(timeout).build();
-      if let Some(ref h) = auth_header {
+      let mut req = agent
+        .delete(url)
+        .config()
+        .timeout_global(Some(timeout))
+        .build();
+      if let Some(h) = &auth_header {
         req = req.header("Authorization", h);
       }
       match json_body {
@@ -2419,8 +2478,12 @@ fn send_http_blocking(
       }
     }
     "POST" => {
-      let mut req = agent.post(url).config().timeout_global(timeout).build();
-      if let Some(ref h) = auth_header {
+      let mut req = agent
+        .post(url)
+        .config()
+        .timeout_global(Some(timeout))
+        .build();
+      if let Some(h) = &auth_header {
         req = req.header("Authorization", h);
       }
       match json_body {
@@ -2429,8 +2492,12 @@ fn send_http_blocking(
       }
     }
     "PATCH" => {
-      let mut req = agent.patch(url).config().timeout_global(timeout).build();
-      if let Some(ref h) = auth_header {
+      let mut req = agent
+        .patch(url)
+        .config()
+        .timeout_global(Some(timeout))
+        .build();
+      if let Some(h) = &auth_header {
         req = req.header("Authorization", h);
       }
       match json_body {
@@ -3862,5 +3929,60 @@ mod tests {
       assert_eq!(report.new_name, "测试页 (副本)");
       assert_eq!(report.documents, 1);
     });
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn retryable_get_error_matches_transient_dns_and_socket_resets_only() {
+    assert!(is_retryable_get_error(&ureq::Error::HostNotFound));
+    assert!(is_retryable_get_error(&ureq::Error::Io(
+      std::io::Error::from_raw_os_error(11002)
+    )));
+    assert!(is_retryable_get_error(&ureq::Error::Io(
+      std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset")
+    )));
+    assert!(is_retryable_get_error(&ureq::Error::Io(
+      std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "eof")
+    )));
+    assert!(is_retryable_get_error(&ureq::Error::Io(
+      std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout")
+    )));
+    assert!(!is_retryable_get_error(&ureq::Error::Io(
+      std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")
+    )));
+    assert!(!is_retryable_get_error(&ureq::Error::StatusCode(500)));
+    assert!(!is_retryable_get_error(&ureq::Error::StatusCode(401)));
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn get_retries_after_transient_socket_drop_and_succeeds() {
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+      // Attempt 1: accept and drop immediately without sending any bytes (UnexpectedEof).
+      if let Ok((stream, _)) = listener.accept() {
+        drop(stream);
+      }
+      // Attempt 2: return 200 OK.
+      if let Ok((mut stream, _)) = listener.accept() {
+        let mut buf = [0u8; 1024];
+        let _ = std::io::Read::read(&mut stream, &mut buf);
+        let body = r#"{"ok":true}"#;
+        let resp = format!(
+          "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+          body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+      }
+    });
+
+    let body = send_http_blocking("GET", &format!("http://{addr}/api/views"), None, None, 10)
+      .expect("GET should recover on retry after transient socket drop");
+    handle.join().unwrap();
+    assert_eq!(body, r#"{"ok":true}"#);
   }
 }
