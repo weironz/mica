@@ -2,7 +2,7 @@
 //! - Selectable breadcrumb + copy-path button (left)
 //! - Toggleable formatting toolbar (inline on wide viewports, clean 2nd row when narrower)
 //! - Fixed-width `28×28px` sync/save status icon with dynamic hover tooltip,
-//!   right-sidebar toggle, whiteboard, share, copy link, favorite star, and more menu.
+//!   share, copy link, favorite star, and more menu.
 
 use std::{
   cell::{Cell, RefCell},
@@ -13,8 +13,8 @@ use crate::{
   editor_bridge::MicaDocumentBridge,
   editor_keys::{close_slash, toggle_block_type, update_slash_anchor},
   editor_overlays::{
-    format_bar_btn, image_icon, lock_icon, terminal_icon, toolbar_btn, toolbar_btn_active,
-    toolbar_btn_dim, toolbar_btn_with_ref, toolbar_sep,
+    format_bar_btn, image_icon, lock_icon, terminal_icon, toolbar_btn_active, toolbar_btn_dim,
+    toolbar_btn_with_ref, toolbar_sep,
   },
   editor_view::SlashMenuSignals,
   mica_icons,
@@ -38,9 +38,7 @@ pub struct EditorHeaderProps {
   pub right_panel_open: Signal<bool>,
   pub on_rename_title: Rc<dyn Fn(String)>,
   pub on_title_focus_change: Option<Rc<dyn Fn(bool)>>,
-  pub on_open_board: Rc<dyn Fn()>,
   pub on_toggle_favorite: Rc<dyn Fn()>,
-  pub on_toggle_right_panel: Rc<dyn Fn()>,
   pub on_trash_page: Rc<dyn Fn()>,
   pub on_export_markdown: Rc<dyn Fn()>,
   pub on_export_html: Rc<dyn Fn()>,
@@ -138,7 +136,7 @@ pub(crate) fn editor_header_view(
 ) -> impl IntoElement {
   let dark_mode = rt.dark_mode;
   let header_width = rt.header_width;
-  let header_single_row = computed(move || header_width.get() >= 1240.0);
+  let header_single_row = computed(move || header_width.get() >= 1160.0);
   let header_compact = computed(move || header_width.get() < 640.0);
   let format_bar_scroll = computed(move || header_width.get() < 720.0);
   let copied_link = rt.copied_link;
@@ -456,8 +454,6 @@ pub(crate) fn editor_header_view(
   let fmt_bar_second = render_format_bar;
 
   let h_copy_id = header.clone();
-  let h_right = header.clone();
-  let h_board = header.clone();
   let h_share = header.clone();
   let h_copy_link_id = header.clone();
   let h_fav = header.clone();
@@ -847,7 +843,7 @@ pub(crate) fn editor_header_view(
           },
         ))
         .child(
-          // Right cluster: fixed status icon + right-sidebar toggle + whiteboard + share (cloud) + copy link + favorite + more
+          // Right cluster: fixed status icon + share (cloud) + copy link + favorite + more
           view()
             .flex_shrink_0()
             .flex_row()
@@ -920,28 +916,6 @@ pub(crate) fn editor_header_view(
                   )
               },
             ))
-            .child(toolbar_btn(
-              "toggle-right-panel-btn",
-              "页面大纲与信息",
-              dark_mode,
-              right_open,
-              move || (h_right.on_toggle_right_panel)(),
-              mica_icons::sidebar_toggle_right,
-            ))
-            .child(when(move || !header_compact.get(), {
-              let hb = h_board.clone();
-              move || {
-                let hb = hb.clone();
-                toolbar_btn(
-                  "ed-open-board",
-                  "无限白板",
-                  dark_mode,
-                  signal(false),
-                  move || (hb.on_open_board)(),
-                  mica_icons::whiteboard,
-                )
-              }
-            }))
             .child(when(move || is_cloud.get(), {
               let hs = h_share.clone();
               move || {

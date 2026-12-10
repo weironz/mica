@@ -13,7 +13,37 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.wait_for("Mica 本地工作区").unwrap();
   app.wait_for("欢迎使用 Mica").unwrap();
 
-  // 2. Right Outline Sidebar toggles open and shows headings + version history list + backlinks
+  // 2. Right Outline Sidebar toggle sits in the 34px top bar right side (mirroring left sidebar toggle),
+  //    and standalone workspace whiteboard buttons are removed (whiteboards live inside pages).
+  {
+    let nodes = app.screen().layout_nodes();
+    let left_toggle = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some("toggle-sidebar-btn"))
+      .expect("toggle-sidebar-btn missing");
+    let right_toggle = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some("toggle-right-panel-btn"))
+      .expect("toggle-right-panel-btn missing");
+    assert!(
+      right_toggle.bounds.origin.y.0 + right_toggle.bounds.size.height.0 <= 36.0,
+      "toggle-right-panel-btn must live in the 34px top bar (got {:?})",
+      right_toggle.bounds
+    );
+    assert!(
+      right_toggle.bounds.origin.x.0 > left_toggle.bounds.origin.x.0 + 400.0,
+      "toggle-right-panel-btn must align on the right side of the top bar (left={:?}, right={:?})",
+      left_toggle.bounds,
+      right_toggle.bounds
+    );
+    assert!(
+      nodes
+        .iter()
+        .all(|n| n.test_id.as_deref() != Some("ed-open-board")
+          && n.test_id.as_deref() != Some("open-workspace-board-btn")),
+      "standalone workspace whiteboard buttons must not be mounted"
+    );
+  }
   app.press("id:toggle-right-panel-btn").unwrap();
   app.wait_for("页面大纲").unwrap();
   app.wait_for("核心能力").unwrap();
@@ -102,8 +132,12 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.wait_for("id:code-block-editor").unwrap();
   app.press("id:ed-table-quick").unwrap();
 
-  // 9. Whiteboard view (Feishu 1:1 50px topbar, 10-tool vertical dock, contextual inspector)
-  app.press("id:ed-open-board").unwrap();
+  // 9. Embedded Whiteboard modal (inserted via `/whiteboard`, Feishu 1:1 50px topbar, 10-tool vertical dock, contextual inspector)
+  app.press("id:ed-slash-open").unwrap();
+  app.wait_for("id:slash-whiteboard").unwrap();
+  app.press("id:slash-whiteboard").unwrap();
+  app.wait_for("id:board-preview-open-btn").unwrap();
+  app.press("id:board-preview-open-btn").unwrap();
   app.wait_for("Auto Layout").unwrap();
   app.press("id:board-add-sticky").unwrap();
   app.press("id:board-add-node").unwrap();
@@ -117,6 +151,13 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.press("id:board-edit-done").unwrap();
   app.press("id:board-export-svg").unwrap();
   app.press("id:board-undo").unwrap();
+  app.press("id:board-done-btn").unwrap();
+  app
+    .wait_for_gone(
+      "id:embedded-board-modal",
+      std::time::Duration::from_millis(800),
+    )
+    .unwrap();
 
   // 10. Floating Search Modal opens over workspace, finds hit, and opens document
   app.press("id:open-search-btn").unwrap();
@@ -296,7 +337,11 @@ fn regression_board_inspector_never_collapses_empty_after_edit_and_drag() {
   let mut app = Headless::start(config).unwrap();
 
   app.wait_for("欢迎使用 Mica").unwrap();
-  app.press("id:ed-open-board").unwrap();
+  app.press("id:ed-slash-open").unwrap();
+  app.wait_for("id:slash-whiteboard").unwrap();
+  app.press("id:slash-whiteboard").unwrap();
+  app.wait_for("id:board-preview-open-btn").unwrap();
+  app.press("id:board-preview-open-btn").unwrap();
   app.wait_for("Auto Layout").unwrap();
 
   // Add a mind_root node via dock button (selects it immediately)

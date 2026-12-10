@@ -758,39 +758,6 @@ async function main() {
       await pageA.getByText(markerB.trim()).waitFor({ state: 'visible', timeout: 15000 });
       await pageA.locator('[data-testid^="peer-caret-"]').first().waitFor({ state: 'visible', timeout: 15000 });
       console.log('    Peer document edit and peer caret visible without reload.');
-
-      // Both signed-in browsers open the standalone workspace board.
-      // Read the peer's actual editable title so a successful POST alone
-      // cannot mask a missing client-side redraw.
-      let boardPath;
-      for (const page of [pageA, pageB]) {
-        const [opened] = await Promise.all([
-          page.waitForResponse((r) => r.request().method() === 'GET' && /^\/api\/workspaces\/[^/]+\/board$/.test(new URL(r.url()).pathname)),
-          page.getByTestId('ed-open-board').click(),
-        ]);
-        assert.equal(opened.status(), 200, 'workspace board GET must succeed');
-        assert.equal((await opened.json()).can_write, true, 'the test workspace owner can edit');
-        const path = new URL(opened.url()).pathname;
-        if (boardPath) assert.equal(path, boardPath, 'both peers must open the same workspace board');
-        boardPath = path;
-        await page.locator('[data-testid="board-title-input"]').waitFor();
-      }
-      const boardTitle = `Shared board ${Date.now()}`;
-      await fillTestInput(pageA, 'board-title-input', boardTitle);
-      const [saved] = await Promise.all([
-        pageA.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === boardPath),
-        pageA.keyboard.press('Enter'),
-      ]);
-      assert.equal(saved.status(), 200, 'workspace board POST must persist the local edit');
-      await pageB.waitForFunction((expected) => {
-        const host = document.querySelector('[data-testid="board-title-input"]');
-        const field = host?.matches('input, textarea') ? host : host?.querySelector('input, textarea');
-        return field?.value === expected;
-      }, boardTitle, { timeout: 25000 });
-      for (const page of [pageA, pageB]) {
-        await page.locator('[data-testid="board-done-btn"]').click();
-      }
-      console.log('    Standalone workspace board title synchronized to the other browser.');
     } finally {
       await contextB.close();
     }

@@ -24,8 +24,7 @@
 - **`CAP-10-05` 单层卡片自适应预览与一键进入编辑**：按画布内容自然宽高比紧凑自适应显示（约 20px 留白），无顶部灰条；点击画板本体或悬停右上角「编辑白板」按钮打开对应块的全屏白板弹窗。
 - **`CAP-10-06` 三方向可拖拽调尺寸手柄**：提供底边、右边、右下角三个拖拽手柄，拖拽时显示 `{W} × {H}` 实时读数，双击手柄或点击「自适应」恢复自然比例；尺寸持久化在块 `data.{width,height}`。
 - **`CAP-10-07` 宿主机主题联动**：浅/深色主题切换时，画板网格、底色、默认连线和文字对比度自动同步适配。
-- **`CAP-10-08` 工作区独立画板协同**：同一云工作区的成员打开同一张独立画板。只读成员可以查看，具备写权限的成员可以编辑。两人分别移动一个节点和修改它的文字后，双方都应看到新的位置和文字。重新打开后，两处修改应同时保留。
-  - 旧版桌面客户端按云账号保存在本机的独立画板没有工作区 ID。在同一账号的工作区白板打开「查看旧本机白板」，可继续编辑或导出 JSON 和 SVG，操作只写回原本机记录。旧版 Web 的这类数据仅在当前浏览器会话内存中可用。
+- **`CAP-10-08` 白板入口收口于文档内嵌块**：客户端仅保留页面正文内 `/whiteboard`、`/mindmap`、`/flowchart` 嵌入白板并点击进入全屏白板弹窗编辑，不再提供游离于页面之外的工作区独立白板 UI 入口（避免归属与引用路径不明确；服务端历史接口保持向后兼容）。
 
 ---
 
@@ -47,12 +46,13 @@
 | `CAP-10-01` / `02` / `03` / `04` 飞书式全屏白板全套能力 | P0 | 桌面/Web | ✅ | `board_view::tests` + `app_flows::fullstack_rust_end_to_end_workspace_editor_and_board_flows` |
 | `CAP-10-05` / `06` 内嵌单层卡片与三手柄调尺寸 | P0 | 桌面/Web | ✅ | `app_flows::regression_recycle_bin_hidden_copy_path_appearance_and_board_click_edit` |
 | `CAP-10-07` 主题联动与三路合并写回 | P0 | 全端 | ✅ | `atomic_blocks::tests::merge_embedded_board_json_preserves_concurrent_edits` |
-| `CAP-10-08` 独立画板跨会话同步 | P0 | Web ✅ / 桌面 🟡 | Chromium 双会话实测标题同步，节点字段合并与权限通过真 PostgreSQL 回归 | `e2e/web_e2e.mjs` 场景 4、`workspace_board_pg` |
+| `CAP-10-08` 白板入口收口于页面内嵌块 | P0 | 桌面/Web | ✅ | `app_flows::fullstack_rust_end_to_end_workspace_editor_and_board_flows` + `board_view::tests::embedded_board_modal_survives_first_drag_persist_and_allows_subsequent_drags` |
 
 ---
 
 ## 演进记录
 
+- **2026-12-10（入口收口）**：移除页头 `ed-open-board`、紧凑菜单 `page-menu-board` 及侧栏 `open-workspace-board-btn` 三个工作区独立白板入口，统一通过页面内 `/whiteboard` / `/mindmap` / `/flowchart` 嵌入并全屏弹窗编辑。
 - **2026-12-10**：修复内嵌画板全屏弹窗首次拖拽持久化后 `rev` 信号随底层预览块 Owner 一起释放导致画布卡死、后续节点无法拖动的问题，并为 `BoardCtx` 补充卸载期 Owner 存活守卫；同时修复无折线连线画板在 `end_node_drag` / `end_resize` 时漏报 `snapshot_changed` 导致持久化与云端同步丢失的问题。
 - **2026-11-30**：独立画板按云工作区共享。服务器保存画板 CRDT，接收同时写入时按字段合并节点。客户端在收到会改变画板内容的远端编辑时清除旧的整板撤销记录，避免撤销覆盖协作者修改。
 - **2026-11-23**：沉淀飞书式无限白板与单层内嵌画板三路合并规格。

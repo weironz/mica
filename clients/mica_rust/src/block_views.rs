@@ -62,10 +62,6 @@ pub(crate) const MATH_LIGHT_BG: Rgba = Rgba {
 
 // ── Public Context Callbacks & Lightbox State ────────────────────────────────
 
-/// Legacy context handle allowing embedded `board` views to open the workspace whiteboard.
-#[derive(Clone)]
-pub struct OpenBoardCallback(pub Rc<dyn Fn()>);
-
 /// Block-aware context handle passing `(block_index, board_json)` when opening an
 /// embedded `board` block for 3-way merge editing in the full whiteboard modal.
 #[derive(Clone)]

@@ -39,7 +39,7 @@ use nsh_core::{
 use crate::{
   block_marquee::{MARQUEE_DRAG_SLOP, RectF, starts_marquee_in_margin},
   block_views::{
-    BlockRenderEnv, LightboxContent, OpenBoardCallback, TableCellSelection, render_lightbox_modal,
+    BlockRenderEnv, LightboxContent, TableCellSelection, render_lightbox_modal,
     render_virtual_block_row,
   },
   editor_bridge::{MicaDocumentBridge, ScrollMode},
@@ -99,9 +99,6 @@ pub fn editor_view(
   header: Rc<EditorHeaderProps>,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
-  // Allow embedded `board` views to open the full whiteboard.
-  provide_context(OpenBoardCallback(header.on_open_board.clone()));
-
   let reading_mode = bridge.reading_mode();
   let page_menu_open = signal(false);
   let page_more_btn_ref: ElementRef = element_ref();

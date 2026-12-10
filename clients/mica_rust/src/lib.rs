@@ -87,7 +87,6 @@ pub mod user_avatar;
 pub mod version_history;
 mod word_export;
 pub mod word_graphics;
-mod workspace_board;
 pub mod workspace_views;
 pub mod world_switcher;
 pub mod zoom_controller;
@@ -126,10 +125,7 @@ use crate::{
   app_overlays::AppOverlaysProps,
   app_state::{AiSignals, DocSyncSignals, ModalSignals, ShareModalSignals},
   app_transfer_io::{AppTransferContext, AppTransferHandlers},
-  block_views::{
-    CodeAiAction, CodeAiCallback, OpenBoardCallback, OpenBoardWithBlockCallback,
-    OpenMicaPageCallback,
-  },
+  block_views::{CodeAiAction, CodeAiCallback, OpenBoardWithBlockCallback, OpenMicaPageCallback},
   editor_bridge::MicaDocumentBridge,
   editor_view::EditorHeaderProps,
   mica_theme::{install_mica_theme, palette},
@@ -144,10 +140,8 @@ use crate::{
 };
 
 pub(crate) const MODE_DOC: u8 = 0;
-const MODE_BOARD: u8 = 1;
 /// Folder / workspace overview pane (`folder_overview`).
 const MODE_FOLDER: u8 = 2;
-const DEFAULT_BOARD_ID: &str = "workspace-default-board";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, PartialEq, Eq)]
@@ -896,9 +890,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   ));
 
   // Provide NodeView ambient callbacks (embedded whiteboard 3-way merge + code block AI)
-  provide_context(OpenBoardCallback(Rc::new(move || {
-    active_mode.set(MODE_BOARD);
-  })));
   provide_context(OpenBoardWithBlockCallback(Rc::new(
     move |pos: usize, json: String| {
       let initial = if json.trim().is_empty() {
@@ -2839,7 +2830,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       account_menu_open.set(!account_menu_open.get_untracked());
     }),
     on_open_graph: on_open_graph.clone(),
-    on_open_workspace_board: Rc::new(move || active_mode.set(MODE_BOARD)),
     on_open_workspace_settings: Rc::new(move || workspace_settings_open.set(true)),
     on_remove_favorite,
     on_open_in_new_tab: on_open_in_new_tab.clone(),
@@ -3044,11 +3034,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     },
     on_rename_title: on_rename_active,
     on_title_focus_change: Some(on_title_focus_change),
-    on_open_board: Rc::new(move || active_mode.set(MODE_BOARD)),
     on_toggle_favorite,
-    on_toggle_right_panel: Rc::new(move || {
-      right_panel_open.set(!right_panel_open.get_untracked());
-    }),
     on_trash_page: on_trash_active,
     on_export_markdown: on_export_markdown.clone(),
     on_export_html: on_export_html.clone(),
@@ -3820,7 +3806,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       inline_rename_up.request_commit();
     })
     .on_wheel(move |ev: &nsh_core::WheelEvent| {
-      if active_mode.get_untracked() == MODE_BOARD {
+      if embedded_board_edit.get_untracked().is_some() {
         return;
       }
       zoom_wheel.handle_wheel(ev);
@@ -3845,6 +3831,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       is_narrow,
       sidebar_open,
       sidebar_width,
+      right_panel_open,
       app_menu_open,
       workspace_menu_open,
       account_menu_open,
@@ -4054,12 +4041,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                       },
                     )
                   }
-                }))
-                .child(workspace_board::panel(
-                  cloud_session.clone(),
-                  dark_mode,
-                  ws_id,
-                )),
+                })),
             ),
         )
         .child(when(move || !is_narrow.get() && right_panel_open.get(), {

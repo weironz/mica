@@ -895,7 +895,10 @@ fn regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_mor
 
   app.press("id:ed-more").unwrap();
   app.wait_for("id:page-more-menu").unwrap();
-  app.wait_for("id:page-menu-board").unwrap();
+  assert!(
+    !app.shows("id:page-menu-board"),
+    "standalone workspace board item must not appear in page more menu"
+  );
   app.wait_for("id:page-menu-copy-link").unwrap();
   app.wait_for("id:page-menu-copy-path").unwrap();
 }

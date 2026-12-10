@@ -36,6 +36,7 @@ pub(crate) struct TopBarProps {
   pub(crate) is_narrow: Memo<bool>,
   pub(crate) sidebar_open: Signal<bool>,
   pub(crate) sidebar_width: Signal<f32>,
+  pub(crate) right_panel_open: Signal<bool>,
   pub(crate) app_menu_open: Signal<bool>,
   pub(crate) workspace_menu_open: Signal<bool>,
   pub(crate) account_menu_open: Signal<bool>,
@@ -61,6 +62,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
     is_narrow,
     sidebar_open,
     sidebar_width,
+    right_panel_open,
     app_menu_open,
     workspace_menu_open,
     account_menu_open,
@@ -371,6 +373,62 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                   mica_icons::plus(palette(dark_mode.get()).text_muted_hex)
                 })),
               "新建标签页",
+            )),
+        )
+        .child(when(
+          move || !is_narrow.get(),
+          move || view().flex_1().min_w(px(16.0)).h_full().window_drag(true),
+        ))
+        .child(
+          view()
+            .h_full()
+            .flex_shrink_0()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .window_drag(false)
+            .child(tooltip::with_dynamic_tooltip(
+              button()
+                .test_id("toggle-right-panel-btn")
+                .accessibility_label("页面大纲与信息")
+                .w(px(30.0))
+                .h(px(30.0))
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(move || {
+                  if right_panel_open.get() {
+                    palette(dark_mode.get()).surface_hover
+                  } else {
+                    nsh_core::color::Rgba {
+                      r: 0.0,
+                      g: 0.0,
+                      b: 0.0,
+                      a: 0.0,
+                    }
+                  }
+                })
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || {
+                  tooltip::hide_tooltip();
+                  right_panel_open.set(!right_panel_open.get_untracked());
+                })
+                .child(dynamic(move || {
+                  let p = palette(dark_mode.get());
+                  let hex = if right_panel_open.get() {
+                    p.text_primary_hex
+                  } else {
+                    p.text_muted_hex
+                  };
+                  mica_icons::sidebar_toggle_right(hex)
+                })),
+              move || {
+                if right_panel_open.get_untracked() {
+                  "折叠右侧边栏"
+                } else {
+                  "展开右侧边栏"
+                }
+              },
             )),
         ),
     )

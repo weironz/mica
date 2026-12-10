@@ -239,17 +239,6 @@ pub fn board_view_with_rev_and_close(
     on_close,
   };
 
-  if let Some(remote) = use_context::<crate::workspace_board::RemoteBoardTitle>() {
-    let c = ctx.clone();
-    effect(move || {
-      if let Some((old, new)) = remote.0.get() {
-        if c.title_draft.get_untracked() == old {
-          c.title_draft.set(new);
-        }
-        c.sync_chrome();
-      }
-    });
-  }
   register_board_shortcuts(&ctx);
 
   let (space_down, space_up) = (ctx.space_held, ctx.space_held);

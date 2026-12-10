@@ -17,8 +17,8 @@ use serde_json::Value;
 
 use crate::{
   block_views::{
-    BlockRenderEnv, LightboxContent, MATH_LIGHT_BG, OpenBoardCallback, OpenBoardWithBlockCallback,
-    TRANSPARENT_RGBA, copy_with_reset, live_index,
+    BlockRenderEnv, LightboxContent, MATH_LIGHT_BG, OpenBoardWithBlockCallback, TRANSPARENT_RGBA,
+    copy_with_reset, live_index,
   },
   mica_icons,
   mica_theme::palette,
@@ -33,7 +33,6 @@ pub(crate) fn render_board_block_view(
 ) -> impl IntoElement {
   let dark_mode = env.dark_mode;
   let bridge = env.bridge.clone();
-  let open_board = use_context::<OpenBoardCallback>();
   let open_board_block = use_context::<OpenBoardWithBlockCallback>();
 
   let source = block.text.clone();
@@ -79,13 +78,10 @@ pub(crate) fn render_board_block_view(
 
   let open_click: Rc<dyn Fn()> = {
     let obb = open_board_block.clone();
-    let ob = open_board.clone();
     let src = source.clone();
     Rc::new(move || {
       if let Some(cb) = &obb {
         (cb.0)(live_index(at), src.clone());
-      } else if let Some(cb) = &ob {
-        (cb.0)();
       }
     })
   };

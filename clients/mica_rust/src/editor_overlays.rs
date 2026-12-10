@@ -180,7 +180,6 @@ pub(crate) fn page_more_menu_view(
   let props_vis = header.show_properties;
   let page_width_sig = header.page_width;
   let on_toggle_full_width = header.on_toggle_full_width.clone();
-  let on_board = header.on_open_board.clone();
   let on_comments = header.on_toggle_comments.clone();
   let on_props = header.on_toggle_properties.clone();
   let on_zip = header.on_export_zip.clone();
@@ -231,15 +230,6 @@ pub(crate) fn page_more_menu_view(
     let br_path = bridge.clone();
     let br_full_path = bridge.clone();
     menu = menu
-      .child(menu_row(
-        "page-menu-board",
-        "打开无限白板",
-        dark_mode,
-        move || {
-          on_board();
-          page_menu_open.set(false);
-        },
-      ))
       .child(menu_row(
         "page-menu-copy-link",
         "复制页面链接",
@@ -1052,30 +1042,6 @@ fn toolbar_btn_hover_bg(dark: bool) -> nsh_core::Rgba {
   }
 }
 
-pub(crate) fn toolbar_btn<F, I>(
-  tid: &'static str,
-  a11y: &'static str,
-  dark_mode: Signal<bool>,
-  active: Signal<bool>,
-  on_click: impl Fn() + 'static,
-  icon_fn: F,
-) -> impl IntoElement
-where
-  F: Fn(&'static str) -> I + 'static,
-  I: IntoElement + 'static,
-{
-  toolbar_btn_inner(
-    tid,
-    a11y,
-    None,
-    HEADER_BTN_SIZE,
-    dark_mode,
-    active,
-    on_click,
-    icon_fn,
-  )
-}
-
 /// Compact `26×26` toolbar button for the formatting bar so every button in the
 /// sunken pill has identical dimensions and integer-aligned pitch across DPI scales.
 pub(crate) fn format_bar_btn<F, I>(
@@ -1102,7 +1068,7 @@ where
   )
 }
 
-/// Variant of [`toolbar_btn`] that binds an [`ElementRef`] to the button so a
+/// Toolbar button that binds an [`ElementRef`] to the button so a
 /// top-level [`overlay()`] popover can anchor to it.
 pub(crate) fn toolbar_btn_with_ref<F, I>(
   tid: &'static str,
