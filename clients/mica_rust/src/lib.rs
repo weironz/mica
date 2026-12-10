@@ -527,8 +527,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let init_editor_font_px = vault
     .get_pref("editorFontPx")
     .and_then(|s| s.parse::<u32>().ok())
-    .unwrap_or(16)
-    .clamp(13, 22);
+    .unwrap_or(settings_view::EDITOR_FONT_PX_DEFAULT)
+    .clamp(
+      settings_view::EDITOR_FONT_PX_MIN,
+      settings_view::EDITOR_FONT_PX_MAX,
+    );
   let init_editor_font_family = match vault.get_pref("editorFontFamily").as_deref() {
     Some("system") => settings_view::EditorFontFamily::System,
     Some("serif") => settings_view::EditorFontFamily::Serif,

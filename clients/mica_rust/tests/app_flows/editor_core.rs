@@ -1684,7 +1684,13 @@ fn regression_page_width_presets_custom_clamp_hint_and_page_menu_full_width() {
     .unwrap();
   app.press("id:page-menu-full-width").unwrap();
   app.settle();
-
   app.press("id:open-settings-btn").unwrap();
   app.wait_for("自定义 · 720 px").unwrap();
+
+  // Font size shows `16 px · 标准` by default, adjusts to 19 px, and resets back to 16 px · 标准.
+  app.wait_for("16 px · 标准").unwrap();
+  app.press("id:settings-font-px-19").unwrap();
+  app.wait_for("19 px").unwrap();
+  app.press("id:settings-font-px-reset").unwrap();
+  app.wait_for("16 px · 标准").unwrap();
 }

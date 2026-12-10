@@ -46,6 +46,7 @@ const TAB_EXTENSIONS: u8 = 9;
 pub const PAGE_WIDTH_DEFAULT: u32 = crate::page_width::PAGE_WIDTH_STANDARD;
 pub const PAGE_WIDTH_FULL: u32 = crate::page_width::PAGE_WIDTH_MAX as u32;
 pub const EDITOR_FONT_PX_MIN: u32 = 13;
+pub const EDITOR_FONT_PX_DEFAULT: u32 = 16;
 pub const EDITOR_FONT_PX_MAX: u32 = 22;
 
 const AI_PRESETS: &[(&str, &str, &str, &str)] = &[
@@ -295,7 +296,7 @@ impl SettingsViewProps {
       locale_zh,
       page_width_px: signal(PAGE_WIDTH_DEFAULT),
       editor_available_width_px: signal(0),
-      editor_font_px: signal(16),
+      editor_font_px: signal(EDITOR_FONT_PX_DEFAULT),
       editor_font_family: signal(EditorFontFamily::System),
       ui_font_scale: signal(UiFontScale::Standard),
       show_format_bar: signal(true),
@@ -400,6 +401,14 @@ pub fn format_page_width_label(width_px: u32) -> String {
   crate::page_width::format_page_width_label(width_px)
 }
 
+pub fn format_editor_font_size_label(font_px: u32) -> String {
+  match font_px {
+    14 => "14 px · 紧凑".to_string(),
+    EDITOR_FONT_PX_DEFAULT => format!("{EDITOR_FONT_PX_DEFAULT} px · 标准"),
+    18 => "18 px · 大".to_string(),
+    other => format!("{other} px"),
+  }
+}
 pub fn is_valid_ai_provider_id(id: &str) -> bool {
   let mut chars = id.chars();
   let Some(first) = chars.next() else {
@@ -1984,23 +1993,34 @@ fn page_width_control_row(
 fn editor_font_size_row(font_px: Signal<u32>, dm: Signal<bool>) -> impl IntoElement {
   let mut track = view().flex_1().flex_row().items_center().gap_1();
   for sz in EDITOR_FONT_PX_MIN..=EDITOR_FONT_PX_MAX {
+    let is_default_stop = sz == EDITOR_FONT_PX_DEFAULT;
     track = track.child(
       button()
         .test_id(&format!("settings-font-px-{sz}"))
-        .accessibility_label(format!("正文字号 {sz} px"))
+        .accessibility_label(if is_default_stop {
+          format!("正文字号 {sz} px（标准）")
+        } else {
+          format!("正文字号 {sz} px")
+        })
         .flex_1()
         .h(px(22.0))
         .items_center()
         .justify_center()
         .on_press(move || font_px.set(sz))
-        .child(view().w_full().h(px(6.0)).rounded(px(3.0)).bg(move || {
-          let p = palette(dm.get());
-          if font_px.get() >= sz {
-            p.accent
-          } else {
-            p.border_normal
-          }
-        })),
+        .child(
+          view()
+            .w_full()
+            .h(px(if is_default_stop { 9.0 } else { 6.0 }))
+            .rounded(px(3.0))
+            .bg(move || {
+              let p = palette(dm.get());
+              if font_px.get() >= sz {
+                p.accent
+              } else {
+                p.border_normal
+              }
+            }),
+        ),
     );
   }
   pref_row(
@@ -2008,40 +2028,59 @@ fn editor_font_size_row(font_px: Signal<u32>, dm: Signal<bool>) -> impl IntoElem
     dm,
     view()
       .w_full()
-      .flex_row()
-      .items_center()
-      .gap_2()
-      .child(step_btn(
-        "settings-font-px-dec",
-        "−",
-        "减小正文字号",
-        dm,
-        move || {
-          let cur = font_px.get_untracked();
-          if cur > EDITOR_FONT_PX_MIN {
-            font_px.set(cur - 1);
-          }
-        },
-      ))
-      .child(track)
-      .child(step_btn(
-        "settings-font-px-inc",
-        "+",
-        "增大正文字号",
-        dm,
-        move || {
-          let cur = font_px.get_untracked();
-          if cur < EDITOR_FONT_PX_MAX {
-            font_px.set(cur + 1);
-          }
-        },
-      ))
+      .gap_1()
       .child(
-        view().w(px(58.0)).items_end().child(
-          text(move || format!("{} px", font_px.get()))
-            .text_size(px(12.5))
-            .text_color(move || palette(dm.get()).text_muted),
-        ),
+        view()
+          .w_full()
+          .flex_row()
+          .items_center()
+          .gap_2()
+          .child(step_btn(
+            "settings-font-px-dec",
+            "−",
+            "减小正文字号",
+            dm,
+            move || {
+              let cur = font_px.get_untracked();
+              if cur > EDITOR_FONT_PX_MIN {
+                font_px.set(cur - 1);
+              }
+            },
+          ))
+          .child(track)
+          .child(step_btn(
+            "settings-font-px-inc",
+            "+",
+            "增大正文字号",
+            dm,
+            move || {
+              let cur = font_px.get_untracked();
+              if cur < EDITOR_FONT_PX_MAX {
+                font_px.set(cur + 1);
+              }
+            },
+          ))
+          .child(
+            view().min_w(px(74.0)).items_end().child(
+              text(move || format_editor_font_size_label(font_px.get()))
+                .test_id("settings-font-px-label")
+                .text_size(px(12.5))
+                .text_color(move || palette(dm.get()).text_muted),
+            ),
+          )
+          .child(action_pill(
+            "settings-font-px-reset",
+            "重置",
+            dm,
+            move || {
+              font_px.set(EDITOR_FONT_PX_DEFAULT);
+            },
+          )),
+      )
+      .child(
+        text("默认标准 16 px（紧凑 14 px · 标准 16 px · 大 18 px）")
+          .text_size(px(11.5))
+          .text_color(move || palette(dm.get()).text_faint),
       ),
   )
 }
@@ -4835,6 +4874,15 @@ mod tests {
     assert_eq!(format_page_width_label(1040), "宽 · 1040 px");
     assert_eq!(format_page_width_label(1880), "全宽");
     assert_eq!(format_page_width_label(1120), "自定义 · 1120 px");
+  }
+
+  #[test]
+  fn editor_font_size_default_and_labels() {
+    assert_eq!(EDITOR_FONT_PX_DEFAULT, 16);
+    assert_eq!(format_editor_font_size_label(14), "14 px · 紧凑");
+    assert_eq!(format_editor_font_size_label(16), "16 px · 标准");
+    assert_eq!(format_editor_font_size_label(18), "18 px · 大");
+    assert_eq!(format_editor_font_size_label(19), "19 px");
   }
 
   #[test]
