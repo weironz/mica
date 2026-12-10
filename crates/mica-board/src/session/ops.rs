@@ -690,21 +690,29 @@ impl BoardSession {
   fn end_node_drag(&mut self, ds: DragState) -> BoardPatch {
     self.snap_guides.clear();
     let moved = ds.total_delta[0].hypot(ds.total_delta[1]) > DRAG_MOVE_THRESHOLD;
-    if moved {
+    let upserted_nodes: Vec<BoardNode> = if moved {
       self.push_undo(Some(ds.before_snapshot));
-    }
+      ds.start_positions
+        .keys()
+        .filter_map(|id| self.node_by_id(id).cloned())
+        .collect()
+    } else {
+      Vec::new()
+    };
     let updated_routes = self.reroute_orthogonal_edges();
-    let delta = if !updated_routes.is_empty() {
+    let delta = if !upserted_nodes.is_empty() || !updated_routes.is_empty() {
       Some(SnapshotDelta {
+        upserted_nodes,
         updated_routes,
         ..Default::default()
       })
     } else {
       None
     };
+    let snapshot_changed = moved || delta.is_some();
     self.graph_rev += 1;
     self.active_rev += 1;
-    self.build_patch(delta.is_some(), delta, true, Vec::new())
+    self.build_patch(snapshot_changed, delta, true, Vec::new())
   }
 
   // --- 8-Direction Resizing ---
@@ -791,21 +799,27 @@ impl BoardSession {
   }
 
   fn end_resize(&mut self, rs: ResizeState) -> BoardPatch {
-    if rs.before_snapshot != self.snapshot {
+    let changed = rs.before_snapshot != self.snapshot;
+    let upserted_nodes: Vec<BoardNode> = if changed {
       self.push_undo(Some(rs.before_snapshot));
-    }
+      self.node_by_id(&rs.node_id).cloned().into_iter().collect()
+    } else {
+      Vec::new()
+    };
     let updated_routes = self.reroute_orthogonal_edges();
-    let delta = if !updated_routes.is_empty() {
+    let delta = if !upserted_nodes.is_empty() || !updated_routes.is_empty() {
       Some(SnapshotDelta {
+        upserted_nodes,
         updated_routes,
         ..Default::default()
       })
     } else {
       None
     };
+    let snapshot_changed = changed || delta.is_some();
     self.graph_rev += 1;
     self.active_rev += 1;
-    self.build_patch(delta.is_some(), delta, true, Vec::new())
+    self.build_patch(snapshot_changed, delta, true, Vec::new())
   }
 
   // --- Marquee Selection ---

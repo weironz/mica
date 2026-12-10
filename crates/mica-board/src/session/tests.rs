@@ -2218,3 +2218,67 @@ fn start_editing_node_clears_active_drag_gesture() {
   assert!(matches!(s.gesture(), GestureState::Idle));
   assert_eq!(s.editing_node_id(), Some("a"));
 }
+
+#[test]
+fn end_node_drag_and_resize_emit_snapshot_changed_without_orthogonal_edges() {
+  // Edgeless board: moving or resizing a node must mark `snapshot_changed = true`
+  // on PointerUp so local persistence and cloud sync never drop or revert the edit.
+  let mut s = two_node_session();
+  let a = s.node_by_id("a").unwrap().clone();
+
+  // Plain click (sub-threshold movement) stays non-dirty.
+  s.dispatch(pointer_down(a.x + a.w * 0.5, a.y + a.h * 0.5));
+  s.pointer_move(
+    a.x + a.w * 0.5 + 0.1,
+    a.y + a.h * 0.5 + 0.1,
+    a.x + a.w * 0.5 + 0.1,
+    a.y + a.h * 0.5 + 0.1,
+    true,
+  );
+  let click_up = s.dispatch(BoardCommand::PointerUp);
+  assert!(!click_up.snapshot_changed);
+
+  // Real drag on an unconnected node emits snapshot_changed = true + upserted node.
+  let a1 = s.node_by_id("a").unwrap().clone();
+  s.dispatch(pointer_down(a1.x + a1.w * 0.5, a1.y + a1.h * 0.5));
+  s.pointer_move(
+    a1.x + a1.w * 0.5 + 60.0,
+    a1.y + a1.h * 0.5 + 45.0,
+    a1.x + a1.w * 0.5 + 60.0,
+    a1.y + a1.h * 0.5 + 45.0,
+    true,
+  );
+  let drag_up = s.dispatch(BoardCommand::PointerUp);
+  assert!(
+    drag_up.snapshot_changed,
+    "end_node_drag must set snapshot_changed=true even when board has no orthogonal edges"
+  );
+  let moved_node = drag_up
+    .delta
+    .as_ref()
+    .and_then(|d| d.upserted_nodes.iter().find(|n| n.id == "a"))
+    .expect("end_node_drag delta must include moved node");
+  assert!((moved_node.x - (a1.x + 60.0)).abs() < 1e-6);
+
+  // Resize SE handle on the same unconnected node also emits snapshot_changed = true.
+  let a2 = s.node_by_id("a").unwrap().clone();
+  s.dispatch(pointer_down(a2.x + a2.w, a2.y + a2.h));
+  s.pointer_move(
+    a2.x + a2.w + 40.0,
+    a2.y + a2.h + 24.0,
+    a2.x + a2.w + 40.0,
+    a2.y + a2.h + 24.0,
+    true,
+  );
+  let resize_up = s.dispatch(BoardCommand::PointerUp);
+  assert!(
+    resize_up.snapshot_changed,
+    "end_resize must set snapshot_changed=true even when board has no orthogonal edges"
+  );
+  let resized = resize_up
+    .delta
+    .as_ref()
+    .and_then(|d| d.upserted_nodes.iter().find(|n| n.id == "a"))
+    .expect("end_resize delta must include resized node");
+  assert!((resized.w - (a2.w + 40.0)).abs() < 1e-6);
+}

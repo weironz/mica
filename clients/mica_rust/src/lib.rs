@@ -911,7 +911,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         block_pos: pos,
         base_json: initial,
         session: sess,
-        rev: signal(0u64),
       }));
     },
   )));

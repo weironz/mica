@@ -21,7 +21,6 @@ pub(crate) struct EmbeddedBoardEdit {
   pub(crate) block_pos: usize,
   pub(crate) base_json: String,
   pub(crate) session: Rc<RefCell<BoardSession>>,
-  pub(crate) rev: Signal<u64>,
 }
 
 impl PartialEq for EmbeddedBoardEdit {
@@ -663,9 +662,10 @@ pub(crate) fn render_embedded_board_modal(
   bridge: Rc<MicaDocumentBridge>,
   dark_mode: Signal<bool>,
 ) -> AnyElement {
-  let Some(ed) = embedded_board_edit.get() else {
+  let Some(ed) = embedded_board_edit.get_untracked() else {
     return view().into_element();
   };
+  let rev = signal(0u64);
   let bs = ed.session.clone();
   let bs_close = ed.session.clone();
   let base_json_persist = ed.base_json.clone();
@@ -684,7 +684,7 @@ pub(crate) fn render_embedded_board_modal(
     .bg(move || palette(dark_mode.get()).surface_base)
     .child(board_view::board_view_with_rev_and_close(
       bs,
-      ed.rev,
+      rev,
       dark_mode,
       Rc::new(move |local_json: String| {
         let merged = atomic_blocks::merge_embedded_board_json(

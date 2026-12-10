@@ -203,6 +203,7 @@ pub fn board_view_with_rev_and_close(
     )
   };
   let ctx = BoardCtx {
+    owner: Owner::current(),
     session,
     rev,
     dark_mode,
@@ -296,6 +297,9 @@ pub fn board_view_with_rev_and_close(
           })
           .test_id("board-canvas")
           .on_layout(move |b: &Bounds<Points>| {
+            if !c_layout.owner.is_live() {
+              return;
+            }
             let w = f32::from(b.size.width).max(320.0);
             let h = f32::from(b.size.height).max(240.0);
             let (pw, ph) = c_layout.viewport_size.get_untracked();
@@ -317,6 +321,9 @@ pub fn board_view_with_rev_and_close(
             }
           })
           .on_press_down(move |ev: &PressEvent| {
+            if !c_pdown.owner.is_live() {
+              return;
+            }
             c_pdown.close_popups();
             let patch = c_pdown.dispatch_and_handle(BoardCommand::PointerDown {
               screen_x: f32::from(ev.position.x) as f64,
@@ -356,6 +363,9 @@ pub fn board_view_with_rev_and_close(
             }
           })
           .on_mouse_move(move |ev: &MouseEvent| {
+            if !c_pmove.owner.is_live() {
+              return;
+            }
             let (sx, sy) = (
               f32::from(ev.position.x) as f64,
               f32::from(ev.position.y) as f64,
@@ -414,6 +424,9 @@ pub fn board_view_with_rev_and_close(
             }
           })
           .on_mouse_up(move |ev: &MouseEvent| {
+            if !c_pup.owner.is_live() {
+              return;
+            }
             let active = !matches!(c_pup.session.borrow().gesture(), GestureState::Idle);
             if active {
               c_pup
@@ -428,6 +441,9 @@ pub fn board_view_with_rev_and_close(
             }
           })
           .on_wheel(move |ev: &WheelEvent| {
+            if !c_wheel.owner.is_live() {
+              return;
+            }
             let dy = match ev.delta {
               WheelDelta::Points(pt) => f32::from(pt.y),
               WheelDelta::Lines(pt) => pt.y * 24.0,
@@ -540,6 +556,7 @@ fn compute_inspector_state(s: &BoardSession, editing_any: bool) -> Option<Inspec
 
 #[derive(Clone)]
 struct BoardCtx {
+  owner: Owner,
   session: Rc<RefCell<BoardSession>>,
   rev: Signal<u64>,
   dark_mode: Signal<bool>,
@@ -577,10 +594,16 @@ struct BoardCtx {
 
 impl BoardCtx {
   fn bump(&self) {
+    if !self.owner.is_live() {
+      return;
+    }
     self.rev.set(self.rev.get_untracked() + 1);
   }
 
   fn sync_chrome(&self) {
+    if !self.owner.is_live() {
+      return;
+    }
     let editing_any = self.editing_node_id.get_untracked().is_some()
       || self.editing_edge_id.get_untracked().is_some();
     let (tool, mode, can_undo, can_redo, counts, zoom_pct, insp) = {
@@ -620,6 +643,9 @@ impl BoardCtx {
   }
 
   fn finish_gesture_if_active(&self) {
+    if !self.owner.is_live() {
+      return;
+    }
     let active = !matches!(self.session.borrow().gesture(), GestureState::Idle);
     if active {
       self.dispatch_and_handle(BoardCommand::PointerUp);
@@ -664,6 +690,9 @@ impl BoardCtx {
       let json = patch.snapshot_changed.then(|| s.export_compact_json());
       (patch, json)
     };
+    if !self.owner.is_live() {
+      return patch;
+    }
 
     let overlay_edit = patch.active_overlay.editing_node_id.clone();
     if overlay_edit != self.editing_node_id.get_untracked() {
@@ -4376,6 +4405,258 @@ mod tests {
     assert!(
       matches!(sess.borrow().gesture(), GestureState::Idle),
       "MouseMove with no pressed button must recover stale Drag gesture back to Idle"
+    );
+  }
+
+  #[test]
+  fn embedded_board_modal_survives_first_drag_persist_and_allows_subsequent_drags() {
+    use nsh_core::{
+      ApproxTextEngine, Core, EventKind, EventPayload, MountItem, MouseButton, MouseEvent,
+      PressEvent, ViewKind,
+      element::{NoEvent, Root, Scope},
+      geometry::{point, px, size},
+      keymap::Modifiers,
+    };
+
+    thread_local! {
+      static EMB_SESS: RefCell<Option<Rc<RefCell<BoardSession>>>> = const { RefCell::new(None) };
+      static CARD_REBUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+      static PERSIST_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    CARD_REBUILDS.with(|c| c.set(0));
+    PERSIST_COUNT.with(|c| c.set(0));
+
+    struct EmbeddedModalHost;
+    impl nsh_core::element::Component for EmbeddedModalHost {
+      type Props = ();
+      type Event = NoEvent;
+      fn view(_: (), _: Scope<Self::Event>) -> impl IntoElement {
+        let initial_md = format!(
+          "```mica-board\n{}\n```",
+          mica_board::starter_board_json("whiteboard")
+        );
+        let bridge = crate::editor_bridge::MicaDocumentBridge::from_markdown(&initial_md);
+        let block_id = bridge.block_at(0).expect("embedded board block").id;
+        let embedded_board_edit: Signal<Option<crate::app_chrome::EmbeddedBoardEdit>> =
+          signal(None);
+        let dark_mode = signal(false);
+        let br_card = bridge.clone();
+        let br_modal = bridge;
+        let bid_card = block_id.clone();
+        let bid_modal = block_id;
+        view()
+          .w_full()
+          .h_full()
+          // Mirrors a virtual-list block card whose reactive owner is disposed whenever
+          // `update_block_source_at` bumps the block's revision signal.
+          .child(dynamic(move || {
+            let _ = br_card.block_rev_signal(&bid_card).get();
+            CARD_REBUILDS.with(|c| c.set(c.get() + 1));
+            let br_open = br_card.clone();
+            button()
+              .test_id("open-embedded-card")
+              .on_press(move || {
+                let src = br_open.block_at(0).expect("board block").text;
+                let sess = Rc::new(RefCell::new(BoardSession::from_json(&src)));
+                EMB_SESS.with(|s| *s.borrow_mut() = Some(sess.clone()));
+                embedded_board_edit.set(Some(crate::app_chrome::EmbeddedBoardEdit {
+                  block_pos: 0,
+                  base_json: src,
+                  session: sess,
+                }));
+              })
+              .child(text("编辑画板"))
+              .into_element()
+          }))
+          .child(when(
+            move || embedded_board_edit.get().is_some(),
+            move || {
+              let br = br_modal.clone();
+              // Count persists by watching block 0 rev updates from the modal.
+              let rev_sig = br.block_rev_signal(&bid_modal);
+              effect(move || {
+                let _ = rev_sig.get();
+                PERSIST_COUNT.with(|c| c.set(c.get() + 1));
+              });
+              crate::app_chrome::render_embedded_board_modal(embedded_board_edit, br, dark_mode)
+            },
+          ))
+      }
+    }
+
+    let mut core = Core::new(ApproxTextEngine, size(px(1280.0), px(820.0)));
+    core.mount_root(&Root::of::<EmbeddedModalHost>());
+    let batch0 = core.commit().unwrap();
+    let open_btn_id = batch0
+      .items
+      .iter()
+      .find_map(|item| match item {
+        MountItem::ViewProps { id, props }
+          if props.test_id.as_deref() == Some("open-embedded-card") =>
+        {
+          Some(*id)
+        }
+        _ => None,
+      })
+      .expect("open-embedded-card button");
+
+    // 1. Open embedded board modal from inside the transient block card's on_press owner.
+    core.component_event(open_btn_id, EventKind::Press, &EventPayload::None);
+    let batch_open = core.commit().unwrap();
+    let canvas_id = batch_open
+      .items
+      .iter()
+      .find_map(|item| match item {
+        MountItem::Create {
+          id,
+          kind: ViewKind::Canvas,
+          ..
+        } => Some(*id),
+        _ => None,
+      })
+      .expect("embedded modal board-canvas");
+    core.component_event(
+      canvas_id,
+      EventKind::Layout,
+      &EventPayload::Layout(Bounds::new(
+        point(px(0.0), px(84.0)),
+        size(px(1280.0), px(736.0)),
+      )),
+    );
+    let _ = core.commit();
+
+    let sess = EMB_SESS.with(|s| s.borrow().clone().unwrap());
+    let screen_center = |idx: usize| -> (f32, f32) {
+      let s = sess.borrow();
+      let n = &s.snapshot().nodes[idx];
+      let p = s.world_to_screen([n.x + n.w * 0.5, n.y + n.h * 0.5]);
+      (p[0] as f32, p[1] as f32)
+    };
+
+    // 2. Drag node 0 -> MouseUp persists into bridge -> block card behind modal re-renders
+    //    and disposes the old card owner.
+    let p0 = screen_center(0);
+    let n0_before = {
+      let s = sess.borrow();
+      (s.snapshot().nodes[0].x, s.snapshot().nodes[0].y)
+    };
+    let rebuilds_before = CARD_REBUILDS.with(|c| c.get());
+    core.component_event(
+      canvas_id,
+      EventKind::PressDown,
+      &EventPayload::Press(PressEvent {
+        position: point(px(p0.0), px(p0.1)),
+        page_position: point(px(p0.0), px(p0.1 + 84.0)),
+        modifiers: Modifiers::default(),
+        clicks: 1,
+      }),
+    );
+    let _ = core.commit();
+    std::thread::sleep(std::time::Duration::from_millis(12));
+    core.component_event(
+      canvas_id,
+      EventKind::MouseMove,
+      &EventPayload::Mouse(MouseEvent::new(
+        point(px(p0.0 + 40.0), px(p0.1 + 60.0)),
+        point(px(p0.0 + 40.0), px(p0.1 + 144.0)),
+        Modifiers::default(),
+        Some(MouseButton::Left),
+      )),
+    );
+    let _ = core.commit();
+    core.component_event(
+      canvas_id,
+      EventKind::MouseUp,
+      &EventPayload::Mouse(MouseEvent::released(
+        point(px(p0.0 + 40.0), px(p0.1 + 60.0)),
+        point(px(p0.0 + 40.0), px(p0.1 + 144.0)),
+        Modifiers::default(),
+        MouseButton::Left,
+      )),
+    );
+    let _ = core.commit();
+    assert!(
+      CARD_REBUILDS.with(|c| c.get()) > rebuilds_before,
+      "persisting first drag must re-render the underlying block card (disposing its previous owner)"
+    );
+
+    // 3. Drag node 1 afterwards: modal canvas rev must remain live, repainting and persisting
+    //    without panicking on a disposed owner.
+    let p1 = screen_center(1);
+    let n1_before = {
+      let s = sess.borrow();
+      (s.snapshot().nodes[1].x, s.snapshot().nodes[1].y)
+    };
+    let rebuilds_after_drag0 = CARD_REBUILDS.with(|c| c.get());
+    core.component_event(
+      canvas_id,
+      EventKind::PressDown,
+      &EventPayload::Press(PressEvent {
+        position: point(px(p1.0), px(p1.1)),
+        page_position: point(px(p1.0), px(p1.1 + 84.0)),
+        modifiers: Modifiers::default(),
+        clicks: 1,
+      }),
+    );
+    let b_down1 = core
+      .commit()
+      .expect("second drag press must repaint canvas");
+    assert!(
+      b_down1
+        .items
+        .iter()
+        .any(|i| matches!(i, MountItem::Canvas { id, .. } if *id == canvas_id)),
+      "canvas must still repaint on second node press after card owner disposal"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(12));
+    core.component_event(
+      canvas_id,
+      EventKind::MouseMove,
+      &EventPayload::Mouse(MouseEvent::new(
+        point(px(p1.0 + 50.0), px(p1.1 + 70.0)),
+        point(px(p1.0 + 50.0), px(p1.1 + 154.0)),
+        Modifiers::default(),
+        Some(MouseButton::Left),
+      )),
+    );
+    let b_move1 = core.commit().expect("second drag move must repaint canvas");
+    assert!(
+      b_move1
+        .items
+        .iter()
+        .any(|i| matches!(i, MountItem::Canvas { id, .. } if *id == canvas_id)),
+      "canvas must repaint during second node drag"
+    );
+    core.component_event(
+      canvas_id,
+      EventKind::MouseUp,
+      &EventPayload::Mouse(MouseEvent::released(
+        point(px(p1.0 + 50.0), px(p1.1 + 70.0)),
+        point(px(p1.0 + 50.0), px(p1.1 + 154.0)),
+        Modifiers::default(),
+        MouseButton::Left,
+      )),
+    );
+    let _ = core.commit();
+
+    let (n0_after, n1_after) = {
+      let s = sess.borrow();
+      (
+        (s.snapshot().nodes[0].x, s.snapshot().nodes[0].y),
+        (s.snapshot().nodes[1].x, s.snapshot().nodes[1].y),
+      )
+    };
+    assert!(
+      (n0_after.0 - n0_before.0).abs() > 10.0,
+      "first node must move: {n0_before:?} -> {n0_after:?}"
+    );
+    assert!(
+      (n1_after.0 - n1_before.0).abs() > 10.0,
+      "second node must move after first drag persisted: {n1_before:?} -> {n1_after:?}"
+    );
+    assert!(
+      CARD_REBUILDS.with(|c| c.get()) > rebuilds_after_drag0,
+      "second drag must also persist back to the document block"
     );
   }
 }
