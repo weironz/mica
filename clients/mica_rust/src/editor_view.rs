@@ -23,13 +23,13 @@ use std::{
 use mica_editor::{
   DocPosition, DocSelection, EditorCommand, FindMatch, TableNavDirection, TableOp, utf16::utf16_len,
 };
-use nsh_base::{ScrollbarMode, input, scrollbar};
+use nsh_base::input;
 use nsh_core::{
   PointerType, SubmitBehavior, TouchEvent, TouchPhase,
   color::Rgba,
   element::{
-    ClaimRequest, ElementRef, KeyOptions, ResponderEvent, Spawned, TouchClaim, element_ref,
-    on_key_with, set_interval, text_measurer, virtual_list,
+    ClaimRequest, ElementRef, KeyOptions, ResponderEvent, Spawned, TouchClaim, animated_value,
+    element_ref, on_key_with, set_interval, text_measurer, virtual_list,
   },
   geometry::{Bounds, Points, px},
   keymap::When,
@@ -45,8 +45,9 @@ use crate::{
   editor_bridge::{MicaDocumentBridge, ScrollMode},
   editor_header::{EditorHeaderRuntime, editor_header_view},
   editor_positioning::{
-    compute_keep_visible_scroll_target, schedule_bubble_anchor_update,
-    schedule_ime_sink_pos_update, schedule_slash_anchor_update, schedule_touch_handles_update,
+    EDITOR_WHEEL_LINE_HEIGHT_PX, compute_keep_visible_scroll_target,
+    render_sync_vertical_scrollbar, schedule_bubble_anchor_update, schedule_ime_sink_pos_update,
+    schedule_slash_anchor_update, schedule_touch_handles_update,
   },
   mica_theme::palette,
   text_geometry::{VisibleLayoutCache, caret_rect_for_offset},
@@ -169,6 +170,7 @@ pub fn editor_view(
   let scroll_offset_y = signal(0.0_f32);
   let scroll_content_h = signal(0.0_f32);
   let scroll_viewport_h = signal(0.0_f32);
+  let editor_scroll_anim = animated_value(0.0);
   let autoscroll_speed = signal(0.0_f32);
   let autoscroll_busy = signal(false);
   let autoscroll_last_xy = signal((0.0_f32, 0.0_f32));
@@ -1876,7 +1878,10 @@ pub fn editor_view(
             br_keys.block_ids()
           })
           .element_ref(&list_ref)
-          .estimated_item_size(px(36.0))
+          .scroll_value(&editor_scroll_anim)
+          .smooth_wheel(true)
+          .wheel_line_height(px(EDITOR_WHEEL_LINE_HEIGHT_PX))
+          .estimated_item_size(px(48.0))
           .scrollbar(false)
           .on_scroll(move |e: &ScrollEvent| {
             scroll_offset_y.set(e.offset.y.0);
@@ -2104,41 +2109,12 @@ pub fn editor_view(
               ),
           ),
         )
-        // Adaptive proportional vertical scrollbar anchored to the right window edge
-        .child(
-          scrollbar()
-            .test_id("editor-vertical-scrollbar")
-            .scroll(list_ref)
-            .mode(ScrollbarMode::Always)
-            .min_thumb_length(px(56.0))
-            .thumb_style(move |s| {
-              let dark = dark_mode.get();
-              let color = if dark {
-                Rgba {
-                  r: 1.0,
-                  g: 1.0,
-                  b: 1.0,
-                  a: 0.28,
-                }
-              } else {
-                Rgba {
-                  r: 0.09,
-                  g: 0.11,
-                  b: 0.15,
-                  a: 0.28,
-                }
-              };
-              s.bg(color).rounded(px(4.0))
-            })
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(px(14.0))
-            .px(px(3.0))
-            .py(px(4.0))
-            .z_index(16),
-        )
+        // Render-thread-locked proportional vertical scrollbar anchored to the right window edge
+        .child(render_sync_vertical_scrollbar(
+          list_ref,
+          editor_scroll_anim,
+          dark_mode,
+        ))
         .child(touch_selection_handles_layer(TouchHandlesProps {
           bridge: br_handles,
           layouts: layouts_handles,

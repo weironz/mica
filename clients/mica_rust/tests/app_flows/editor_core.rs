@@ -1441,3 +1441,84 @@ fn remote_cursor_moves_between_prose_blocks_and_leaves() {
   assert!(marker(&mut app).is_none());
   assert!(!app.shows("Bob"));
 }
+
+#[test]
+fn regression_editor_vertical_scrollbar_stays_in_sync_with_scroll_and_drag() {
+  use nsh_core::geometry::point;
+  use nsh_testing::DragOptions;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = (0..90)
+    .map(|i| format!("滚动同步测试段落 {i:02}：用于验证右侧滚动条与页面翻动实时同步。"))
+    .collect::<Vec<_>>()
+    .join("\n\n");
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app
+    .wait_for("滚动同步测试段落 30：用于验证右侧滚动条与页面翻动实时同步。")
+    .unwrap();
+  app.wait_for("id:editor-vertical-scrollbar-thumb").unwrap();
+  app.settle();
+
+  let bounds_of = |app: &Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("{tid} must exist"))
+      .bounds
+  };
+
+  let track = bounds_of(&app, "editor-vertical-scrollbar");
+  let thumb_init = bounds_of(&app, "editor-vertical-scrollbar-thumb");
+  assert!(
+    thumb_init.size.height.0 >= 55.0 && thumb_init.size.height.0 < track.size.height.0 * 0.6,
+    "thumb height must be proportional and >= min_thumb: track={track:?}, thumb={thumb_init:?}"
+  );
+  // 1. Dragging the scrollbar thumb upward must scroll back to paragraph 00.
+  app
+    .drag(
+      "id:editor-vertical-scrollbar-thumb",
+      point(px(0.0), px(-460.0)),
+      DragOptions::default(),
+    )
+    .unwrap();
+  app.settle();
+  app
+    .wait_for("滚动同步测试段落 00：用于验证右侧滚动条与页面翻动实时同步。")
+    .unwrap();
+
+  // 2. Dragging back downward must scroll paragraph 00 offscreen and reveal later blocks.
+  app
+    .drag(
+      "id:editor-vertical-scrollbar-thumb",
+      point(px(0.0), px(240.0)),
+      DragOptions::default(),
+    )
+    .unwrap();
+  app.settle();
+  assert!(
+    !app.shows("滚动同步测试段落 00：用于验证右侧滚动条与页面翻动实时同步。"),
+    "dragging thumb downward must scroll paragraph 00 offscreen"
+  );
+  assert!(
+    app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("滚动同步测试段落 3")
+        || t.contains("滚动同步测试段落 4")
+        || t.contains("滚动同步测试段落 5")),
+    "dragging thumb downward must advance into middle/lower paragraphs: {:?}",
+    app.screen().texts()
+  );
+}

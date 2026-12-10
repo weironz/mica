@@ -14,9 +14,13 @@ use std::{
 use mica_editor::{DocPosition, DocSelection, EditorCommand, utf16::utf16_len};
 use nsh_base::{button, input};
 use nsh_core::{
-  SubmitBehavior,
-  element::{ElementRef, ImageSrc, svg, text_measurer},
-  geometry::px,
+  SubmitBehavior, WheelDelta, WheelEvent,
+  color::Rgba,
+  element::{
+    AnimatedValue, ClaimRequest, ElementRef, ImageSrc, PointerEvents, ResponderEvent, ScrollEvent,
+    TouchClaim, animated_value, svg, text_measurer, watch_scroll,
+  },
+  geometry::{Bounds, Points, px},
   prelude::*,
 };
 
@@ -810,6 +814,284 @@ pub fn compute_keep_visible_scroll_target(
 
 pub use mica_editor::interaction::edge_autoscroll_speed;
 
+/// Per-line scroll step (pt) for desktop mouse wheels on the document editor
+/// (`3 lines × 32pt = 96pt/notch` on Windows default, matching Chromium/Notion
+/// ~100px/notch instead of NSH's 16pt/line = 48px/notch default).
+pub const EDITOR_WHEEL_LINE_HEIGHT_PX: f32 = 32.0;
+
+/// Computes `(thumb_height, max_travel, scroll_range)` for a vertical scrollbar.
+pub fn compute_vertical_scrollbar_metrics(
+  rail_h: f32,
+  viewport_h: f32,
+  content_h: f32,
+  min_thumb: f32,
+) -> (f32, f32, f32) {
+  let rail = rail_h.max(0.0);
+  let range = (content_h - viewport_h).max(0.0);
+  if rail <= 0.0 || range <= 1.0 {
+    return (rail, 0.0, 0.0);
+  }
+  let min_t = min_thumb.min(rail);
+  let thumb_h = (rail * viewport_h / content_h.max(1.0)).clamp(min_t, rail);
+  let travel = (rail - thumb_h).max(0.0);
+  (thumb_h, travel, range)
+}
+
+/// Render-thread-locked vertical scrollbar for the editor `virtual_list`:
+/// - Drives thumb `translate_y` directly from `scroll_anim` (bound via
+///   `virtual_list.scroll_value(&scroll_anim)`) so the thumb moves on the exact
+///   same render frame as mouse-wheel / touchpad scrolling with zero
+///   UI→Engine→UI round-trip lag (unlike reactive `nsh_base::scrollbar()`).
+/// - Keeps proportional thumb sizing, drag-to-scroll, click-on-track jump, and
+///   forwards mouse-wheel events when hovering directly over the 14px bar.
+pub fn render_sync_vertical_scrollbar(
+  list_ref: ElementRef,
+  scroll_anim: AnimatedValue,
+  dark_mode: Signal<bool>,
+) -> impl IntoElement {
+  const MIN_THUMB_PX: f32 = 56.0;
+
+  let rail_h = signal(0.0_f32);
+  let rail_origin_y = Rc::new(Cell::new(0.0_f32));
+  let viewport_h = signal(0.0_f32);
+  let content_h = signal(0.0_f32);
+  let last_offset_y = Rc::new(Cell::new(0.0_f32));
+  let drag_from: Rc<Cell<Option<f32>>> = Rc::new(Cell::new(None));
+  let hovered = signal(false);
+  let dragging = signal(false);
+
+  let inv_range_anim = animated_value(0.0);
+  let travel_anim = animated_value(0.0);
+  // Native render-thread animation graph:
+  // `clamp(scroll_anim / range, 0..1) * travel` — updates in lockstep with
+  // every platform scroll frame with zero engine round-trip.
+  let thumb_y = scroll_anim
+    .mul(&inv_range_anim)
+    .interpolate(&[0.0, 1.0], &[0.0, 1.0])
+    .mul(&travel_anim);
+
+  {
+    let last_off = last_offset_y.clone();
+    let drag_chk = drag_from.clone();
+    watch_scroll(
+      move || list_ref.node(),
+      move |e: &ScrollEvent| {
+        let vh = e.size.height.0;
+        let ch = e.content_size.height.0;
+        if (viewport_h.get_untracked() - vh).abs() > 0.5 {
+          viewport_h.set(vh);
+        }
+        if (content_h.get_untracked() - ch).abs() > 0.5 {
+          content_h.set(ch);
+        }
+        if drag_chk.get().is_none() {
+          last_off.set(e.offset.y.0);
+        }
+      },
+    );
+  }
+
+  let metrics = computed(move || {
+    compute_vertical_scrollbar_metrics(
+      rail_h.get(),
+      viewport_h.get(),
+      content_h.get(),
+      MIN_THUMB_PX,
+    )
+  });
+  let scrolls = computed(move || metrics.get().2 > 1.0);
+
+  effect(move || {
+    let (_, travel, range) = metrics.get();
+    inv_range_anim.set(if range > 1.0 { 1.0 / range } else { 0.0 });
+    travel_anim.set(travel);
+  });
+
+  let apply_scroll = {
+    let last_off = last_offset_y.clone();
+    let s_anim = scroll_anim;
+    move |offset: f32| {
+      let (_, _, range) = metrics.get_untracked();
+      let clamped = offset.clamp(0.0, range);
+      last_off.set(clamped);
+      list_ref.scroll_to_offset(px(clamped), false);
+      s_anim.set(clamped);
+    }
+  };
+
+  let apply_thumb_drag = apply_scroll.clone();
+  let apply_track_press = apply_scroll.clone();
+  let apply_track_drag = apply_scroll.clone();
+  let apply_wheel = apply_scroll;
+
+  let drag_thumb_start = drag_from.clone();
+  let drag_thumb_move = drag_from.clone();
+  let drag_thumb_rel = drag_from.clone();
+  let drag_thumb_term = drag_from.clone();
+  let drag_track_start = drag_from.clone();
+  let drag_track_move = drag_from.clone();
+  let drag_track_rel = drag_from.clone();
+  let drag_track_term = drag_from;
+
+  let last_off_thumb = last_offset_y.clone();
+  let last_off_wheel = last_offset_y;
+  let rail_origin_layout = rail_origin_y.clone();
+
+  let thumb = view()
+    .test_id("editor-vertical-scrollbar-thumb")
+    .flex_1()
+    .rounded(px(4.0))
+    .bg(move || {
+      let dark = dark_mode.get();
+      let a = if dragging.get() || hovered.get() {
+        0.44
+      } else {
+        0.28
+      };
+      if dark {
+        Rgba {
+          r: 1.0,
+          g: 1.0,
+          b: 1.0,
+          a,
+        }
+      } else {
+        Rgba {
+          r: 0.09,
+          g: 0.11,
+          b: 0.15,
+          a,
+        }
+      }
+    })
+    .claim_touches(TouchClaim::on_start().ask(|req: &ClaimRequest| req.claim()))
+    .keep_touches(true)
+    .on_responder_grant(move |_: &ResponderEvent| {
+      let (_, _, range) = metrics.get_untracked();
+      let from = last_off_thumb.get().clamp(0.0, range);
+      drag_thumb_start.set(Some(from));
+      dragging.set(true);
+    })
+    .on_responder_move(move |e: &ResponderEvent| {
+      let Some(from) = drag_thumb_move.get() else {
+        return;
+      };
+      let (_, travel, range) = metrics.get_untracked();
+      if travel <= 0.0 || range <= 0.0 {
+        return;
+      }
+      apply_thumb_drag(from + e.gesture.delta.y.0 * range / travel);
+    })
+    .on_responder_release(move |_: &ResponderEvent| {
+      drag_thumb_rel.set(None);
+      dragging.set(false);
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+      drag_thumb_term.set(None);
+      dragging.set(false);
+    });
+
+  let holder = view()
+    .flex_shrink_0()
+    .flex_col()
+    .h(move || Length::from(px(metrics.get().0)))
+    .bind_translate_y(&thumb_y)
+    .pointer_events(move || {
+      if scrolls.get() {
+        PointerEvents::BoxNone
+      } else {
+        PointerEvents::None
+      }
+    })
+    .child(thumb);
+
+  let rail = view()
+    .flex_1()
+    .flex_col()
+    .pointer_events(move || {
+      if scrolls.get() {
+        PointerEvents::BoxNone
+      } else {
+        PointerEvents::None
+      }
+    })
+    .on_layout(move |frame: &Bounds<Points>| {
+      rail_origin_layout.set(frame.origin.y.0);
+      let h = frame.size.height.0;
+      if (rail_h.get_untracked() - h).abs() > 0.5 {
+        rail_h.set(h);
+      }
+    })
+    .child(holder);
+
+  view()
+    .test_id("editor-vertical-scrollbar")
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .right_0()
+    .w(px(14.0))
+    .px(px(3.0))
+    .py(px(4.0))
+    .z_index(16)
+    .flex_col()
+    .overflow_hidden()
+    .opacity(move || if scrolls.get() { 1.0_f32 } else { 0.0_f32 })
+    .pointer_events(move || {
+      if scrolls.get() {
+        PointerEvents::Auto
+      } else {
+        PointerEvents::None
+      }
+    })
+    .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+    .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+    .on_wheel(move |ev: &WheelEvent| {
+      if ev.modifiers.ctrl || ev.modifiers.cmd {
+        return;
+      }
+      let dy = match ev.delta {
+        WheelDelta::Points(pt) => f32::from(pt.y),
+        WheelDelta::Lines(pt) => pt.y * EDITOR_WHEEL_LINE_HEIGHT_PX,
+      };
+      if dy.abs() > 0.01 {
+        apply_wheel(last_off_wheel.get() + dy);
+      }
+    })
+    .claim_touches(TouchClaim::on_start().ask(|req: &ClaimRequest| req.claim()))
+    .keep_touches(true)
+    .on_responder_grant(move |e: &ResponderEvent| {
+      let (thumb_h, travel, range) = metrics.get_untracked();
+      if travel <= 0.0 || range <= 0.0 {
+        return;
+      }
+      let along = e.location.y.0 - rail_origin_y.get();
+      let pos = (along - thumb_h * 0.5).clamp(0.0, travel);
+      let offset = (pos / travel) * range;
+      drag_track_start.set(Some(offset));
+      dragging.set(true);
+      apply_track_press(offset);
+    })
+    .on_responder_move(move |e: &ResponderEvent| {
+      let Some(from) = drag_track_move.get() else {
+        return;
+      };
+      let (_, travel, range) = metrics.get_untracked();
+      if travel <= 0.0 || range <= 0.0 {
+        return;
+      }
+      apply_track_drag(from + e.gesture.delta.y.0 * range / travel);
+    })
+    .on_responder_release(move |_: &ResponderEvent| {
+      drag_track_rel.set(None);
+      dragging.set(false);
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+      drag_track_term.set(None);
+      dragging.set(false);
+    })
+    .child(rail)
+}
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -857,5 +1139,27 @@ mod tests {
       compute_keep_visible_scroll_target(500.0, 700.0, -250.0, 820.0),
       None
     );
+  }
+
+  #[test]
+  fn vertical_scrollbar_metrics_scale_proportionally_and_respect_min_thumb() {
+    // Fits inside viewport -> zero range & zero travel
+    let (_, travel_fit, range_fit) = compute_vertical_scrollbar_metrics(800.0, 800.0, 600.0, 56.0);
+    assert_eq!(range_fit, 0.0);
+    assert_eq!(travel_fit, 0.0);
+
+    // 2x viewport content -> thumb is half rail, travel is half rail
+    let (thumb_2x, travel_2x, range_2x) =
+      compute_vertical_scrollbar_metrics(800.0, 800.0, 1600.0, 56.0);
+    assert!((thumb_2x - 400.0).abs() < 0.1);
+    assert!((travel_2x - 400.0).abs() < 0.1);
+    assert!((range_2x - 800.0).abs() < 0.1);
+
+    // Very long document -> thumb clamps to min_thumb (56px)
+    let (thumb_long, travel_long, range_long) =
+      compute_vertical_scrollbar_metrics(800.0, 800.0, 40000.0, 56.0);
+    assert!((thumb_long - 56.0).abs() < 0.1);
+    assert!((travel_long - 744.0).abs() < 0.1);
+    assert!((range_long - 39200.0).abs() < 0.1);
   }
 }
