@@ -24,8 +24,10 @@
 
 ### 页面版式与宽度调节
 - **`CAP-08-04` 标题与正文紧凑视觉节奏**：页面标题（`30px SemiBold`）与正文第 0 块之间保持清爽紧凑间距（首块不叠加 H1 的大顶边距），避免出现 40–50px 的断层大空隙。
-- **`CAP-08-05` 11 档页面宽度调节（设置页统一配置）**：
-  - 正文栏居中排版，支持 11 档离散步进：`680px` 到 `1880px`（步长 `120px`，默认 `800px`，`1880px` 代表全宽），统一在「设置 → 外观 → 页面宽度」中调节并持久化，同时不缩小虚拟列表宽度（滚动条始终留在窗口最右边缘）。
+- **`CAP-08-05` 4 档语义页面宽度预设 + 自定义像素 + 实时可用宽感知**：
+  - 正文栏居中排版，在「设置 → 外观 → 页面宽度」提供 **紧凑（`680px`）/ 标准（`800px`，默认）/ 宽（`1040px`）/ 全宽（`100%`，兼容旧哨兵值 `1880`）** 4 档清晰预设，以及 **自定义（`560..=1800 px`，支持直接键入像素与 `±40px` 步进）**；持久化保存且不缩小虚拟列表宽度（滚动条始终留在窗口最右边缘）。
+  - 实时感知当前编辑区实际可用宽度（已扣除已展开的左右侧栏与滚动条边距）：当所选固定宽度大于当前可用宽度时，立即在控件下方提示实际显示宽度及生效条件，避免左右侧栏同时展开时“加大宽度无变化”的误解；底部排版预览卡覆盖 `560..=1880` 全区间平滑映射。
+  - 页面右上角 `⋯` 菜单提供 **「全宽页面」** 快捷开关，就地一键切全宽，取消时自动恢复切换前的预设或自定义宽度。
   - 正文左右空白边缘不再挂载拖拽页宽抓手，避免与正文边缘空白框选冲突或误触发调宽。
 - **`CAP-08-06` 右下角悬浮字数徽章**：在视口右下角（为右侧滚动条留出间距）悬浮展示 `{words} 词 · {chars} 字`，0 字空页自动隐藏。
 
@@ -49,7 +51,7 @@
 | `CAP-08-02` `Jump` vs `KeepVisible` 编辑零跳滚 | P0 | 全端 | ✅ | `editor_bridge.rs::ScrollMode` + `editor_view.rs`（待长文档真机复测） |
 | `CAP-08-03` 窗口最右侧自适应比例滚动条 | P0 | 桌面/Web | ✅ | `app_flows::regression_fifteen_editor_ux_fixes`（`id:editor-vertical-scrollbar`） |
 | `CAP-08-04` 标题与正文紧凑间距 | P1 | 全端 | ✅ | `editor_view.rs` + `block_views.rs`（`idx == 0 => mt 2px`） |
-| `CAP-08-05` 11 档页面宽度调节（设置页统一配置） | P1 | 全端 | ✅ | `settings_view::tests::page_width_stops_match_flutter_11_stops` + `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips`（验证正文不再挂载拖拽抓手） |
+| `CAP-08-05` 4 档语义页面宽度 + 自定义 + 可用宽感知 + 页面菜单全宽开关 | P1 | 全端 | ✅ | `page_width::tests` + `settings_view::tests::page_width_presets_and_labels_cover_four_stops_and_custom` + `app_flows::regression_page_width_presets_custom_clamp_hint_and_page_menu_full_width` + `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` |
 | `CAP-08-06` 右下角字数徽章 | P2 | 全端 | ✅ | `editor_view.rs::editor-word-count` |
 
 ---
@@ -59,3 +61,4 @@
 - **2026-11-23**：确立全宽 `virtual_list` 虚拟化架构、`Jump`/`KeepVisible` 分离、自适应比例滚动条与首块紧凑间距规格（对应 `3f033c30` / `ff104b87`）。
 - **2026-11-24**：移除编辑器左右边缘拖拽调整正文宽度的抓手，正文宽度统一由设置页 11 档滑块调节，左右空白区无缝支持块级框选。
 - **2026-11-27**：`ScrollMode::KeepVisible` 升级为按活动光标行精确垂直区间 `[caret_rel_top, caret_rel_bottom]` 与 `compute_keep_visible_scroll_target` 最小偏移滚动，彻底消除超高代码块顶部滚出视口一半时在末尾回车导致被遮住顶部跳出的问题（`CAP-08-02`）。
+- **2026-12-10（`CAP-08-05`）**：将 11 档固定像素滑块升级为 **4 档语义预设（紧凑 680px / 标准 800px / 宽 1040px / 全宽）+ 自定义像素（560–1800px，含 ±40px 步进）**，新增编辑区实时可用宽度提示（左右侧栏展开导致宽度被夹住时明确说明）并修复排版预览卡在 1200px 处停滞；在页面 `⋯` 菜单新增「全宽页面」快捷开关并记忆切换前非全宽宽度。

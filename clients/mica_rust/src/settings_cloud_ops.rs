@@ -34,6 +34,7 @@ pub struct SettingsCloudOpsCtx {
   pub dark_mode: Signal<bool>,
   pub locale_zh: Signal<bool>,
   pub page_width_px: Signal<u32>,
+  pub editor_available_width_px: Signal<u32>,
   pub ui_font_scale: Signal<UiFontScale>,
   pub editor_font_px: Signal<u32>,
   pub editor_font_family: Signal<EditorFontFamily>,
@@ -247,6 +248,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
   let mut props = SettingsViewProps::from_legacy(settings_legacy);
   props.allow_local = allow_local;
   props.page_width_px = ctx.page_width_px;
+  props.editor_available_width_px = ctx.editor_available_width_px;
   props.ui_font_scale = ctx.ui_font_scale;
   props.editor_font_px = ctx.editor_font_px;
   props.editor_font_family = ctx.editor_font_family;

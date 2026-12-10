@@ -57,6 +57,7 @@ pub struct EditorHeaderProps {
   pub comments_visible: Signal<bool>,
   pub page_width: Signal<f32>,
   pub ai_enabled: Signal<bool>,
+  pub on_toggle_full_width: Rc<dyn Fn()>,
   pub on_share: Rc<dyn Fn()>,
   pub on_toggle_comments: Rc<dyn Fn()>,
   /// 「添加评论」 on the current text selection (opens the composer).

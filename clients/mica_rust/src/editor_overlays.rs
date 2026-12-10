@@ -177,6 +177,8 @@ pub(crate) fn page_more_menu_view(
   let reading_mode = bridge.reading_mode();
   let comments_vis = header.comments_visible;
   let props_vis = header.show_properties;
+  let page_width_sig = header.page_width;
+  let on_toggle_full_width = header.on_toggle_full_width.clone();
   let on_board = header.on_open_board.clone();
   let on_comments = header.on_toggle_comments.clone();
   let on_props = header.on_toggle_properties.clone();
@@ -306,6 +308,16 @@ pub(crate) fn page_more_menu_view(
           dark_mode,
           move || {
             reading_mode.update(|locked| *locked = !*locked);
+            page_menu_open.set(false);
+          },
+        ))
+        .child(menu_check_row_cond(
+          "page-menu-full-width",
+          "全宽页面",
+          move || crate::page_width::is_full_width(page_width_sig.get()),
+          dark_mode,
+          move || {
+            on_toggle_full_width();
             page_menu_open.set(false);
           },
         ))
@@ -1234,6 +1246,16 @@ fn menu_check_row(
   dark_mode: Signal<bool>,
   on_click: impl Fn() + 'static,
 ) -> impl IntoElement {
+  menu_check_row_cond(tid, label, move || checked.get(), dark_mode, on_click)
+}
+
+fn menu_check_row_cond(
+  tid: &'static str,
+  label: &'static str,
+  checked: impl Fn() -> bool + 'static,
+  dark_mode: Signal<bool>,
+  on_click: impl Fn() + 'static,
+) -> impl IntoElement {
   button()
     .test_id(tid)
     .accessibility_label(label)
@@ -1248,7 +1270,7 @@ fn menu_check_row(
     .on_press(on_click)
     .child(
       text(move || {
-        if checked.get() {
+        if checked() {
           format!("✓ {label}")
         } else {
           label.to_string()

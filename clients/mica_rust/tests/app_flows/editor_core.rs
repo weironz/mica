@@ -1632,3 +1632,59 @@ fn regression_long_title_tab_truncates_copy_path_dual_mode_and_breadcrumb_rename
     .wait_for(&format!("id:doc-tab-0 >> text:{expected_title}"))
     .unwrap();
 }
+
+#[test]
+fn regression_page_width_presets_custom_clamp_hint_and_page_menu_full_width() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  // 1440px window with left sidebar (240px) + right panel (300px) leaves ~869px available room.
+  config.viewport = size(px(1440.0), px(900.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  // Open right sidebar so both sidebars are open (~869px available center room).
+  app.press("id:toggle-right-panel-btn").unwrap();
+  app.settle();
+
+  // Open Settings -> Appearance and verify 4 presets + custom + clamp hint.
+  app.press("id:open-settings-btn").unwrap();
+  app.wait_for("id:settings-page-width-wide").unwrap();
+  app.wait_for("标准 · 800 px").unwrap();
+
+  // Picking Wide (1040px) when center pane is ~869px must show the live clamp hint!
+  app.press("id:settings-page-width-wide").unwrap();
+  app.wait_for("宽 · 1040 px").unwrap();
+  app.wait_for("id:settings-page-width-clamp-hint").unwrap();
+
+  // Picking Compact (680px <= avail) clears the clamp hint.
+  app.press("id:settings-page-width-compact").unwrap();
+  app.wait_for("紧凑 · 680 px").unwrap();
+  assert!(
+    !app.shows("id:settings-page-width-clamp-hint"),
+    "compact 680px fits inside ~869px room and must not show clamp warning"
+  );
+
+  // Clicking Custom opens the custom pixel input; stepping +40 from 680 persists Custom 720 px.
+  app.press("id:settings-page-width-custom").unwrap();
+  app.wait_for("id:settings-page-width-custom-input").unwrap();
+  app.press("id:settings-page-width-inc").unwrap();
+  app.wait_for("自定义 · 720 px").unwrap();
+
+  // Close Settings and toggle Full Width directly from the page `⋯` menu.
+  app.press_key("escape").unwrap();
+  app.press("id:ed-more").unwrap();
+  app.wait_for("id:page-menu-full-width").unwrap();
+  app.press("id:page-menu-full-width").unwrap();
+  app.settle();
+
+  // Re-opening `⋯` shows `✓ 全宽页面`; toggling it off restores our previous custom 720 px.
+  app.press("id:ed-more").unwrap();
+  app
+    .wait_for("id:page-menu-full-width >> text:✓ 全宽页面")
+    .unwrap();
+  app.press("id:page-menu-full-width").unwrap();
+  app.settle();
+
+  app.press("id:open-settings-btn").unwrap();
+  app.wait_for("自定义 · 720 px").unwrap();
+}

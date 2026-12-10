@@ -42,12 +42,9 @@ const TAB_DIAGNOSTICS: u8 = 7;
 pub const TAB_USAGE_STATS: u8 = 8;
 const TAB_EXTENSIONS: u8 = 9;
 
-/// 11 discrete page-width stops (680..=1880 px, step 120; last stop = 全宽).
-pub const PAGE_WIDTH_STOPS: [u32; 11] = [
-  680, 800, 920, 1040, 1160, 1280, 1400, 1520, 1640, 1760, 1880,
-];
-pub const PAGE_WIDTH_DEFAULT: u32 = 800;
-pub const PAGE_WIDTH_FULL: u32 = 1880;
+/// 4 semantic page-width presets (Compact / Standard / Wide / Full) + arbitrary custom px (`560..=1800`).
+pub const PAGE_WIDTH_DEFAULT: u32 = crate::page_width::PAGE_WIDTH_STANDARD;
+pub const PAGE_WIDTH_FULL: u32 = crate::page_width::PAGE_WIDTH_MAX as u32;
 pub const EDITOR_FONT_PX_MIN: u32 = 13;
 pub const EDITOR_FONT_PX_MAX: u32 = 22;
 
@@ -190,6 +187,7 @@ pub struct SettingsViewProps {
   pub dark_mode: Signal<bool>,
   pub locale_zh: Signal<bool>,
   pub page_width_px: Signal<u32>,
+  pub editor_available_width_px: Signal<u32>,
   pub editor_font_px: Signal<u32>,
   pub editor_font_family: Signal<EditorFontFamily>,
   pub ui_font_scale: Signal<UiFontScale>,
@@ -296,6 +294,7 @@ impl SettingsViewProps {
       dark_mode,
       locale_zh,
       page_width_px: signal(PAGE_WIDTH_DEFAULT),
+      editor_available_width_px: signal(0),
       editor_font_px: signal(16),
       editor_font_family: signal(EditorFontFamily::System),
       ui_font_scale: signal(UiFontScale::Standard),
@@ -398,11 +397,7 @@ fn default_diagnostics_dir() -> String {
 // ── Pure Logic Helpers ───────────────────────────────────────────────────────
 
 pub fn format_page_width_label(width_px: u32) -> String {
-  if width_px >= PAGE_WIDTH_FULL {
-    "全宽".to_string()
-  } else {
-    format!("{width_px} px")
-  }
+  crate::page_width::format_page_width_label(width_px)
 }
 
 pub fn is_valid_ai_provider_id(id: &str) -> bool {
@@ -1587,7 +1582,11 @@ fn appearance_tab(
         )),
     ))
     .child(pref_group_heading("正文编辑", dm))
-    .child(page_width_control_row(page_width, dm))
+    .child(page_width_control_row(
+      page_width,
+      props.editor_available_width_px,
+      dm,
+    ))
     .child(editor_font_size_row(font_px, dm))
     .child(pref_row(
       "字体",
@@ -1732,77 +1731,253 @@ fn appearance_tab(
   col
 }
 
-fn page_width_control_row(page_width: Signal<u32>, dm: Signal<bool>) -> impl IntoElement {
-  let mut stops = view().flex_1().flex_row().items_center().gap_1();
-  for &stop in &PAGE_WIDTH_STOPS {
-    stops = stops.child(
-      button()
-        .test_id(&format!("settings-page-width-stop-{stop}"))
-        .accessibility_label(format!("页面宽度 {}", format_page_width_label(stop)))
-        .flex_1()
-        .h(px(22.0))
-        .items_center()
-        .justify_center()
-        .on_press(move || page_width.set(stop))
-        .child(view().w_full().h(px(6.0)).rounded(px(3.0)).bg(move || {
-          let p = palette(dm.get());
-          if page_width.get() >= stop {
-            p.accent
-          } else {
-            p.border_normal
-          }
-        })),
-    );
-  }
+fn page_width_control_row(
+  page_width: Signal<u32>,
+  editor_avail_px: Signal<u32>,
+  dm: Signal<bool>,
+) -> impl IntoElement {
+  use crate::page_width::{
+    PAGE_WIDTH_COMPACT, PAGE_WIDTH_CUSTOM_MAX, PAGE_WIDTH_MIN, PAGE_WIDTH_STANDARD,
+    PAGE_WIDTH_WIDE, PageWidthPreset, page_width_clamp_hint, parse_custom_page_width,
+  };
+  let min_px = PAGE_WIDTH_MIN as u32;
+  let custom_open = signal(matches!(
+    PageWidthPreset::from_px(page_width.get_untracked()),
+    PageWidthPreset::Custom(_)
+  ));
+  let custom_draft = signal({
+    let cur = page_width.get_untracked();
+    if crate::page_width::is_full_width(cur as f32) {
+      "960".to_string()
+    } else {
+      cur.to_string()
+    }
+  });
+
+  let is_custom_active = computed(move || {
+    custom_open.get()
+      || matches!(
+        PageWidthPreset::from_px(page_width.get()),
+        PageWidthPreset::Custom(_)
+      )
+  });
+
+  let commit_custom = move |raw: &str| {
+    if let Some(parsed) = parse_custom_page_width(raw) {
+      page_width.set(parsed);
+      custom_draft.set(parsed.to_string());
+      custom_open.set(matches!(
+        PageWidthPreset::from_px(parsed),
+        PageWidthPreset::Custom(_)
+      ));
+    } else {
+      let cur = page_width.get_untracked();
+      if !crate::page_width::is_full_width(cur as f32) {
+        custom_draft.set(cur.to_string());
+      }
+    }
+  };
+
+  let step_custom = move |delta: i32| {
+    let cur = page_width.get_untracked();
+    let base = if crate::page_width::is_full_width(cur as f32) {
+      PAGE_WIDTH_WIDE
+    } else {
+      cur
+    };
+    let next = (base as i32 + delta).clamp(min_px as i32, PAGE_WIDTH_CUSTOM_MAX as i32) as u32;
+    page_width.set(next);
+    custom_draft.set(next.to_string());
+    custom_open.set(true);
+  };
+
+  let presets = segment_group(dm)
+    .child(segment_btn(
+      "settings-page-width-compact",
+      "紧凑",
+      move || {
+        !custom_open.get() && PageWidthPreset::from_px(page_width.get()) == PageWidthPreset::Compact
+      },
+      dm,
+      move || {
+        custom_open.set(false);
+        page_width.set(PAGE_WIDTH_COMPACT);
+        custom_draft.set(PAGE_WIDTH_COMPACT.to_string());
+      },
+    ))
+    .child(segment_btn(
+      "settings-page-width-standard",
+      "标准",
+      move || {
+        !custom_open.get()
+          && PageWidthPreset::from_px(page_width.get()) == PageWidthPreset::Standard
+      },
+      dm,
+      move || {
+        custom_open.set(false);
+        page_width.set(PAGE_WIDTH_STANDARD);
+        custom_draft.set(PAGE_WIDTH_STANDARD.to_string());
+      },
+    ))
+    .child(segment_btn(
+      "settings-page-width-wide",
+      "宽",
+      move || {
+        !custom_open.get() && PageWidthPreset::from_px(page_width.get()) == PageWidthPreset::Wide
+      },
+      dm,
+      move || {
+        custom_open.set(false);
+        page_width.set(PAGE_WIDTH_WIDE);
+        custom_draft.set(PAGE_WIDTH_WIDE.to_string());
+      },
+    ))
+    .child(segment_btn(
+      "settings-page-width-full",
+      "全宽",
+      move || {
+        !custom_open.get() && PageWidthPreset::from_px(page_width.get()) == PageWidthPreset::Full
+      },
+      dm,
+      move || {
+        custom_open.set(false);
+        page_width.set(PAGE_WIDTH_FULL);
+      },
+    ))
+    .child(segment_btn(
+      "settings-page-width-custom",
+      "自定义",
+      move || is_custom_active.get(),
+      dm,
+      move || {
+        let cur = page_width.get_untracked();
+        let seed = if crate::page_width::is_full_width(cur as f32) {
+          960
+        } else {
+          cur
+        };
+        custom_draft.set(seed.to_string());
+        custom_open.set(true);
+      },
+    ));
+
   pref_row(
     "页面宽度",
     dm,
     view()
       .w_full()
-      .flex_row()
-      .items_center()
       .gap_2()
-      .child(step_btn(
-        "settings-page-width-dec",
-        "−",
-        "减小页面宽度",
-        dm,
-        move || {
-          let cur = page_width.get_untracked();
-          if let Some(&prev) = PAGE_WIDTH_STOPS.iter().rev().find(|&&s| s < cur) {
-            page_width.set(prev);
-          }
-        },
-      ))
-      .child(stops)
-      .child(step_btn(
-        "settings-page-width-inc",
-        "+",
-        "增大页面宽度",
-        dm,
-        move || {
-          let cur = page_width.get_untracked();
-          if let Some(&next) = PAGE_WIDTH_STOPS.iter().find(|&&s| s > cur) {
-            page_width.set(next);
-          }
-        },
-      ))
       .child(
-        view().w(px(58.0)).items_end().child(
-          text(move || format_page_width_label(page_width.get()))
-            .test_id("settings-page-width-label")
-            .text_size(px(12.5))
-            .text_color(move || palette(dm.get()).text_muted),
-        ),
+        view()
+          .w_full()
+          .flex_row()
+          .flex_wrap()
+          .items_center()
+          .gap_2()
+          .child(presets)
+          .child(
+            text(move || format_page_width_label(page_width.get()))
+              .test_id("settings-page-width-label")
+              .text_size(px(12.0))
+              .text_color(move || palette(dm.get()).text_muted),
+          ),
       )
-      .child(action_pill(
-        "settings-page-width-reset",
-        "重置",
-        dm,
+      .child(when(
+        move || is_custom_active.get(),
         move || {
-          page_width.set(PAGE_WIDTH_DEFAULT);
+          view()
+            .w_full()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(step_btn(
+              "settings-page-width-dec",
+              "−",
+              "减小自定义页面宽度",
+              dm,
+              move || step_custom(-40),
+            ))
+            .child(
+              input()
+                .test_id("settings-page-width-custom-input")
+                .submit_behavior(SubmitBehavior::Submit)
+                .w(px(76.0))
+                .h(px(28.0))
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(move || palette(dm.get()).border_normal)
+                .bg(move || palette(dm.get()).surface_base)
+                .text_size(px(12.5))
+                .text_color(move || palette(dm.get()).text_primary)
+                .placeholder("800")
+                .value(move || custom_draft.get())
+                .on_change(move |v: &str| {
+                  custom_draft.set(v.to_owned());
+                })
+                .on_submit(move |v: &str| {
+                  commit_custom(v);
+                })
+                .on_blur(move || {
+                  let draft = custom_draft.get_untracked();
+                  commit_custom(&draft);
+                }),
+            )
+            .child(
+              text("px")
+                .text_size(px(12.0))
+                .text_color(move || palette(dm.get()).text_muted),
+            )
+            .child(step_btn(
+              "settings-page-width-inc",
+              "+",
+              "增大自定义页面宽度",
+              dm,
+              move || step_custom(40),
+            ))
+            .child(
+              text(format!("{min_px} – {PAGE_WIDTH_CUSTOM_MAX} px"))
+                .text_size(px(11.5))
+                .text_color(move || palette(dm.get()).text_faint),
+            )
+            .child(action_pill(
+              "settings-page-width-reset",
+              "重置",
+              dm,
+              move || {
+                custom_open.set(false);
+                page_width.set(PAGE_WIDTH_DEFAULT);
+                custom_draft.set(PAGE_WIDTH_DEFAULT.to_string());
+              },
+            ))
         },
-      )),
+      ))
+      .child(dynamic(move || {
+        let stored = page_width.get();
+        let avail = editor_avail_px.get();
+        let p = palette(dm.get());
+        if let Some(hint) = page_width_clamp_hint(stored, avail) {
+          text(hint)
+            .test_id("settings-page-width-clamp-hint")
+            .text_size(px(11.5))
+            .text_color(p.warning)
+            .into_element()
+        } else if avail > 0 {
+          let caption = if crate::page_width::is_full_width(stored as f32) {
+            format!("当前编辑区可用约 {avail} px · 已全宽铺满")
+          } else {
+            format!("当前编辑区可用约 {avail} px")
+          };
+          text(caption)
+            .test_id("settings-page-width-avail-info")
+            .text_size(px(11.5))
+            .text_color(p.text_faint)
+            .into_element()
+        } else {
+          view().into_element()
+        }
+      })),
   )
 }
 
@@ -1896,7 +2071,7 @@ fn appearance_preview_card(
     .child(view().w_full().items_center().child(dynamic(move || {
       let p = palette(dm.get());
       let base = font_px.get() as f32;
-      let frac = ((page_width.get() as f32) / 1200.0).clamp(0.55, 1.0);
+      let frac = crate::page_width::preview_width_fraction(page_width.get());
       let family = |heading| match font_family.get() {
         EditorFontFamily::Theme => {
           let stack = crate::extension_themes::font_stack(heading);
@@ -4652,16 +4827,14 @@ mod tests {
   }
 
   #[test]
-  fn page_width_stops_match_flutter_11_stops() {
-    assert_eq!(PAGE_WIDTH_STOPS.len(), 11);
-    assert_eq!(PAGE_WIDTH_STOPS[0], 680);
-    assert_eq!(PAGE_WIDTH_STOPS[1], 800);
-    assert_eq!(PAGE_WIDTH_STOPS[10], 1880);
-    for w in PAGE_WIDTH_STOPS.windows(2) {
-      assert_eq!(w[1] - w[0], 120);
-    }
-    assert_eq!(format_page_width_label(800), "800 px");
+  fn page_width_presets_and_labels_cover_four_stops_and_custom() {
+    assert_eq!(PAGE_WIDTH_DEFAULT, 800);
+    assert_eq!(PAGE_WIDTH_FULL, 1880);
+    assert_eq!(format_page_width_label(680), "紧凑 · 680 px");
+    assert_eq!(format_page_width_label(800), "标准 · 800 px");
+    assert_eq!(format_page_width_label(1040), "宽 · 1040 px");
     assert_eq!(format_page_width_label(1880), "全宽");
+    assert_eq!(format_page_width_label(1120), "自定义 · 1120 px");
   }
 
   #[test]

@@ -498,6 +498,17 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   // Editor display & preferences signals
   let page_width_sig = signal(init_page_width);
   let page_width_px_sig = signal(init_page_width.round() as u32);
+  let last_non_full_page_width = Rc::new(std::cell::Cell::new(
+    if page_width::is_full_width(init_page_width) {
+      settings_view::PAGE_WIDTH_DEFAULT
+    } else {
+      (init_page_width.round() as u32).clamp(
+        page_width::PAGE_WIDTH_MIN as u32,
+        page_width::PAGE_WIDTH_CUSTOM_MAX,
+      )
+    },
+  ));
+  let editor_available_width_px = signal(0u32);
   let show_format_bar = signal(init_show_format_bar);
   let reading_mode = signal(vault.bool_pref("readingMode", false));
   let show_page_title = signal(init_show_page_title);
@@ -587,14 +598,40 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   // Sync page_width_px_sig (Settings) -> page_width_sig (Editor) + persist
   {
     let v_pw = vault.clone();
+    let remember_non_full = last_non_full_page_width.clone();
     effect(move || {
-      let px_val = page_width_px_sig.get() as f32;
+      let cur_u32 = page_width_px_sig.get();
+      let px_val = cur_u32 as f32;
+      if !page_width::is_full_width(px_val) {
+        remember_non_full.set(cur_u32.clamp(
+          page_width::PAGE_WIDTH_MIN as u32,
+          page_width::PAGE_WIDTH_CUSTOM_MAX,
+        ));
+      }
       if (page_width_sig.get_untracked() - px_val).abs() > 0.5 {
         page_width_sig.set(px_val);
         let _ = v_pw.set_page_width(px_val);
       }
     });
   }
+  // Keep Settings informed of the real center editor pane room so clamped widths explain themselves.
+  effect(move || {
+    let vw = viewport_width.get();
+    let left = if !is_narrow.get() && sidebar_open.get() {
+      sidebar_width.get() + 7.0
+    } else {
+      0.0
+    };
+    let right = if !is_narrow.get() && right_panel_open.get() {
+      right_panel_width.get()
+    } else {
+      0.0
+    };
+    let avail = (vw - left - right - 24.0).max(320.0).round() as u32;
+    if editor_available_width_px.get_untracked() != avail {
+      editor_available_width_px.set(avail);
+    }
+  });
   {
     let v_sw = vault.clone();
     effect(move || {
@@ -2993,6 +3030,16 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     comments_visible: right_panel_open,
     page_width: page_width_sig,
     ai_enabled,
+    on_toggle_full_width: {
+      let remember = last_non_full_page_width.clone();
+      Rc::new(move || {
+        if page_width::is_full_width(page_width_px_sig.get_untracked() as f32) {
+          page_width_px_sig.set(remember.get());
+        } else {
+          page_width_px_sig.set(settings_view::PAGE_WIDTH_FULL);
+        }
+      })
+    },
     on_rename_title: on_rename_active,
     on_title_focus_change: Some(on_title_focus_change),
     on_open_board: Rc::new(move || active_mode.set(MODE_BOARD)),
@@ -3192,6 +3239,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     dark_mode,
     locale_zh,
     page_width_px: page_width_px_sig,
+    editor_available_width_px,
     ui_font_scale: ui_font_scale_sig,
     editor_font_px: editor_font_px_sig,
     editor_font_family: editor_font_family_sig,
