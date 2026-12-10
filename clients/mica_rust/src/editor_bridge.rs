@@ -445,7 +445,30 @@ impl MicaDocumentBridge {
   /// triggering `on_persist` or `on_crdt_diff`.
   pub fn load_crdt_doc(&self, state: &[u8], client_id: Option<u64>) -> Result<(), String> {
     let doc = MicaDoc::from_update_with_client_id(state, client_id).map_err(|e| e.to_string())?;
-    let next_session = EditorSession::from_doc(doc);
+    let mut next_session = EditorSession::from_doc(doc);
+    // If hydrating from the same document content (e.g. cached view -> CRDT Ready)
+    // while the user already placed a caret, preserve that caret instead of
+    // yanking it back to `(0, 0)`.
+    let preserved_sel = {
+      let prev = self.session.borrow();
+      let prev_blocks = prev.blocks();
+      let next_blocks = next_session.blocks();
+      let same_text = prev_blocks.len() == next_blocks.len()
+        && prev_blocks
+          .iter()
+          .zip(next_blocks.iter())
+          .all(|(a, b)| a.kind == b.kind && a.text == b.text);
+      if same_text {
+        prev.selection().and_then(|s| s.clamp_and_snap(next_blocks))
+      } else {
+        None
+      }
+    };
+    if let Some(sel) = preserved_sel {
+      next_session.dispatch(EditorCommand::SetSelection {
+        selection: Some(sel),
+      });
+    }
     self.crdt_synced.set(true);
     self.pre_sync_dirty.set(false);
     self.replace_session(next_session, false);

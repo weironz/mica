@@ -27,7 +27,7 @@ impl Component for CachedApp {
   }
 }
 
-fn request(stream: &TcpStream) -> (String, String) {
+fn request_full(stream: &TcpStream) -> (String, String, String) {
   // Windows can inherit nonblocking mode from the listener.
   stream.set_nonblocking(false).unwrap();
   stream
@@ -52,7 +52,15 @@ fn request(stream: &TcpStream) -> (String, String) {
     }
   }
   input.read_exact(&mut vec![0; body_len]).unwrap();
-  (first.split_whitespace().nth(1).unwrap().to_string(), bearer)
+  let mut parts = first.split_whitespace();
+  let method = parts.next().unwrap_or("").to_string();
+  let path = parts.next().unwrap_or("").to_string();
+  (method, path, bearer)
+}
+
+fn request(stream: &TcpStream) -> (String, String) {
+  let (_, path, bearer) = request_full(stream);
+  (path, bearer)
 }
 
 fn reply(mut stream: TcpStream, status: &str, body: &str) {
@@ -524,4 +532,163 @@ fn workspace_refresh_failure_keeps_cached_page_readable_without_error_overlay() 
   app.wait_for("前言离线正文内容").unwrap();
   drop(app);
   drop(fixture);
+}
+
+/// Regression: when a cached cloud workspace starts up (or refreshes),
+/// `apply_bootstrap` / `refresh_workspace` lands on the already-open page.
+/// It MUST NOT overwrite the live CRDT session with `load_markdown` (which used
+/// to reset `crdt_synced = false` while `open_cloud_doc` returned early, causing
+/// `PATCH /markdown` `replace_all` to race with typing — yanking the caret to
+/// offset 0 on line 1 and duplicating blocks on line 2+).
+#[test]
+fn cached_cloud_bootstrap_preserves_crdt_session_and_never_fires_replace_all_patch() {
+  let user = Uuid::new_v4();
+  let ws = Uuid::new_v4();
+  let doc = Uuid::new_v4();
+  let view_id = Uuid::new_v4();
+  let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+  let addr = listener.local_addr().unwrap();
+  let server = format!("http://{addr}");
+
+  let (tx_boot_done, rx_boot_done) = std::sync::mpsc::channel();
+  let patch_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+  let patch_called_bg = patch_called.clone();
+  let server_handle = std::thread::spawn(move || {
+    let mut boot_signaled = false;
+    while let Ok((stream, _)) = listener.accept() {
+      let (method, path, _auth) = request_full(&stream);
+      if path == "/api/auth/me" {
+        let body = serde_json::json!({
+          "id": user, "email": "a@example.test", "display_name": "A", "created_at": "2026-01-01T00:00:00Z"
+        });
+        reply(stream, "200 OK", &body.to_string());
+      } else if path == "/api/workspaces" {
+        let body = serde_json::json!({
+          "workspaces": [{
+            "id": ws, "name": "test", "owner_id": user, "role": "owner",
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "page_count": 1
+          }]
+        });
+        reply(stream, "200 OK", &body.to_string());
+      } else if path == format!("/api/workspaces/{ws}/views") {
+        let body = serde_json::json!({
+          "views": [{
+            "id": view_id, "workspace_id": ws, "parent_view_id": null, "object_id": doc,
+            "object_type": "document", "name": "test", "position": "0000000010",
+            "is_deleted": false, "created_by": user,
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+          }]
+        });
+        reply(stream, "200 OK", &body.to_string());
+      } else if path.ends_with("/trash") {
+        reply(stream, "200 OK", r#"{"views":[]}"#);
+        if !boot_signaled {
+          boot_signaled = true;
+          let _ = tx_boot_done.send(());
+        }
+      } else if path == format!("/api/workspaces/{ws}/documents/{doc}/markdown") {
+        if method.eq_ignore_ascii_case("PATCH") {
+          patch_called_bg.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        reply(stream, "200 OK", r#"{"markdown":"初始行"}"#);
+      } else {
+        reply(stream, "404 Not Found", "{}");
+      }
+    }
+  });
+
+  #[derive(Clone, PartialEq, Props)]
+  struct CloudEditProps {
+    server: String,
+    user: String,
+    ws: String,
+    doc: String,
+    view_id: String,
+  }
+  struct CloudEditApp;
+  impl Component for CloudEditApp {
+    type Props = CloudEditProps;
+    type Event = NoEvent;
+
+    fn view(props: Self::Props, _scope: Scope<Self::Event>) -> impl IntoElement {
+      crate::install_mica_theme();
+      let user = Uuid::parse_str(&props.user).unwrap();
+      let ws = Uuid::parse_str(&props.ws).unwrap();
+      let doc = Uuid::parse_str(&props.doc).unwrap();
+      let view_id = Uuid::parse_str(&props.view_id).unwrap();
+      let vault = VaultStore::in_memory();
+      let origin = mica_client::cloud_cache_origin(&props.server, &user.to_string()).unwrap();
+      vault.set_active_origin(&props.server).unwrap();
+      vault
+        .save_server_credential_full(
+          &props.server,
+          "a@example.test",
+          &user.to_string(),
+          "tok",
+          "r0",
+        )
+        .unwrap();
+      vault
+        .replace_origin_workspaces(&origin, &[(ws, "test".into())])
+        .unwrap();
+      let mut v = crate::app_modals::make_view(ws, doc, "test", "page", None, "0000000010");
+      v.id = view_id;
+      vault.save_view(&origin, &v).unwrap();
+      vault.save_markdown(&origin, doc, "初始行").unwrap();
+      crate::render_mica_app(vault)
+    }
+  }
+
+  let mut cfg = EngineConfig::new(windowed_root_with::<CloudEditApp>(move || CloudEditProps {
+    server: server.clone(),
+    user: user.to_string(),
+    ws: ws.to_string(),
+    doc: doc.to_string(),
+    view_id: view_id.to_string(),
+  }));
+  cfg.viewport = size(px(1024.0), px(768.0));
+  let mut app = Headless::start(cfg).unwrap();
+
+  app
+    .wait_for_within("初始行", Duration::from_secs(8))
+    .unwrap();
+  rx_boot_done
+    .recv_timeout(Duration::from_secs(8))
+    .expect("bootstrap must complete");
+  std::thread::sleep(Duration::from_millis(120));
+  app.settle();
+
+  // Type on line 1, press Enter, type line 2, wait past 300ms dirty + 600ms cloud-patch timers.
+  app.press("id:block-text-0").unwrap();
+  app.press_key("end").unwrap();
+  app.type_text("id:mica-editor-ime-sink", "测试").unwrap();
+  app.wait_for("初始行测试").unwrap();
+  app.press_key("enter").unwrap();
+  app.type_text("id:mica-editor-ime-sink", "工作").unwrap();
+  app.wait_for("工作").unwrap();
+  let deadline = Instant::now() + Duration::from_millis(1100);
+  while Instant::now() < deadline {
+    app.settle();
+    std::thread::sleep(Duration::from_millis(20));
+  }
+
+  assert!(
+    !patch_called.load(std::sync::atomic::Ordering::SeqCst),
+    "live CRDT-owned cloud page must NEVER fall back to HTTP PATCH /markdown (replace_all)"
+  );
+  let work_count = app
+    .screen()
+    .texts()
+    .iter()
+    .filter(|t| t.trim() == "工作")
+    .count();
+  assert_eq!(
+    work_count,
+    1,
+    "line 2 text must appear exactly once, never duplicated: {:?}",
+    app.screen().texts()
+  );
+
+  drop(app);
+  drop(server_handle);
 }

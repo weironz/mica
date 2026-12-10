@@ -964,7 +964,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let ds_c = ds_p.clone();
       let br_c = bridge.clone();
       Rc::new(move |orig: String, ws_id: Uuid, doc_id: Uuid, md: String| {
-        if ds_c.is_active_for(&orig, ws_id, doc_id) && br_c.is_crdt_synced() {
+        // Never run HTTP `PATCH /markdown` (`replace_all`) whenever `doc_sync`
+        // owns this document (even before `Ready` fires: pre-sync edits are
+        // replayed through `pre_sync_dirty` + `replay_pending_markdown`).
+        // Racing `replace_all` against an active WS room broadcasts fresh block
+        // UUIDs back to the editor, yanking the caret to offset 0 and duplicating
+        // local blocks.
+        if ds_c.is_active_for(&orig, ws_id, doc_id) || br_c.is_crdt_synced() {
           return;
         }
         if cloud_sync::is_cloud_origin(&orig)
@@ -974,12 +980,17 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           let epoch = doc_save_gen.get_untracked().wrapping_add(1);
           doc_save_gen.set(epoch);
           let cc_a = cc_c.clone();
+          let ds_a = ds_c.clone();
+          let br_a = br_c.clone();
           app_owner.run(move || {
             spawn(async move {
               timer(std::time::Duration::from_millis(600)).await;
               if doc_save_gen.get_untracked() != epoch
                 || active_origin.get_untracked() != orig
                 || active_workspace_id.get_untracked() != ws_id
+                || active_doc.get_untracked() != Some(doc_id)
+                || ds_a.is_active_for(&orig, ws_id, doc_id)
+                || br_a.is_crdt_synced()
               {
                 return;
               }
@@ -1355,6 +1366,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 doc_load_error.set(None);
                 docs_a.borrow_mut().insert(doc_id, remote_md.clone());
                 if !ds_a.is_ready_for(&orig, ws_id, doc_id)
+                  && !br_a.is_crdt_synced()
                   && doc_dirty_gen.get_untracked() == dirty_snap
                   && (needs_remote_load || remote_md != md)
                 {

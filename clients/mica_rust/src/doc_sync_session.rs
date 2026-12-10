@@ -187,6 +187,43 @@ impl DocSyncController {
     self_name: String,
   ) {
     if self.is_active_for(&cache_origin, ws_id, doc_id) {
+      // Self-heal if any caller replaced `bridge` with a synthetic `load_markdown`
+      // session while this CRDT session was already hydrated and live: re-bind
+      // `bridge` to the engine's authoritative CRDT state instead of leaving it
+      // detached (`crdt_synced == false`).
+      if !self.bridge.is_crdt_synced() {
+        let hydrated = {
+          let inner = self.inner.borrow();
+          if inner.ready {
+            inner
+              .engine
+              .as_ref()
+              .and_then(SyncEngine::doc)
+              .map(|d| (d.encode_state(), inner.client_id))
+          } else {
+            None
+          }
+        };
+        if let Some((state, cid)) = hydrated {
+          let pre_sync_md = if self.bridge.take_pre_sync_dirty() {
+            let md = self.bridge.export_markdown();
+            (!md.trim().is_empty()).then_some(md)
+          } else {
+            None
+          };
+          if self.bridge.load_crdt_doc(&state, cid).is_ok() {
+            if let Some(pending_md) = pre_sync_md
+              && self.bridge.is_effectively_empty()
+            {
+              self.bridge.replay_pending_markdown(&pending_md);
+            }
+            self
+              .docs_store
+              .borrow_mut()
+              .insert(doc_id, self.bridge.export_markdown());
+          }
+        }
+      }
       return;
     }
     self.close();
@@ -599,6 +636,34 @@ impl DocSyncController {
           }
         }
         SyncEffect::RemoteBlocksChanged { .. } => {
+          // If `bridge` somehow lost its CRDT lineage (`!is_crdt_synced`), hydrate
+          // cleanly from the engine's full state instead of applying an incremental
+          // diff onto an unrelated synthetic `MicaDoc` (which duplicates blocks).
+          if !self.bridge.is_crdt_synced() {
+            let full = {
+              let inner = self.inner.borrow();
+              if inner.session_gen != sgen || !inner.ready {
+                return;
+              }
+              let doc_id = inner.target.as_ref().map(|t| t.document_id);
+              let cid = inner.client_id;
+              inner
+                .engine
+                .as_ref()
+                .and_then(SyncEngine::doc)
+                .map(|d| (d.encode_state(), cid, doc_id))
+            };
+            if let Some((state, cid, doc_id)) = full
+              && self.bridge.load_crdt_doc(&state, cid).is_ok()
+              && let Some(did) = doc_id
+            {
+              self
+                .docs_store
+                .borrow_mut()
+                .insert(did, self.bridge.export_markdown());
+            }
+            continue;
+          }
           let bridge_sv = self.bridge.state_vector();
           let remote_diff = {
             let inner = self.inner.borrow();
@@ -1203,6 +1268,182 @@ mod tests {
         before_len,
         "load_markdown must revoke CRDT diff emission"
       );
+    });
+  }
+
+  #[test]
+  fn open_cloud_doc_rehydrates_detached_bridge_and_preserves_caret_on_same_text() {
+    use nsh_core::prelude::signal;
+    with_runtime(|| {
+      let vault = Rc::new(VaultStore::in_memory());
+      let ws_id = Uuid::new_v4();
+      let doc_id = Uuid::new_v4();
+      let origin = "https://mica.example.test::u1".to_string();
+      vault
+        .save_markdown(&origin, doc_id, "测试你好")
+        .expect("seed cached doc");
+
+      let bridge = MicaDocumentBridge::from_markdown("测试你好");
+      bridge.set_selection(DocSelection::caret(0, 4));
+      let docs_store = Rc::new(RefCell::new(HashMap::new()));
+      let connector = Rc::new(RefCell::new(CloudConnector::new(
+        crate::net::CloudConfig::default(),
+      )));
+      let ctrl = DocSyncController::new(
+        vault.clone(),
+        bridge.clone(),
+        docs_store,
+        connector,
+        signal(String::new()),
+        signal(SyncPhase::Offline),
+        signal(Vec::new()),
+        signal(String::new()),
+        signal(false),
+        signal(None),
+      );
+      let diffs: Rc<RefCell<Vec<Vec<u8>>>> = Rc::new(RefCell::new(Vec::new()));
+      {
+        let d = diffs.clone();
+        bridge.set_on_crdt_diff(Rc::new(move |bytes| d.borrow_mut().push(bytes)));
+      }
+
+      // Seed a live SyncEngine directly (without spawning a socket thread) and deliver Ready.
+      let storage = vault.create_sync_storage(&origin, &doc_id.to_string());
+      let mut engine = SyncEngine::new(
+        SyncConfig {
+          client_id: Some(42),
+          self_name: Some("Tester".to_string()),
+          document_id: Some(doc_id.to_string()),
+          restore_unacked: Vec::new(),
+        },
+        Some(storage),
+      );
+      let ready_effects: Vec<SyncEffect> = engine
+        .handle_event(SyncEvent::Connect)
+        .into_iter()
+        .filter(|e| !matches!(e, SyncEffect::OpenSocket { .. }))
+        .collect();
+      {
+        let mut inner = ctrl.inner.borrow_mut();
+        inner.session_gen = 1;
+        inner.target = Some(ActiveTarget {
+          server_url: "https://mica.example.test".to_string(),
+          cache_origin: origin.clone(),
+          workspace_id: ws_id,
+          document_id: doc_id,
+        });
+        inner.client_id = Some(42);
+        inner.engine = Some(engine);
+      }
+      ctrl.apply_effects(1, ready_effects);
+      assert!(bridge.is_crdt_synced());
+      assert_eq!(
+        bridge.selection(),
+        Some(DocSelection::caret(0, 4)),
+        "hydrating identical CRDT content must not yank caret back to offset 0"
+      );
+
+      // If any path detaches `bridge` via `load_markdown`, calling `open_cloud_doc`
+      // for the same active doc must self-heal `crdt_synced = true` immediately.
+      bridge.load_markdown("测试你好");
+      assert!(!bridge.is_crdt_synced());
+      ctrl.open_cloud_doc(
+        "https://mica.example.test".to_string(),
+        origin,
+        ws_id,
+        doc_id,
+        "Tester".to_string(),
+      );
+      assert!(
+        bridge.is_crdt_synced(),
+        "open_cloud_doc must re-hydrate a detached bridge on the active document"
+      );
+
+      // Typing after re-hydration emits live CRDT diffs cleanly.
+      bridge.dispatch(EditorCommand::InsertText {
+        text: "世界".to_string(),
+      });
+      assert!(!diffs.borrow().is_empty());
+      ctrl.close();
+    });
+  }
+
+  #[test]
+  fn remote_blocks_changed_on_detached_bridge_hydrates_without_duplicating_blocks() {
+    use nsh_core::prelude::signal;
+    with_runtime(|| {
+      let vault = Rc::new(VaultStore::in_memory());
+      let ws_id = Uuid::new_v4();
+      let doc_id = Uuid::new_v4();
+      let origin = "https://mica.example.test::u1".to_string();
+      vault
+        .save_markdown(&origin, doc_id, "测试\n\n工作")
+        .expect("seed cached doc");
+
+      let bridge = MicaDocumentBridge::from_markdown("测试\n\n工作");
+      let docs_store = Rc::new(RefCell::new(HashMap::new()));
+      let connector = Rc::new(RefCell::new(CloudConnector::new(
+        crate::net::CloudConfig::default(),
+      )));
+      let ctrl = DocSyncController::new(
+        vault.clone(),
+        bridge.clone(),
+        docs_store,
+        connector,
+        signal(String::new()),
+        signal(SyncPhase::Offline),
+        signal(Vec::new()),
+        signal(String::new()),
+        signal(false),
+        signal(None),
+      );
+      let storage = vault.create_sync_storage(&origin, &doc_id.to_string());
+      let mut engine = SyncEngine::new(
+        SyncConfig {
+          client_id: Some(42),
+          self_name: Some("Tester".to_string()),
+          document_id: Some(doc_id.to_string()),
+          restore_unacked: Vec::new(),
+        },
+        Some(storage),
+      );
+      let ready_effects: Vec<SyncEffect> = engine
+        .handle_event(SyncEvent::Connect)
+        .into_iter()
+        .filter(|e| !matches!(e, SyncEffect::OpenSocket { .. }))
+        .collect();
+      {
+        let mut inner = ctrl.inner.borrow_mut();
+        inner.session_gen = 1;
+        inner.target = Some(ActiveTarget {
+          server_url: "https://mica.example.test".to_string(),
+          cache_origin: origin,
+          workspace_id: ws_id,
+          document_id: doc_id,
+        });
+        inner.client_id = Some(42);
+        inner.engine = Some(engine);
+      }
+      ctrl.apply_effects(1, ready_effects);
+      assert!(bridge.is_crdt_synced());
+
+      // Force bridge into a detached synthetic session, then simulate RemoteBlocksChanged.
+      bridge.load_markdown("测试\n\n工作");
+      assert!(!bridge.is_crdt_synced());
+      ctrl.apply_effects(
+        1,
+        vec![SyncEffect::RemoteBlocksChanged { changed_ids: None }],
+      );
+
+      assert!(bridge.is_crdt_synced());
+      assert_eq!(
+        bridge.block_len(),
+        2,
+        "must not duplicate blocks on hydration"
+      );
+      assert_eq!(bridge.block_at(0).unwrap().text, "测试");
+      assert_eq!(bridge.block_at(1).unwrap().text, "工作");
+      ctrl.close();
     });
   }
 }

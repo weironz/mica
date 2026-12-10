@@ -1186,6 +1186,15 @@ impl CloudSessionHandles {
     } else {
       (Uuid::nil(), String::new())
     };
+    let opening_already_synced = opening_page.is_some_and(|page| {
+      is_cloud
+        && self.is_cloud_signed_in.get_untracked()
+        && !ws_id.is_nil()
+        && self.doc_sync.is_active_for(&origin, ws_id, page.object_id)
+    });
+    if opening_already_synced && let Some(page) = opening_page {
+      next_docs.insert(page.object_id, self.bridge.export_markdown());
+    }
     *self.tree.borrow_mut() = next_tree;
     *self.docs_store.borrow_mut() = next_docs.clone();
     *self.favorites.borrow_mut() = self.vault.favorites_for(ws_id);
@@ -1211,7 +1220,9 @@ impl CloudSessionHandles {
         .active_is_favorite
         .set(self.favorites.borrow().contains(&doc_id));
       (self.refresh_snapshots)(doc_id);
-      self.doc_loading.set(is_cloud_signed && cached_md.is_none());
+      self
+        .doc_loading
+        .set(!opening_already_synced && is_cloud_signed && cached_md.is_none());
       if is_cloud && !is_cloud_signed && cached_md.is_none() {
         self.doc_load_error.set(Some(
           "云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。"
@@ -1220,7 +1231,15 @@ impl CloudSessionHandles {
       } else {
         self.doc_load_error.set(None);
       }
-      self.bridge.load_markdown(&active_md);
+      // Never overwrite a live CRDT-synced cloud document with a synthetic
+      // `load_markdown` session when bootstrap / workspace refresh lands on the
+      // already-open page: doing so drops `crdt_synced` to `false` while
+      // `doc_sync.open_cloud_doc` returns early, letting fallback `PATCH /markdown`
+      // (`replace_all`) race with the live WS room (yanking the caret to line start
+      // and duplicating un-pushed local blocks on every edit).
+      if !opening_already_synced {
+        self.bridge.load_markdown(&active_md);
+      }
       let tabs = if plan.tabs.is_empty() {
         vec![OpenTab::single(doc_id, title)]
       } else {
