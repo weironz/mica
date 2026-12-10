@@ -1522,3 +1522,113 @@ fn regression_editor_vertical_scrollbar_stays_in_sync_with_scroll_and_drag() {
     app.screen().texts()
   );
 }
+
+#[test]
+fn regression_long_title_tab_truncates_copy_path_dual_mode_and_breadcrumb_rename() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  // Plan B wide single-row header (`header_width >= 1240px`).
+  config.viewport = size(px(1600.0), px(900.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.wait_for("id:ed-breadcrumb-title").unwrap();
+  app.wait_for("id:ed-copy-path").unwrap();
+  app.wait_for("id:ed-undo").unwrap();
+  app.settle();
+
+  let node_bounds = |app: &Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("missing node id:{tid}"))
+      .bounds
+  };
+
+  // 1. Click trailing breadcrumb title -> inline rename to a very long title.
+  let long_suffix = "testsdfdssdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+  let expected_title = format!("欢迎使用 Mica{long_suffix}");
+  app.press("id:ed-breadcrumb-title").unwrap();
+  app.wait_for("id:ed-breadcrumb-title-input").unwrap();
+  app
+    .type_text("id:ed-breadcrumb-title-input", long_suffix)
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.settle();
+
+  assert!(
+    !app.shows("id:ed-breadcrumb-title-input"),
+    "submitting breadcrumb inline rename with Enter must exit edit mode"
+  );
+  app.wait_for("id:ed-breadcrumb-title").unwrap();
+  app
+    .wait_for(&format!("id:ed-breadcrumb-title >> text:{expected_title}"))
+    .unwrap();
+  app
+    .wait_for(&format!("id:doc-tab-0 >> text:{expected_title}"))
+    .unwrap();
+  // 2. Top tab must stay clamped to max_w 200px and never overflow over `+`.
+  let tab_b = node_bounds(&app, "doc-tab-0");
+  let new_tab_b = node_bounds(&app, "tab-new-page-btn");
+  assert!(
+    tab_b.size.width.0 <= 201.0,
+    "long title tab must clamp within 200px, got width={}",
+    tab_b.size.width.0
+  );
+  assert!(
+    tab_b.origin.x.0 + tab_b.size.width.0 <= new_tab_b.origin.x.0 + 1.0,
+    "long title tab must never overflow over `+` button: tab_right={}, plus_left={}",
+    tab_b.origin.x.0 + tab_b.size.width.0,
+    new_tab_b.origin.x.0
+  );
+
+  // 3. Copy-path button must remain fully visible and never covered by the format toolbar.
+  let copy_b = node_bounds(&app, "ed-copy-path");
+  let undo_b = node_bounds(&app, "ed-undo");
+  assert!(
+    (copy_b.size.width.0 - 28.0).abs() < 1.5,
+    "ed-copy-path must keep its full 28px width, got {}",
+    copy_b.size.width.0
+  );
+  assert!(
+    copy_b.origin.x.0 + copy_b.size.width.0 <= undo_b.origin.x.0 + 1.0,
+    "ed-copy-path must not be pushed under or covered by format bar: copy_right={}, undo_left={}",
+    copy_b.origin.x.0 + copy_b.size.width.0,
+    undo_b.origin.x.0
+  );
+
+  // 4. Right-clicking copy-path opens dual-mode menu (directory path & full path).
+  app.right_click("id:ed-copy-path").unwrap();
+  app.wait_for("id:ed-copy-path-menu").unwrap();
+  app.wait_for("id:ed-copy-path-dir").unwrap();
+  app.wait_for("id:ed-copy-path-full").unwrap();
+  app.press("id:ed-copy-path-full").unwrap();
+  app.wait_for("已复制完整路径").unwrap();
+
+  // 5. Clicking breadcrumb title again and pressing Escape cancels without renaming.
+  app.press("id:ed-breadcrumb-title").unwrap();
+  app.wait_for("id:ed-breadcrumb-title-input").unwrap();
+  app.type_text("id:ed-breadcrumb-title-input", "").unwrap();
+  app
+    .type_text("id:ed-breadcrumb-title-input", "不该生效的草稿")
+    .unwrap();
+  app.press_key("escape").unwrap();
+  app
+    .wait_for_gone(
+      "id:ed-breadcrumb-title-input",
+      std::time::Duration::from_millis(800),
+    )
+    .unwrap();
+  assert!(
+    !app.shows("不该生效的草稿"),
+    "pressing Escape in breadcrumb inline rename must discard draft"
+  );
+  app
+    .wait_for(&format!("id:ed-breadcrumb-title >> text:{expected_title}"))
+    .unwrap();
+  app
+    .wait_for(&format!("id:doc-tab-0 >> text:{expected_title}"))
+    .unwrap();
+}

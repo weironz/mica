@@ -253,6 +253,9 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
           let mode = active_mode.get();
           let p = palette(dark_mode.get());
           let mut strip = view()
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
+            .overflow_hidden()
             .flex_row()
             .items_end()
             .gap(px(2.0))
@@ -268,11 +271,15 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             } else {
               tab.title.clone()
             };
+            let title_for_tooltip = title_display.clone();
             let can_close = tabs.len() > 1;
 
             let mut tab_el = view()
               .h(px(28.0))
+              .min_w(px(56.0))
               .max_w(px(200.0))
+              .flex_shrink(1.0)
+              .overflow_hidden()
               .px_3()
               .flex_row()
               .items_center()
@@ -284,16 +291,24 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                 p.surface_sunken
               });
 
-            tab_el = tab_el.child(
+            tab_el = tab_el.child(tooltip::with_shrinkable_tooltip(
               button()
                 .test_id(&format!("doc-tab-{idx}"))
                 .accessibility_label(format!("切换到标签 {}", title_display))
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .flex_row()
+                .items_center()
                 .on_press(move || {
+                  tooltip::hide_tooltip();
                   active_tab_idx.set(idx);
                   sel_cb(doc_id, title_for_sel.clone());
                 })
                 .child(
                   text(title_display)
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
                     .text_size(px(12.0))
                     .font_weight(if is_active {
                       FontWeight::MEDIUM
@@ -307,7 +322,8 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                     })
                     .truncate(),
                 ),
-            );
+              move || title_for_tooltip.clone(),
+            ));
             if can_close && is_active {
               tab_el = tab_el.child(
                 button()
@@ -315,6 +331,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                   .accessibility_label("关闭标签页")
                   .w(px(18.0))
                   .h(px(18.0))
+                  .flex_shrink_0()
                   .items_center()
                   .justify_center()
                   .rounded(px(4.0))
@@ -332,6 +349,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
         .child(
           view()
             .h_full()
+            .flex_shrink_0()
             .items_center()
             .justify_center()
             .pl_1()

@@ -99,12 +99,42 @@ where
   S: AsRef<str>,
   F: Fn() -> S + 'static,
 {
+  attach_tooltip(el, label_fn, false)
+}
+
+/// Wrap a shrinkable/ellipsized flex child (such as a tab title or breadcrumb segment)
+/// with a dynamic hover tooltip without preventing flex shrinking.
+pub fn with_shrinkable_tooltip<E, F, S>(el: E, label_fn: F) -> impl IntoElement
+where
+  E: IntoElement + 'static,
+  S: AsRef<str>,
+  F: Fn() -> S + 'static,
+{
+  attach_tooltip(el, label_fn, true)
+}
+
+fn attach_tooltip<E, F, S>(el: E, label_fn: F, shrinkable: bool) -> impl IntoElement
+where
+  E: IntoElement + 'static,
+  S: AsRef<str>,
+  F: Fn() -> S + 'static,
+{
   let host = use_context::<TooltipHost>();
   let box_size = signal((28.0_f32, 28.0_f32));
   let my_token = signal(0u64);
 
-  view()
-    .flex_shrink_0()
+  let base = if shrinkable {
+    view()
+      .flex_shrink(1.0)
+      .min_w(px(0.0))
+      .overflow_hidden()
+      .flex_row()
+      .items_center()
+  } else {
+    view().flex_shrink_0()
+  };
+
+  base
     .on_layout(move |b: &Bounds<Points>| {
       let (w, h) = (b.size.width.0, b.size.height.0);
       if w > 0.0 && h > 0.0 {
@@ -152,7 +182,6 @@ where
     })
     .child(el)
 }
-
 /// Root-level non-interactive overlay rendering the active dark tooltip pill.
 pub fn tooltip_overlay(host: TooltipHost, dark_mode: Signal<bool>) -> impl IntoElement {
   when(
@@ -177,6 +206,8 @@ pub fn tooltip_overlay(host: TooltipHost, dark_mode: Signal<bool>) -> impl IntoE
         .top(px(top))
         .z_index(120)
         .pointer_events(PointerEvents::None)
+        .max_w(px((vw - 16.0).clamp(160.0, 520.0)))
+        .overflow_hidden()
         .px(px(9.0))
         .py(px(4.0))
         .rounded(px(6.0))
@@ -194,9 +225,12 @@ pub fn tooltip_overlay(host: TooltipHost, dark_mode: Signal<bool>) -> impl IntoE
         .shadow_sm()
         .child(
           text(cur.label)
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(white()),
+            .text_color(white())
+            .truncate(),
         )
         .into_element()
     },

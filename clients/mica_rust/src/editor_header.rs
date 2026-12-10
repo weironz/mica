@@ -4,14 +4,9 @@
 //! - Fixed-width `28×28px` sync/save status icon with dynamic hover tooltip,
 //!   right-sidebar toggle, whiteboard, share, copy link, favorite star, and more menu.
 
-use std::rc::Rc;
-
-use mica_editor::EditorCommand;
-use nsh_base::button;
-use nsh_core::{
-  element::{ElementRef, set_clipboard},
-  geometry::px,
-  prelude::*,
+use std::{
+  cell::{Cell, RefCell},
+  rc::Rc,
 };
 
 use crate::{
@@ -24,6 +19,14 @@ use crate::{
   editor_view::SlashMenuSignals,
   mica_icons,
   mica_theme::palette,
+};
+use mica_editor::EditorCommand;
+use nsh_base::{button, input};
+use nsh_core::{
+  element::{ElementRef, element_ref, set_clipboard},
+  geometry::{Bounds, Point, Points, px},
+  keymap::When,
+  prelude::*,
 };
 
 pub struct EditorHeaderProps {
@@ -81,6 +84,36 @@ pub(crate) struct EditorHeaderRuntime {
   pub slash: SlashMenuSignals,
 }
 
+/// Format the human-readable page path from workspace, folder chain (`" > "`-joined),
+/// and optionally the trailing page title (`include_title = true` for full path).
+pub(crate) fn format_page_path(
+  workspace: &str,
+  folder: &str,
+  title: &str,
+  include_title: bool,
+) -> String {
+  let mut segs: Vec<String> = Vec::new();
+  let ws = workspace.trim();
+  if !ws.is_empty() {
+    segs.push(ws.to_string());
+  }
+  for part in folder.split(" > ") {
+    let p = part.trim();
+    if !p.is_empty() {
+      segs.push(p.to_string());
+    }
+  }
+  if include_title {
+    let t = title.trim();
+    if !t.is_empty() {
+      segs.push(t.to_string());
+    } else if !segs.is_empty() {
+      segs.push("新页面".to_string());
+    }
+  }
+  segs.join("/")
+}
+
 /// Format the dynamic hover tooltip label for the fixed-width top-right sync/save status icon.
 pub(crate) fn format_sync_status_tooltip(sync_badge: &str, last_edited: &str) -> String {
   let badge = sync_badge.trim();
@@ -97,7 +130,6 @@ pub(crate) fn format_sync_status_tooltip(sync_badge: &str, last_edited: &str) ->
     format!("本地已保存 · {edited}")
   }
 }
-
 pub(crate) fn editor_header_view(
   bridge: Rc<MicaDocumentBridge>,
   header: Rc<EditorHeaderProps>,
@@ -117,7 +149,41 @@ pub(crate) fn editor_header_view(
 
   let copied_path = signal(false);
   let copied_path_gen = signal(0u64);
-
+  let copy_path_menu_open = signal(false);
+  let copy_path_btn_ref = element_ref();
+  let editing_bc_title = signal(false);
+  let bc_title_draft = signal(String::new());
+  let bc_title_draft_buf = Rc::new(RefCell::new(String::new()));
+  let bc_title_committed = Rc::new(Cell::new(false));
+  {
+    let committed_esc = bc_title_committed.clone();
+    let on_foc_esc = header.on_title_focus_change.clone();
+    effect(move || {
+      if !editing_bc_title.get() {
+        return;
+      }
+      let committed_esc = committed_esc.clone();
+      let on_foc_esc = on_foc_esc.clone();
+      on_key_with(
+        "escape",
+        KeyOptions {
+          when: When::Always,
+          repeat: false,
+          pass_through: true,
+          ..KeyOptions::default()
+        },
+        move |_| {
+          if editing_bc_title.get_untracked() {
+            committed_esc.set(true);
+            if let Some(cb) = &on_foc_esc {
+              cb(false);
+            }
+            editing_bc_title.set(false);
+          }
+        },
+      );
+    });
+  }
   let active_kind = bridge.active_kind_signal();
   let active_level = bridge.active_level_signal();
   let active_marks = bridge.active_marks_signal();
@@ -413,7 +479,8 @@ pub(crate) fn editor_header_view(
         .justify_between()
         .gap_2()
         .child(
-          // Left breadcrumb path (left-click draggable text selection!) + copy-path button
+          // Left breadcrumb path (shrinkable with tail ellipsis + inline rename on trailing title)
+          // + dual-mode copy-path button (click: folder path, Shift+click / right-click: full path)
           view()
             .flex_1()
             .min_w(px(0.0))
@@ -424,22 +491,34 @@ pub(crate) fn editor_header_view(
             .child(
               view()
                 .test_id("ed-breadcrumb-selectable")
-                .selectable(true)
+                .flex_shrink(1.0)
                 .min_w(px(0.0))
+                .overflow_hidden()
                 .flex_row()
                 .items_center()
                 .gap_1()
+                .on_context_menu(move |_: &ContextMenuEvent| {
+                  crate::tooltip::hide_tooltip();
+                  copy_path_menu_open.set(true);
+                })
                 .child(when(move || !header_compact.get() && !right_open.get(), {
                   let hb = header.clone();
                   move || {
                     let hb1 = hb.clone();
                     let hb2 = hb.clone();
                     view()
+                      .selectable(true)
+                      .flex_shrink(1.0)
+                      .min_w(px(0.0))
+                      .overflow_hidden()
                       .flex_row()
                       .items_center()
                       .gap_1()
                       .child(
                         text(move || hb1.workspace_name.get())
+                          .flex_shrink(1.0)
+                          .min_w(px(24.0))
+                          .max_w(px(140.0))
                           .text_size(move || {
                             px((13.5 * crate::mica_theme::ui_scale_factor()).round())
                           })
@@ -456,11 +535,15 @@ pub(crate) fn editor_header_view(
                           move || {
                             let hb_f2 = hb_f.clone();
                             view()
+                              .flex_shrink(1.0)
+                              .min_w(px(0.0))
+                              .overflow_hidden()
                               .flex_row()
                               .items_center()
                               .gap_1()
                               .child(
                                 text(">")
+                                  .flex_shrink_0()
                                   .text_size(move || {
                                     px((12.5 * crate::mica_theme::ui_scale_factor()).round())
                                   })
@@ -468,6 +551,9 @@ pub(crate) fn editor_header_view(
                               )
                               .child(
                                 text(move || hb_f2.folder_name.get())
+                                  .flex_shrink(1.0)
+                                  .min_w(px(24.0))
+                                  .max_w(px(160.0))
                                   .text_size(move || {
                                     px((13.5 * crate::mica_theme::ui_scale_factor()).round())
                                   })
@@ -479,6 +565,7 @@ pub(crate) fn editor_header_view(
                       ))
                       .child(
                         text(">")
+                          .flex_shrink_0()
                           .text_size(move || {
                             px((12.5 * crate::mica_theme::ui_scale_factor()).round())
                           })
@@ -488,18 +575,174 @@ pub(crate) fn editor_header_view(
                 }))
                 .child({
                   let hb = header.clone();
-                  text(move || {
-                    let t = hb.page_title.get();
-                    if t.trim().is_empty() {
-                      crate::mica_theme::tr("新页面", "New page").to_string()
-                    } else {
-                      t
+                  let draft_buf = bc_title_draft_buf.clone();
+                  let committed_outer = bc_title_committed.clone();
+                  dynamic(move || {
+                    let is_reading = reading_mode.get();
+                    if editing_bc_title.get() && !is_reading {
+                      let p = palette(dark_mode.get());
+                      let hb_sub = hb.clone();
+                      let hb_blur = hb.clone();
+                      let hb_foc = hb.on_title_focus_change.clone();
+                      let hb_foc_blur = hb.on_title_focus_change.clone();
+                      let hb_foc_esc = hb.on_title_focus_change.clone();
+                      let draft_chg = draft_buf.clone();
+                      let draft_blur = draft_buf.clone();
+                      let committed_sub = committed_outer.clone();
+                      let committed_blur = committed_outer.clone();
+                      let committed_esc = committed_outer.clone();
+                      let input_ref = element_ref();
+                      let did_focus = Rc::new(Cell::new(false));
+                      let iref_focus = input_ref;
+                      return view()
+                        .flex_shrink(1.0)
+                        .min_w(px(96.0))
+                        .w(px(200.0))
+                        .max_w(px(280.0))
+                        .overflow_hidden()
+                        .child(
+                          input()
+                            .element_ref(&input_ref)
+                            .test_id("ed-breadcrumb-title-input")
+                            .placeholder(crate::mica_theme::tr("新页面", "New page"))
+                            .submit_behavior(SubmitBehavior::Submit)
+                            .w_full()
+                            .h(px(26.0))
+                            .px(px(6.0))
+                            .rounded(px(5.0))
+                            .border_1()
+                            .border_color(p.accent)
+                            .bg(p.surface_base)
+                            .text_size(px((13.5 * crate::mica_theme::ui_scale_factor()).round()))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.text_primary)
+                            .value(move || bc_title_draft.try_get().unwrap_or_default())
+                            .on_layout(move |b: &Bounds<Points>| {
+                              if !did_focus.get() && b.size.width.0 > 0.0 && b.size.height.0 > 0.0 {
+                                did_focus.set(true);
+                                spawn(async move {
+                                  timer(std::time::Duration::from_millis(0)).await;
+                                  if editing_bc_title.try_get() == Some(true) {
+                                    iref_focus.focus();
+                                    iref_focus.select_all();
+                                  }
+                                });
+                              }
+                            })
+                            .on_focus(move || {
+                              if let Some(cb) = &hb_foc {
+                                cb(true);
+                              }
+                            })
+                            .on_change(move |v: &str| {
+                              *draft_chg.borrow_mut() = v.to_owned();
+                              let _ = bc_title_draft.try_set(v.to_owned());
+                            })
+                            .on_submit(move |submitted: &str| {
+                              if committed_sub.get() {
+                                return;
+                              }
+                              committed_sub.set(true);
+                              (hb_sub.on_rename_title)(submitted.to_owned());
+                              let _ = editing_bc_title.try_set(false);
+                            })
+                            .on_blur(move || {
+                              if let Some(cb) = &hb_foc_blur {
+                                cb(false);
+                              }
+                              if committed_blur.get() || editing_bc_title.try_get() != Some(true) {
+                                return;
+                              }
+                              committed_blur.set(true);
+                              let draft = draft_blur.borrow().clone();
+                              (hb_blur.on_rename_title)(draft);
+                              let _ = editing_bc_title.try_set(false);
+                            })
+                            .on_key_press(move |k: &str| {
+                              if k == "Escape" {
+                                committed_esc.set(true);
+                                if let Some(cb) = &hb_foc_esc {
+                                  cb(false);
+                                }
+                                let _ = editing_bc_title.try_set(false);
+                              }
+                            }),
+                        )
+                        .into_element();
                     }
+
+                    let hb_txt = hb.clone();
+                    let hb_tip = hb.clone();
+                    let hb_click = hb.clone();
+                    let draft_start = draft_buf.clone();
+                    let committed_start = committed_outer.clone();
+                    crate::tooltip::with_shrinkable_tooltip(
+                      button()
+                        .test_id("ed-breadcrumb-title")
+                        .accessibility_label("点击重命名页面")
+                        .flex_shrink(1.0)
+                        .min_w(px(36.0))
+                        .overflow_hidden()
+                        .h(px(26.0))
+                        .px(px(4.0))
+                        .rounded(px(5.0))
+                        .flex_row()
+                        .items_center()
+                        .hover(move |s| {
+                          if reading_mode.get_untracked() {
+                            s
+                          } else {
+                            s.bg(palette(dark_mode.get_untracked()).surface_hover)
+                          }
+                        })
+                        .on_press(move || {
+                          if reading_mode.get_untracked() {
+                            return;
+                          }
+                          crate::tooltip::hide_tooltip();
+                          copy_path_menu_open.set(false);
+                          let init = crate::editor_view::page_title_input_value(
+                            &hb_click.page_title.get_untracked(),
+                          );
+                          *draft_start.borrow_mut() = init.clone();
+                          bc_title_draft.set(init);
+                          committed_start.set(false);
+                          editing_bc_title.set(true);
+                        })
+                        .child(
+                          text(move || {
+                            let t = hb_txt.page_title.get();
+                            if t.trim().is_empty() {
+                              crate::mica_theme::tr("新页面", "New page").to_string()
+                            } else {
+                              t
+                            }
+                          })
+                          .flex_shrink(1.0)
+                          .min_w(px(0.0))
+                          .text_size(move || {
+                            px((13.5 * crate::mica_theme::ui_scale_factor()).round())
+                          })
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(move || palette(dark_mode.get()).text_primary)
+                          .truncate(),
+                        ),
+                      move || {
+                        let raw = hb_tip.page_title.get_untracked();
+                        let label = if raw.trim().is_empty() {
+                          crate::mica_theme::tr("新页面", "New page").to_string()
+                        } else {
+                          raw
+                        };
+                        if reading_mode.get_untracked() {
+                          label
+                        } else {
+                          format!("点击重命名：{label}")
+                        }
+                      },
+                    )
+                    .into_element()
                   })
-                  .text_size(move || px((13.5 * crate::mica_theme::ui_scale_factor()).round()))
-                  .font_weight(FontWeight::MEDIUM)
-                  .text_color(move || palette(dark_mode.get()).text_primary)
-                  .truncate()
                 }),
             )
             .child(when(move || !header_compact.get(), {
@@ -509,34 +752,33 @@ pub(crate) fn editor_header_view(
                 let h_copy_id = h_copy_id.clone();
                 let b_copy_path = b_copy_path.clone();
                 crate::tooltip::with_tooltip(
-                  button()
+                  view()
                     .test_id("ed-copy-path")
-                    .accessibility_label("复制页面路径")
+                    .role(AccessibilityRole::Button)
+                    .label("复制页面路径")
+                    .element_ref(&copy_path_btn_ref)
                     .w(px(28.0))
                     .h(px(28.0))
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()
                     .rounded(px(5.0))
+                    .cursor(Cursor::Pointer)
                     .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                    .on_press(move || {
+                    .on_context_menu(move |_: &ContextMenuEvent| {
                       crate::tooltip::hide_tooltip();
-                      // Match Flutter `_pagePath()`: copy human-readable containing path
-                      // (`Workspace/Folder/...`, or full path segments joined with `/`),
-                      // NOT `mica://page/<uuid>` (which belongs to the right-side copy-link button).
-                      let ws = h_copy_id.workspace_name.get_untracked();
-                      let folder = h_copy_id.folder_name.get_untracked();
-                      let mut segs: Vec<String> = Vec::new();
-                      if !ws.trim().is_empty() {
-                        segs.push(ws.trim().to_string());
-                      }
-                      for part in folder.split(" > ") {
-                        let p = part.trim();
-                        if !p.is_empty() {
-                          segs.push(p.to_string());
-                        }
-                      }
-                      let path = segs.join("/");
+                      copy_path_menu_open.set(true);
+                    })
+                    .on_press(move |e: &PressEvent| {
+                      crate::tooltip::hide_tooltip();
+                      copy_path_menu_open.set(false);
+                      let include_title = e.modifiers.shift;
+                      let path = format_page_path(
+                        &h_copy_id.workspace_name.get_untracked(),
+                        &h_copy_id.folder_name.get_untracked(),
+                        &h_copy_id.page_title.get_untracked(),
+                        include_title,
+                      );
                       if !path.is_empty() {
                         drop(set_clipboard(path));
                         copied_path.set(true);
@@ -548,7 +790,11 @@ pub(crate) fn editor_header_view(
                             copied_path.set(false);
                           }
                         });
-                        b_copy_path.set_status_flash("已复制页面路径");
+                        b_copy_path.set_status_flash(if include_title {
+                          "已复制完整路径"
+                        } else {
+                          "已复制页面路径"
+                        });
                       }
                     })
                     .child(dynamic(move || {
@@ -559,7 +805,7 @@ pub(crate) fn editor_header_view(
                         mica_icons::copy_icon(p.text_muted_hex)
                       }
                     })),
-                  "复制路径",
+                  "复制路径（Shift+点击 / 右键复制全路径）",
                 )
               }
             })),
@@ -813,11 +1059,173 @@ pub(crate) fn editor_header_view(
         }
       },
     ))
+    .child(when(move || copy_path_menu_open.get(), {
+      let h_menu = header.clone();
+      let b_menu = b_copy_path.clone();
+      move || {
+        let dir_path = format_page_path(
+          &h_menu.workspace_name.get_untracked(),
+          &h_menu.folder_name.get_untracked(),
+          &h_menu.page_title.get_untracked(),
+          false,
+        );
+        let full_path = format_page_path(
+          &h_menu.workspace_name.get_untracked(),
+          &h_menu.folder_name.get_untracked(),
+          &h_menu.page_title.get_untracked(),
+          true,
+        );
+        let dir_val = dir_path.clone();
+        let full_val = full_path.clone();
+        let b_dir = b_menu.clone();
+        let b_full = b_menu.clone();
+        let p = palette(dark_mode.get());
+        overlay()
+          .anchor(&copy_path_btn_ref)
+          .placement(Placement::Bottom)
+          .align(Align::Start)
+          .offset(px(4.0))
+          .margin(px(8.0))
+          .on_press_outside(move |_: &Point<Points>| copy_path_menu_open.set(false))
+          .on_cancel(move || copy_path_menu_open.set(false))
+          .child(
+            view()
+              .test_id("ed-copy-path-menu")
+              .w(px(272.0))
+              .p_1()
+              .gap(px(2.0))
+              .rounded(px(8.0))
+              .border_1()
+              .border_color(p.border_normal)
+              .bg(p.surface_overlay)
+              .shadow_md()
+              .child(
+                button()
+                  .test_id("ed-copy-path-dir")
+                  .w_full()
+                  .px(px(10.0))
+                  .py(px(6.0))
+                  .rounded(px(6.0))
+                  .gap(px(2.0))
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    copy_path_menu_open.set(false);
+                    if !dir_val.is_empty() {
+                      drop(set_clipboard(dir_val.clone()));
+                      copied_path.set(true);
+                      let next_gen = copied_path_gen.get_untracked().wrapping_add(1);
+                      copied_path_gen.set(next_gen);
+                      spawn(async move {
+                        timer(std::time::Duration::from_millis(1600)).await;
+                        if copied_path_gen.get_untracked() == next_gen {
+                          copied_path.set(false);
+                        }
+                      });
+                      b_dir.set_status_flash("已复制页面路径");
+                    }
+                  })
+                  .child(
+                    view()
+                      .w_full()
+                      .flex_row()
+                      .items_center()
+                      .justify_between()
+                      .child(
+                        text("复制所在路径")
+                          .text_size(px(12.5))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(p.text_primary),
+                      )
+                      .child(text("单击").text_size(px(11.0)).text_color(p.text_faint)),
+                  )
+                  .child(
+                    text(dir_path)
+                      .w_full()
+                      .text_size(px(11.5))
+                      .text_color(p.text_muted)
+                      .truncate(),
+                  ),
+              )
+              .child(
+                button()
+                  .test_id("ed-copy-path-full")
+                  .w_full()
+                  .px(px(10.0))
+                  .py(px(6.0))
+                  .rounded(px(6.0))
+                  .gap(px(2.0))
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    copy_path_menu_open.set(false);
+                    if !full_val.is_empty() {
+                      drop(set_clipboard(full_val.clone()));
+                      copied_path.set(true);
+                      let next_gen = copied_path_gen.get_untracked().wrapping_add(1);
+                      copied_path_gen.set(next_gen);
+                      spawn(async move {
+                        timer(std::time::Duration::from_millis(1600)).await;
+                        if copied_path_gen.get_untracked() == next_gen {
+                          copied_path.set(false);
+                        }
+                      });
+                      b_full.set_status_flash("已复制完整路径");
+                    }
+                  })
+                  .child(
+                    view()
+                      .w_full()
+                      .flex_row()
+                      .items_center()
+                      .justify_between()
+                      .child(
+                        text("复制完整路径")
+                          .text_size(px(12.5))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(p.text_primary),
+                      )
+                      .child(
+                        text("Shift+单击")
+                          .text_size(px(11.0))
+                          .text_color(p.text_faint),
+                      ),
+                  )
+                  .child(
+                    text(full_path)
+                      .w_full()
+                      .text_size(px(11.5))
+                      .text_color(p.text_muted)
+                      .truncate(),
+                  ),
+              ),
+          )
+      }
+    }))
 }
 
 #[cfg(test)]
 mod tests {
-  use super::format_sync_status_tooltip;
+  use super::{format_page_path, format_sync_status_tooltip};
+
+  #[test]
+  fn format_page_path_supports_directory_and_full_paths() {
+    assert_eq!(format_page_path("test", "", "项目周报", false), "test");
+    assert_eq!(
+      format_page_path("test", "", "项目周报", true),
+      "test/项目周报"
+    );
+    assert_eq!(
+      format_page_path("test", "研发 > 架构文档", "同步协议", false),
+      "test/研发/架构文档"
+    );
+    assert_eq!(
+      format_page_path("test", "研发 > 架构文档", "同步协议", true),
+      "test/研发/架构文档/同步协议"
+    );
+    assert_eq!(
+      format_page_path("test", "研发", "  ", true),
+      "test/研发/新页面"
+    );
+  }
 
   #[test]
   fn sync_status_tooltip_formats_cloud_and_local_states() {

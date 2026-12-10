@@ -191,8 +191,8 @@ pub(crate) fn page_more_menu_view(
   let page_link_view_id = header.page_link_view_id;
   let ws_name_sig = header.workspace_name;
   let folder_name_sig = header.folder_name;
+  let page_title_sig = header.page_title;
   let is_compact = compact.get_untracked();
-
   let mut menu = view()
     .test_id("page-more-menu")
     .w(px(220.0))
@@ -226,6 +226,7 @@ pub(crate) fn page_more_menu_view(
   if is_compact {
     let br_link = bridge.clone();
     let br_path = bridge.clone();
+    let br_full_path = bridge.clone();
     menu = menu
       .child(menu_row(
         "page-menu-board",
@@ -254,20 +255,33 @@ pub(crate) fn page_more_menu_view(
         "复制页面路径",
         dark_mode,
         move || {
-          let mut segs: Vec<String> = Vec::new();
-          let ws = ws_name_sig.get_untracked();
-          if !ws.trim().is_empty() {
-            segs.push(ws.trim().to_string());
-          }
-          for part in folder_name_sig.get_untracked().split(" > ") {
-            let p = part.trim();
-            if !p.is_empty() {
-              segs.push(p.to_string());
-            }
-          }
-          if !segs.is_empty() {
-            drop(set_clipboard(segs.join("/")));
+          let path = crate::editor_header::format_page_path(
+            &ws_name_sig.get_untracked(),
+            &folder_name_sig.get_untracked(),
+            &page_title_sig.get_untracked(),
+            false,
+          );
+          if !path.is_empty() {
+            drop(set_clipboard(path));
             br_path.set_status_flash("已复制页面路径");
+          }
+          page_menu_open.set(false);
+        },
+      ))
+      .child(menu_row(
+        "page-menu-copy-full-path",
+        "复制完整路径",
+        dark_mode,
+        move || {
+          let path = crate::editor_header::format_page_path(
+            &ws_name_sig.get_untracked(),
+            &folder_name_sig.get_untracked(),
+            &page_title_sig.get_untracked(),
+            true,
+          );
+          if !path.is_empty() {
+            drop(set_clipboard(path));
+            br_full_path.set_status_flash("已复制完整路径");
           }
           page_menu_open.set(false);
         },

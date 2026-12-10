@@ -14,7 +14,7 @@
 
 ### 应用顶栏、应用菜单与多标签页
 - **`CAP-11-01` 无边框 34px 统一顶栏、桌面应用图标与 M 应用菜单**：桌面端采用隐藏系统原生标题栏的无边框 34px 顶栏，左上角为 M 图标级联菜单（`文件`/`视图`/`历史`/`帮助` + 关于弹窗与[桌面端]检查更新；Web 端不展示检查更新入口）与侧栏折叠按钮，避开 Windows/macOS 系统窗口控制按钮区；Windows 可执行文件内嵌多尺寸（16–256px）整数资源 ID `1`（`RT_GROUP_ICON`）图标，保证任务栏、Alt+Tab、快捷方式与安装程序一致显示 Mica 标志。
-- **`CAP-11-02` 浏览器式多标签页**：支持单标签上限 50 步前进/后退历史、标签最大宽 `200px` 横向滚动、关闭 `×` 仅悬停或激活显示且单标签时隐藏、关闭后聚焦右邻、`+` 弹出「新建页面 / 打开已有页面…」、重启持久恢复 `openTabs`、快捷键 `Mod+N`/`Mod+T`/`Mod+W`/`Mod+Tab`/`Mod+Shift+Tab`。
+- **`CAP-11-02` 浏览器式多标签页**：支持单标签上限 50 步前进/后退历史、标签最大宽 `200px` 弹性省略（`flex_shrink(1)` + `min_w(0)` + `overflow_hidden` + 末尾 `…` 与悬停 Tooltip 看全称，绝不溢出遮挡 `+` 按钮）、关闭 `×` 仅悬停或激活显示且单标签时隐藏、关闭后聚焦右邻、`+` 弹出「新建页面 / 打开已有页面…」、重启持久恢复 `openTabs`、快捷键 `Mod+N`/`Mod+T`/`Mod+W`/`Mod+Tab`/`Mod+Shift+Tab`。
   - 页面移入回收站时，立即关闭显示该页的所有标签，并从其他标签的前进、后退历史移除该页。删除当前页后显示右邻标签，没有右邻则显示左邻。删掉最后一个打开的页面时卸载正文编辑器并显示起始页。
   - 从侧栏删除单页、批量删除、删除含已打开页面的文件夹，以及收到其他客户端的删除通知，均遵守同一规则。
 
@@ -64,6 +64,7 @@
 ## 演进记录
 
 - **2026-12-07**（#204，`CAP-11-04`）：修复云端工作区右键「创建副本」仅写入本地 SQLite 缓存而未请求服务端导致副本在下次同步/刷新后消失的问题——在 `mica-client` 新增 `CloudConnector::clone_view` 调用 `POST /api/workspaces/{ws}/views/{view}/clone`，桌面/Web 壳通过 `CloudSessionHandles::clone_cloud_view`（含 `ViewOpGuard` 与代际归属校验）落库服务端、同步刷新目录树并定位打开新副本，补充协议与解析单元测试 `clone_view_posts_to_clone_endpoint_and_parses_report`。
+- **2026-12-10**（`CAP-11-02`）：修复长页面名称溢出顶部标签页并盖住 `+` 按钮的问题——为标签容器、标签按钮与标题文本补齐 `flex_shrink(1.0)` + `min_w(0)` + `overflow_hidden()`（因 `nsh` 默认 `flex_shrink = 0`）并挂载 `with_shrinkable_tooltip` 悬停查看完整标题，新增无头几何回归测试 `regression_long_title_tab_truncates_copy_path_dual_mode_and_breadcrumb_rename`。
 - **2026-12-04** 加入 Windows 扩展标签、侧栏和七列笔记日历示例。页签持久化仅保留贡献身份和导航字段，页面摘要每次打开时重新查询。[示例源码](../../examples/plugins/calendar/src/lib.rs)
 
 - **2026-11-23**：沉淀应用外壳、多标签页、目录树 30/40/30 拖拽、多选与子树回收站规格。
