@@ -1267,7 +1267,7 @@ pub fn editor_view(
     inner_drag_hit,
     last_pointer_is_touch,
     touch_selection_active,
-    touch_tap_tracker,
+    touch_tap_tracker: touch_tap_tracker.clone(),
     touch_long_press_drag: touch_long_press_drag.clone(),
   };
 
@@ -1791,8 +1791,12 @@ pub fn editor_view(
                 crate::editor_keys::ensure_active_caret(&br_sink_focus);
               }
             })
-            .on_blur(move || {
-              editor_focused.set(false);
+            .on_blur({
+              let tap_tracker_blur = touch_tap_tracker.clone();
+              move || {
+                editor_focused.set(false);
+                tap_tracker_blur.borrow_mut().reset();
+              }
             })
             .on_change(move |text: &str| {
               if copied_link.get_untracked() {

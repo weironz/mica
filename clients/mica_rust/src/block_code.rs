@@ -444,6 +444,10 @@ pub(crate) fn render_code_block_view(
     let touch_lp_drag_code = env.touch_long_press_drag.clone();
     let tap_tracker_code_down = env.touch_tap_tracker.clone();
     let tap_tracker_code_press = env.touch_tap_tracker.clone();
+    let tap_tracker_code_unmount = env.touch_tap_tracker.clone();
+    cleanup(move || {
+      tap_tracker_code_unmount.borrow_mut().reset();
+    });
     let pending_code_touch_tap: Rc<RefCell<Option<crate::touch_selection::PendingTouchTap>>> =
       Rc::new(RefCell::new(None));
     let pending_code_touch_down = pending_code_touch_tap.clone();
