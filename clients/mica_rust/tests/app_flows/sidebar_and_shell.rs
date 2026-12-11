@@ -1756,3 +1756,249 @@ fn regression_sidebar_drag_slot_receiving_zone_and_dwell_expand() {
     .wait_for_gone("id:sidebar-drag-slot", Duration::from_millis(600))
     .unwrap();
 }
+
+// Phase 2 overview grid: skeuomorphic folder cards show item counts, dragging a
+// document card mounts the miniature paper ghost + rounded gray slot, dropping
+// onto a folder pocket moves the page into the folder (updating count 1 -> 2),
+// and dragging between sibling cards reorders them inside the folder.
+#[test]
+fn regression_overview_skeuomorphic_folder_card_drag_reorder_and_drop_into() {
+  use nsh_core::{
+    EventKind, EventPayload, MouseButton, MouseEvent, PressEvent, geometry::point,
+    keymap::Modifiers,
+  };
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Create a root sibling page (`新页面`) beside root folder (`知识库`).
+  app.press("id:sidebar-root-drop-zone").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:sidebar-row-1").unwrap();
+  app.settle();
+
+  // Double-click `知识库` (`sidebar-row-0`) to open folder overview, then go to root (`全部页面`).
+  let folder_nav = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("sidebar-row-0"))
+    .expect("知识库 row");
+  let f_local = point(px(40.0), px(folder_nav.bounds.size.height.0 * 0.5));
+  let f_page = point(
+    folder_nav.bounds.origin.x + f_local.x,
+    folder_nav.bounds.origin.y + f_local.y,
+  );
+  for clicks in [1, 2] {
+    app.engine().control().dispatch_event(
+      folder_nav.id,
+      EventKind::Press,
+      EventPayload::Press(PressEvent {
+        position: f_local,
+        page_position: f_page,
+        modifiers: Modifiers::default(),
+        clicks,
+      }),
+    );
+    app.settle();
+  }
+  app.wait_for("id:overview-pane").unwrap();
+  app.press("id:overview-crumb-0").unwrap();
+  app.wait_for("id:overview-card-grid").unwrap();
+  app.wait_for("id:overview-folder-label-0").unwrap();
+  app.wait_for("1 项").unwrap();
+  app.wait_for("id:overview-card-1").unwrap();
+  app.settle();
+
+  let find_node = |app: &Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("{tid} must exist in layout tree"))
+  };
+  let grid = find_node(&app, "overview-card-grid");
+  let folder_card = find_node(&app, "overview-card-0");
+  let doc_card = find_node(&app, "overview-card-1");
+
+  let start_local = point(
+    px(doc_card.bounds.size.width.0 * 0.5),
+    px(doc_card.bounds.size.height.0 * 0.5),
+  );
+  let start_page = point(
+    doc_card.bounds.origin.x + start_local.x,
+    doc_card.bounds.origin.y + start_local.y,
+  );
+  let lift_page = point(start_page.x - px(10.0), start_page.y);
+  let lift_grid_local = point(
+    lift_page.x - grid.bounds.origin.x,
+    lift_page.y - grid.bounds.origin.y,
+  );
+  let folder_mid_page = point(
+    folder_card.bounds.origin.x + px(folder_card.bounds.size.width.0 * 0.5),
+    folder_card.bounds.origin.y + px(folder_card.bounds.size.height.0 * 0.5),
+  );
+  let folder_mid_grid_local = point(
+    folder_mid_page.x - grid.bounds.origin.x,
+    folder_mid_page.y - grid.bounds.origin.y,
+  );
+
+  // 1. Drag root document card past 4px -> mounts miniature paper ghost + rounded gray slot.
+  let control = app.engine().control();
+  control.dispatch_event(
+    doc_card.id,
+    EventKind::PressDown,
+    EventPayload::Press(PressEvent {
+      position: start_local,
+      page_position: start_page,
+      modifiers: Modifiers::default(),
+      clicks: 1,
+    }),
+  );
+  control.dispatch_event(
+    grid.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      lift_grid_local,
+      lift_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  app.wait_for("id:overview-drag-ghost-doc").unwrap();
+  app.wait_for("id:overview-drag-slot").unwrap();
+
+  // 2. Move over folder card's middle pocket and release -> moves doc into folder (count 1 -> 2).
+  control.dispatch_event(
+    grid.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      folder_mid_grid_local,
+      folder_mid_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  control.dispatch_event(
+    grid.id,
+    EventKind::MouseUp,
+    EventPayload::Mouse(MouseEvent::released(
+      folder_mid_grid_local,
+      folder_mid_page,
+      Modifiers::default(),
+      MouseButton::Left,
+    )),
+  );
+  app.settle();
+  app
+    .wait_for_gone("id:overview-drag-ghost-doc", Duration::from_millis(600))
+    .unwrap();
+  app
+    .wait_for_gone("id:overview-drag-slot", Duration::from_millis(600))
+    .unwrap();
+  app.wait_for("2 项").unwrap();
+  app
+    .wait_for_gone("id:overview-card-1", Duration::from_millis(600))
+    .unwrap();
+
+  // 3. Open the folder card (now containing 2 docs) and drag card 1 before card 0 to reorder.
+  app.press("id:overview-card-0").unwrap();
+  app.wait_for("id:overview-card-0").unwrap();
+  app.wait_for("id:overview-card-1").unwrap();
+  app.settle();
+
+  let title_x_in_grid = |app: &Headless, needle: &str| -> f32 {
+    let g = find_node(app, "overview-card-grid");
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| {
+        n.text.as_ref().is_some_and(|t| t.text.text == needle)
+          && n.bounds.origin.x.0 >= g.bounds.origin.x.0
+          && n.bounds.origin.y.0 >= g.bounds.origin.y.0
+      })
+      .unwrap_or_else(|| panic!("text `{needle}` must appear inside overview-card-grid"))
+      .bounds
+      .origin
+      .x
+      .0
+  };
+  assert!(
+    title_x_in_grid(&app, "欢迎使用 Mica") < title_x_in_grid(&app, "新页面"),
+    "initially 欢迎使用 Mica should be to the left of 新页面"
+  );
+
+  let grid2 = find_node(&app, "overview-card-grid");
+  let card0 = find_node(&app, "overview-card-0");
+  let card1 = find_node(&app, "overview-card-1");
+  let c1_local = point(
+    px(card1.bounds.size.width.0 * 0.5),
+    px(card1.bounds.size.height.0 * 0.5),
+  );
+  let c1_page = point(
+    card1.bounds.origin.x + c1_local.x,
+    card1.bounds.origin.y + c1_local.y,
+  );
+  let c0_left_page = point(
+    card0.bounds.origin.x + px(card0.bounds.size.width.0 * 0.2),
+    card0.bounds.origin.y + px(card0.bounds.size.height.0 * 0.5),
+  );
+  let c0_left_grid = point(
+    c0_left_page.x - grid2.bounds.origin.x,
+    c0_left_page.y - grid2.bounds.origin.y,
+  );
+  let control2 = app.engine().control();
+  control2.dispatch_event(
+    card1.id,
+    EventKind::PressDown,
+    EventPayload::Press(PressEvent {
+      position: c1_local,
+      page_position: c1_page,
+      modifiers: Modifiers::default(),
+      clicks: 1,
+    }),
+  );
+  control2.dispatch_event(
+    grid2.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      c0_left_grid,
+      c0_left_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  control2.dispatch_event(
+    grid2.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      c0_left_grid,
+      c0_left_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  control2.dispatch_event(
+    grid2.id,
+    EventKind::MouseUp,
+    EventPayload::Mouse(MouseEvent::released(
+      c0_left_grid,
+      c0_left_page,
+      Modifiers::default(),
+      MouseButton::Left,
+    )),
+  );
+  app.settle();
+  let x_new = title_x_in_grid(&app, "新页面");
+  let x_welcome = title_x_in_grid(&app, "欢迎使用 Mica");
+  assert!(
+    x_new < x_welcome,
+    "dragging card 1 onto the left half of card 0 must reorder siblings (x_new={x_new}, x_welcome={x_welcome})"
+  );
+}

@@ -54,6 +54,7 @@ mod extension_settings_fields;
 mod extension_themes;
 mod extension_views;
 mod focus_utils;
+pub mod folder_card_grid;
 mod folder_overview;
 pub mod graph_dialog;
 pub mod image_blocks;
@@ -2929,7 +2930,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         });
       })
     },
-    on_reorder_views,
+    on_reorder_views: on_reorder_views.clone(),
     on_toggle_sidebar: (!allow_local)
       .then(|| Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())) as Rc<dyn Fn()>),
   });
@@ -4064,10 +4065,20 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                   },
                 ))
                 .child(when(move || active_mode.get() == MODE_FOLDER, {
-                  let (sel, np) = (on_select_doc.clone(), on_new_page.clone());
+                  let (sel, np, reorder) = (
+                    on_select_doc.clone(),
+                    on_new_page.clone(),
+                    on_reorder_views.clone(),
+                  );
                   let tree_f = tree.clone();
                   move || {
-                    let (sel, tree_f) = (sel.clone(), tree_f.clone());
+                    let (sel, tree_f, reorder_cur, reorder_into) = (
+                      sel.clone(),
+                      tree_f.clone(),
+                      reorder.clone(),
+                      reorder.clone(),
+                    );
+                    let tree_into = tree_f.clone();
                     workspace_views::overview_pane_view(
                       overview_crumbs,
                       overview_items,
@@ -4095,6 +4106,24 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                           np();
                         })
                       },
+                      Rc::new(move |ordered_ids: Vec<Uuid>| {
+                        reorder_cur(overview_folder.get_untracked(), ordered_ids);
+                      }),
+                      Rc::new(move |dragged_id: Uuid, folder_id: Uuid| {
+                        let all_rows = tree_into.borrow().all_live_rows();
+                        if !folder_card_grid::can_move_into_folder(dragged_id, folder_id, &all_rows)
+                        {
+                          return;
+                        }
+                        let existing: Vec<Uuid> = all_rows
+                          .iter()
+                          .filter(|r| r.parent_view_id == Some(folder_id))
+                          .map(|r| r.view_id)
+                          .collect();
+                        let ordered =
+                          tree_dnd::TreeDropPlanner::root_drop_order(&existing, &[dragged_id]);
+                        reorder_into(Some(folder_id), ordered);
+                      }),
                     )
                   }
                 })),

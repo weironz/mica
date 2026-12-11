@@ -6,7 +6,7 @@ use chrono::Utc;
 use mica_client::PageTreeModel;
 use uuid::Uuid;
 
-use crate::workspace_views::OverviewItem;
+use crate::workspace_views::{OverviewChildPeek, OverviewItem};
 
 /// Label of the breadcrumb's root entry (the whole workspace).
 pub(crate) const ROOT_LABEL: &str = "全部页面";
@@ -18,20 +18,35 @@ pub(crate) fn overview_items(tree: &PageTreeModel, folder: Option<Uuid>) -> Vec<
   rows
     .iter()
     .filter(|r| r.parent_view_id == folder)
-    .map(|r| OverviewItem {
-      view_id: r.view_id,
-      object_id: r.object_id,
-      name: r.name.clone(),
-      icon: r.icon.clone(),
-      is_folder: r.is_folder,
-      child_count: rows
-        .iter()
-        .filter(|c| c.parent_view_id == Some(r.view_id))
-        .count(),
-      updated_label: tree
-        .get(r.view_id)
-        .map(|v| crate::settings_view::format_relative_time(v.updated_at, now))
-        .unwrap_or_default(),
+    .map(|r| {
+      let mut child_count = 0usize;
+      let mut preview_children = Vec::new();
+      if r.is_folder {
+        for c in rows.iter().filter(|c| c.parent_view_id == Some(r.view_id)) {
+          child_count += 1;
+          if preview_children.len() < 3 {
+            preview_children.push(OverviewChildPeek {
+              view_id: c.view_id,
+              name: c.name.clone(),
+              icon: c.icon.clone(),
+              is_folder: c.is_folder,
+            });
+          }
+        }
+      }
+      OverviewItem {
+        view_id: r.view_id,
+        object_id: r.object_id,
+        name: r.name.clone(),
+        icon: r.icon.clone(),
+        is_folder: r.is_folder,
+        child_count,
+        updated_label: tree
+          .get(r.view_id)
+          .map(|v| crate::settings_view::format_relative_time(v.updated_at, now))
+          .unwrap_or_default(),
+        preview_children,
+      }
     })
     .collect()
 }

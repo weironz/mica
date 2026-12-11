@@ -767,6 +767,16 @@ fn ws_delete_section(
 // 2. OverviewPane (Breadcrumb + Cards / List Mode + Dashed Leader + Empty State)
 // ============================================================================
 
+/// Lightweight summary of a folder's first few direct children used to draw the
+/// stacked paper preview sheets peeking out of a skeuomorphic folder card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverviewChildPeek {
+  pub view_id: Uuid,
+  pub name: String,
+  pub icon: Option<String>,
+  pub is_folder: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverviewItem {
   pub view_id: Uuid,
@@ -776,6 +786,7 @@ pub struct OverviewItem {
   pub is_folder: bool,
   pub child_count: usize,
   pub updated_label: String,
+  pub preview_children: Vec<OverviewChildPeek>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -790,6 +801,7 @@ pub enum OverviewMode {
 ///
 /// `on_open_item` receives `(id, is_folder)` where `id` is `view_id` for folders
 /// and `object_id` for pages.
+#[allow(clippy::too_many_arguments)]
 pub fn overview_pane_view(
   breadcrumb: Signal<Vec<(Option<Uuid>, String)>>,
   items: Signal<Vec<OverviewItem>>,
@@ -797,9 +809,21 @@ pub fn overview_pane_view(
   on_open_item: Rc<dyn Fn(Uuid, bool)>,
   on_nav_folder: Rc<dyn Fn(Option<Uuid>)>,
   on_new_page: Rc<dyn Fn()>,
+  on_reorder_current: Rc<dyn Fn(Vec<Uuid>)>,
+  on_move_into_folder: Rc<dyn Fn(Uuid, Uuid)>,
 ) -> impl IntoElement {
   let mode = signal(OverviewMode::Cards);
   let pane_width = signal(960.0_f32);
+  let content_width = signal(912.0_f32);
+  let grid_cb = crate::folder_card_grid::OverviewGridCallbacks {
+    on_open_item: on_open_item.clone(),
+    on_reorder_current,
+    on_move_into_folder,
+  };
+
+  let is_empty = computed(move || items.get().is_empty());
+  let show_cards = computed(move || !is_empty.get() && mode.get() == OverviewMode::Cards);
+  let show_list = computed(move || !is_empty.get() && mode.get() == OverviewMode::List);
 
   view()
     .test_id("overview-pane")
@@ -811,6 +835,7 @@ pub fn overview_pane_view(
       let w = f32::from(b.size.width).max(260.0);
       if (pane_width.get_untracked() - w).abs() > 2.0 {
         pane_width.set(w);
+        content_width.set((w - 48.0).max(220.0));
       }
     })
     .child(overview_breadcrumb(breadcrumb, dark_mode, on_nav_folder))
@@ -822,23 +847,34 @@ pub fn overview_pane_view(
           .pb(px(24.0))
           .gap(px(18.0))
           .child(overview_header(mode, dark_mode))
-          .child(dynamic(move || {
-            let list = items.get();
-            let cur_mode = mode.get();
-            let p = palette(dark_mode.get());
-            if list.is_empty() {
-              return overview_empty_state(dark_mode, p, on_new_page.clone()).into_element();
+          .child(when(move || is_empty.get(), {
+            let np = on_new_page.clone();
+            move || {
+              let p = palette(dark_mode.get());
+              overview_empty_state(dark_mode, p, np.clone())
             }
-            let content_w = (pane_width.get() - 48.0).max(220.0);
-            match cur_mode {
-              OverviewMode::Cards => {
-                overview_card_grid(list, content_w, dark_mode, p, on_open_item.clone())
-                  .into_element()
-              }
-              OverviewMode::List => {
-                overview_directory_list(list, content_w, dark_mode, p, on_open_item.clone())
-                  .into_element()
-              }
+          }))
+          .child(when(move || show_cards.get(), {
+            let gcb = grid_cb.clone();
+            move || {
+              crate::folder_card_grid::overview_card_grid_view(
+                items,
+                content_width,
+                dark_mode,
+                gcb.clone(),
+              )
+            }
+          }))
+          .child(when(move || show_list.get(), {
+            let open_cb = on_open_item.clone();
+            move || {
+              let open_inner = open_cb.clone();
+              dynamic(move || {
+                let list = items.get();
+                let p = palette(dark_mode.get());
+                let content_w = (pane_width.get() - 48.0).max(220.0);
+                overview_directory_list(list, content_w, dark_mode, p, open_inner.clone())
+              })
             }
           })),
       ),
@@ -987,101 +1023,6 @@ fn mode_toggle_btn(
     })
     .on_press(on_press)
     .child(icon)
-}
-
-fn overview_card_grid(
-  items: Vec<OverviewItem>,
-  width: f32,
-  dark_mode: Signal<bool>,
-  p: MicaPalette,
-  on_open_item: Rc<dyn Fn(Uuid, bool)>,
-) -> impl IntoElement {
-  let columns = if width >= 720.0 {
-    3
-  } else if width >= 460.0 {
-    2
-  } else {
-    1
-  };
-  let card_w = ((width - 12.0 * (columns as f32 - 1.0)) / columns as f32)
-    .floor()
-    .max(180.0);
-
-  let mut grid = view().w_full().flex_row().flex_wrap().gap(px(12.0));
-  for (i, item) in items.into_iter().enumerate() {
-    let open = on_open_item.clone();
-    let target_id = if item.is_folder {
-      item.view_id
-    } else {
-      item.object_id
-    };
-    let is_folder = item.is_folder;
-    let meta = if !item.updated_label.is_empty() {
-      item.updated_label.clone()
-    } else if is_folder {
-      format!("{} 项", item.child_count)
-    } else {
-      String::new()
-    };
-
-    let has_meta = !meta.is_empty();
-    let mut card_row = view()
-      .w_full()
-      .flex_row()
-      .items_center()
-      .gap(px(12.0))
-      .child(item_glyph(&item, p, 20.0))
-      .child(
-        view()
-          .flex_1()
-          .min_w(px(0.0))
-          .gap(px(2.0))
-          .child(
-            text(item.name.clone())
-              .text_size(px(14.0))
-              .font_weight(FontWeight::MEDIUM)
-              .text_color(p.text_primary)
-              .truncate(),
-          )
-          .child(when(move || has_meta, {
-            let meta_s = meta.clone();
-            move || {
-              text(meta_s.clone())
-                .text_size(px(12.0))
-                .text_color(p.text_faint)
-                .truncate()
-            }
-          })),
-      );
-
-    if is_folder {
-      card_row = card_row.child(
-        text(format!("{}", item.child_count))
-          .text_size(px(12.0))
-          .text_color(p.text_faint),
-      );
-    }
-
-    grid = grid.child(
-      button()
-        .test_id(&format!("overview-card-{i}"))
-        .accessibility_label(item.name)
-        .w(px(card_w))
-        .px(px(16.0))
-        .py(px(14.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(p.border_subtle)
-        .bg(p.surface_base)
-        .hover(move |s| {
-          let pal = palette(dark_mode.get_untracked());
-          s.border_color(pal.border_strong).bg(pal.surface_hover)
-        })
-        .on_press(move || open(target_id, is_folder))
-        .child(card_row),
-    );
-  }
-  grid
 }
 
 fn overview_directory_list(
