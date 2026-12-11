@@ -699,6 +699,8 @@ fn render_prose_block_view(
   let font_family = if font_family == "theme" {
     theme_fonts = crate::extension_themes::font_stack(kind == "heading");
     theme_fonts.as_str()
+  } else if font_family == "monospace" {
+    crate::mica_theme::CODE_MONO_FONT_FAMILY
   } else {
     font_family
   };
@@ -1906,7 +1908,8 @@ pub(crate) fn render_inline_span(
   }
   if run.code {
     t = t
-      .text_size(px((font_px - 1.5).max(12.0)))
+      .text_size(px((font_px - 1.0).max(12.5)))
+      .font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY)
       .text_color(move || palette(dark_mode.get()).inline_code_ink)
       .bg(move || palette(dark_mode.get()).inline_code_bg);
   } else if run.math {
@@ -2626,9 +2629,9 @@ pub fn render_lightbox_modal(
                           .h_full()
                           .multiline(true)
                           .default_value(se)
-                          .text_size(px(13.0))
-                          .line_height(px(20.0))
-                          .font_family("monospace")
+                          .text_size(px(13.5))
+                          .line_height(px(21.0))
+                          .font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY)
                           .text_color(move || palette(dark_mode.get()).text_primary)
                           .bg(move || palette(dark_mode.get()).code_bg)
                           .border(px(0.0))

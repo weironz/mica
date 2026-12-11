@@ -62,8 +62,6 @@ const BOTTOM_ADD_GAP_PX: f32 = 2.0;
 const BOTTOM_ADD_H_PX: f32 = 10.0;
 const PROSE_STANDARD_MT_PX: f32 = 3.0;
 const PROSE_STANDARD_MB_PX: f32 = 4.0;
-const CELL_FONT_PX: f32 = 13.5;
-const CELL_LINE_H_PX: f32 = 21.0;
 const MAX_TABLE_WIDTH_FACTOR: f32 = 4.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1689,11 +1687,18 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   let layout_rev = signal(0u64);
   let cell_layout: Rc<RefCell<(Vec<TextLine>, Bounds<Points>)>> =
     Rc::new(RefCell::new((Vec::new(), Bounds::default())));
-  let cell_font = if is_header {
-    "600 13.5px sans-serif"
-  } else {
-    "400 13.5px sans-serif"
-  };
+  let (cell_font_px, cell_line_h, cell_family) = crate::mica_theme::editor_table_typography();
+  let cell_font: Rc<str> = format!(
+    "{} {cell_font_px}px {cell_family}",
+    if is_header { 600 } else { 400 }
+  )
+  .into();
+  let cell_font_resolve = cell_font.clone();
+  let cell_font_caret = cell_font.clone();
+  let cell_font_hit = cell_font.clone();
+  let cell_font_link = cell_font.clone();
+  let cell_font_sel = cell_font;
+  let cell_family_render: Rc<str> = cell_family.into();
 
   let bid_chk = block_id.clone();
   let bid_sel_chk = block_id.clone();
@@ -1717,7 +1722,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   // Helper: borrow native `EventKind::TextLayout` lines when usable, or
   // synthesize exact wrapped lines via `text_measurer` so clicking/dragging
   // works cleanly even before `TextLayout` arrives.
-  let resolve_cell_lines =
+  let resolve_cell_lines = Rc::new(
     move |lines: &[TextLine], frame: Bounds<Points>, txt: &str| -> Vec<TextLine> {
       if lines_usable_for_text(lines, txt) {
         return lines.to_vec();
@@ -1729,10 +1734,15 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
         (col_w - 24.0).max(40.0)
       };
       let measurer = text_measurer();
-      synthesize_wrapped_lines(txt, wrap_w, cell_font, CELL_LINE_H_PX, &|f, s| {
+      synthesize_wrapped_lines(txt, wrap_w, &cell_font_resolve, cell_line_h, &|f, s| {
         measurer(f, s)
       })
-    };
+    },
+  );
+  let resolve_caret = resolve_cell_lines.clone();
+  let resolve_hit = resolve_cell_lines.clone();
+  let resolve_link = resolve_cell_lines.clone();
+  let resolve_sel = resolve_cell_lines;
 
   // Compute live caret `(x, y, h)` inside the cell text container from real `TextLayout`.
   let cl_caret = cell_layout.clone();
@@ -1744,10 +1754,10 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
     let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
       Cow::Borrowed(raw_lines.as_slice())
     } else {
-      Cow::Owned(resolve_cell_lines(raw_lines, frame, &txt))
+      Cow::Owned(resolve_caret(raw_lines, frame, &txt))
     };
     let measurer = text_measurer();
-    caret_rect_for_offset(&lines, end_u16, cell_font, CELL_LINE_H_PX, &|f, s| {
+    caret_rect_for_offset(&lines, end_u16, &cell_font_caret, cell_line_h, &|f, s| {
       measurer(f, s)
     })
   });
@@ -1764,7 +1774,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
         Cow::Borrowed(raw_lines.as_slice())
       } else {
-        Cow::Owned(resolve_cell_lines(raw_lines, frame, &txt))
+        Cow::Owned(resolve_hit(raw_lines, frame, &txt))
       };
       let origin_x = if frame.size.width.0 > 0.5 {
         frame.origin.x.0
@@ -1779,7 +1789,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       let lx = (local_x - origin_x).max(0.0);
       let ly = (local_y - origin_y).max(0.0);
       let measurer = text_measurer();
-      offset_at_point(&lines, lx, ly, cell_font, &|f, s| measurer(f, s)).min(max_off)
+      offset_at_point(&lines, lx, ly, &cell_font_hit, &|f, s| measurer(f, s)).min(max_off)
     }
   };
 
@@ -1798,7 +1808,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
         Cow::Borrowed(raw_lines.as_slice())
       } else {
-        Cow::Owned(resolve_cell_lines(raw_lines, frame, &txt))
+        Cow::Owned(resolve_link(raw_lines, frame, &txt))
       };
       let origin_x = if frame.size.width.0 > 0.5 {
         frame.origin.x.0
@@ -1819,8 +1829,8 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
         &marks,
         lx,
         ly,
-        cell_font,
-        CELL_LINE_H_PX,
+        &cell_font_link,
+        cell_line_h,
         &|f, s| measurer(f, s),
       )
     }
@@ -1872,9 +1882,10 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
 
       let mut t = text("")
         .w_full()
-        .min_h(px(CELL_LINE_H_PX))
-        .text_size(px(CELL_FONT_PX))
-        .line_height(px(CELL_LINE_H_PX))
+        .min_h(px(cell_line_h))
+        .text_size(px(cell_font_px))
+        .line_height(px(cell_line_h))
+        .font_family(cell_family_render.to_string())
         .font_weight(if is_header {
           FontWeight::SEMIBOLD
         } else {
@@ -1906,7 +1917,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
         t = t.child(text("\u{200B}"));
       } else {
         for run in runs {
-          t = t.child(render_inline_span(run, CELL_FONT_PX, dark_mode));
+          t = t.child(render_inline_span(run, cell_font_px, dark_mode));
         }
       }
       t
@@ -1916,6 +1927,8 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       move || is_active.get(),
       move || {
         let cl_ov = cl_sel.clone();
+        let resolve_sel_inner = resolve_sel.clone();
+        let cell_font_sel_inner = cell_font_sel.clone();
         view()
           .absolute()
           .inset_0()
@@ -1936,15 +1949,15 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
               let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
                 Cow::Borrowed(raw_lines.as_slice())
               } else {
-                Cow::Owned(resolve_cell_lines(raw_lines, frame, &txt))
+                Cow::Owned(resolve_sel_inner(raw_lines, frame, &txt))
               };
               let measurer = text_measurer();
               let rects = selection_rects_for_range(
                 &lines,
                 s.min(e),
                 s.max(e),
-                cell_font,
-                CELL_LINE_H_PX,
+                &cell_font_sel_inner,
+                cell_line_h,
                 &|f, txt| measurer(f, txt),
               );
               for (rx, ry, rw, rh) in rects {

@@ -44,6 +44,50 @@ impl UiAppearance {
   }
 }
 
+/// Cross-platform modern monospace font stack so Web browsers on Chinese
+/// Windows never fall back to thin/small `NSimSun` for generic `monospace`.
+pub const CODE_MONO_FONT_FAMILY: &str = "ui-monospace, \"Cascadia Mono\", \"Cascadia Code\", \"JetBrains Mono\", \"SF Mono\", Consolas, Menlo, \"PingFang SC\", \"Microsoft YaHei\", monospace";
+
+/// Cross-platform body sans-serif font stack matching `block_typography`.
+pub const BODY_SANS_FONT_FAMILY: &str =
+  "system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif";
+
+/// Resolve `(code_font_px, code_line_h)` from ambient `UiAppearance` so code
+/// blocks track editor font size and zoom consistently on Desktop and Web.
+pub fn editor_code_typography() -> (f32, f32) {
+  let base_px = use_context::<UiAppearance>()
+    .map(|a| a.editor_font_px.get() as f32 * a.editor_zoom_factor())
+    .unwrap_or(16.0);
+  let size = (base_px - 1.5).clamp(12.5, 24.0);
+  let line_h = (size * 1.55).round();
+  (size, line_h)
+}
+
+/// Resolve `(cell_font_px, cell_line_h, font_family)` from ambient `UiAppearance`
+/// so table cells stay visually consistent with body prose on Desktop and Web.
+pub fn editor_table_typography() -> (f32, f32, String) {
+  let (base_px, family) = use_context::<UiAppearance>()
+    .map(|a| {
+      (
+        a.editor_font_px.get() as f32 * a.editor_zoom_factor(),
+        a.editor_font_family.get(),
+      )
+    })
+    .unwrap_or((16.0, ""));
+  let size = (base_px - 1.0).clamp(13.0, 24.0);
+  let line_h = (size * 1.52).round();
+  let fam = if family == "theme" {
+    crate::extension_themes::font_stack(false)
+  } else if family.trim().is_empty() {
+    BODY_SANS_FONT_FAMILY.to_string()
+  } else if family == "monospace" {
+    CODE_MONO_FONT_FAMILY.to_string()
+  } else {
+    family.to_string()
+  };
+  (size, line_h, fam)
+}
+
 /// Read ambient UI scale factor (`1.0` fallback when no context is mounted).
 pub fn ui_scale_factor() -> f32 {
   use_context::<UiAppearance>()
@@ -387,5 +431,26 @@ pub(crate) fn apply_extension_tokens(file: Option<&mica_client::plugins::wire::T
   }
   if let Ok(tokens) = nsh_base::tokens_of(Some(&json.to_string())) {
     set_tokens(tokens);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn cross_platform_code_and_table_typography_defaults() {
+    let rt = nsh_core::element::Runtime::default();
+    let _g = rt.enter();
+    assert!(CODE_MONO_FONT_FAMILY.starts_with("ui-monospace,"));
+    assert!(CODE_MONO_FONT_FAMILY.contains("Consolas"));
+    assert!(CODE_MONO_FONT_FAMILY.contains("Microsoft YaHei"));
+    let (code_px, code_lh) = editor_code_typography();
+    assert!((code_px - 14.5).abs() < 0.01);
+    assert!((code_lh - 22.0).abs() < 0.01);
+    let (tbl_px, tbl_lh, tbl_fam) = editor_table_typography();
+    assert!((tbl_px - 15.0).abs() < 0.01);
+    assert!((tbl_lh - 23.0).abs() < 0.01);
+    assert_eq!(tbl_fam, BODY_SANS_FONT_FAMILY);
   }
 }

@@ -201,8 +201,15 @@ pub(crate) fn render_code_block_view(
   let br_title = bridge.clone();
   let br_del = bridge.clone();
 
-  let code_font = "14px monospace";
-  let code_line_h = 22.0_f32;
+  let (code_font_px, code_line_h) = crate::mica_theme::editor_code_typography();
+  let code_font: Rc<str> = format!(
+    "{code_font_px}px {}",
+    crate::mica_theme::CODE_MONO_FONT_FAMILY
+  )
+  .into();
+  let code_font_hit = code_font.clone();
+  let code_font_sel = code_font.clone();
+  let code_font_tl = code_font;
 
   let gap_bridge_prev = bridge.clone();
   let preceded_by_code = computed(move || {
@@ -271,34 +278,41 @@ pub(crate) fn render_code_block_view(
 
     let code_page_w = env.page_width;
     let code_sel_page_w = env.page_width;
-    let hit_code_offset = move |layouts_ref: &Rc<RefCell<VisibleLayoutCache>>,
-                                bid: &str,
-                                block_text: &str,
-                                meas: &TextMeasureFn,
-                                lx: f32,
-                                ly: f32|
-          -> u32 {
-      let cache = layouts_ref.borrow();
-      let eff = code_page_w.get_untracked();
-      let fallback_w = if live_wrap.get_untracked() {
-        if crate::page_width::is_full_width(eff) {
-          820.0
+    let hit_code_offset = Rc::new(
+      move |layouts_ref: &Rc<RefCell<VisibleLayoutCache>>,
+            bid: &str,
+            block_text: &str,
+            meas: &TextMeasureFn,
+            lx: f32,
+            ly: f32|
+            -> u32 {
+        let cache = layouts_ref.borrow();
+        let eff = code_page_w.get_untracked();
+        let fallback_w = if live_wrap.get_untracked() {
+          if crate::page_width::is_full_width(eff) {
+            820.0
+          } else {
+            (eff - 80.0).max(200.0)
+          }
         } else {
-          (eff - 80.0).max(200.0)
-        }
-      } else {
-        f32::INFINITY
-      };
-      let lines = cache.resolve_lines_cached(
-        bid,
-        block_text,
-        fallback_w,
-        code_font,
-        code_line_h,
-        &|f, t| meas(f, t),
-      );
-      offset_at_point(&lines, lx, ly, code_font, &|f, t| meas(f, t)).min(utf16_len(block_text))
-    };
+          f32::INFINITY
+        };
+        let lines = cache.resolve_lines_cached(
+          bid,
+          block_text,
+          fallback_w,
+          &code_font_hit,
+          code_line_h,
+          &|f, t| meas(f, t),
+        );
+        offset_at_point(&lines, lx, ly, &code_font_hit, &|f, t| meas(f, t))
+          .min(utf16_len(block_text))
+      },
+    );
+    let hit_code_down = hit_code_offset.clone();
+    let hit_code_lp = hit_code_offset.clone();
+    let hit_code_press = hit_code_offset.clone();
+    let hit_code_move = hit_code_offset;
 
     view()
       .element_ref(&text_ref)
@@ -356,7 +370,7 @@ pub(crate) fn render_code_block_view(
 
         let text_click = live_src.get_untracked();
         let text_u16_len = utf16_len(&text_click);
-        let off = hit_code_offset(
+        let off = hit_code_down(
           &layouts_click,
           &bid_click,
           &text_click,
@@ -404,7 +418,7 @@ pub(crate) fn render_code_block_view(
         marquee_origin_page.set(None);
         drag_anchor.set(None);
         let text_code_lp = live_src.get_untracked();
-        let off = hit_code_offset(
+        let off = hit_code_lp(
           &layouts_code_lp,
           &bid_code_lp,
           &text_code_lp,
@@ -437,7 +451,7 @@ pub(crate) fn render_code_block_view(
 
           let text_click = live_src.get_untracked();
           let text_u16_len = utf16_len(&text_click);
-          let off = hit_code_offset(
+          let off = hit_code_press(
             &layouts_press,
             &bid_press,
             &text_click,
@@ -495,7 +509,7 @@ pub(crate) fn render_code_block_view(
         inner_drag_hit_code.set(Some((e.page_position.x.0, e.page_position.y.0)));
         let idx = live_index(at);
         let text_code_move = live_src.get_untracked();
-        let off = hit_code_offset(
+        let off = hit_code_move(
           &layouts_move,
           &bid_move,
           &text_code_move,
@@ -596,7 +610,7 @@ pub(crate) fn render_code_block_view(
             &bid_sel,
             &code_sel_text,
             fallback_w,
-            code_font,
+            &code_font_sel,
             code_line_h,
             &|f, t| measure_sel(f, t),
           );
@@ -632,7 +646,7 @@ pub(crate) fn render_code_block_view(
                 lines,
                 fm.start,
                 fm.end,
-                code_font,
+                &code_font_sel,
                 code_line_h,
                 &|f, t| measure_sel(f, t),
               ) {
@@ -665,11 +679,14 @@ pub(crate) fn render_code_block_view(
               } else {
                 text_u16_len.max(1)
               };
-              for (rx, ry, rw, rh) in
-                selection_rects_for_range(lines, s_u16, e_u16, code_font, code_line_h, &|f, t| {
-                  measure_sel(f, t)
-                })
-              {
+              for (rx, ry, rw, rh) in selection_rects_for_range(
+                lines,
+                s_u16,
+                e_u16,
+                &code_font_sel,
+                code_line_h,
+                &|f, t| measure_sel(f, t),
+              ) {
                 layer = layer.child(
                   view()
                     .absolute()
@@ -683,10 +700,13 @@ pub(crate) fn render_code_block_view(
               }
             }
             if sel.is_collapsed() && focus_p.node == idx && focused {
-              let (cx, cy, ch) =
-                caret_rect_for_offset(lines, focus_p.offset, code_font, code_line_h, &|f, t| {
-                  measure_sel(f, t)
-                });
+              let (cx, cy, ch) = caret_rect_for_offset(
+                lines,
+                focus_p.offset,
+                &code_font_sel,
+                code_line_h,
+                &|f, t| measure_sel(f, t),
+              );
               if let Some((_, _, comp)) = active_preedit {
                 layer = layer.child(
                   view()
@@ -703,9 +723,9 @@ pub(crate) fn render_code_block_view(
                     .justify_center()
                     .child(
                       text(comp)
-                        .text_size(px(14.0))
+                        .text_size(px(code_font_px))
                         .line_height(px(code_line_h))
-                        .font_family("monospace")
+                        .font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY)
                         .text_color(p.text_primary),
                     ),
                 );
@@ -744,9 +764,9 @@ pub(crate) fn render_code_block_view(
             .pointer_events(PointerEvents::None)
             .child(
               text("输入代码...")
-                .text_size(px(14.0))
+                .text_size(px(code_font_px))
                 .line_height(px(code_line_h))
-                .font_family("monospace")
+                .font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY)
                 .text_color(move || palette(dark_mode.get()).text_ghost),
             )
         },
@@ -757,25 +777,31 @@ pub(crate) fn render_code_block_view(
         let text_render = live_src.get();
         let (lang_hl, _) = live_lang.get();
         let wrap = live_wrap.get();
-        render_highlighted_code_text(&text_render, &lang_hl, wrap, dark_mode).on(
-          EventKind::TextLayout,
-          {
-            let layouts_tl = layouts_l.clone();
-            let bid_tl = bid_l.clone();
-            move |p: &EventPayload| {
-              if let EventPayload::TextLayout(lines) = p
-                && layouts_tl.borrow_mut().update_lines(
-                  &bid_tl,
-                  lines.clone(),
-                  code_font.to_owned(),
-                  code_line_h,
-                )
-              {
-                layout_rev.update(|v| *v = v.wrapping_add(1));
-              }
-            }
-          },
+        render_highlighted_code_text(
+          &text_render,
+          &lang_hl,
+          wrap,
+          code_font_px,
+          code_line_h,
+          dark_mode,
         )
+        .on(EventKind::TextLayout, {
+          let layouts_tl = layouts_l.clone();
+          let bid_tl = bid_l.clone();
+          let cf_tl = code_font_tl.clone();
+          move |p: &EventPayload| {
+            if let EventPayload::TextLayout(lines) = p
+              && layouts_tl.borrow_mut().update_lines(
+                &bid_tl,
+                lines.clone(),
+                cf_tl.to_string(),
+                code_line_h,
+              )
+            {
+              layout_rev.update(|v| *v = v.wrapping_add(1));
+            }
+          }
+        })
       }))
   };
 
@@ -807,9 +833,9 @@ pub(crate) fn render_code_block_view(
                 .collect::<Vec<_>>()
                 .join("\n")
             })
-            .text_size(px(13.0))
+            .text_size(px((code_font_px - 1.0).max(11.5)))
             .line_height(px(code_line_h))
-            .font_family("monospace")
+            .font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY)
             .text_color(move || palette(dark_mode.get()).text_faint),
           )
       },
@@ -1460,13 +1486,15 @@ fn render_highlighted_code_text(
   code: &str,
   lang: &str,
   wrap: bool,
+  font_px: f32,
+  line_h: f32,
   dark_mode: Signal<bool>,
 ) -> Text {
   let p = palette(dark_mode.get());
   let mut root = text("")
-    .text_size(px(14.0))
-    .line_height(px(22.0))
-    .font_family("monospace")
+    .text_size(px(font_px))
+    .line_height(px(line_h))
+    .font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY)
     .text_color(p.text_primary);
   root = if wrap {
     root.w_full().whitespace_normal()

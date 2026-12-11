@@ -17,7 +17,7 @@
 
 use std::{
   cell::RefCell,
-  collections::{BTreeMap, HashMap},
+  collections::{BTreeMap, HashMap, HashSet},
   rc::Rc,
   time::Duration,
 };
@@ -75,6 +75,9 @@ pub struct ImageContext {
   pub toast_host: Option<crate::toast::ToastHost>,
   /// Currently hovered image block ID (preserved across `block_rev` rebuilds such as align cycling).
   pub hovered_block: Signal<Option<String>>,
+  /// Tracks `(workspace_id, doc_id, block_id)` pairs whose local-only images
+  /// have already been queued for silent cloud auto-backfill on Desktop.
+  pub auto_uploaded_blocks: Rc<RefCell<HashSet<(Uuid, Uuid, String)>>>,
 }
 
 impl ImageContext {
@@ -99,6 +102,7 @@ impl ImageContext {
       caption_edit: signal(None),
       toast_host: use_context::<crate::toast::ToastHost>(),
       hovered_block: signal(None),
+      auto_uploaded_blocks: Rc::new(RefCell::new(HashSet::new())),
     }
   }
 
@@ -334,8 +338,12 @@ pub fn resolve_image_block(block: &EditorBlock, ctx: &ImageContext) -> ResolvedI
     }
 
     let external = is_http_url(&u).then(|| u.clone());
+    let local_pasted = (!is_http_url(&u) && !u.starts_with("data:") && !u.starts_with("file://"))
+      .then(|| pasted_image_local_uri(&u))
+      .flatten();
+    let display_uri = local_pasted.unwrap_or_else(|| u.clone());
     return ResolvedImage {
-      display_uri: u.clone(),
+      display_uri,
       link_url: Some(u),
       file_id: None,
       external_url: external,
@@ -545,6 +553,149 @@ pub fn cas_read_blob(key: &str) -> Option<Vec<u8>> {
 #[cfg(target_arch = "wasm32")]
 pub fn cas_read_blob(_key: &str) -> Option<Vec<u8>> {
   None
+}
+
+/// Resolve a bare legacy pasted-image filename (e.g. `img-<uuid>.bmp`) to its
+/// on-device `file:///...` URI when present in Desktop's `pasted-images/` folder.
+#[cfg(not(target_arch = "wasm32"))]
+fn pasted_image_local_uri(raw: &str) -> Option<String> {
+  let trimmed = raw.trim();
+  if trimmed.is_empty()
+    || trimmed.contains('/')
+    || trimmed.contains('\\')
+    || trimmed.contains("..")
+    || trimmed.contains(':')
+  {
+    return None;
+  }
+  #[cfg(target_os = "android")]
+  let base_dir = crate::android::profile_dir().ok()?.join("pasted-images");
+  #[cfg(not(target_os = "android"))]
+  let base_dir = dirs_next::data_local_dir()
+    .map(|d| d.join("mica").join("pasted-images"))
+    .unwrap_or_else(|| std::env::temp_dir().join("mica-pasted-images"));
+  let path = base_dir.join(trimmed);
+  path
+    .is_file()
+    .then(|| crate::clipboard_platform::path_to_file_uri(&path))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn pasted_image_local_uri(_raw: &str) -> Option<String> {
+  None
+}
+
+/// When Desktop opens a cloud-workspace document containing a legacy local-only
+/// image (`file://` pasted image or offline non-UUID CAS blob) that exists on
+/// this device, silently upload it to Mica cloud storage (converting BMP -> PNG
+/// for universal browser compatibility and smaller payloads) and upgrade the
+/// block to a permanent cloud `file_id` UUID so Web and other devices load it.
+#[cfg(not(target_arch = "wasm32"))]
+fn maybe_auto_upload_local_image(
+  bridge: Rc<MicaDocumentBridge>,
+  ctx: ImageContext,
+  block_id: String,
+  resolved: ResolvedImage,
+) {
+  if resolved.is_cloud_stored || resolved.is_external() {
+    return;
+  }
+  if !ctx.is_cloud_signed_in.get_untracked() {
+    return;
+  }
+  let ws_id = ctx.active_workspace_id.get_untracked();
+  let Some(doc_id) = ctx.active_doc.get_untracked() else {
+    return;
+  };
+  if ws_id.is_nil() {
+    return;
+  }
+  let local_bytes_opt = if let Some(fid) = resolved.file_id.as_deref()
+    && Uuid::parse_str(fid).is_err()
+  {
+    cas_read_blob(fid)
+  } else if let Some(path) =
+    crate::clipboard_platform::file_uri_to_local_path(&resolved.display_uri)
+  {
+    std::fs::read(&path).ok()
+  } else {
+    None
+  };
+  let Some(raw_bytes) = local_bytes_opt.filter(|b| !b.is_empty()) else {
+    return;
+  };
+
+  let key = (ws_id, doc_id, block_id.clone());
+  if !ctx.auto_uploaded_blocks.borrow_mut().insert(key.clone()) {
+    return;
+  }
+
+  let (upload_bytes, mime, clean_name) =
+    prepare_cloud_upload_payload(raw_bytes, &resolved.file_name);
+  let ctx_task = ctx.clone();
+  ctx.spawn(async move {
+    let conn_rc = ctx_task.cloud_connector.clone();
+    let mut conn = conn_rc.borrow().clone();
+    let res = with_auto_refresh(&mut conn, |c| {
+      let fname = clean_name.clone();
+      let m = mime.clone();
+      let data = upload_bytes.clone();
+      async move { c.upload_image(ws_id, &fname, &m, &data).await }
+    })
+    .await;
+    match res {
+      Ok((uploaded, _)) => {
+        cas_put_blob_as(&uploaded.file_id, &upload_bytes);
+        if ctx_task.is_cloud_signed_in.get_untracked()
+          && ctx_task.active_workspace_id.get_untracked() == ws_id
+          && ctx_task.active_doc.get_untracked() == Some(doc_id)
+        {
+          bridge.set_image_source_by_id(
+            &block_id,
+            Some(uploaded.file_id),
+            None,
+            Some(uploaded.name),
+          );
+        }
+      }
+      Err(_) => {
+        ctx_task.auto_uploaded_blocks.borrow_mut().remove(&key);
+      }
+    }
+  });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_cloud_upload_payload(raw_bytes: Vec<u8>, raw_name: &str) -> (Vec<u8>, String, String) {
+  let detected_mime = mime_for_image(&raw_bytes, raw_name);
+  if detected_mime == "image/bmp"
+    && let Ok(img) = image::load_from_memory(&raw_bytes)
+  {
+    let mut png_buf = std::io::Cursor::new(Vec::new());
+    if img.write_to(&mut png_buf, image::ImageFormat::Png).is_ok() {
+      let png_bytes = png_buf.into_inner();
+      if !png_bytes.is_empty() {
+        let stem = std::path::Path::new(raw_name)
+          .file_stem()
+          .and_then(|s| s.to_str())
+          .filter(|s| !s.is_empty())
+          .unwrap_or("image");
+        return (png_bytes, "image/png".to_string(), format!("{stem}.png"));
+      }
+    }
+  }
+  let mime = detected_mime.to_string();
+  let clean_name = normalize_image_filename(raw_name, &mime);
+  (raw_bytes, mime, clean_name)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn maybe_auto_upload_local_image(
+  _bridge: Rc<MicaDocumentBridge>,
+  _ctx: ImageContext,
+  _block_id: String,
+  _resolved: ResolvedImage,
+) {
 }
 
 // ── Async Upload, Insert, Replace, Re-host, Copy & Download ──────────────────
@@ -1205,6 +1356,12 @@ pub fn render_image_block_view(
   let bid_is_hov = block_id.clone();
   let is_hovered = move || hovered_sig.get().as_deref() == Some(bid_is_hov.as_str());
   let resolved = resolve_image_block(&block, &img_ctx);
+  maybe_auto_upload_local_image(
+    bridge.clone(),
+    img_ctx.clone(),
+    block_id.clone(),
+    resolved.clone(),
+  );
   let align = block
     .data
     .get("align")
@@ -1414,10 +1571,16 @@ pub fn render_image_block_view(
             load_failed.set(true);
           }),
       )
-      // Graceful broken-image overlay when network/external image fails to load.
+      // Graceful broken-image overlay when network/external/local-only image fails to load.
       .child(when(move || load_failed.get(), {
+        let is_local_only = !resolved.is_cloud_stored
+          && !is_external
+          && !display_uri.is_empty()
+          && !display_uri.starts_with("data:");
         let host_label = if is_external && !fail_host.is_empty() {
           format!("无法加载外链图片（{fail_host}）")
+        } else if is_local_only {
+          "该图片仅保存在原设备本地，请在原桌面端打开此页以自动同步到云端".to_string()
         } else {
           "图片加载失败".to_string()
         };
@@ -2615,5 +2778,26 @@ mod tests {
         )
       );
     });
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn prepare_cloud_upload_payload_converts_legacy_bmp_to_png() {
+    let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([0x25, 0x63, 0xEB, 0xFF]));
+    let mut bmp_bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+      .write_to(&mut bmp_bytes, image::ImageFormat::Bmp)
+      .expect("encode bmp");
+    let raw = bmp_bytes.into_inner();
+    assert!(raw.starts_with(b"BM"));
+
+    let (converted, mime, name) =
+      prepare_cloud_upload_payload(raw, "img-44befc69-c40e-4724-ba4b-e76612ab9060.bmp");
+    assert_eq!(mime, "image/png");
+    assert_eq!(name, "img-44befc69-c40e-4724-ba4b-e76612ab9060.png");
+    assert!(
+      converted.starts_with(b"\x89PNG\r\n\x1a\n"),
+      "converted payload must be a valid PNG"
+    );
   }
 }

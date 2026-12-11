@@ -36,6 +36,12 @@ pub struct EditorHeaderProps {
   pub page_link_view_id: Signal<Option<uuid::Uuid>>,
   pub is_favorite: Signal<bool>,
   pub right_panel_open: Signal<bool>,
+  /// Web-shell only: show `toggle-sidebar-btn` in the page header when the
+  /// left sidebar is collapsed or on narrow viewports (since Web omits the 34px top bar).
+  pub show_sidebar_toggle: Option<Memo<bool>>,
+  pub on_toggle_sidebar: Option<Rc<dyn Fn()>>,
+  /// Web-shell only: show `toggle-right-panel-btn` in the page header right cluster.
+  pub on_toggle_right_panel: Option<Rc<dyn Fn()>>,
   pub on_rename_title: Rc<dyn Fn(String)>,
   pub on_title_focus_change: Option<Rc<dyn Fn(bool)>>,
   pub on_toggle_favorite: Rc<dyn Fn()>,
@@ -457,6 +463,9 @@ pub(crate) fn editor_header_view(
   let h_share = header.clone();
   let h_copy_link_id = header.clone();
   let h_fav = header.clone();
+  let show_sb_toggle = header.show_sidebar_toggle;
+  let on_toggle_sb = header.on_toggle_sidebar.clone();
+  let on_toggle_rp = header.on_toggle_right_panel.clone();
   let b_copy_path = bridge.clone();
   let b_copy_link = bridge;
 
@@ -485,6 +494,37 @@ pub(crate) fn editor_header_view(
             .flex_row()
             .items_center()
             .gap_1()
+            .child(when(
+              move || show_sb_toggle.is_some_and(|m| m.get()) && on_toggle_sb.is_some(),
+              {
+                let toggle = header.on_toggle_sidebar.clone();
+                move || {
+                  let toggle = toggle.clone();
+                  crate::tooltip::with_tooltip(
+                    button()
+                      .test_id("toggle-sidebar-btn")
+                      .accessibility_label("展开侧边栏")
+                      .w(px(28.0))
+                      .h(px(28.0))
+                      .flex_shrink_0()
+                      .items_center()
+                      .justify_center()
+                      .rounded(px(6.0))
+                      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                      .on_press(move || {
+                        crate::tooltip::hide_tooltip();
+                        if let Some(ref f) = toggle {
+                          f();
+                        }
+                      })
+                      .child(dynamic(move || {
+                        mica_icons::sidebar_toggle(palette(dark_mode.get()).text_muted_hex)
+                      })),
+                    "展开侧边栏",
+                  )
+                }
+              },
+            ))
             .child(
               view()
                 .test_id("ed-breadcrumb-selectable")
@@ -1025,6 +1065,60 @@ pub(crate) fn editor_header_view(
               page_menu_open,
               move || page_menu_open.set(!page_menu_open.get_untracked()),
               mica_icons::more_dots,
+            ))
+            .child(when(
+              {
+                let has_rp = on_toggle_rp.is_some();
+                move || has_rp
+              },
+              move || {
+                let toggle = on_toggle_rp.clone();
+                crate::tooltip::with_dynamic_tooltip(
+                  button()
+                    .test_id("toggle-right-panel-btn")
+                    .accessibility_label("页面大纲与信息")
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .bg(move || {
+                      if right_open.get() {
+                        palette(dark_mode.get()).surface_hover
+                      } else {
+                        nsh_core::color::Rgba {
+                          r: 0.0,
+                          g: 0.0,
+                          b: 0.0,
+                          a: 0.0,
+                        }
+                      }
+                    })
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || {
+                      crate::tooltip::hide_tooltip();
+                      if let Some(ref f) = toggle {
+                        f();
+                      }
+                    })
+                    .child(dynamic(move || {
+                      let p = palette(dark_mode.get());
+                      let hex = if right_open.get() {
+                        p.text_primary_hex
+                      } else {
+                        p.text_muted_hex
+                      };
+                      mica_icons::sidebar_toggle_right(hex)
+                    })),
+                  move || {
+                    if right_open.get_untracked() {
+                      "折叠右侧边栏"
+                    } else {
+                      "展开右侧边栏"
+                    }
+                  },
+                )
+              },
             )),
         ),
     )

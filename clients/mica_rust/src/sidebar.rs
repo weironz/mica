@@ -89,6 +89,9 @@ pub struct SidebarCallbacks {
   pub on_transfer_copy: Rc<dyn Fn(Vec<Uuid>)>,
   pub on_batch_trash: Rc<dyn Fn(Vec<Uuid>)>,
   pub on_reorder_views: Rc<dyn Fn(Option<Uuid>, Vec<Uuid>)>,
+  /// Optional sidebar collapse button mounted in the workspace header on Web
+  /// (where the 34px desktop tab bar is omitted to avoid double browser tabs).
+  pub on_toggle_sidebar: Option<Rc<dyn Fn()>>,
 }
 
 impl Default for SidebarCallbacks {
@@ -129,6 +132,7 @@ impl Default for SidebarCallbacks {
       on_transfer_copy: noop_v(),
       on_batch_trash: noop_v(),
       on_reorder_views: Rc::new(|_, _| {}),
+      on_toggle_sidebar: None,
     }
   }
 }
@@ -620,7 +624,8 @@ fn workspace_header(
 ) -> impl IntoElement {
   let cb_ws = cb.clone();
   let cb_graph = cb.clone();
-  let cb_ws_set = cb;
+  let cb_ws_set = cb.clone();
+  let on_toggle_sb = cb.on_toggle_sidebar.clone();
 
   view()
     .h(px(40.0))
@@ -711,6 +716,36 @@ fn workspace_header(
               mica_icons::settings_gear(palette(dark_mode.get()).text_muted_hex)
             })),
           "工作区设置",
+        ))
+        .child(when(
+          {
+            let has_toggle = on_toggle_sb.is_some();
+            move || has_toggle
+          },
+          move || {
+            let toggle = on_toggle_sb.clone();
+            crate::tooltip::with_tooltip(
+              button()
+                .test_id("toggle-sidebar-btn")
+                .accessibility_label("折叠侧边栏")
+                .w(px(28.0))
+                .h(px(28.0))
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || {
+                  crate::tooltip::hide_tooltip();
+                  if let Some(ref f) = toggle {
+                    f();
+                  }
+                })
+                .child(dynamic(move || {
+                  mica_icons::sidebar_toggle(palette(dark_mode.get()).text_muted_hex)
+                })),
+              "折叠侧边栏",
+            )
+          },
         )),
     )
 }

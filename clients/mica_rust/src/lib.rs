@@ -2822,11 +2822,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_toggle_workspace_menu: Rc::new(move || {
       account_menu_open.set(false);
       app_menu_open.set(false);
+      new_tab_menu_open.set(false);
       workspace_menu_open.set(!workspace_menu_open.get_untracked());
     }),
     on_toggle_account_menu: Rc::new(move || {
       workspace_menu_open.set(false);
       app_menu_open.set(false);
+      new_tab_menu_open.set(false);
       account_menu_open.set(!account_menu_open.get_untracked());
     }),
     on_open_graph: on_open_graph.clone(),
@@ -2927,6 +2929,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       })
     },
     on_reorder_views,
+    on_toggle_sidebar: (!allow_local)
+      .then(|| Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())) as Rc<dyn Fn()>),
   });
 
   // Editor header props (1:1 with PropertyPanel + BacklinksPanel + PageWidthFrame + VersionHistory + Share + Inline AI)
@@ -3012,6 +3016,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     page_link_view_id,
     is_favorite: active_is_favorite,
     right_panel_open,
+    show_sidebar_toggle: (!allow_local)
+      .then(|| computed(move || is_narrow.get() || !sidebar_open.get())),
+    on_toggle_sidebar: (!allow_local)
+      .then(|| Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())) as Rc<dyn Fn()>),
+    on_toggle_right_panel: (!allow_local).then(|| {
+      Rc::new(move || right_panel_open.set(!right_panel_open.get_untracked())) as Rc<dyn Fn()>
+    }),
     is_cloud_signed_in,
     sync_phase: doc_sync_phase,
     sync_badge: doc_sync_badge,
@@ -3826,28 +3837,36 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         });
       }
     })
-    .child(app_chrome::render_top_bar(TopBarProps {
-      dark_mode,
-      is_narrow,
-      sidebar_open,
-      sidebar_width,
-      right_panel_open,
-      app_menu_open,
-      workspace_menu_open,
-      account_menu_open,
-      new_tab_menu_open,
-      active_title,
-      narrow_tab_count,
-      narrow_tabs_open,
-      open_tabs,
-      active_tab_idx,
-      active_mode,
-      can_go_back,
-      can_go_forward,
-      on_nav_back,
-      on_nav_forward,
-      on_select_tab: sel_for_tabs,
-      on_close_tab: close_tab_ui,
+    .child(when(move || allow_local, {
+      let on_nav_back = on_nav_back.clone();
+      let on_nav_forward = on_nav_forward.clone();
+      let sel_for_tabs = sel_for_tabs.clone();
+      let close_tab_ui = close_tab_ui.clone();
+      move || {
+        app_chrome::render_top_bar(TopBarProps {
+          dark_mode,
+          is_narrow,
+          sidebar_open,
+          sidebar_width,
+          right_panel_open,
+          app_menu_open,
+          workspace_menu_open,
+          account_menu_open,
+          new_tab_menu_open,
+          active_title,
+          narrow_tab_count,
+          narrow_tabs_open,
+          open_tabs,
+          active_tab_idx,
+          active_mode,
+          can_go_back,
+          can_go_forward,
+          on_nav_back: on_nav_back.clone(),
+          on_nav_forward: on_nav_forward.clone(),
+          on_select_tab: sel_for_tabs.clone(),
+          on_close_tab: close_tab_ui.clone(),
+        })
+      }
     }))
     .child(
       // 2. Main workspace body: Resizable Left Sidebar + Editor/Board + Resizable Right Sidebar
@@ -3912,6 +3931,42 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 .w_full()
                 .overflow_hidden()
                 .child(extension_views::body(dark_mode))
+                .child(when(
+                  move || {
+                    !allow_local
+                      && (is_narrow.get() || !sidebar_open.get())
+                      && (active_mode.get() != MODE_DOC || active_doc.get().is_none())
+                  },
+                  move || {
+                    view()
+                      .absolute()
+                      .top(px(8.0))
+                      .left(px(10.0))
+                      .z_index(12)
+                      .child(tooltip::with_tooltip(
+                        nsh_base::button()
+                          .test_id("toggle-sidebar-btn")
+                          .accessibility_label("展开侧边栏")
+                          .w(px(30.0))
+                          .h(px(30.0))
+                          .items_center()
+                          .justify_center()
+                          .rounded(px(6.0))
+                          .bg(move || palette(dark_mode.get()).surface_overlay)
+                          .border_1()
+                          .border_color(move || palette(dark_mode.get()).border_subtle)
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || {
+                            tooltip::hide_tooltip();
+                            sidebar_open.set(!sidebar_open.get_untracked());
+                          })
+                          .child(dynamic(move || {
+                            mica_icons::sidebar_toggle(palette(dark_mode.get()).text_muted_hex)
+                          })),
+                        "展开侧边栏",
+                      ))
+                  },
+                ))
                 .child(when(
                   move || active_mode.get() == MODE_DOC && active_doc.get().is_some(),
                   {

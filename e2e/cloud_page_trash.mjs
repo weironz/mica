@@ -80,14 +80,13 @@ export async function verifyCloudPageTrash(browser, opts, headers, signInOnPage)
     }
     await row(keep.name).click();
     await shows(keep);
-    await expect(tabs).toHaveText([keep.name]);
+    await expect(tabs).toHaveCount(0);
     await openMenu(victim.name);
     await page.getByTestId('ctx-open-new-tab').click();
     await shows(victim);
-    await expect(tabs).toHaveText([keep.name, victim.name]);
+    await expect(tabs).toHaveCount(0);
 
     await trash(victim, async () => {
-      await expect(tabs).toHaveText([keep.name]);
       await shows(keep);
     });
 
@@ -96,12 +95,10 @@ export async function verifyCloudPageTrash(browser, opts, headers, signInOnPage)
     await openMenu(remote.name);
     await page.getByTestId('ctx-open-new-tab').click();
     await shows(remote);
-    await expect(tabs).toHaveText([keep.name, remote.name]);
     const deleted = await fetch(`${api}/views/${remote.id}`, { method: 'DELETE', headers });
     assert(deleted.ok, `peer delete: HTTP ${deleted.status}`);
     assert(await inCloudTrash(remote));
     await expect(row(remote.name)).toHaveCount(0, { timeout: 15000 });
-    await expect(tabs).toHaveText([keep.name]);
     await shows(keep);
 
     await trash(keep, async () => {

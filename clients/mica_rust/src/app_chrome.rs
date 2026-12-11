@@ -124,6 +124,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                 tooltip::hide_tooltip();
                 workspace_menu_open.set(false);
                 account_menu_open.set(false);
+                new_tab_menu_open.set(false);
                 app_menu_open.set(!app_menu_open.get_untracked());
               })
               .child(mica_icons::mica_logo()),
@@ -367,6 +368,9 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                 .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                 .on_press(move || {
                   tooltip::hide_tooltip();
+                  app_menu_open.set(false);
+                  workspace_menu_open.set(false);
+                  account_menu_open.set(false);
                   new_tab_menu_open.set(!new_tab_menu_open.get_untracked());
                 })
                 .child(dynamic(move || {
@@ -651,7 +655,8 @@ pub(crate) fn render_doc_load_error_overlay(
     )
 }
 
-/// New-Tab `+` 2-item popup menu (`新建页面` / `打开已有页面…`).
+/// New-Tab `+` 2-item popup menu (`新建页面` / `打开已有页面…`) with full-screen
+/// transparent backdrop so clicking anywhere outside dismisses it immediately.
 pub(crate) fn render_new_tab_menu_popover(
   new_tab_menu_open: Signal<bool>,
   dark_mode: Signal<bool>,
@@ -659,57 +664,72 @@ pub(crate) fn render_new_tab_menu_popover(
   on_open_search: Rc<dyn Fn(Option<String>, bool)>,
 ) -> impl IntoElement {
   view()
-    .test_id("new-tab-menu-popover")
+    .test_id("new-tab-menu-root")
     .absolute()
-    .top(px(36.0))
-    .left(px(340.0))
-    .w(px(172.0))
-    .p_1()
-    .rounded(px(8.0))
-    .border_1()
-    .border_color(move || palette(dark_mode.get()).border_normal)
-    .bg(move || palette(dark_mode.get()).surface_overlay)
+    .inset_0()
     .z_index(45)
     .child(
       button()
-        .test_id("new-tab-create-page")
-        .w_full()
-        .h(px(30.0))
-        .px_2()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .rounded(px(5.0))
-        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-        .on_press(move || {
-          new_tab_menu_open.set(false);
-          on_new_page();
-        })
-        .child(
-          text("新建页面")
-            .text_size(px(13.0))
-            .text_color(move || palette(dark_mode.get()).text_primary),
-        ),
+        .test_id("new-tab-menu-backdrop")
+        .accessibility_label("关闭新建标签页菜单")
+        .absolute()
+        .inset_0()
+        .on_press(move || new_tab_menu_open.set(false)),
     )
     .child(
-      button()
-        .test_id("new-tab-open-existing")
-        .w_full()
-        .h(px(30.0))
-        .px_2()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .rounded(px(5.0))
-        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-        .on_press(move || {
-          new_tab_menu_open.set(false);
-          on_open_search(None, true);
-        })
+      view()
+        .test_id("new-tab-menu-popover")
+        .absolute()
+        .top(px(36.0))
+        .left(px(340.0))
+        .w(px(172.0))
+        .p_1()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || palette(dark_mode.get()).border_normal)
+        .bg(move || palette(dark_mode.get()).surface_overlay)
+        .shadow_md()
         .child(
-          text("打开已有页面…")
-            .text_size(px(13.0))
-            .text_color(move || palette(dark_mode.get()).text_primary),
+          button()
+            .test_id("new-tab-create-page")
+            .w_full()
+            .h(px(30.0))
+            .px_2()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .rounded(px(5.0))
+            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+            .on_press(move || {
+              new_tab_menu_open.set(false);
+              on_new_page();
+            })
+            .child(
+              text("新建页面")
+                .text_size(px(13.0))
+                .text_color(move || palette(dark_mode.get()).text_primary),
+            ),
+        )
+        .child(
+          button()
+            .test_id("new-tab-open-existing")
+            .w_full()
+            .h(px(30.0))
+            .px_2()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .rounded(px(5.0))
+            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+            .on_press(move || {
+              new_tab_menu_open.set(false);
+              on_open_search(None, true);
+            })
+            .child(
+              text("打开已有页面…")
+                .text_size(px(13.0))
+                .text_color(move || palette(dark_mode.get()).text_primary),
+            ),
         ),
     )
 }
@@ -734,7 +754,11 @@ pub(crate) fn render_embedded_board_modal(
   view()
     .test_id("embedded-board-modal")
     .absolute()
-    .top(px(34.0))
+    .top(px(if crate::web_runtime::is_web() {
+      0.0
+    } else {
+      34.0
+    }))
     .left(px(0.0))
     .right(px(0.0))
     .bottom(px(0.0))

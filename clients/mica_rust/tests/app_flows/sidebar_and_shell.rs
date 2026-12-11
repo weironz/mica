@@ -1508,6 +1508,27 @@ fn sidebar_trash_of_background_page_removes_it_from_the_active_tabs_history() {
   assert!(!app.shows("核心能力"));
 }
 
+#[test]
+fn regression_new_tab_menu_dismisses_on_outside_click() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  app.press("id:tab-new-page-btn").unwrap();
+  app.wait_for("id:new-tab-menu-popover").unwrap();
+  app.wait_for("id:new-tab-menu-backdrop").unwrap();
+
+  app.press("id:new-tab-menu-backdrop").unwrap();
+  app
+    .wait_for_gone(
+      "id:new-tab-menu-popover",
+      std::time::Duration::from_millis(400),
+    )
+    .unwrap();
+}
+
 // With no page open (the last one trashed) the editor area shows the start
 // pane instead of an editable blank page; 新建页面 there opens a page.
 #[test]
