@@ -27,7 +27,7 @@
   - 单页：新标签打开、重命名、设置图标、创建副本（云端工作区走 `POST /api/workspaces/{ws}/views/{view}/clone` 由服务端持久化后再刷新目录树并自动打开副本，绝不仅写本地缓存导致下次同步消失）、移动/复制到工作区、删除。
   - 文件夹：新建子页/子文件夹、重命名、设置图标、创建副本、展开/收起子项、Mica 备份、导出 Markdown、导入文件/文件夹、移动/复制到工作区、删除。
   - 多选：批量移动/复制到工作区、批量删除确认。
-- **`CAP-11-05` 30 / 40 / 30 拖拽排序、边缘自动滚动与跨层级弹出**：落点区按高度 `30%`（之前）/ `40%`（放入）/ `30%`（之后）划分；页面不支持 `into` 并显示明确禁止反馈；插入定位线为严格位于行边界内（`top(0)` / `bottom(0)`）的两端圆角 `2px` 水平线，不在首端探出会被列表行裁剪成半圆弯钩的跨界圆环；在 `after` 区域横向左拖可按祖先层级弹出（`reparent_level_for`）；支持底部空白区根拖放与多选堆叠预览卡；拖拽光标靠近或越过目录树视口上下边缘（`44px` 触发带）时以 60fps 平滑渐进自动滚动列表并实时刷新光标下方的落点指示线，松手 / `Esc` / 移出侧栏立即停止计时器。
+- **`CAP-11-05` 30 / 40 / 30 弹簧开槽拖拽排序、悬停扫光展开与边缘自动滚动**：落点区按高度 `30%`（之前）/ `40%`（放入）/ `30%`（之后）划分；页面不支持 `into` 并显示明确禁止反馈（禁止态在行边界 `0px` 内保留警告定位线，不在首端探出会被裁剪成半圆弯钩的跨界圆环）；合法排序拖拽时，被拖行（含已展开文件夹的可见子树）隐去，其余兄弟行通过 NSH 原生 UI 线程阻尼弹簧（`translate_y` + `ease_spring`）平滑让位，空槽处由弹簧跟随的圆角浅灰占位槽（`sidebar-drag-slot`）标示落点与缩进层级，命中计算采用带空槽滞回的视觉坐标避免移位抖动；拖入或移至文件夹内部时，目标文件夹及其可见子树外包圆角浅底接收容器（`sidebar-drag-receiving-zone`），悬停在折叠文件夹上 450ms 时扫过进度光带（`sidebar-drag-dwell-wash`）并自动展开；在 `after` 区域横向左拖可按祖先层级弹出（`reparent_level_for`）；支持底部空白区根拖放（`sidebar-root-drop-slot`）与高阴影圆角单卡/多选堆叠浮卡；拖拽光标靠近或越过目录树视口上下边缘（`44px` 触发带）时以 60fps 平滑渐进自动滚动列表并实时刷新落点，松手 / `Esc` / 移出侧栏立即停止计时器并卸载浮层。
 - **`CAP-11-06` 目录树多选**：`Shift+Click` 同父范围连选、`Mod+Click` 独立切换、`Esc` 清空、折叠父节点自动裁剪不可见选中项；批量拖拽/删除前自动执行 `independent_selection` 去重子孙节点。
 
 ### 收藏、Emoji 图标与子树回收站
@@ -53,7 +53,7 @@
 | --- | --- | --- | --- | --- |
 | `CAP-11-01` / `02` 无边框顶栏、桌面图标、应用菜单与多标签 | P0 | 桌面/Web | ✅ | `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` + `windows_app_icon` |
 | `CAP-11-03` / `04` 侧边栏几何、右键菜单、云端克隆与定位创建 | P0 | 全端 | ✅ | `tree_dnd::tests::placement_*` / `ordered_siblings_placing_after_*` + `storage::tests::views_enforce_folder_parent_and_purge` + `mica_client::net::tests::clone_view_posts_to_clone_endpoint_and_parses_report` + `app_flows::regression_sidebar_located_creation_placement` + `app_flows::regression_new_page_focuses_title_and_new_folder_starts_inline_rename` |
-| `CAP-11-05` / `06` 30/40/30 拖拽排序与树多选 | P0 | 桌面/Web | ✅ | `tree_dnd::tests`（8 项全绿） + `sidebar::tests::tree_row_bg_preserves_blue_selection_tint_on_hover` + `cloud_sync::tests` + `app_flows::regression_sidebar_multi_select_preserves_blue_bg_on_hover` + `app_flows::regression_untitled_placeholder_folder_rename_and_batch_delete` + `storage::tests::reorder_views_renumbers_reparents_and_enforces_tree_rules` |
+| `CAP-11-05` / `06` 30/40/30 弹簧开槽拖拽排序与树多选 | P0 | 桌面/Web | ✅ | `tree_dnd::tests`（15 项全绿） + `sidebar_drag_fx::tests`（7 项全绿） + `sidebar::tests::tree_row_bg_preserves_blue_selection_tint_on_hover` + `cloud_sync::tests` + `app_flows::regression_sidebar_drag_slot_receiving_zone_and_dwell_expand` + `app_flows::regression_sidebar_multi_select_preserves_blue_bg_on_hover` + `app_flows::regression_untitled_placeholder_folder_rename_and_batch_delete` + `storage::tests::reorder_views_renumbers_reparents_and_enforces_tree_rules` |
 | `CAP-11-07` / `08` 收藏区与 Emoji 选择器 | P1 | 全端 | ✅ | `emoji_picker::tests` |
 | `CAP-11-09` 子树聚合回收站 | P1 | 全端 | ✅ | `settings_view::tests::trash_root_entries_collapse_subtrees_and_resolve_live_path` + `storage::tests::trash_restore_promote_purge_and_build_trash_entries` |
 | `CAP-11-10` 左下角可用更新按钮（#193） | P1 | 桌面端 | ✅ | `app_flows::regression_sidebar_update_button_shows_when_update_available_and_triggers_action` |
@@ -63,6 +63,7 @@
 
 ## 演进记录
 
+- **2026-12-11（NSH v0.9.0 升级 + 一期侧边栏弹簧开槽拖拽 `CAP-11-05`）**：将 `clients/mica_rust` 全套 NSH 依赖升级锁定至 `v0.9.0`（`24aaed6c`，迁移 `virtual_list → list`、`set_clipboard / clipboard_string → set_clipboard_text / clipboard_text` 并显式启用 Windows/Linux `webp` feature）；新增独立模块 `sidebar_drag_fx.rs`，利用 NSH 0.9.0 原生 UI 线程阻尼弹簧过渡（`ease_spring`）与 `BorderCurve::Continuous` 实现侧边栏拖拽整行让位开槽、圆角浅灰占位槽（`sidebar-drag-slot`）、目标文件夹子树接收区（`sidebar-drag-receiving-zone`）、折叠文件夹 450ms 悬停扫光自动展开（`sidebar-drag-dwell-wash`，RAII 计时器清理）、视觉坐标带空槽滞回命中（防移位抖动）及高阴影圆角浮卡，补充 7 项单元测试与无头回归测试 `regression_sidebar_drag_slot_receiving_zone_and_dwell_expand`。
 - **2026-12-11（Web 去顶栏 + 新建标签页弹层自动关闭）**：为 `+` 新建标签页菜单补齐全屏透明 backdrop（`new-tab-menu-backdrop`）及顶栏菜单互斥关闭，修复点击外部不自动收起；Web 端移除 34px 顶部标签页栏（消除与浏览器标签页嵌套感），将侧栏折叠/展开收口至侧栏工作区顶行与页面头部左上角，右侧栏开关收口至 Web 编辑器页头右侧。
 - **2026-12-10（`CAP-11-01`）**：将右侧边栏折叠按钮 `toggle-right-panel-btn` 从编辑器页头迁至 34px 统一顶栏右侧（Windows `— □ ×` 左侧，与左侧 `toggle-sidebar-btn` 对称），编辑器页头右侧收口为当前页专属操作（同步状态、共享、复制链接、收藏、更多）并将宽屏单行合排阈值下调至 `1160px`。
 - **2026-12-07**（#204，`CAP-11-04`）：修复云端工作区右键「创建副本」仅写入本地 SQLite 缓存而未请求服务端导致副本在下次同步/刷新后消失的问题——在 `mica-client` 新增 `CloudConnector::clone_view` 调用 `POST /api/workspaces/{ws}/views/{view}/clone`，桌面/Web 壳通过 `CloudSessionHandles::clone_cloud_view`（含 `ViewOpGuard` 与代际归属校验）落库服务端、同步刷新目录树并定位打开新副本，补充协议与解析单元测试 `clone_view_posts_to_clone_endpoint_and_parses_report`。

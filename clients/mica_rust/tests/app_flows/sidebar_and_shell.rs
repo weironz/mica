@@ -241,7 +241,12 @@ fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports
     "emoji picker must be centered over full window, not clipped in 280px sidebar: {:?}",
     emoji_box
   );
-  app.press("id:emoji-picker-dismiss").unwrap();
+  app
+    .press_at(
+      "id:emoji-picker-dismiss",
+      nsh_core::geometry::point(px(24.0), px(24.0)),
+    )
+    .unwrap();
   app
     .wait_for_gone(
       "id:emoji-picker-modal",
@@ -1602,4 +1607,152 @@ fn regression_folder_double_click_opens_overview_pane() {
     .wait_for_gone("id:overview-pane", std::time::Duration::from_millis(800))
     .unwrap();
   app.wait_for("id:mica-rich-editor").unwrap();
+}
+
+// Phase 1 smooth sidebar drag: dragging a page opens the rounded gray slot,
+// hovering a collapsed folder mounts the soft receiving zone + 450ms dwell
+// progress sweep and auto-expands the folder before drop, and releasing
+// commits the move and unmounts all drag overlays cleanly.
+#[test]
+fn regression_sidebar_drag_slot_receiving_zone_and_dwell_expand() {
+  use nsh_core::{
+    EventKind, EventPayload, MouseButton, MouseEvent, PressEvent, geometry::point,
+    keymap::Modifiers,
+  };
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Root folder `sidebar-row-0` starts collapsed; create a root sibling page `sidebar-row-1`
+  // so the editor switches away from "欢迎使用 Mica" and "欢迎使用 Mica" is completely hidden.
+  app.wait_for("id:sidebar-row-0").unwrap();
+  assert!(!app.shows("id:sidebar-row-1"));
+  app.press("id:sidebar-root-drop-zone").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:sidebar-row-1").unwrap();
+  app.settle();
+  assert!(
+    !app.shows("欢迎使用 Mica"),
+    "child page inside collapsed folder must be hidden before dwell-expand"
+  );
+
+  let find_node = |app: &Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("{tid} must exist in layout tree"))
+  };
+  let mut tree_rows: Vec<_> = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .filter(|n| {
+      n.test_id
+        .as_deref()
+        .is_some_and(|tid| tid.starts_with("tree-row-"))
+    })
+    .collect();
+  tree_rows.sort_by(|a, b| a.bounds.origin.y.0.total_cmp(&b.bounds.origin.y.0));
+  assert_eq!(
+    tree_rows.len(),
+    2,
+    "expected collapsed folder + new root page"
+  );
+  let folder_row = tree_rows[0].clone();
+  let page_row = tree_rows[1].clone();
+  let sidebar_root = find_node(&app, "mica-sidebar");
+
+  let start_local = point(px(60.0), px(page_row.bounds.size.height.0 * 0.5));
+  let start_page = point(
+    page_row.bounds.origin.x + start_local.x,
+    page_row.bounds.origin.y + start_local.y,
+  );
+  let lift_local = point(px(60.0), px(page_row.bounds.size.height.0 * 0.5 - 8.0));
+  let lift_page = point(
+    page_row.bounds.origin.x + lift_local.x,
+    page_row.bounds.origin.y + lift_local.y,
+  );
+  let folder_mid_local = point(px(60.0), px(folder_row.bounds.size.height.0 * 0.5));
+  let folder_mid_page = point(
+    folder_row.bounds.origin.x + folder_mid_local.x,
+    folder_row.bounds.origin.y + folder_mid_local.y,
+  );
+
+  let control = app.engine().control();
+  // 1. Press down on the root page and drag past 4px -> mounts elevated ghost + open gray slot.
+  control.dispatch_event(
+    page_row.id,
+    EventKind::PressDown,
+    EventPayload::Press(PressEvent {
+      position: start_local,
+      page_position: start_page,
+      modifiers: Modifiers::default(),
+      clicks: 1,
+    }),
+  );
+  control.dispatch_event(
+    page_row.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      lift_local,
+      lift_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  app.settle();
+  app.wait_for("id:tree-drag-ghost").unwrap();
+  app.wait_for("id:sidebar-drag-slot").unwrap();
+
+  // 2. Move pointer onto the collapsed folder's middle (`Into` zone) ->
+  //    mounts receiving folder container + dwell sweep wash immediately before 450ms elapses.
+  control.dispatch_event(
+    folder_row.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      folder_mid_local,
+      folder_mid_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  app.wait_for("id:sidebar-drag-receiving-zone").unwrap();
+  app.wait_for("id:sidebar-drag-dwell-wash").unwrap();
+
+  // 3. Holding >= 450ms auto-expands the collapsed folder so its hidden child
+  //    ("欢迎使用 Mica") appears and clears the dwell sweep wash.
+  app
+    .wait_for_within("欢迎使用 Mica", Duration::from_millis(1200))
+    .unwrap();
+  app
+    .wait_for_gone("id:sidebar-drag-dwell-wash", Duration::from_millis(400))
+    .unwrap();
+
+  // 4. Releasing on sidebar commits the drop into the folder and unmounts all drag overlays.
+  control.dispatch_event(
+    sidebar_root.id,
+    EventKind::MouseUp,
+    EventPayload::Mouse(MouseEvent::released(
+      folder_mid_local,
+      folder_mid_page,
+      Modifiers::default(),
+      MouseButton::Left,
+    )),
+  );
+  app.settle();
+  app
+    .wait_for_gone("id:tree-drag-ghost", Duration::from_millis(600))
+    .unwrap();
+  app
+    .wait_for_gone("id:sidebar-drag-receiving-zone", Duration::from_millis(600))
+    .unwrap();
+  app
+    .wait_for_gone("id:sidebar-drag-slot", Duration::from_millis(600))
+    .unwrap();
 }

@@ -587,7 +587,7 @@ cloudinit文件\n";
         .child(text("select")),
     )
     .child(
-      virtual_list(
+      list(
         move || {
           structure_rev.get();
           br_count.block_len()
@@ -722,7 +722,7 @@ fn EditorLinkClickHarness() -> impl nsh_core::prelude::IntoElement {
     .flex_col()
     .child(text(move || format!("nav:{}", last_internal_nav.get())).test_id("link-nav-status"))
     .child(
-      virtual_list(
+      list(
         move || {
           structure_rev.get();
           br_count.block_len()

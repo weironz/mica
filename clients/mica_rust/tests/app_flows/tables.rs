@@ -173,7 +173,7 @@ fn TableCellMidCaretHarness() -> impl nsh_core::prelude::IntoElement {
     .pt(px(140.0))
     .pl(px(180.0))
     .child(
-      virtual_list(
+      list(
         move || {
           structure_rev.get();
           br_count.block_len()

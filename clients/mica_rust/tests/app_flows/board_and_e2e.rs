@@ -58,7 +58,7 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.wait_for("id:account-quick-switch-scroll").unwrap();
   app.wait_for("id:account-quick-local-btn").unwrap();
   app.wait_for("管理服务器…").unwrap();
-  app.press("id:account-menu-btn").unwrap();
+  app.press("id:account-menu-backdrop").unwrap();
 
   // 4. 320px Workspace Switcher popover opens with collapsed import toggle; expanding reveals compact format tags
   app.press("id:workspace-switcher-btn").unwrap();

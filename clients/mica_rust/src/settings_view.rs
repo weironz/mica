@@ -3060,7 +3060,7 @@ fn tokens_tab(
                 dm,
                 move || {
                   if let Some(sec) = created_secret.get_untracked() {
-                    drop(set_clipboard(sec));
+                    drop(set_clipboard_text(sec));
                   }
                 },
               ))

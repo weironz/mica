@@ -29,7 +29,9 @@ use mica_editor::{
 use nsh_base::{button, input};
 use nsh_core::{
   color::{Rgba, rgba},
-  element::{ImageSrc, KeyOptions, Svg, on_key_with, open_url, set_clipboard, svg, text_measurer},
+  element::{
+    ImageSrc, KeyOptions, Svg, on_key_with, open_url, set_clipboard_text, svg, text_measurer,
+  },
   geometry::{Bounds, Points, px},
   keymap::When,
   prelude::*,
@@ -2735,7 +2737,7 @@ impl CalloutKind {
 }
 
 pub(crate) fn copy_with_reset(text: String, copied: Signal<bool>, copy_gen: Signal<u64>) {
-  drop(set_clipboard(text));
+  drop(set_clipboard_text(text));
   copied.set(true);
   let next_gen = copy_gen.get_untracked().wrapping_add(1);
   copy_gen.set(next_gen);

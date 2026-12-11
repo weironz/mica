@@ -29,7 +29,7 @@ use nsh_core::{
   color::Rgba,
   element::{
     ClaimRequest, ElementRef, KeyOptions, ResponderEvent, Spawned, TouchClaim, animated_value,
-    element_ref, on_key_with, set_interval, text_measurer, virtual_list,
+    element_ref, list, on_key_with, set_interval, text_measurer,
   },
   geometry::{Bounds, Points, px},
   keymap::When,
@@ -1867,7 +1867,7 @@ pub fn editor_view(
           // `structure_rev`, NEVER to body typing signals!
           // Platform tiny 3px indicator is disabled in favor of NSH's proportional
           // adaptive `nsh_base::scrollbar()` mounted on the right window edge.
-          virtual_list(
+          list(
             move || {
               structure_rev.get();
               br_count.block_len()

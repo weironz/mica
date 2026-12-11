@@ -29,7 +29,7 @@ use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::{
   canvas::{CanvasTextAlign, CanvasTextBaseline, LineCap, LineJoin},
   color::Rgba,
-  element::{ImageSrc, KeyOptions, Svg, on_key_with, set_clipboard, svg},
+  element::{ImageSrc, KeyOptions, Svg, on_key_with, set_clipboard_text, svg},
   geometry::{point, px, radians, size},
   keymap::When,
   prelude::*,
@@ -929,7 +929,7 @@ impl BoardCtx {
         match crate::web_runtime::web_download_bytes(&file_name, mime, content.as_bytes()) {
           Ok(()) => ctx.show_toast(format!("已下载 {label}：{file_name}")),
           Err(_) => {
-            drop(set_clipboard(content));
+            drop(set_clipboard_text(content));
             ctx.show_toast(format!("已复制 {label} 到剪贴板"));
           }
         }
@@ -947,13 +947,13 @@ impl BoardCtx {
           Ok(Some(path)) => match std::fs::write(&path, content.as_bytes()) {
             Ok(()) => ctx.show_toast(format!("已导出 {label}：{}", path.display())),
             Err(e) => {
-              drop(set_clipboard(content));
+              drop(set_clipboard_text(content));
               ctx.show_toast(format!("写入失败 ({e})，已复制 {label} 到剪贴板"));
             }
           },
           Ok(None) => {}
           Err(_) => {
-            drop(set_clipboard(content));
+            drop(set_clipboard_text(content));
             ctx.show_toast(format!("已复制 {label} 到剪贴板"));
           }
         }
@@ -989,7 +989,7 @@ impl BoardCtx {
       self.show_toast("没有可导出的节点文本");
       return;
     }
-    drop(set_clipboard(md));
+    drop(set_clipboard_text(md));
     self.show_toast("已复制 Markdown 大纲到剪贴板");
   }
 

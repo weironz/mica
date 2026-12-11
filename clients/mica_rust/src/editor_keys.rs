@@ -8,7 +8,7 @@ use mica_editor::{
   utf16::{utf16_len, utf16_next_boundary, utf16_prev_boundary, utf16_slice},
 };
 use nsh_core::{
-  element::{ClipboardItem, clipboard_string, set_clipboard_item},
+  element::{ClipboardItem, clipboard_text, set_clipboard_item},
   prelude::*,
 };
 
@@ -539,7 +539,7 @@ pub(crate) fn handle_editor_key(
     EditorKeyAction::PastePlain => {
       let br_plain = bridge.clone();
       spawn(async move {
-        let plain = clipboard_string().await;
+        let plain = clipboard_text().await;
         if !plain.is_empty() {
           br_plain.paste_clipboard(&plain, "", true);
           sync_slash_palette_from_caret(&br_plain, slash, ai_enabled);

@@ -71,7 +71,7 @@ pub(crate) fn render(node: ViewNode, dm: Signal<bool>, action: Option<Action>) -
     }
     ViewNode::List { children } => {
       let count = children.len();
-      virtual_list(
+      list(
         move || count,
         move |at: Position| {
           children

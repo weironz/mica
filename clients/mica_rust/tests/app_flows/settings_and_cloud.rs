@@ -637,13 +637,6 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
   let mut web_menu_cfg = EngineConfig::new(windowed_root::<WebOnlyAppMenuAndAboutRoot>());
   web_menu_cfg.viewport = size(px(1280.0), px(820.0));
   let mut web_menu_app = Headless::start(web_menu_cfg).unwrap();
-  web_menu_app.wait_for("id:app-menu-popover").unwrap();
-  web_menu_app.press("id:app-menu-group-help").unwrap();
-  web_menu_app.wait_for("id:app-menu-about").unwrap();
-  assert!(
-    !web_menu_app.shows("id:app-menu-check-update"),
-    "Web help menu must hide '检查更新'"
-  );
   web_menu_app.wait_for("当前版本 v0.14.11").unwrap();
   web_menu_app.wait_for("id:about-close-btn").unwrap();
   assert!(
@@ -657,6 +650,17 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
   assert!(
     !web_menu_app.shows("检查更新"),
     "Web app menu and About modal must not show '检查更新' anywhere"
+  );
+  web_menu_app.press("id:about-close-btn").unwrap();
+  web_menu_app
+    .wait_for_gone("id:about-close-btn", std::time::Duration::from_millis(600))
+    .unwrap();
+  web_menu_app.wait_for("id:app-menu-popover").unwrap();
+  web_menu_app.press("id:app-menu-group-help").unwrap();
+  web_menu_app.wait_for("id:app-menu-about").unwrap();
+  assert!(
+    !web_menu_app.shows("id:app-menu-check-update"),
+    "Web help menu must hide '检查更新'"
   );
 }
 

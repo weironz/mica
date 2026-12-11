@@ -11,7 +11,7 @@ use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
   color::rgba,
-  element::{Align, ElementRef, ImageSrc, Placement, Svg, clipboard_string, overlay, svg},
+  element::{Align, ElementRef, ImageSrc, Placement, Svg, clipboard_text, overlay, svg},
   geometry::{Point, Points, point, px},
   prelude::*,
 };
@@ -238,7 +238,7 @@ pub(crate) fn page_more_menu_view(
           let Some(id) = page_link_view_id.get_untracked() else {
             return;
           };
-          drop(set_clipboard(format!("mica://page/{id}")));
+          drop(set_clipboard_text(format!("mica://page/{id}")));
           br_link.set_status_flash("已复制链接");
           page_menu_open.set(false);
         },
@@ -255,7 +255,7 @@ pub(crate) fn page_more_menu_view(
             false,
           );
           if !path.is_empty() {
-            drop(set_clipboard(path));
+            drop(set_clipboard_text(path));
             br_path.set_status_flash("已复制页面路径");
           }
           page_menu_open.set(false);
@@ -273,7 +273,7 @@ pub(crate) fn page_more_menu_view(
             true,
           );
           if !path.is_empty() {
-            drop(set_clipboard(path));
+            drop(set_clipboard_text(path));
             br_full_path.set_status_flash("已复制完整路径");
           }
           page_menu_open.set(false);
@@ -338,7 +338,7 @@ pub(crate) fn page_more_menu_view(
           "复制页面内容",
           dark_mode,
           move || {
-            drop(set_clipboard(bridge.export_markdown()));
+            drop(set_clipboard_text(bridge.export_markdown()));
             bridge.set_status_flash("已复制页面内容");
             page_menu_open.set(false);
           },
@@ -1440,7 +1440,7 @@ pub(crate) fn editor_context_menu_overlay(
             menu_pos.set(None);
             let br = b_ps.clone();
             spawn(async move {
-              let txt = clipboard_string().await;
+              let txt = clipboard_text().await;
               let html = crate::clipboard_platform::read_windows_cf_html(&txt).unwrap_or_default();
               if !txt.is_empty() || !html.is_empty() {
                 br.paste_clipboard(&txt, &html, false);
@@ -1457,7 +1457,7 @@ pub(crate) fn editor_context_menu_overlay(
             menu_pos.set(None);
             let br = b_pp.clone();
             spawn(async move {
-              let txt = clipboard_string().await;
+              let txt = clipboard_text().await;
               if !txt.is_empty() {
                 br.paste_clipboard(&txt, "", true);
               }

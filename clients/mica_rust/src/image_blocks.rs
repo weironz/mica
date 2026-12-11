@@ -30,7 +30,7 @@ use nsh_base::{button, input};
 use nsh_core::{
   ContextMenuEvent, Cursor, MouseEvent, PointerEvents, SubmitBehavior,
   color::rgba,
-  element::{ImageSrc, ResponderEvent, TouchClaim, overlay, set_clipboard},
+  element::{ImageSrc, ResponderEvent, TouchClaim, overlay, set_clipboard_text},
   geometry::{DevicePixels, Size, px},
   prelude::*,
 };
@@ -2274,7 +2274,7 @@ pub fn render_image_context_menu_overlay(
           dark_mode,
           move || {
             menu_sig.set(None);
-            drop(set_clipboard(l1.clone()));
+            drop(set_clipboard_text(l1.clone()));
             ctx_l.show_toast(if is_ext {
               "已复制原图链接"
             } else {

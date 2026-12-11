@@ -33,7 +33,7 @@ use nsh_core::{
   color::Rgba,
   element::{
     Align, Composition, ElementRef, EventKind, EventPayload, Placement, PointerEvents, Selection,
-    element_ref, input, overlay, scroll, set_clipboard, text, text_measurer, view,
+    element_ref, input, overlay, scroll, set_clipboard_text, text, text_measurer, view,
   },
   geometry::{Axis, Bounds, Point, Points, px},
   keymap::When,
@@ -1322,7 +1322,7 @@ pub(crate) fn render_table_block_view(
                     } else {
                       payload.plain
                     };
-                    drop(set_clipboard(text_out));
+                    drop(set_clipboard_text(text_out));
                   }
                 },
               ))

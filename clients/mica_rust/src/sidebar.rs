@@ -15,7 +15,11 @@
 //! - Account footer (`28×28` avatar `本` + `本地工作区`, plus `⚙` settings button).
 //! - Exported `workspace_switcher_popover` (`320px`) & `rename_dialog_modal` (`400px`).
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+  cell::{Cell, RefCell},
+  rc::Rc,
+  time::Duration,
+};
 
 use mica_client::{PageTreeModel, TreeRow};
 use nsh_base::{HandleEdge, ResizeHandleState, button, input, resize_handle};
@@ -34,6 +38,11 @@ use crate::{
   emoji_picker::emoji_picker_modal,
   mica_icons,
   mica_theme::palette,
+  sidebar_drag_fx::{
+    DWELL_EXPAND_MS, DWELL_TICK_MS, DragFxLayout, DragFxTarget, DragGhostData, VisualTreeHit,
+    compute_drag_fx_layout, drag_ghost_card, drag_slot_overlay, dwell_progress_eased,
+    dwell_wash_bar, hit_test_visual_tree, initial_open_slot, receiving_zone_overlay, slot_spring,
+  },
   tree_dnd::{
     ClickIntent, DropIndicatorState, DropMode, TREE_ROW_HEIGHT, TREE_ROW_PITCH, TreeDropPlanner,
     TreeSelection, compute_next_scroll_y, drop_indicator_inset, independent_selection, renamed_to,
@@ -254,6 +263,9 @@ struct TreeRowContext {
   context_menu: Signal<Option<ContextMenuState>>,
   page_to_local: Signal<(f32, f32)>,
   drag_state: Signal<DragState>,
+  drag_fx: Signal<Option<DragFxLayout>>,
+  drag_fallback_slot: Signal<usize>,
+  drag_dwell: Signal<Option<(Uuid, f32)>>,
   drag_pointer: Signal<(f32, f32)>,
   drag_page_pointer: Signal<(f32, f32)>,
   drag_autoscroll_speed: Signal<f32>,
@@ -328,6 +340,9 @@ pub fn sidebar_view(
   let context_menu: Signal<Option<ContextMenuState>> = signal(None);
   let page_to_local: Signal<(f32, f32)> = signal((0.0_f32, 36.0_f32));
   let drag_state: Signal<DragState> = signal(DragState::default());
+  let drag_fx: Signal<Option<DragFxLayout>> = signal(None);
+  let drag_fallback_slot: Signal<usize> = signal(0usize);
+  let drag_dwell: Signal<Option<(Uuid, f32)>> = signal(None);
   let drag_pointer: Signal<(f32, f32)> = signal((0.0_f32, 0.0_f32));
   let drag_page_pointer: Signal<(f32, f32)> = signal((0.0_f32, 0.0_f32));
   let drag_autoscroll_speed: Signal<f32> = signal(0.0_f32);
@@ -427,6 +442,9 @@ pub fn sidebar_view(
     context_menu,
     page_to_local,
     drag_state,
+    drag_fx,
+    drag_fallback_slot,
+    drag_dwell,
     drag_pointer,
     drag_page_pointer,
     drag_autoscroll_speed,
@@ -445,6 +463,116 @@ pub fn sidebar_view(
     inline_rename,
     cb: cb.clone(),
   });
+
+  // Recompute spring drag layout (row shifts, open slot, receiving folder zone)
+  // whenever drag target or tree structure changes.
+  {
+    let tree_fx = tree.clone();
+    effect(move || {
+      tree_rev.get();
+      let st = drag_state.get();
+      let Some(active) = st.active else {
+        if drag_fx.get_untracked().is_some() {
+          drag_fx.set(None);
+        }
+        if drag_dwell.get_untracked().is_some() {
+          drag_dwell.set(None);
+        }
+        return;
+      };
+      let visible = tree_fx.borrow().visible_rows();
+      let fx_target = active.target.as_ref().map(|t| match t {
+        DragTarget::Root => DragFxTarget::Root,
+        DragTarget::Row {
+          target_idx,
+          mode,
+          level,
+          allowed,
+          ..
+        } => DragFxTarget::Row {
+          target_idx: *target_idx,
+          mode: *mode,
+          level: *level,
+          allowed: *allowed,
+        },
+      });
+      let fallback = drag_fallback_slot.get_untracked();
+      let next = compute_drag_fx_layout(&visible, &active.dragged_ids, fx_target, fallback);
+      if next.show_slot_pill && fallback != next.open_slot {
+        drag_fallback_slot.set(next.open_slot);
+      }
+      drag_fx.set(Some(next));
+    });
+  }
+
+  // Hovering a collapsed folder for 450ms sweeps a progress wash and auto-expands it.
+  {
+    let tree_dwell = tree.clone();
+    let dwell_target = computed(move || -> Option<Uuid> {
+      tree_rev.get();
+      let st = drag_state.get();
+      let active = st.active.as_ref()?;
+      let Some(DragTarget::Row {
+        target_view_id,
+        mode: DropMode::Into,
+        allowed: true,
+        ..
+      }) = active.target
+      else {
+        return None;
+      };
+      let visible = tree_dwell.borrow().visible_rows();
+      visible
+        .iter()
+        .find(|r| r.view_id == target_view_id && r.is_folder && !r.expanded)
+        .map(|r| r.view_id)
+    });
+    let tree_expand = tree.clone();
+    effect(move || {
+      let Some(folder_id) = dwell_target.get() else {
+        if drag_dwell.get_untracked().is_some() {
+          drag_dwell.set(None);
+        }
+        return;
+      };
+      let elapsed = Rc::new(Cell::new(0u64));
+      drag_dwell.set(Some((folder_id, 0.0)));
+      let elapsed_tick = elapsed.clone();
+      let tree_tick = tree_expand.clone();
+      let task = set_interval(Duration::from_millis(DWELL_TICK_MS), move || {
+        let still_hovered = drag_state.get_untracked().active.as_ref().is_some_and(|a| {
+          matches!(
+            a.target,
+            Some(DragTarget::Row {
+              target_view_id,
+              mode: DropMode::Into,
+              allowed: true,
+              ..
+            }) if target_view_id == folder_id
+          )
+        });
+        if !still_hovered {
+          drag_dwell.set(None);
+          return;
+        }
+        let next_ms = elapsed_tick.get().saturating_add(DWELL_TICK_MS);
+        elapsed_tick.set(next_ms);
+        if next_ms >= DWELL_EXPAND_MS {
+          drag_dwell.set(None);
+          tree_tick.borrow_mut().set_expanded(folder_id, true);
+          tree_rev.set(tree_rev.get_untracked() + 1);
+        } else {
+          drag_dwell.set(Some((folder_id, dwell_progress_eased(next_ms))));
+        }
+      });
+      cleanup(move || {
+        task.cancel();
+        if drag_dwell.try_get().flatten().is_some() {
+          let _ = drag_dwell.try_set(None);
+        }
+      });
+    });
+  }
 
   // Smooth 60fps edge auto-scroll while dragging tree rows near/past top or bottom edge.
   // Gated on a boolean memo so speed changes never reset the 16ms interval.
@@ -483,6 +611,7 @@ pub fn sidebar_view(
   let (cb_rename_submit, cb_emoji_pick) = (cb.clone(), cb.clone());
 
   view()
+    .test_id("mica-sidebar")
     .relative()
     .w(move || {
       px(
@@ -520,6 +649,7 @@ pub fn sidebar_view(
       if st.active.is_some() {
         ctx_move.drag_pointer.set((e.position.x.0, e.position.y.0));
         update_drag_autoscroll(&ctx_move, e.page_position.x.0, e.page_position.y.0);
+        update_drag_target_from_pointer(&ctx_move, e.page_position.x.0, e.page_position.y.0);
       } else if let Some(pending) = st.pending.clone() {
         let dx = e.page_position.x.0 - pending.start_page_x;
         let dy = e.page_position.y.0 - pending.start_page_y;
@@ -1082,50 +1212,64 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
       }
     })
     .child(
-      virtual_list(
-        move || {
-          tree_rev.get();
-          tree_count.borrow().visible_rows().len()
-        },
-        move |at: Position| render_tree_row(row_ctx.clone(), at),
-      )
-      .keys(move || {
-        tree_rev.get();
-        tree_keys
-          .borrow()
-          .visible_rows()
-          .into_iter()
-          .map(|r| r.view_id.to_string())
-          .collect::<Vec<_>>()
-      })
-      .element_ref(&ctx.tree_list_ref)
-      .estimated_item_size(px(TREE_ROW_HEIGHT))
-      .on_scroll(move |e: &ScrollEvent| {
-        scroll_ctx.tree_scroll_y.set(e.offset.y.0);
-        if e.content_size.height.0 > 0.0 {
-          scroll_ctx.tree_content_h.set(e.content_size.height.0);
-        }
-        if e.size.height.0 > 0.0 {
-          scroll_ctx.tree_viewport_h.set(e.size.height.0);
-        }
-        if scroll_ctx.drag_state.get_untracked().active.is_some() {
-          let row_count = scroll_ctx.tree.borrow().visible_rows().len();
-          update_drag_target_after_autoscroll(
-            &scroll_ctx,
-            e.offset.y.0,
-            scroll_ctx.tree_content_h.get_untracked(),
-            scroll_ctx.tree_viewport_h.get_untracked(),
-            row_count,
-          );
-        }
-      })
-      .on_layout(move |b: &Bounds<Points>| {
-        if b.size.height.0 > 0.0 {
-          layout_ctx.tree_viewport_h.set(b.size.height.0);
-        }
-        refresh_tree_list_geometry(&layout_ctx);
-      })
-      .flex_1(),
+      view()
+        .relative()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .overflow_hidden()
+        .child(receiving_zone_overlay(
+          ctx.drag_fx,
+          ctx.tree_scroll_y,
+          dark_mode,
+        ))
+        .child(drag_slot_overlay(ctx.drag_fx, ctx.tree_scroll_y, dark_mode))
+        .child(
+          list(
+            move || {
+              tree_rev.get();
+              tree_count.borrow().visible_rows().len()
+            },
+            move |at: Position| render_tree_row(row_ctx.clone(), at),
+          )
+          .keys(move || {
+            tree_rev.get();
+            tree_keys
+              .borrow()
+              .visible_rows()
+              .into_iter()
+              .map(|r| r.view_id.to_string())
+              .collect::<Vec<_>>()
+          })
+          .element_ref(&ctx.tree_list_ref)
+          .estimated_item_size(px(TREE_ROW_HEIGHT))
+          .on_scroll(move |e: &ScrollEvent| {
+            scroll_ctx.tree_scroll_y.set(e.offset.y.0);
+            if e.content_size.height.0 > 0.0 {
+              scroll_ctx.tree_content_h.set(e.content_size.height.0);
+            }
+            if e.size.height.0 > 0.0 {
+              scroll_ctx.tree_viewport_h.set(e.size.height.0);
+            }
+            if scroll_ctx.drag_state.get_untracked().active.is_some() {
+              let row_count = scroll_ctx.tree.borrow().visible_rows().len();
+              update_drag_target_after_autoscroll(
+                &scroll_ctx,
+                e.offset.y.0,
+                scroll_ctx.tree_content_h.get_untracked(),
+                scroll_ctx.tree_viewport_h.get_untracked(),
+                row_count,
+              );
+            }
+          })
+          .on_layout(move |b: &Bounds<Points>| {
+            if b.size.height.0 > 0.0 {
+              layout_ctx.tree_viewport_h.set(b.size.height.0);
+            }
+            refresh_tree_list_geometry(&layout_ctx);
+          })
+          .size_full(),
+        ),
     )
     .child(
       view()
@@ -1168,11 +1312,46 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
             .as_ref()
             .is_some_and(|a| a.target == Some(DragTarget::Root))
           {
-            view().child(drop_indicator(
-              drop_indicator_inset(0),
-              DropIndicatorState::Allowed,
-              dark_mode,
-            ))
+            let dark = dark_mode.get();
+            view().w_full().px(px(2.0)).child(
+              view()
+                .test_id("sidebar-root-drop-slot")
+                .w_full()
+                .h(px(TREE_ROW_HEIGHT))
+                .rounded(px(6.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(if dark {
+                  Rgba {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 0.08,
+                  }
+                } else {
+                  Rgba {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.06,
+                  }
+                })
+                .bg(if dark {
+                  Rgba {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 0.06,
+                  }
+                } else {
+                  Rgba {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.055,
+                  }
+                }),
+            )
           } else {
             view()
           }
@@ -1214,6 +1393,8 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
   let selection = ctx.selection;
   let context_menu = ctx.context_menu;
   let drag_state = ctx.drag_state;
+  let drag_fx = ctx.drag_fx;
+  let drag_dwell = ctx.drag_dwell;
   let row_idx = at.index();
   let row_hovered = signal(false);
 
@@ -1261,6 +1442,9 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
     })
   });
   let is_dragged_source = computed(move || {
+    if let Some(fx) = drag_fx.get() {
+      return fx.dragged_indices.contains(&at.index());
+    }
     row_view_id.get().is_some_and(|vid| {
       drag_state
         .get()
@@ -1268,6 +1452,17 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
         .as_ref()
         .is_some_and(|a| a.dragged_ids.contains(&vid))
     })
+  });
+  let row_shift_y = computed(move || {
+    drag_fx
+      .get()
+      .and_then(|fx| fx.row_shifts.get(at.index()).copied())
+      .unwrap_or(0.0_f32)
+  });
+  let row_dwell_progress = computed(move || {
+    let vid = row_view_id.get()?;
+    let (dwell_vid, progress) = drag_dwell.get()?;
+    (dwell_vid == vid).then_some(progress)
   });
   let drop_overlay = computed(move || -> Option<(DropMode, usize, DropIndicatorState)> {
     let vid = row_view_id.get()?;
@@ -1326,9 +1521,12 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
     .test_id(&row_test_id)
     .relative()
     .w_full()
+    .translate_y(move || px(row_shift_y.get()))
+    .transition_transform()
+    .ease_spring(slot_spring())
     .opacity(move || {
       if is_dragged_source.get() {
-        0.4_f32
+        0.0_f32
       } else {
         1.0_f32
       }
@@ -1379,7 +1577,9 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
         return;
       }
       update_drag_autoscroll(&ctx_move, e.page_position.x.0, e.page_position.y.0);
-      update_drag_target_for_row(&ctx_move, row.view_id, e.position.x.0, e.position.y.0);
+      if !update_drag_target_from_pointer(&ctx_move, e.page_position.x.0, e.page_position.y.0) {
+        update_drag_target_for_row(&ctx_move, row.view_id, e.position.x.0, e.position.y.0);
+      }
     })
     .on_context_menu(move |e: &ContextMenuEvent| {
       if let Some(row) = row_info.get_untracked() {
@@ -1391,9 +1591,9 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
         );
       }
     })
-    // Before indicator
+    // Before indicator (only rendered when drop is blocked; allowed drops open a spring gray slot)
     .child(dynamic(move || match drop_overlay.get() {
-      Some((DropMode::Before, level, state)) => view()
+      Some((DropMode::Before, level, state @ DropIndicatorState::Blocked)) => view()
         .absolute()
         .top(px(0.0))
         .left(px(0.0))
@@ -1419,6 +1619,8 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
         .flex_row()
         .items_center()
         .rounded(px(5.0))
+        .transition_colors()
+        .duration(130.0)
         .bg(move || {
           let p = palette(dark_mode.get());
           tree_row_bg(
@@ -1831,6 +2033,11 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
           }
         })),
     )
+    // Hover-dwell sweep wash for collapsed folders (450ms -> auto-expand)
+    .child(dynamic(move || match row_dwell_progress.get() {
+      Some(progress) => dwell_wash_bar(progress, dark_mode.get()).into_element(),
+      None => view().into_element(),
+    }))
     // Into indicator (2px rounded border + 8% tint box)
     .child(dynamic(move || match drop_overlay.get() {
       Some((DropMode::Into, _, state)) => {
@@ -1849,6 +2056,7 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
           .absolute()
           .inset_0()
           .rounded(px(6.0))
+          .border_curve(BorderCurve::Continuous)
           .border_2()
           .border_color(color)
           .bg(Rgba { a: 0.08, ..color })
@@ -1857,9 +2065,9 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
       }
       _ => view(),
     }))
-    // After indicator
+    // After indicator (only rendered when drop is blocked; allowed drops open a spring gray slot)
     .child(dynamic(move || match drop_overlay.get() {
-      Some((DropMode::After, level, state)) => view()
+      Some((DropMode::After, level, state @ DropIndicatorState::Blocked)) => view()
         .absolute()
         .bottom(px(0.0))
         .left(px(0.0))
@@ -1964,6 +2172,56 @@ fn update_drag_target_for_row(
   }
 }
 
+/// Resolves the drag drop target in unshifted visual list coordinates (with open-slot
+/// hysteresis so spring-translated rows never oscillate under the pointer).
+///
+/// Returns `true` when tree viewport geometry was measured and handled the pointer.
+fn update_drag_target_from_pointer(ctx: &TreeRowContext, page_x: f32, page_y: f32) -> bool {
+  let vh = ctx.tree_viewport_h.get_untracked();
+  if vh <= 1.0 {
+    return false;
+  }
+  let (origin_x, origin_y) = ctx.tree_page_origin.get_untracked();
+  let local_y = page_y - origin_y;
+  if local_y < 0.0 || local_y > vh {
+    return false;
+  }
+  let Some(fx) = ctx.drag_fx.get_untracked() else {
+    return false;
+  };
+  let visible = ctx.tree.borrow().visible_rows();
+  if visible.is_empty() {
+    return false;
+  }
+  let content_h = ctx.tree_content_h.get_untracked();
+  let row_pitch = if content_h > 0.0 {
+    content_h / (visible.len() as f32)
+  } else {
+    TREE_ROW_PITCH
+  };
+  let content_y = ctx.tree_scroll_y.get_untracked() + local_y;
+  match hit_test_visual_tree(content_y, &fx.kept, fx.open_slot, row_pitch) {
+    VisualTreeHit::InOpenSlot(_) => true,
+    VisualTreeHit::Row { orig_idx, local_y } => {
+      if let Some(row) = visible.get(orig_idx) {
+        let local_x = (page_x - origin_x).max(0.0);
+        update_drag_target_for_row(ctx, row.view_id, local_x, local_y);
+      }
+      true
+    }
+    VisualTreeHit::Root => {
+      let mut st = ctx.drag_state.get_untracked();
+      if let Some(active) = st.active.as_mut()
+        && active.target != Some(DragTarget::Root)
+      {
+        active.target = Some(DragTarget::Root);
+        ctx.drag_state.set(st);
+      }
+      true
+    }
+  }
+}
+
 fn update_drag_target_after_autoscroll(
   ctx: &TreeRowContext,
   next_scroll_y: f32,
@@ -2027,6 +2285,9 @@ fn start_active_drag(
     .unwrap_or_default();
 
   refresh_tree_list_geometry(ctx);
+  let init_slot = initial_open_slot(&visible, &dragged_ids);
+  ctx.drag_fallback_slot.set(init_slot);
+  ctx.drag_dwell.set(None);
   ctx.context_menu.set(None);
   ctx.drag_pointer.set((local_x, local_y));
   ctx.drag_page_pointer.set((page_x, page_y));
@@ -2166,7 +2427,7 @@ fn drop_indicator(
     .child(view().w_full().h(px(2.0)).rounded_full().bg(color))
 }
 
-/// Floating drag ghost card (single card or 3-layer stacked deck + `{N} 项` badge).
+/// Floating drag ghost card (single elevated pill or 3-layer stacked deck + `{N} 项` badge).
 fn drag_ghost_overlay(
   drag_state: Signal<DragState>,
   drag_pointer: Signal<(f32, f32)>,
@@ -2188,102 +2449,20 @@ fn drag_ghost_overlay(
             .pointer_events(PointerEvents::None)
             .child(dynamic(move || {
               let Some(active) = drag_state.get().active else {
-                return view();
+                return view().into_element();
               };
-              let p = palette(dark_mode.get());
-              let count = active.dragged_ids.len();
-
-              let lead_card = view()
-                .min_w(px(132.0))
-                .max_w(px(240.0))
-                .px_3()
-                .py_2()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(p.border_normal)
-                .bg(p.surface_overlay)
-                .shadow_md()
-                .child(
-                  view()
-                    .w(px(18.0))
-                    .h(px(18.0))
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                      if let Some(emoji) = active.lead_icon.filter(|s| !s.trim().is_empty()) {
-                        view().child(text(emoji).text_size(px(15.0)))
-                      } else if active.lead_is_folder {
-                        view().child(mica_icons::folder(p.text_muted_hex))
-                      } else {
-                        view().child(mica_icons::file_doc(p.text_muted_hex))
-                      },
-                    ),
-                )
-                .child(
-                  text(active.lead_name)
-                    .flex_1()
-                    .text_size(px(13.0))
-                    .text_color(p.text_primary)
-                    .truncate(),
-                );
-
-              if count <= 1 {
-                return view().test_id("tree-drag-ghost").child(lead_card);
-              }
-
-              view()
-                .test_id("tree-drag-ghost-deck")
-                .gap_1()
-                .child(
-                  view()
-                    .relative()
-                    .child(
-                      view()
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .w(px(180.0))
-                        .h(px(34.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(p.border_normal)
-                        .bg(p.surface_overlay)
-                        .opacity(0.65),
-                    )
-                    .child(
-                      view()
-                        .absolute()
-                        .top(px(4.0))
-                        .left(px(4.0))
-                        .w(px(180.0))
-                        .h(px(34.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(p.border_normal)
-                        .bg(p.surface_overlay)
-                        .opacity(0.82),
-                    )
-                    .child(view().pl(px(8.0)).pt(px(8.0)).child(lead_card)),
-                )
-                .child(
-                  view().pl(px(8.0)).child(
-                    view()
-                      .px_2()
-                      .py(px(2.0))
-                      .rounded(px(10.0))
-                      .bg(p.text_primary)
-                      .child(
-                        text(format!("{count} 项"))
-                          .text_size(px(11.0))
-                          .font_weight(FontWeight::MEDIUM)
-                          .text_color(p.on_primary),
-                      ),
-                  ),
-                )
+              let blocked = matches!(active.target, Some(DragTarget::Row { allowed: false, .. }));
+              drag_ghost_card(
+                DragGhostData {
+                  count: active.dragged_ids.len(),
+                  lead_name: active.lead_name,
+                  lead_icon: active.lead_icon,
+                  lead_is_folder: active.lead_is_folder,
+                  blocked,
+                },
+                dark_mode.get(),
+              )
+              .into_element()
             })),
         )
     },

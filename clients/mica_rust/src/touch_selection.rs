@@ -17,7 +17,7 @@ use std::{
 use mica_editor::{DocPosition, DocSelection, utf16::utf16_len};
 use nsh_base::button;
 use nsh_core::{
-  element::{ElementRef, ResponderEvent, TouchClaim, clipboard_string, text_measurer},
+  element::{ElementRef, ResponderEvent, TouchClaim, clipboard_text, text_measurer},
   geometry::px,
   prelude::*,
 };
@@ -1205,7 +1205,7 @@ pub fn touch_selection_bar_view(
       Rc::new(move || {
         let br = b_paste.clone();
         spawn(async move {
-          let s = clipboard_string().await;
+          let s = clipboard_text().await;
           if !s.is_empty() {
             br.paste_clipboard(&s, "", false);
           }

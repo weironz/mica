@@ -34,11 +34,11 @@ url = "2"
 mica-md = { path = "../../crates/md-core", features = ["render-board"] }
 mica-sync = { path = "../../crates/mica-sync" }
 
-# Pin all NSH crates to the same upstream fix for the native test harness (#3700).
+# Pin all NSH crates to v0.9.0 (24aaed6cad66d4456cbaae5145694dd9c1aafae0).
 # Keep the existing desktop capabilities except the JS runtime, its crypto/zlib
 # modules, and the NSH updater. Those pull a second, vulnerable signature stack.
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false }
-nsh-base = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false }
 chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -55,28 +55,28 @@ ureq = { version = "3", features = ["json"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
-nsh-platform-web = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false }
+nsh-platform-web = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false }
 uuid = { version = "1.11", features = ["serde", "v4", "js"] }
 wasm-bindgen = "=0.2.129"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "Document", "DomParser", "HtmlCanvasElement", "HtmlImageElement", "SupportedType", "Url", "Window", "XmlSerializer", "console"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "svg", "net", "webview", "media"] }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "svg", "net", "webview", "media", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "svg"] }
+nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "svg"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "svg", "net", "sound"] }
+nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "websocket", "svg", "net", "sound", "webp"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-context = "0.1.1"
-nsh-platform-android = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false, features = ["editor", "highlight", "math", "rich-editor", "svg", "websocket"] }
+nsh-platform-android = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false, features = ["editor", "highlight", "math", "rich-editor", "svg", "websocket"] }
 
 [dev-dependencies]
-nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false }
-nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "e6e7dc996fe2ad208fa7110337c0755499564874", default-features = false, features = ["live"] }
+nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false }
+nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "24aaed6cad66d4456cbaae5145694dd9c1aafae0", default-features = false, features = ["live"] }
 
 # Standalone workspace root so the L3 UI shell stays isolated from server/CLI CI.
 [workspace]

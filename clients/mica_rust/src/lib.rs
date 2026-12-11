@@ -71,6 +71,7 @@ mod settings_cloud_ops;
 pub mod settings_view;
 pub mod share_dialog;
 pub mod sidebar;
+pub mod sidebar_drag_fx;
 pub mod single_instance;
 pub mod startup_prefs;
 pub mod table_view;

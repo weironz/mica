@@ -23,7 +23,7 @@ use crate::{
 use mica_editor::EditorCommand;
 use nsh_base::{button, input};
 use nsh_core::{
-  element::{ElementRef, element_ref, set_clipboard},
+  element::{ElementRef, element_ref, set_clipboard_text},
   geometry::{Bounds, Point, Points, px},
   keymap::When,
   prelude::*,
@@ -817,7 +817,7 @@ pub(crate) fn editor_header_view(
                         include_title,
                       );
                       if !path.is_empty() {
-                        drop(set_clipboard(path));
+                        drop(set_clipboard_text(path));
                         copied_path.set(true);
                         let next_gen = copied_path_gen.get_untracked().wrapping_add(1);
                         copied_path_gen.set(next_gen);
@@ -1011,7 +1011,7 @@ pub(crate) fn editor_header_view(
                       let Some(id) = hl.page_link_view_id.get_untracked() else {
                         return;
                       };
-                      drop(set_clipboard(format!("mica://page/{id}")));
+                      drop(set_clipboard_text(format!("mica://page/{id}")));
                       copied_link.set(true);
                       bl.set_status_flash("已复制链接");
                     })
@@ -1208,7 +1208,7 @@ pub(crate) fn editor_header_view(
                   .on_press(move || {
                     copy_path_menu_open.set(false);
                     if !dir_val.is_empty() {
-                      drop(set_clipboard(dir_val.clone()));
+                      drop(set_clipboard_text(dir_val.clone()));
                       copied_path.set(true);
                       let next_gen = copied_path_gen.get_untracked().wrapping_add(1);
                       copied_path_gen.set(next_gen);
@@ -1255,7 +1255,7 @@ pub(crate) fn editor_header_view(
                   .on_press(move || {
                     copy_path_menu_open.set(false);
                     if !full_val.is_empty() {
-                      drop(set_clipboard(full_val.clone()));
+                      drop(set_clipboard_text(full_val.clone()));
                       copied_path.set(true);
                       let next_gen = copied_path_gen.get_untracked().wrapping_add(1);
                       copied_path_gen.set(next_gen);
