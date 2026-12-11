@@ -1,6 +1,6 @@
 [package]
 name = "mica-rust"
-version = "0.15.10"
+version = "0.15.11"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 # Same number as the root workspace and rust-toolchain.toml (separate workspace,
