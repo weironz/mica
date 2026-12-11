@@ -112,4 +112,79 @@ for needle in 'GitHub API' 'Inno Setup' 'Docker is not running'; do
   grep -q "$needle" "$fixture/out5" || { cat "$fixture/out5"; echo "FAIL: preflight did not report '$needle' alongside the others" >&2; exit 1; }
 done
 
-echo "PASS: ship executes all stages, resumes without rebuilding, and fails loudly on a refused publish"
+# 5b. Preflight also reports missing wasm-opt / brotli when IMAGES=1.
+cat > "$fixture/bin/wasm-opt" <<'EOF'
+#!/usr/bin/env bash
+echo 'wasm-opt version 117'
+EOF
+chmod +x "$fixture/bin/wasm-opt"
+status=0
+(cd "$repo" && PATH="$fixture/bin:$PATH" STUB_WINDOWS=1 ISCC="$fixture/no-iscc" MICA_MIN_FREE_GB=0 \
+  bash scripts/release-preflight.sh "$version") > "$fixture/out5b" 2>&1 || status=$?
+[ "$status" != 0 ] || { echo 'FAIL: preflight accepted wasm-opt 117' >&2; exit 1; }
+grep -q 'binaryen >= 118' "$fixture/out5b" || { cat "$fixture/out5b"; echo 'FAIL: preflight did not reject wasm-opt < 118' >&2; exit 1; }
+
+# 6. Real release-images.sh retries transient docker push failures and reuses
+#    already-built images on resume without re-running build-web-rust / docker build.
+img_repo="$fixture/img-repo"
+img_log="$fixture/img-calls.log"
+img_push_count="$fixture/img-push-count"
+mkdir -p "$img_repo/scripts" "$fixture/img-bin"
+cp "$source_root/scripts/release-images.sh" "$source_root/scripts/lib-local.sh" "$img_repo/scripts/"
+cat > "$img_repo/scripts/manifest-version.sh" <<EOF
+#!/usr/bin/env bash
+echo "$version"
+EOF
+cat > "$img_repo/scripts/check-migration-tracking.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$img_repo/scripts/build-web-rust.sh" <<EOF
+#!/usr/bin/env bash
+echo "build-web-rust" >> "$img_log"
+exit 0
+EOF
+cat > "$fixture/img-bin/docker" <<EOF
+#!/usr/bin/env bash
+echo "docker \$1 \$2" >> "$img_log"
+case "\$1" in
+  info | build) exit 0 ;;
+  image)
+    if [ "\${STUB_IMAGES_PRESENT:-0}" = 1 ]; then exit 0; else exit 1; fi
+    ;;
+  push)
+    n=\$(cat "$img_push_count" 2>/dev/null || echo 0)
+    n=\$((n + 1))
+    echo "\$n" > "$img_push_count"
+    if [ "\$n" = 1 ]; then echo "transient timeout" >&2; exit 1; fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$img_repo/scripts/"*.sh "$fixture/img-bin/docker"
+printf 'dist/\n' > "$img_repo/.gitignore"
+git -C "$img_repo" init -q -b main
+git -C "$img_repo" config user.name 'Ship fixture'
+git -C "$img_repo" config user.email 'ship@example.invalid'
+git -C "$img_repo" add -A
+git -C "$img_repo" commit -qm fixture
+git -C "$img_repo" tag "v$version"
+
+: > "$img_log"
+(cd "$img_repo" && PATH="$fixture/img-bin:$PATH" PUSH_RETRY_DELAY=0 bash scripts/release-images.sh "$version") \
+  > "$fixture/out6" 2>&1 || { cat "$fixture/out6"; echo 'FAIL: release-images did not recover from transient push failure' >&2; exit 1; }
+grep -q '^build-web-rust$' "$img_log" || { echo 'FAIL: first release-images run skipped build-web-rust' >&2; exit 1; }
+[ -s "$img_repo/dist/v$version/.images-built" ] && [ -s "$img_repo/dist/v$version/.images-pushed" ] \
+  || { echo 'FAIL: release-images did not write both .images-built and .images-pushed' >&2; exit 1; }
+
+# Resume with .images-built present: must skip build-web-rust and docker build, only push.
+: > "$img_log"
+rm -f "$img_repo/dist/v$version/.images-pushed" "$img_push_count"
+(cd "$img_repo" && PATH="$fixture/img-bin:$PATH" STUB_IMAGES_PRESENT=1 PUSH_RETRY_DELAY=0 bash scripts/release-images.sh "$version") \
+  > "$fixture/out6b" 2>&1 || { cat "$fixture/out6b"; echo 'FAIL: release-images resume failed' >&2; exit 1; }
+! grep -q '^build-web-rust$' "$img_log" && ! grep -q '^docker build ' "$img_log" \
+  || { cat "$img_log"; echo 'FAIL: release-images resume rebuilt already-built images' >&2; exit 1; }
+grep -q '^docker push ' "$img_log" || { echo 'FAIL: release-images resume did not push' >&2; exit 1; }
+
+echo "PASS: ship executes all stages, resumes without rebuilding, retries image pushes, and fails loudly on a refused publish"

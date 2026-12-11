@@ -50,8 +50,48 @@ if [ "$resume" = 0 ]; then
   if [ -n "$(resolve_database_url)" ]; then ok "test Postgres reachable"; else
     problem "no reachable Postgres for the DB-backed tests — 'just dev' (or export DATABASE_URL); release-check refuses without it"
   fi
+  if command -v clang >/dev/null 2>&1; then ok "clang found"; else
+    problem "clang not found — required to compile clients/mica_rust for wasm32-unknown-unknown (zstd-sys)"
+  fi
+  if command -v rustup >/dev/null 2>&1; then
+    if rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
+      ok "rustup target: wasm32-unknown-unknown"
+    else
+      problem "rustup target wasm32-unknown-unknown not installed — run 'rustup target add wasm32-unknown-unknown'"
+    fi
+  fi
+  if [ -f scripts/check-md-wasm-toolchain.sh ] && [ -f Cargo.lock ]; then
+    if bash scripts/check-md-wasm-toolchain.sh >/dev/null 2>&1; then
+      ok "wasm-bindgen matches Cargo.lock"
+    else
+      problem "wasm-bindgen-cli missing or version mismatch with Cargo.lock (run 'bash scripts/check-md-wasm-toolchain.sh' for details)"
+    fi
+  fi
 else
   ok "$tag exists locally — resuming, pre-tag checks skipped"
+fi
+
+if [ "${IMAGES:-1}" = 1 ]; then
+  if command -v wasm-opt >/dev/null 2>&1; then
+    wasm_opt_ver=$(wasm-opt --version 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+$/){print $i; exit}}')
+    if [ -n "${wasm_opt_ver:-}" ] && [ "$wasm_opt_ver" -ge 118 ]; then
+      ok "wasm-opt $wasm_opt_ver (>= 118)"
+    else
+      problem "wasm-opt version '${wasm_opt_ver:-unknown}' is too old — binaryen >= 118 is required for Web builds"
+    fi
+  else
+    problem "wasm-opt (binaryen >= 118) not found on PATH — required by scripts/build-web-rust.sh for mica-web image"
+  fi
+  if command -v brotli >/dev/null 2>&1; then ok "brotli found"; else
+    problem "brotli CLI not found on PATH — required for the Web Brotli-11 size gate"
+  fi
+  if [ "$resume" = 1 ] && [ -f scripts/check-md-wasm-toolchain.sh ] && [ -f Cargo.lock ]; then
+    if bash scripts/check-md-wasm-toolchain.sh >/dev/null 2>&1; then
+      ok "wasm-bindgen matches Cargo.lock"
+    else
+      problem "wasm-bindgen-cli missing or version mismatch with Cargo.lock (run 'bash scripts/check-md-wasm-toolchain.sh' for details)"
+    fi
+  fi
 fi
 
 # Disk: the gate's Rust builds plus three images need room.

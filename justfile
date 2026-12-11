@@ -3,7 +3,7 @@
 set shell := ["bash", "-uc"]
 set windows-shell := ["C:/Program Files/Git/bin/bash.exe", "-uc"]
 
-node     := "root@mica.cloudcele.com"
+node     := "root@ssh.mica.cloudcele.com"
 node_dir := "/data/mica"
 site     := "https://mica.cloudcele.com"
 hub_acr  := "registry.cn-shenzhen.aliyuncs.com/willspace"

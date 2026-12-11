@@ -103,11 +103,15 @@ cat <<EOF
 
   $version is committed and tagged locally. Nothing has been pushed.
 
-  Push starts the release train (CI builds all 7 artefacts):
-
+  Pushing does NOT auto-trigger a release (docs/ops/release.md). Next steps:
       git push origin main $tag
+      just ship $version   # resumes from tag: artifacts → images → upload → publish
+  (or run 'just release-artifacts / release-images / release-upload / release-publish' individually).
 
-  Then deploy — see docs/ops/release.md. Before pushing, check that this release's
-  roadmap entries are struck off in docs/plans/roadmap.md: negative items ("no X yet")
-  only ever go stale silently, and a release is the one moment anybody looks.
+  Then deploy:
+      just deploy-prod $version --check --diff
+      just deploy-prod $version
+
+  Before pushing, check that this release's roadmap entries are moved out of
+  docs/plans/roadmap.md into docs/plans/roadmap-done.md.
 EOF

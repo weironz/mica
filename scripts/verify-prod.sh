@@ -14,4 +14,19 @@ echo "index:  $index_status"
 index_html=$(curl -fsS "$SITE"/)
 [[ "$index_html" == *mica_rust_bg.wasm* ]] \
   || { echo "INDEX FAILED: $SITE/ did not serve the pure-Rust Web entry page"; exit 1; }
-echo "bundle: $(curl -fsS "$SITE"/mica_rust_bg.wasm | md5sum | cut -c1-12)…"
+wasm_tmp=$(mktemp)
+trap 'rm -f "$wasm_tmp"' EXIT
+wasm_ok=0
+for attempt in 1 2 3; do
+  if curl -fsS -o "$wasm_tmp" "$SITE"/mica_rust_bg.wasm && [ -s "$wasm_tmp" ]; then
+    wasm_ok=1
+    break
+  fi
+  [ "$attempt" -lt 3 ] && sleep "${VERIFY_RETRY_DELAY:-2}"
+done
+if [ "$wasm_ok" != 1 ]; then
+  echo "WASM FAILED: $SITE/mica_rust_bg.wasm could not be fetched after 3 attempts" >&2
+  exit 1
+fi
+bundle_hash=$(md5sum < "$wasm_tmp" | cut -c1-12)
+echo "bundle: ${bundle_hash}…"

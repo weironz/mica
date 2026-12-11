@@ -145,14 +145,14 @@ Release 公开后，`Ship` 并行启动 `deploy` 和成品 `canary`（同样支�
 当 GitHub Actions 不可用时，**一台开启 Docker Desktop 的 Windows 或 Linux 主力机**即可运行等效本地发布链路：
 
 ```bash
-# 0. 本地前置检查（一次性报出 gh API / Inno Setup / Docker 与双仓库登录 / 磁盘 / Postgres / tag 占用等问题）
+# 0. 本地前置检查（一次性报出 gh API / Inno Setup / WASM 工具链 / Docker 与双仓库登录 / 磁盘 / Postgres / tag 占用等问题）
 just release-preflight X.Y.Z
 
 # 1. 本地门禁（需本地 Postgres 运行，对应 ci.yml 检查项）
 just ci              # 或 just ci rust / just ci client
 
 # 2. 本地一条命令完整发布（preflight → release → push → artifacts → images → upload → publish）
-just ship X.Y.Z      # 失败重跑会自动复用同一 commit 已产出的构建与镜像推送（REBUILD=1 强制重做）
+just ship X.Y.Z      # 失败重跑会自动复用同一 commit 已产出的构建与镜像（.images-built / .images-pushed；推送自带指数退避重试；REBUILD=1 强制重做）
 
 # 或拆步执行：
 just release X.Y.Z            # bump 版本 + 双 Cargo.lock + 门禁 + commit + tag（不推送）
@@ -185,7 +185,7 @@ just release-publish X.Y.Z    # 逐项核对资产 digest 与 sha256-*.txt 一�
   just deploy-prod X.Y.Z --check --diff   # 先彩排
   just deploy-prod X.Y.Z                  # 真实部署并自动执行 verify-prod + release-site-canary
   ```
-- **Windows 说明**：Ansible 不支持 Windows 作为原生控制端（`pipx install ansible-core` 能装但运行即报 `OSError: [WinError 87]`）。当本机没有可用 Linux/macOS Ansible 且 Docker Desktop 正在运行时，`scripts/deploy-prod.sh` 会自动切入 `alpine/ansible` 容器内完成部署。
+- **Windows 说明**：Ansible 不支持 Windows 作为原生控制端（`pipx install ansible-core` 能装但运行即报 `OSError: [WinError 87]`）。当本机没有可用 Linux/macOS Ansible 且 Docker Desktop 正在运行时，`scripts/deploy-prod.sh` 会自动缓存并复用按 `ansible/requirements.yml` 哈希命名的本地 `mica-ansible-controller:<hash>` 容器镜像完成部署。
 
 ---
 
@@ -224,7 +224,7 @@ just release-publish X.Y.Z    # 逐项核对资产 digest 与 sha256-*.txt 一�
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/mica-deploy-ci -N "" -C github-actions-deploy-mica
 printf 'restrict %s\n' "$(cat ~/.ssh/mica-deploy-ci.pub)" \
-  | ssh root@mica.cloudcele.com 'sed -i "/github-actions-deploy-mica/d" ~/.ssh/authorized_keys; cat >> ~/.ssh/authorized_keys'
+  | ssh root@ssh.mica.cloudcele.com 'sed -i "/github-actions-deploy-mica/d" ~/.ssh/authorized_keys; cat >> ~/.ssh/authorized_keys'
 gh secret set DEPLOY_SSH_KEY --repo weironz/mica < ~/.ssh/mica-deploy-ci
 ```
 

@@ -105,7 +105,10 @@ else
 fi
 
 # W4: Build lazy opt-in Math (ratex) and Mermaid (merman) preview WASM modules.
-preview_cache_dir="${MICA_PREVIEW_CACHE_DIR:-}"
+preview_cache_dir="${MICA_PREVIEW_CACHE_DIR-${HOME:+$HOME/.cache/mica-preview}}"
+case "$preview_cache_dir" in
+  "" | none | 0 | false) preview_cache_dir="" ;;
+esac
 preview_key=""
 preview_cached=false
 if [[ -n "$preview_cache_dir" ]]; then

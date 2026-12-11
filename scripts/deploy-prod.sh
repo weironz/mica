@@ -34,13 +34,23 @@ if ! ansible-playbook --version >/dev/null 2>&1 \
   repo=$(cd "$(dirname "$0")/.." && pwd)
   ssh_dir=${SSH_DIR:-$HOME/.ssh}
   win() { case "$1" in /[a-zA-Z]/*) echo "$(echo "${1:1:1}" | tr a-z A-Z):${1:2}" ;; *) echo "$1" ;; esac; }
-  echo "==> ansible not usable here — running the deploy in a Linux controller container"
+  req_hash=$(sha256sum "$repo/ansible/requirements.yml" | cut -c1-12)
+  ctrl_img="mica-ansible-controller:$req_hash"
+  if ! docker image inspect "$ctrl_img" >/dev/null 2>&1; then
+    echo "==> building cached Linux Ansible controller image ($ctrl_img)"
+    printf '%s\n' \
+      'FROM alpine/ansible' \
+      'RUN apk add --no-cache bash git curl openssh-client >/dev/null' \
+      'COPY requirements.yml /tmp/requirements.yml' \
+      'RUN ansible-galaxy collection install -r /tmp/requirements.yml >/dev/null && rm -f /tmp/requirements.yml' \
+      | MSYS_NO_PATHCONV=1 docker build --provenance=false --sbom=false -t "$ctrl_img" -f - "$(win "$repo/ansible")"
+  fi
+  echo "==> ansible not usable here — running the deploy in $ctrl_img"
   MSYS_NO_PATHCONV=1 exec docker run --rm -i \
     -v "$(win "$repo"):/work" -v "$(win "$ssh_dir"):/ssh:ro" \
     -e MICA_DEPLOY_IN_DOCKER=1 -e ANSIBLE_HOST_KEY_CHECKING=False \
-    --entrypoint sh alpine/ansible -s -- "$@" <<'INNER'
+    --entrypoint sh "$ctrl_img" -s -- "$@" <<'INNER'
 set -e
-apk add --no-cache bash git curl openssh-client >/dev/null
 mkdir -p /root/.ssh
 for k in id_ed25519 id_rsa; do
   [ -f "/ssh/$k" ] && cp "/ssh/$k" "/root/.ssh/$k" && chmod 600 "/root/.ssh/$k"
@@ -48,7 +58,6 @@ done
 printf 'Host *\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n' > /root/.ssh/config
 git config --global --add safe.directory /work
 cd /work
-ansible-galaxy collection install -r ansible/requirements.yml >/dev/null
 exec bash scripts/deploy-prod.sh "$@"
 INNER
 fi

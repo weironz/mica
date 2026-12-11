@@ -45,6 +45,20 @@ resolve_database_url() {
     if command -v psql >/dev/null 2>&1 && psql "$DATABASE_URL" -tAc 'select 1' >/dev/null 2>&1; then
       echo "$DATABASE_URL"; return
     fi
+    if command -v python3 >/dev/null 2>&1 && python3 - "$DATABASE_URL" <<'PY' >/dev/null 2>&1
+import socket, sys
+from urllib.parse import urlparse
+u = urlparse(sys.argv[1])
+host = u.hostname
+port = u.port or 5432
+if not host:
+    sys.exit(1)
+with socket.create_connection((host, port), timeout=2):
+    pass
+PY
+    then
+      echo "$DATABASE_URL"; return
+    fi
   fi
   if docker exec mica-postgres pg_isready -U mica -d mica >/dev/null 2>&1; then
     echo "postgres://mica:mica@127.0.0.1:5432/mica"; return
