@@ -37,6 +37,7 @@ use nsh_core::{
 use uuid::Uuid;
 
 use crate::{
+  doc_thumb_view::{ThumbDensity, render_doc_thumb_body},
   mica_icons,
   mica_theme::{MicaPalette, palette},
   workspace_views::{OverviewChildPeek, OverviewItem},
@@ -483,6 +484,13 @@ fn folder_back_painter(
       .stroke_color(paper_border)
       .line_width(px(1.0))
       .stroke();
+
+    // When the upright front paper (i == 0) carries real miniature content, leave the
+    // canvas sheet clean so Layer 2 renders crisp real blocks without ghost lines underneath.
+    if i == 0 && papers[0].preview.as_ref().is_some_and(|p| !p.is_empty()) {
+      painter = painter.restore();
+      continue;
+    }
 
     // Deterministic miniature skeleton text lines (front paper leaves room at top for real title).
     let mut rng = seed_from_uuid(papers[i].view_id);
@@ -1143,7 +1151,7 @@ fn render_folder_card(
       .inset_0()
       .pointer_events(PointerEvents::None),
     )
-    // Layer 2: Upright front paper real title + icon (Paper 0 is always 0°).
+    // Layer 2: Upright front paper real title + miniature content preview (Paper 0 is always 0°).
     .child(when(
       {
         let has_front = front_child.is_some();
@@ -1151,6 +1159,7 @@ fn render_folder_card(
       },
       {
         let fc = front_child;
+        let ph = (0.64 * h).round();
         move || {
           let Some(child) = fc.clone() else {
             return view().into_element();
@@ -1162,38 +1171,59 @@ fn render_folder_card(
           };
           let child_emoji = child.icon;
           let child_is_folder = child.is_folder;
-          view()
+          let child_preview = child.preview;
+          let mut sheet = view()
             .absolute()
-            .left(px(front_left + 11.0))
-            .top(px(front_top + 9.0))
-            .w(px((pw - 22.0).max(40.0)))
+            .left(px(front_left))
+            .top(px(front_top))
+            .w(px(pw))
+            .h(px(ph))
+            .px(px(11.0))
+            .pt(px(9.0))
+            .pb(px(10.0))
+            .gap(px(4.5))
+            .rounded(px(9.0))
             .translate_y(move || px(front_title_lift.get()))
             .transition_transform()
             .ease_spring(folder_fx_spring())
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
             .overflow_hidden()
             .pointer_events(PointerEvents::None)
-            .child(dynamic(move || {
-              let p = palette(dark_mode.get());
-              if let Some(em) = child_emoji.as_deref().filter(|s| !s.trim().is_empty()) {
-                text(em.to_string()).text_size(px(11.0)).into_element()
-              } else if child_is_folder {
-                mica_icons::folder(p.text_faint_hex).into_element()
-              } else {
-                view().into_element()
-              }
-            }))
             .child(
-              text(title_s)
-                .flex_1()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || palette(dark_mode.get()).text_primary)
-                .truncate(),
-            )
-            .into_element()
+              view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .flex_shrink_0()
+                .child(dynamic(move || {
+                  let p = palette(dark_mode.get());
+                  if let Some(em) = child_emoji.as_deref().filter(|s| !s.trim().is_empty()) {
+                    text(em.to_string()).text_size(px(11.0)).into_element()
+                  } else if child_is_folder {
+                    mica_icons::folder(p.text_faint_hex).into_element()
+                  } else {
+                    view().into_element()
+                  }
+                }))
+                .child(
+                  text(title_s)
+                    .flex_1()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || palette(dark_mode.get()).text_primary)
+                    .truncate(),
+                ),
+            );
+          if let Some(ref thumb) = child_preview
+            && !thumb.is_empty()
+          {
+            sheet = sheet.child(render_doc_thumb_body(
+              thumb,
+              ThumbDensity::FolderPeek,
+              dark_mode,
+            ));
+          }
+          sheet.into_element()
         }
       },
     ))
@@ -1281,6 +1311,7 @@ fn render_doc_card(
   };
   let updated_label = item.updated_label.clone();
   let icon_opt = item.icon.clone();
+  let doc_preview = item.preview.clone();
   let seed = seed_from_uuid(vid);
 
   view()
@@ -1344,13 +1375,17 @@ fn render_doc_card(
         .child(
           view()
             .w_full()
-            .gap(px(10.0))
+            .flex_1()
+            .min_h(px(0.0))
+            .gap(px(8.0))
+            .overflow_hidden()
             .child(
               view()
                 .w_full()
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
+                .flex_shrink_0()
                 .child(dynamic(move || {
                   let p = palette(dark_mode.get());
                   if let Some(em) = icon_opt.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -1362,18 +1397,25 @@ fn render_doc_card(
                 .child(
                   text(name_label)
                     .flex_1()
-                    .text_size(px(14.0))
+                    .text_size(px(13.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(move || palette(dark_mode.get()).text_primary)
                     .truncate(),
                 ),
             )
-            // Subtle miniature page lines (Phase 3 replaces this with live block thumbnails).
-            .child(doc_card_skeleton_lines(seed, w - 30.0, dark_mode)),
+            // Live miniature document preview when cached; deterministic skeleton fallback otherwise.
+            .child(match doc_preview {
+              Some(ref thumb) if !thumb.is_empty() => {
+                render_doc_thumb_body(thumb, ThumbDensity::Card, dark_mode).into_element()
+              }
+              _ => doc_card_skeleton_lines(seed, w - 30.0, dark_mode).into_element(),
+            }),
         )
         .child(
           text(updated_label)
-            .text_size(px(11.5))
+            .pt(px(6.0))
+            .flex_shrink_0()
+            .text_size(px(11.0))
             .text_color(move || palette(dark_mode.get()).text_faint)
             .truncate(),
         ),
@@ -1671,6 +1713,7 @@ mod tests {
       child_count: if is_folder { 3 } else { 0 },
       updated_label: "刚刚".to_string(),
       preview_children: Vec::new(),
+      preview: None,
     }
   }
 

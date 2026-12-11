@@ -1855,6 +1855,14 @@ impl VaultStore {
     ))
   }
 
+  /// Load `(origin, doc_id)` as a bounded [`crate::DocThumbPreview`] directly
+  /// from its cached CRDT blocks without a full Markdown serialize/parse round-trip.
+  pub fn load_doc_preview(&self, origin: &str, doc_id: Uuid) -> Option<crate::DocThumbPreview> {
+    let doc = self.load_raw_doc(origin, &doc_id.to_string())?;
+    let preview = crate::extract_doc_thumb_preview(&doc.to_blocks());
+    (!preview.is_empty()).then_some(preview)
+  }
+
   /// Search all cached views and document snapshots under `origin` (across all
   /// workspaces belonging to that origin), preferring `prefer_workspace`.
   pub fn search_origin(

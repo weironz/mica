@@ -3,7 +3,7 @@
 //! Opened by double-clicking a folder in the sidebar.
 
 use chrono::Utc;
-use mica_client::PageTreeModel;
+use mica_client::{DocPreviewCache, DocThumbPreview, PageTreeModel, storage::VaultStore};
 use uuid::Uuid;
 
 use crate::workspace_views::{OverviewChildPeek, OverviewItem};
@@ -11,10 +11,28 @@ use crate::workspace_views::{OverviewChildPeek, OverviewItem};
 /// Label of the breadcrumb's root entry (the whole workspace).
 pub(crate) const ROOT_LABEL: &str = "全部页面";
 
-/// Direct, non-deleted children of `folder` (`None` = workspace root), in tree order.
-pub(crate) fn overview_items(tree: &PageTreeModel, folder: Option<Uuid>) -> Vec<OverviewItem> {
+/// Direct, non-deleted children of `folder` (`None` = workspace root), in tree order,
+/// enriched with cached bounded document thumbnail previews for document cards and
+/// each folder's upright front paper sheet.
+pub(crate) fn overview_items_with_previews(
+  tree: &PageTreeModel,
+  folder: Option<Uuid>,
+  origin: &str,
+  vault: &VaultStore,
+  cache: &mut DocPreviewCache,
+) -> Vec<OverviewItem> {
   let rows = tree.all_live_rows();
   let now = Utc::now();
+  let mut load_for = |view_id: Uuid, object_id: Uuid| -> Option<DocThumbPreview> {
+    let stamp = tree
+      .get(view_id)
+      .map(|v| v.updated_at.timestamp_millis())
+      .unwrap_or(0);
+    cache.get_or_load(origin, object_id, stamp, || {
+      vault.load_doc_preview(origin, object_id)
+    })
+  };
+
   rows
     .iter()
     .filter(|r| r.parent_view_id == folder)
@@ -25,15 +43,27 @@ pub(crate) fn overview_items(tree: &PageTreeModel, folder: Option<Uuid>) -> Vec<
         for c in rows.iter().filter(|c| c.parent_view_id == Some(r.view_id)) {
           child_count += 1;
           if preview_children.len() < 3 {
+            // Only the upright front paper (index 0) displays real miniature document content.
+            let child_preview = if preview_children.is_empty() && !c.is_folder {
+              load_for(c.view_id, c.object_id)
+            } else {
+              None
+            };
             preview_children.push(OverviewChildPeek {
               view_id: c.view_id,
               name: c.name.clone(),
               icon: c.icon.clone(),
               is_folder: c.is_folder,
+              preview: child_preview,
             });
           }
         }
       }
+      let preview = if r.is_folder {
+        None
+      } else {
+        load_for(r.view_id, r.object_id)
+      };
       OverviewItem {
         view_id: r.view_id,
         object_id: r.object_id,
@@ -46,6 +76,7 @@ pub(crate) fn overview_items(tree: &PageTreeModel, folder: Option<Uuid>) -> Vec<
           .map(|v| crate::settings_view::format_relative_time(v.updated_at, now))
           .unwrap_or_default(),
         preview_children,
+        preview,
       }
     })
     .collect()

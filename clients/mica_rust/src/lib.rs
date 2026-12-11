@@ -37,6 +37,7 @@ pub mod cloud_sync;
 pub mod comment_panel;
 mod comments;
 pub mod doc_sync_session;
+pub mod doc_thumb_view;
 pub mod editor_bridge;
 pub mod editor_header;
 mod editor_keys;
@@ -2554,20 +2555,30 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let open_s = on_open_search_with.clone();
     Rc::new(move || open_s(None, false))
   };
-  // Folder overview pane: which folder (None = workspace root) and its data.
+  // Folder overview pane: which folder (None = workspace root) and its data + preview cache.
   let overview_folder: Signal<Option<Uuid>> = signal(None);
   let overview_items: Signal<Vec<workspace_views::OverviewItem>> = signal(Vec::new());
   let overview_crumbs: Signal<Vec<(Option<Uuid>, String)>> = signal(Vec::new());
+  let overview_preview_cache = Rc::new(RefCell::new(mica_client::DocPreviewCache::new()));
   {
     let tree_o = tree.clone();
+    let vault_o = vault.clone();
+    let cache_o = overview_preview_cache.clone();
     effect(move || {
       tree_rev.get();
       let folder = overview_folder.get();
+      let orig = active_origin.get();
       if active_mode.get() != MODE_FOLDER {
         return;
       }
+      let mut cache = cache_o.borrow_mut();
+      if let Some(cur_doc) = active_doc.get_untracked() {
+        cache.invalidate(&orig, cur_doc);
+      }
       let t = tree_o.borrow();
-      overview_items.set(folder_overview::overview_items(&t, folder));
+      overview_items.set(folder_overview::overview_items_with_previews(
+        &t, folder, &orig, &vault_o, &mut cache,
+      ));
       overview_crumbs.set(folder_overview::breadcrumb(&t, folder));
     });
   }

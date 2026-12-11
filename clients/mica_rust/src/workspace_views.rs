@@ -775,6 +775,7 @@ pub struct OverviewChildPeek {
   pub name: String,
   pub icon: Option<String>,
   pub is_folder: bool,
+  pub preview: Option<mica_client::DocThumbPreview>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -787,6 +788,7 @@ pub struct OverviewItem {
   pub child_count: usize,
   pub updated_label: String,
   pub preview_children: Vec<OverviewChildPeek>,
+  pub preview: Option<mica_client::DocThumbPreview>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

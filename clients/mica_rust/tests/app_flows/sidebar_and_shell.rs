@@ -2002,3 +2002,56 @@ fn regression_overview_skeuomorphic_folder_card_drag_reorder_and_drop_into() {
     "dragging card 1 onto the left half of card 0 must reorder siblings (x_new={x_new}, x_welcome={x_welcome})"
   );
 }
+
+// Phase 3 live document thumbnails: document cards render real opening blocks
+// (`doc-thumb-body`) directly from cached CRDT blocks, skeuomorphic folder cards
+// display their first child page's real miniature content on the upright front
+// paper (`folder-peek-thumb-body`), and blank pages fall back cleanly.
+#[test]
+fn regression_overview_live_doc_thumbnails_and_folder_cover_peek() {
+  use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Double-click `知识库` (`sidebar-row-0`) to open folder overview.
+  let folder_nav = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("sidebar-row-0"))
+    .expect("知识库 row");
+  let f_local = point(px(40.0), px(folder_nav.bounds.size.height.0 * 0.5));
+  let f_page = point(
+    folder_nav.bounds.origin.x + f_local.x,
+    folder_nav.bounds.origin.y + f_local.y,
+  );
+  for clicks in [1, 2] {
+    app.engine().control().dispatch_event(
+      folder_nav.id,
+      EventKind::Press,
+      EventPayload::Press(PressEvent {
+        position: f_local,
+        page_position: f_page,
+        modifiers: Modifiers::default(),
+        clicks,
+      }),
+    );
+    app.settle();
+  }
+
+  // 1. Inside `知识库`: starter doc card renders real miniature content (`doc-thumb-body`).
+  app.wait_for("id:overview-pane").unwrap();
+  app.wait_for("id:doc-thumb-body").unwrap();
+  app.wait_for("核心能力").unwrap();
+
+  // 2. Navigate up to root (`全部页面`): folder card `知识库` renders its first child's
+  //    real miniature content directly on the upright front paper (`folder-peek-thumb-body`).
+  app.press("id:overview-crumb-0").unwrap();
+  app.wait_for("id:overview-folder-label-0").unwrap();
+  app.wait_for("id:folder-peek-thumb-body").unwrap();
+  app.wait_for("核心能力").unwrap();
+}
