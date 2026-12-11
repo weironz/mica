@@ -29,8 +29,9 @@ use mica_editor::{
 use nsh_base::{button, input};
 use nsh_core::{
   color::{Rgba, rgba},
-  element::{ImageSrc, Svg, open_url, set_clipboard, svg, text_measurer},
+  element::{ImageSrc, KeyOptions, Svg, on_key_with, open_url, set_clipboard, svg, text_measurer},
   geometry::{Bounds, Points, px},
+  keymap::When,
   prelude::*,
 };
 use serde_json::Value;
@@ -2121,6 +2122,19 @@ pub fn render_lightbox_modal(
         show_source.set(false);
         lightbox.set(None);
       };
+      // Register Escape inside the modal's reactive owner so opening the lightbox
+      // always places this handler at the top of NSH's LIFO keymap stack (above
+      // sidebar / editor_header / focused inputs) and cleans up automatically on close.
+      let close_dialog_esc = close_dialog.clone();
+      on_key_with(
+        "escape",
+        KeyOptions {
+          when: When::Always,
+          repeat: false,
+          ..KeyOptions::default()
+        },
+        move |_| close_dialog_esc(),
+      );
 
       // Interactive zoom/pan stage. When `frameless` (for images), keeps a completely
       // transparent backdrop and closes when tapping/clicking outside the rendered image.

@@ -70,7 +70,18 @@ fn regression_image_context_menu_actions_survive_menu_close() {
     app.wait_for("id:image-context-menu").unwrap();
   };
 
-  // 1. 全屏查看 opens lightbox cleanly.
+  // 1. 全屏查看 opens lightbox cleanly and closes via Escape as well as close button.
+  open_menu(&mut app);
+  app.press("id:img-menu-fullscreen").unwrap();
+  app.wait_for("id:mica-lightbox-modal").unwrap();
+  app.press_key("escape").unwrap();
+  app
+    .wait_for_gone(
+      "id:mica-lightbox-modal",
+      std::time::Duration::from_millis(800),
+    )
+    .unwrap();
+
   open_menu(&mut app);
   app.press("id:img-menu-fullscreen").unwrap();
   app.wait_for("id:mica-lightbox-modal").unwrap();
