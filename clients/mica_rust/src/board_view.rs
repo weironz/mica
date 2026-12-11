@@ -455,10 +455,12 @@ pub fn board_view_with_rev_and_close(
           let dark = c_insp.dark_mode.get();
           build_contextual_inspector_for(&c_insp, &state, dark).into_element()
         }))
-        .child(when(
-          move || c_inline_cond.editing_node_id.get().is_some(),
-          move || build_world_inline_editor(&c_inline_body),
-        ))
+        .child(dynamic(move || {
+          let Some(edit_id) = c_inline_cond.editing_node_id.get() else {
+            return view().into_element();
+          };
+          build_world_inline_editor(&c_inline_body, edit_id).into_element()
+        }))
         .child(build_zoom_pill(&ctx))
         .child(build_shortcut_hint_pill(dark_mode)),
     )
@@ -487,6 +489,7 @@ pub fn board_view_with_rev_and_close(
 #[derive(Clone, PartialEq)]
 enum InspectorState {
   Node {
+    is_icon: bool,
     fill: String,
     stroke: String,
     dashed: bool,
@@ -522,6 +525,7 @@ fn compute_inspector_state(s: &BoardSession, editing_any: bool) -> Option<Inspec
     .and_then(|id| s.node_by_id(id))
   {
     return Some(InspectorState::Node {
+      is_icon: first.kind == "icon_card",
       fill: first.style.fill.clone(),
       stroke: first.style.stroke.clone(),
       dashed: first.style.dashed,
@@ -683,7 +687,9 @@ impl BoardCtx {
       return patch;
     }
 
+    let was_editing = self.editing_node_id.get_untracked().is_some();
     let overlay_edit = patch.active_overlay.editing_node_id.clone();
+    let mut persist_json = next_json;
     if overlay_edit != self.editing_node_id.get_untracked() {
       if let Some(ref nid) = overlay_edit {
         let txt = self
@@ -693,6 +699,8 @@ impl BoardCtx {
           .map(|n| n.text.clone())
           .unwrap_or_default();
         self.editing_draft.set(txt);
+      } else if was_editing && persist_json.is_none() {
+        persist_json = Some(self.session.borrow().export_compact_json());
       }
       self.editing_node_id.set(overlay_edit);
     }
@@ -731,7 +739,7 @@ impl BoardCtx {
 
     self.sync_chrome();
     self.bump();
-    if let Some(json) = next_json {
+    if let Some(json) = persist_json {
       (self.on_persist)(json);
     }
     patch
@@ -1843,12 +1851,14 @@ fn build_contextual_inspector_for(
 ) -> impl IntoElement + use<> {
   let body = match state {
     InspectorState::Node {
+      is_icon,
       fill,
       stroke,
       dashed,
       font_size_tenths,
     } => build_node_inspector_row(
       ctx,
+      *is_icon,
       fill,
       stroke,
       *dashed,
@@ -1886,8 +1896,10 @@ fn build_contextual_inspector_for(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_node_inspector_row(
   ctx: &BoardCtx,
+  is_icon: bool,
   fill: &str,
   stroke: &str,
   dashed: bool,
@@ -1897,27 +1909,29 @@ fn build_node_inspector_row(
   let bcol = bc::border(dark);
   let mut row = view().flex_row().flex_wrap().items_center().gap(px(5.0));
 
-  for &(hex, tid, col) in FILL_SWATCHES {
-    let c = ctx.clone();
-    row = row.child(color_dot_btn(
-      tid,
-      hex,
-      col,
-      false,
-      fill.eq_ignore_ascii_case(hex),
-      move || {
-        c.style_nodes(Some(hex), None, None, None);
-      },
-    ));
+  if !is_icon {
+    for &(hex, tid, col) in FILL_SWATCHES {
+      let c = ctx.clone();
+      row = row.child(color_dot_btn(
+        tid,
+        hex,
+        col,
+        false,
+        fill.eq_ignore_ascii_case(hex),
+        move || {
+          c.style_nodes(Some(hex), None, None, None);
+        },
+      ));
+    }
+    row = row.child(v_sep(bcol));
   }
-  row = row.child(v_sep(bcol));
   for &(hex, tid, col) in STROKE_SWATCHES {
     let c = ctx.clone();
     row = row.child(color_dot_btn(
       tid,
       hex,
       col,
-      true,
+      !is_icon,
       stroke.eq_ignore_ascii_case(hex),
       move || {
         c.style_nodes(None, Some(hex), None, None);
@@ -1929,9 +1943,9 @@ fn build_node_inspector_row(
   let (c_child, c_sib, c_edit) = (ctx.clone(), ctx.clone(), ctx.clone());
   let (c_front, c_back, c_dup, c_del) = (ctx.clone(), ctx.clone(), ctx.clone(), ctx.clone());
 
-  row
-    .child(v_sep(bcol))
-    .child(insp_chip(
+  row = row.child(v_sep(bcol));
+  if !is_icon {
+    row = row.child(insp_chip(
       "board-node-dashed",
       if dashed { "实线" } else { "虚线" },
       "切换虚线边框",
@@ -1941,7 +1955,9 @@ fn build_node_inspector_row(
       move || {
         c_dash.style_nodes(None, None, Some(!dashed), None);
       },
-    ))
+    ));
+  }
+  row
     .child(insp_chip(
       "board-font-dec",
       "A-",
@@ -2225,50 +2241,99 @@ fn v_sep(col: Rgba) -> impl IntoElement {
 // World-Anchored Inline Node Editor & Modals (Edge Label / Markdown Import)
 // ============================================================================
 
-fn build_world_inline_editor(ctx: &BoardCtx) -> impl IntoElement + use<> {
-  let (dm, rev, draft, vp, edit_id_sig) = (
-    ctx.dark_mode,
-    ctx.rev,
-    ctx.editing_draft,
-    ctx.viewport_size,
-    ctx.editing_node_id,
-  );
-  let (s_pos, c_change, c_submit, c_done) =
-    (ctx.session.clone(), ctx.clone(), ctx.clone(), ctx.clone());
+fn inline_edit_metrics(
+  node: &BoardNode,
+  zoom: f32,
+  pan: [f64; 2],
+  dark: bool,
+) -> (f32, f32, f32, f32, f32, Rgba) {
+  let sx0 = node.x as f32 * zoom + pan[0] as f32;
+  let sy0 = node.y as f32 * zoom + pan[1] as f32;
+  let sw0 = node.w as f32 * zoom;
+  let sh0 = node.h as f32 * zoom;
+  let cx = sx0 + sw0 * 0.5;
+  let cy = sy0 + sh0 * 0.5;
 
-  let node_box = move || -> (f32, f32, f32, Rgba, Rgba) {
-    rev.get();
-    let (dark, (vw, vh)) = (dm.get(), vp.get());
-    let s = s_pos.borrow();
-    let (zoom, [px0, py0]) = (s.zoom() as f32, s.pan());
-    if let Some(node) = edit_id_sig.get().as_deref().and_then(|id| s.node_by_id(id)) {
-      let sx = (node.x as f32 * zoom + px0 as f32).clamp(64.0, (vw - 260.0).max(64.0));
-      let sy = (node.y as f32 * zoom + py0 as f32).clamp(12.0, (vh - 72.0).max(12.0));
-      let sw = (node.w as f32 * zoom).clamp(220.0, 420.0);
-      let adapted_white = dark && node.style.fill.eq_ignore_ascii_case("#FFFFFF");
-      let bg = if adapted_white || node.style.fill == "transparent" {
-        if dark {
-          bc::SURFACE_DARK
-        } else {
-          bc::PANEL_LIGHT
-        }
+  let fs_world = if node.kind == "frame" {
+    12.5
+  } else {
+    (node.style.font_size as f32).clamp(9.0, 32.0)
+  };
+  let fs_screen = (fs_world * zoom).clamp(10.0, 48.0);
+
+  let (left, top, width, height) = if node.kind == "frame" {
+    (
+      sx0 + 10.0 * zoom,
+      sy0 + 2.0 * zoom,
+      (sw0 - 20.0 * zoom).max(120.0),
+      (26.0 * zoom).max(24.0),
+    )
+  } else if node.kind == "icon_card" {
+    let label_h_world = (fs_world * 1.45).clamp(16.0, (node.h as f32) * 0.42);
+    let label_h = (label_h_world * zoom).max(24.0);
+    let w = sw0.max(112.0);
+    let label_cy = sy0 + sh0 - (label_h_world * zoom) * 0.5;
+    (cx - w * 0.5, label_cy - label_h * 0.5, w, label_h)
+  } else {
+    let pad_x = (if node.kind == "diamond" { 22.0 } else { 10.0 }) * zoom;
+    let inner_w = (sw0 - pad_x * 2.0).max(24.0);
+    let w = inner_w.max(108.0);
+    let left = match node.style.align.as_str() {
+      "left" => sx0 + pad_x,
+      "right" => sx0 + sw0 - pad_x - w,
+      _ => cx - w * 0.5,
+    };
+    let h = sh0.max(28.0);
+    (left, cy - h * 0.5, w, h)
+  };
+
+  let is_frameless =
+    node.kind == "icon_card" || node.style.fill == "transparent" || node.style.fill == "none";
+  let adapted_white = dark && node.style.fill.eq_ignore_ascii_case("#FFFFFF");
+  let fg = if dark
+    && node.style.text_color.eq_ignore_ascii_case("#1F2329")
+    && (adapted_white || is_frameless)
+  {
+    bc::INK_DARK
+  } else {
+    parse_hex_rgba(&node.style.text_color).unwrap_or_else(|| bc::ink(dark))
+  };
+  (left, top, width, height, fs_screen, fg)
+}
+
+fn build_world_inline_editor(ctx: &BoardCtx, edit_id: String) -> impl IntoElement + use<> {
+  let (dm, rev, draft) = (ctx.dark_mode, ctx.rev, ctx.editing_draft);
+  let (align_mode, is_bold) = {
+    let s = ctx.session.borrow();
+    if let Some(n) = s.node_by_id(&edit_id) {
+      let align = if n.kind == "frame" {
+        "left".to_string()
+      } else if n.kind == "icon_card" {
+        "center".to_string()
       } else {
-        parse_hex_rgba(&node.style.fill).unwrap_or_else(|| bc::panel(dark))
+        n.style.align.clone()
       };
-      let fg = if dark
-        && node.style.text_color.eq_ignore_ascii_case("#1F2329")
-        && (adapted_white || node.style.fill == "transparent")
-      {
-        bc::INK_DARK
-      } else {
-        parse_hex_rgba(&node.style.text_color).unwrap_or_else(|| bc::ink(dark))
-      };
-      (sx, sy, sw, bg, fg)
+      (align, n.kind == "mind_root" || n.kind == "frame")
     } else {
-      (80.0, 64.0, 280.0, bc::panel(dark), bc::ink(dark))
+      ("center".to_string(), false)
     }
   };
-  let (nb_l, nb_t, nb_w, nb_bg, nb_fg) = (
+  let (s_pos, c_change, c_submit, c_blur) =
+    (ctx.session.clone(), ctx.clone(), ctx.clone(), ctx.clone());
+
+  let node_box = move || -> (f32, f32, f32, f32, f32, Rgba) {
+    rev.get();
+    let dark = dm.get();
+    let s = s_pos.borrow();
+    let (zoom, pan) = (s.zoom() as f32, s.pan());
+    if let Some(node) = s.node_by_id(&edit_id) {
+      inline_edit_metrics(node, zoom, pan, dark)
+    } else {
+      (80.0, 64.0, 160.0, 36.0, 14.0, bc::ink(dark))
+    }
+  };
+  let (nb_l, nb_t, nb_w, nb_h, nb_fs, nb_fg) = (
+    node_box.clone(),
     node_box.clone(),
     node_box.clone(),
     node_box.clone(),
@@ -2276,68 +2341,56 @@ fn build_world_inline_editor(ctx: &BoardCtx) -> impl IntoElement + use<> {
     node_box,
   );
 
+  let field = input()
+    .test_id("board-node-text-input")
+    .w_full()
+    .h_full()
+    .bg(rgba_const(0x000000, 0.0))
+    .text_size(move || px(nb_fs().4))
+    .font_weight(if is_bold {
+      FontWeight::SEMIBOLD
+    } else {
+      FontWeight::NORMAL
+    })
+    .text_color(move || nb_fg().5)
+    .auto_focus(true)
+    .select_text_on_focus(true)
+    .value(move || draft.get())
+    .on_change(move |v: &str| {
+      draft.set(v.to_owned());
+      if let Some(nid) = c_change.editing_node_id.get_untracked() {
+        c_change
+          .session
+          .borrow_mut()
+          .dispatch(BoardCommand::SetNodeText {
+            node_id: nid,
+            text: v.to_owned(),
+            measured_height: None,
+          });
+        c_change.bump();
+      }
+    })
+    .on_submit(move |_: &str| c_submit.finish_editing())
+    .on_blur(move || c_blur.finish_editing());
+
+  let field = match align_mode.as_str() {
+    "left" => field.text_left(),
+    "right" => field.text_right(),
+    _ => field.text_center(),
+  };
+
   view()
     .test_id("board-inline-edit-bar")
     .absolute()
     .left(move || px(nb_l().0))
     .top(move || px(nb_t().1))
     .w(move || px(nb_w().2))
+    .h(move || px(nb_h().3))
     .z_index(30)
-    .flex_row()
     .items_center()
-    .gap_2()
-    .px_2()
-    .py_1()
-    .rounded(px(8.0))
-    .border_2()
-    .border_color(bc::BRAND)
-    .bg(move || nb_bg().3)
-    .shadow_md()
-    .child(
-      input()
-        .test_id("board-node-text-input")
-        .flex_1()
-        .px_2()
-        .py_1()
-        .rounded(px(4.0))
-        .bg(rgba_const(0x000000, 0.0))
-        .text_size(px(13.5))
-        .text_color(move || nb_fg().4)
-        .placeholder("输入节点文字...")
-        .auto_focus(true)
-        .value(move || draft.get())
-        .on_change(move |v: &str| {
-          draft.set(v.to_owned());
-          if let Some(nid) = c_change.editing_node_id.get_untracked() {
-            c_change
-              .session
-              .borrow_mut()
-              .dispatch(BoardCommand::SetNodeText {
-                node_id: nid,
-                text: v.to_owned(),
-                measured_height: None,
-              });
-            c_change.bump();
-          }
-        })
-        .on_submit(move |_: &str| c_submit.finish_editing()),
-    )
-    .child(
-      button()
-        .test_id("board-edit-done")
-        .accessibility_label("完成节点文字编辑")
-        .px_2()
-        .py_1()
-        .rounded(px(6.0))
-        .bg(bc::BRAND)
-        .on_press(move || c_done.finish_editing())
-        .child(
-          text("完成")
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb_const(0xFFFFFF)),
-        ),
-    )
+    .justify_center()
+    .bg(rgba_const(0x000000, 0.0))
+    .child(field)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2710,8 +2763,9 @@ fn paint_board(s: &BoardSession, dark: bool, viewport: (f32, f32)) -> Painter {
   visible_nodes.sort_by_key(|n| (n.kind != "frame", n.z));
   let visible_ids: HashSet<&str> = visible_nodes.iter().map(|n| n.id.as_str()).collect();
 
+  let editing_id = s.editing_node_id();
   for node in visible_nodes.iter().filter(|n| n.kind == "frame") {
-    p = paint_node(p, node, dark);
+    p = paint_node(p, node, dark, editing_id == Some(node.id.as_str()));
   }
   let sel_edge_id = s.selected_edge_id();
   for edge in &snap.edges {
@@ -2725,7 +2779,7 @@ fn paint_board(s: &BoardSession, dark: bool, viewport: (f32, f32)) -> Painter {
     }
   }
   for node in visible_nodes.iter().filter(|n| n.kind != "frame") {
-    p = paint_node(p, node, dark);
+    p = paint_node(p, node, dark, editing_id == Some(node.id.as_str()));
   }
   p = paint_strokes(p, s);
   p = paint_collapse_badges(p, snap, hidden, dark);
@@ -2969,7 +3023,7 @@ fn paint_edge_label(p: Painter, label: &str, mid: [f64; 2], border: Rgba, dark: 
   .fill_text(label, px(mid[0] as f32), px(mid[1] as f32))
 }
 
-fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
+fn paint_node(mut p: Painter, node: &BoardNode, dark: bool, hide_text: bool) -> Painter {
   let (x, y, w, h) = (
     node.x as f32,
     node.y as f32,
@@ -2998,6 +3052,51 @@ fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
       .translate(px(cx), px(cy))
       .rotate(radians((node.rot as f32).to_radians()))
       .translate(px(-cx), px(-cy));
+  }
+
+  if node.kind == "icon_card" {
+    // Standalone frameless architecture icon (no surrounding box fill/border).
+    let has_text = !node.text.trim().is_empty();
+    let reserve_label = has_text || hide_text;
+    let fs = (node.style.font_size as f32).clamp(9.0, 32.0);
+    let label_h = if reserve_label {
+      (fs * 1.45).clamp(16.0, h * 0.42)
+    } else {
+      0.0
+    };
+    let icon_area_h = if reserve_label {
+      (h - label_h - 6.0).max(20.0)
+    } else {
+      (h - 8.0).max(20.0)
+    };
+    let icon_size = icon_area_h.min((w - 8.0).max(20.0));
+    let icon_x = cx - icon_size * 0.5;
+    let icon_y = if reserve_label {
+      y + 2.0 + (icon_area_h - icon_size) * 0.5
+    } else {
+      cy - icon_size * 0.5
+    };
+    if let Some(icon_id) = node.icon.as_deref()
+      && !icon_id.is_empty()
+    {
+      p = paint_tech_icon_on_canvas(
+        p,
+        icon_id,
+        icon_x,
+        icon_y,
+        icon_size,
+        stroke_opt.unwrap_or(bc::BRAND),
+      );
+    }
+    if !hide_text && has_text {
+      let text_col = if dark && node.style.text_color.eq_ignore_ascii_case("#1F2329") {
+        bc::INK_DARK
+      } else {
+        parse_hex_rgba(&node.style.text_color).unwrap_or_else(|| bc::ink(dark))
+      };
+      p = paint_icon_caption_text(p, node, x, y + h - label_h, w, label_h, text_col);
+    }
+    return p.restore();
   }
 
   if node.kind == "cylinder" {
@@ -3106,7 +3205,7 @@ fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
     );
     text_top_shift = 15.0;
   }
-  if !node.text.is_empty() {
+  if !hide_text && !node.text.is_empty() {
     let text_col = if dark
       && node.style.text_color.eq_ignore_ascii_case("#1F2329")
       && (adapted_white || fill_opt.is_none())
@@ -3118,6 +3217,38 @@ fn paint_node(mut p: Painter, node: &BoardNode, dark: bool) -> Painter {
     p = paint_node_text(p, node, x, y, w, h, text_top_shift, text_col);
   }
   p.restore()
+}
+
+fn paint_icon_caption_text(
+  mut p: Painter,
+  node: &BoardNode,
+  x: f32,
+  y: f32,
+  w: f32,
+  h: f32,
+  text_col: Rgba,
+) -> Painter {
+  let fs = (node.style.font_size as f32).clamp(9.0, 32.0);
+  let font_spec = format!("{fs:.1}px system-ui");
+  let max_w = (w - 8.0).max(24.0);
+  let lines = wrap_text_lines(&node.text, max_w, fs);
+  let line_h = fs * 1.32;
+  let total_h = (lines.len() as f32) * line_h;
+  let start_y = y + h * 0.5 - total_h * 0.5 + line_h * 0.5;
+  p = p
+    .fill_color(text_col)
+    .font(&font_spec)
+    .text_align(CanvasTextAlign::Center)
+    .text_baseline(CanvasTextBaseline::Middle);
+  for (i, line) in lines.iter().enumerate() {
+    p = p.fill_text_max_width(
+      line,
+      px(x + w * 0.5),
+      px(start_y + (i as f32) * line_h),
+      px(max_w),
+    );
+  }
+  p
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3455,10 +3586,11 @@ fn paint_overlays(
   let (accent, selected_ids, editing_id) = (bc::BRAND, s.selected_node_ids(), s.editing_node_id());
 
   for node in visible_nodes {
-    if !selected_ids.contains(&node.id) || editing_id == Some(node.id.as_str()) {
+    if !selected_ids.contains(&node.id) {
       continue;
     }
-    let pad = 2.0 * inv_z;
+    let is_editing = editing_id == Some(node.id.as_str());
+    let pad = if is_editing { 2.5 * inv_z } else { 2.0 * inv_z };
     let halo = Bounds::new(
       point(px(node.x as f32 - pad), px(node.y as f32 - pad)),
       size(px(node.w as f32 + pad * 2.0), px(node.h as f32 + pad * 2.0)),
@@ -3610,13 +3742,14 @@ fn paint_tech_icon_on_canvas(
   color: Rgba,
 ) -> Painter {
   let scale = box_size / 24.0;
+  let icon_lw = (1.8 / scale.powf(0.45)).clamp(0.95, 1.8);
   p = p
     .save()
     .translate(px(left), px(top))
     .scale(scale, scale)
     .stroke_color(color)
     .fill_color(color)
-    .line_width(px(1.8))
+    .line_width(px(icon_lw))
     .line_cap(LineCap::Round)
     .line_join(LineJoin::Round);
   let rr = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
@@ -4646,6 +4779,108 @@ mod tests {
     assert!(
       CARD_REBUILDS.with(|c| c.get()) > rebuilds_after_drag0,
       "second drag must also persist back to the document block"
+    );
+  }
+
+  #[test]
+  fn inline_edit_hides_canvas_text_and_centers_directly_over_node() {
+    use nsh_core::canvas::CanvasOp;
+
+    let mut s = BoardSession::new(BoardSnapshot::template_mindmap());
+    let root = s.snapshot().nodes[0].clone();
+    let zoom = 1.25f32;
+    let pan = [120.0f64, 90.0f64];
+    s.set_viewport(zoom as f64, pan);
+
+    let (left, top, width, height, fs, _fg) = inline_edit_metrics(&root, zoom, pan, false);
+    let expected_cx = (root.x + root.w * 0.5) as f32 * zoom + pan[0] as f32;
+    let expected_cy = (root.y + root.h * 0.5) as f32 * zoom + pan[1] as f32;
+    assert!(
+      ((left + width * 0.5) - expected_cx).abs() < 0.5,
+      "inline editor must center horizontally on node center ({expected_cx}), got left={left} width={width}"
+    );
+    assert!(
+      ((top + height * 0.5) - expected_cy).abs() < 0.5,
+      "inline editor must center vertically on node center ({expected_cy}), got top={top} height={height}"
+    );
+    assert!(
+      (fs - (root.style.font_size as f32 * zoom)).abs() < 0.5,
+      "inline editor font size must track node font size scaled by zoom"
+    );
+
+    // Before editing, root text is painted on canvas; while editing, canvas suppresses it
+    // so there is zero duplicated text behind the transparent centered input.
+    let before_ops = paint_board(&s, false, (1280.0, 800.0)).finish().ops;
+    assert!(before_ops.iter().any(|op| matches!(
+      op,
+      CanvasOp::FillText { text, .. } if text.as_ref() == root.text.as_str()
+    )));
+
+    s.dispatch(BoardCommand::StartEditingNode {
+      node_id: root.id.clone(),
+    });
+    let editing_ops = paint_board(&s, false, (1280.0, 800.0)).finish().ops;
+    assert!(
+      !editing_ops.iter().any(|op| matches!(
+        op,
+        CanvasOp::FillText { text, .. } if text.as_ref() == root.text.as_str()
+      )),
+      "editing node text must be hidden on canvas while inline editor is open"
+    );
+  }
+
+  #[test]
+  fn standalone_tech_icon_renders_without_enclosing_box() {
+    use nsh_core::canvas::CanvasOp;
+
+    let mut s = BoardSession::new(BoardSnapshot::parse_json("{}").unwrap());
+    s.dispatch(BoardCommand::SetActiveIcon {
+      icon_id: "container".into(),
+    });
+    s.dispatch(BoardCommand::SetTool {
+      tool: BoardTool::Icon,
+    });
+    s.dispatch(BoardCommand::PointerDown {
+      screen_x: 300.0,
+      screen_y: 260.0,
+      button: 0,
+      shift: false,
+      alt: false,
+      space: false,
+      read_only: false,
+      timestamp_ms: Some(10),
+    });
+    s.dispatch(BoardCommand::ClearSelection);
+
+    let icon_node = s.snapshot().nodes[0].clone();
+    assert_eq!(icon_node.kind, "icon_card");
+    assert_eq!(icon_node.style.fill, "transparent");
+
+    // Paint the single container icon directly: container glyph uses stroked lines only
+    // (no enclosing card background Fill or border stroke).
+    let node_ops = paint_node(Painter::new(), &icon_node, false, false)
+      .finish()
+      .ops;
+    assert!(
+      !node_ops
+        .iter()
+        .any(|op| matches!(op, CanvasOp::Fill(_, _) | CanvasOp::FillRect(_))),
+      "standalone tech icon must not draw an enclosing card background fill"
+    );
+    assert_eq!(
+      node_ops
+        .iter()
+        .filter(|op| matches!(op, CanvasOp::Stroke(_)))
+        .count(),
+      1,
+      "standalone container icon must only emit its own glyph stroke, not a surrounding border"
+    );
+    assert!(
+      node_ops.iter().any(|op| matches!(
+        op,
+        CanvasOp::FillText { text, .. } if text.as_ref() == "容器 / K8s"
+      )),
+      "standalone tech icon must render its caption below the icon"
     );
   }
 }

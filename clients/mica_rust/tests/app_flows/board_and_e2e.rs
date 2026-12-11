@@ -145,10 +145,25 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.press("id:board-add-sibling").unwrap();
   app.press("id:board-layout").unwrap();
   app.press("id:board-edit-label").unwrap();
+  app.wait_for("id:board-node-text-input").unwrap();
+  assert!(
+    !app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some("board-edit-done")),
+    "inline node editing must sit directly inside the shape without a detached '完成' button"
+  );
   app
     .type_text("id:board-node-text-input", "核心节点")
     .unwrap();
-  app.press("id:board-edit-done").unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .wait_for_gone(
+      "id:board-inline-edit-bar",
+      std::time::Duration::from_millis(800),
+    )
+    .unwrap();
   app.press("id:board-export-svg").unwrap();
   app.press("id:board-undo").unwrap();
   app.press("id:board-done-btn").unwrap();
@@ -362,8 +377,8 @@ fn regression_board_inspector_never_collapses_empty_after_edit_and_drag() {
 
   // Enter & exit inline edit: inspector must hide during edit and return intact afterwards
   app.press("id:board-edit-label").unwrap();
-  app.wait_for("id:board-edit-done").unwrap();
-  app.press("id:board-edit-done").unwrap();
+  app.wait_for("id:board-node-text-input").unwrap();
+  app.press_key("escape").unwrap();
   app.wait_for("id:board-node-dashed").unwrap();
 
   // Drag on canvas and verify inspector remains valid (or cleanly absent if deselected)

@@ -1238,6 +1238,18 @@ fn pointer_down_creation_tools_shape_icon_sticky_text_frame_mindmap() {
   assert_eq!(icon_node.kind, "icon_card");
   assert_eq!(icon_node.icon.as_deref(), Some("database"));
   assert_eq!(icon_node.text, "数据库");
+  assert_eq!(icon_node.style.fill, "transparent");
+  assert!(icon_node.w <= 100.0 && icon_node.h <= 80.0);
+  // Exported SVG must render the icon directly without an enclosing card <rect>.
+  let mut single_icon_snap = BoardSnapshot::parse_json("{}").unwrap();
+  single_icon_snap.nodes.push(icon_node.clone());
+  let icon_svg = crate::render_board_svg(&single_icon_snap, None);
+  assert_eq!(
+    icon_svg.matches("<rect ").count(),
+    1,
+    "standalone icon SVG must only have the canvas background <rect>, not an enclosing card box: {icon_svg}"
+  );
+  assert!(icon_svg.contains("数据库"));
   s.dispatch(BoardCommand::FinishEditing);
 
   // Sticky tool

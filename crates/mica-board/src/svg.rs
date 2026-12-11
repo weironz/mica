@@ -445,8 +445,62 @@ fn draw_node(out: &mut String, n: &BoardNode, t: &BoardSvgTheme) {
       }
       return;
     }
+    "icon_card" => {
+      // Standalone frameless architecture icon (no surrounding box card).
+      let has_text = !n.text.trim().is_empty();
+      let fs = n.style.font_size.clamp(9.0, 32.0);
+      let label_h = if has_text {
+        (fs * 1.45).clamp(16.0, h * 0.42)
+      } else {
+        0.0
+      };
+      if let Some(icon_name) = n.icon.as_deref()
+        && let Some(inner) = tech_icon_svg_inner(icon_name)
+      {
+        let icon_area_h = if has_text {
+          (h - label_h - 6.0).max(20.0)
+        } else {
+          (h - 8.0).max(20.0)
+        };
+        let icon_size = icon_area_h.min((w - 8.0).max(20.0));
+        let scale = icon_size / 24.0;
+        let ix = cx - icon_size / 2.0;
+        let iy = if has_text {
+          y + 2.0 + (icon_area_h - icon_size) / 2.0
+        } else {
+          cy - icon_size / 2.0
+        };
+        let icon_stroke = if stroke == "none" { &t.accent } else { stroke };
+        let icon_sw = (1.8 / scale.powf(0.45)).clamp(0.95, 1.8);
+        let _ = write!(
+          out,
+          r#"<g transform="translate({ix:.1},{iy:.1}) scale({scale:.3})" fill="none" stroke="{icon_stroke}" stroke-width="{icon_sw:.2}" stroke-linecap="round" stroke-linejoin="round">{inner}</g>"#
+        );
+      }
+      if has_text {
+        let tc = adapt_text_color(&n.style.text_color, "none", t);
+        let max_text_w = (w - 8.0).max(24.0);
+        let lines = wrap_lines(&n.text, max_text_w, fs);
+        let line_h = fs * 1.32;
+        let total_h = lines.len() as f64 * line_h;
+        let label_cy = y + h - label_h / 2.0;
+        let start_y = label_cy - total_h / 2.0 + fs * 0.85;
+        for (i, line) in lines.iter().enumerate() {
+          let ly = start_y + i as f64 * line_h;
+          let _ = write!(
+            out,
+            r#"<text x="{cx:.1}" y="{ly:.1}" text-anchor="middle" font-size="{fs:.1}" font-family="sans-serif" fill="{tc}">{}</text>"#,
+            esc(line)
+          );
+        }
+      }
+      if n.rot.abs() > 0.1 {
+        out.push_str("</g>");
+      }
+      return;
+    }
     _ => {
-      // rounded, mind_root, mind_node, icon_card
+      // rounded, mind_root, mind_node
       let rx = if n.kind == "mind_root" { 10.0 } else { 8.0 };
       let _ = write!(
         out,

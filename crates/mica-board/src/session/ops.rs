@@ -346,9 +346,9 @@ impl BoardSession {
           Some(meta.label.to_string()),
           None,
           None,
-          Some(meta.default_fill.to_string()),
+          Some("transparent".to_string()),
           Some(meta.default_stroke.to_string()),
-          true,
+          false,
         );
         merge_pre_delta(&mut patch, pre_delta);
         return patch;
@@ -1072,13 +1072,13 @@ impl BoardSession {
     let w = width.unwrap_or(match kind {
       "frame" => 380.0,
       "text" => 180.0,
-      "icon_card" => 128.0,
+      "icon_card" => 96.0,
       _ => meta.default_w,
     });
     let h = height.unwrap_or(match kind {
       "frame" => 240.0,
       "text" => 40.0,
-      "icon_card" => 86.0,
+      "icon_card" => 78.0,
       _ => meta.default_h,
     });
     let max_z = self.snapshot.nodes.iter().map(|n| n.z).max().unwrap_or(0);
@@ -1090,7 +1090,7 @@ impl BoardSession {
       _ => meta.label,
     };
     let default_fill = match kind {
-      "text" => "transparent",
+      "text" | "icon_card" => "transparent",
       "frame" => "#F7F8FA",
       "mind_root" => "#3370FF",
       _ => meta.default_fill,
@@ -1457,7 +1457,7 @@ impl BoardSession {
     let min_h: f64 = match n.kind.as_str() {
       "mind_root" => 48.0,
       "mind_node" => 40.0,
-      "icon_card" => 82.0,
+      "icon_card" => 78.0,
       _ => 44.0,
     };
     let icon_extra = if n.icon.is_some() { 30.0 } else { 0.0 };
