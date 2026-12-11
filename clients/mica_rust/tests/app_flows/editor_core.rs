@@ -889,17 +889,17 @@ fn regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons() {
   app.press("id:new-page-btn").unwrap();
   app.wait_for("新页面").unwrap();
 
-  // 1. Auto language detection in code block: inserting a code block starts as `auto`,
-  //    and typing/pasting a shell pipeline immediately switches the badge to `bash ▾` (no `auto`).
+  // 1. Auto language detection in code block: inserting a code block starts as `自动识别 ▾`,
+  //    and typing/pasting a shell pipeline immediately switches the badge to `Bash ▾`.
   app.press("id:ed-code-block").unwrap();
   app.wait_for("id:code-block-editor").unwrap();
-  app.wait_for("auto ▾").unwrap();
+  app.wait_for("自动识别 ▾").unwrap();
   let cmd = "ping -D 8.8.8.8 | tee -a /tmp/out.log";
   app.type_text("id:mica-editor-ime-sink", cmd).unwrap();
-  app.wait_for("bash ▾").unwrap();
+  app.wait_for("Bash ▾").unwrap();
   assert!(
-    !app.shows("auto ▾"),
-    "recognized code language must display detected language instead of 'auto'"
+    !app.shows("自动识别 ▾"),
+    "recognized code language must display detected language instead of '自动识别'"
   );
 
   // 2. Rapid Backspace inside the stably-mounted code block deletes characters smoothly

@@ -32,45 +32,223 @@ use crate::{
 
 // ── 2. Code Block (Lazy Editor + `min_rows(1)` + Top-Level `overlay()` Menus) ─
 
-const CODE_LANGUAGES: &[&str] = &[
-  "auto",
-  "plain",
-  "bash",
-  "c",
-  "cpp",
-  "csharp",
-  "css",
-  "dart",
-  "diff",
-  "dockerfile",
-  "go",
-  "graphql",
-  "html",
-  "ini",
-  "java",
-  "javascript",
-  "json",
-  "kotlin",
-  "lua",
-  "makefile",
-  "markdown",
-  "mermaid",
-  "mica-board",
-  "nginx",
-  "php",
-  "powershell",
-  "python",
-  "ruby",
-  "rust",
-  "scala",
-  "shell",
-  "sql",
-  "swift",
-  "toml",
-  "typescript",
-  "xml",
-  "yaml",
+#[derive(Clone, Copy, Debug)]
+struct CodeLanguageOption {
+  id: &'static str,
+  label: &'static str,
+  aliases: &'static [&'static str],
+}
+
+const CODE_LANGUAGES: &[CodeLanguageOption] = &[
+  CodeLanguageOption {
+    id: "auto",
+    label: "自动识别",
+    aliases: &["detect"],
+  },
+  CodeLanguageOption {
+    id: "bash",
+    label: "Bash",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "c",
+    label: "C",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "cpp",
+    label: "C++",
+    aliases: &["cxx", "cc", "hpp"],
+  },
+  CodeLanguageOption {
+    id: "csharp",
+    label: "C#",
+    aliases: &["cs", "dotnet"],
+  },
+  CodeLanguageOption {
+    id: "css",
+    label: "CSS",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "dart",
+    label: "Dart",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "diff",
+    label: "Diff",
+    aliases: &["patch"],
+  },
+  CodeLanguageOption {
+    id: "dockerfile",
+    label: "Dockerfile",
+    aliases: &["docker"],
+  },
+  CodeLanguageOption {
+    id: "go",
+    label: "Go",
+    aliases: &["golang"],
+  },
+  CodeLanguageOption {
+    id: "graphql",
+    label: "GraphQL",
+    aliases: &["gql"],
+  },
+  CodeLanguageOption {
+    id: "html",
+    label: "HTML",
+    aliases: &["htm"],
+  },
+  CodeLanguageOption {
+    id: "ini",
+    label: "INI",
+    aliases: &["conf", "cfg"],
+  },
+  CodeLanguageOption {
+    id: "java",
+    label: "Java",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "javascript",
+    label: "JavaScript",
+    aliases: &["js", "jsx", "mjs", "cjs"],
+  },
+  CodeLanguageOption {
+    id: "json",
+    label: "JSON",
+    aliases: &["jsonc"],
+  },
+  CodeLanguageOption {
+    id: "kotlin",
+    label: "Kotlin",
+    aliases: &["kt", "kts"],
+  },
+  CodeLanguageOption {
+    id: "lua",
+    label: "Lua",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "makefile",
+    label: "Makefile",
+    aliases: &["make", "mk"],
+  },
+  CodeLanguageOption {
+    id: "markdown",
+    label: "Markdown",
+    aliases: &["md"],
+  },
+  CodeLanguageOption {
+    id: "mermaid",
+    label: "Mermaid",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "mica-board",
+    label: "Mica Board",
+    aliases: &["board", "whiteboard"],
+  },
+  CodeLanguageOption {
+    id: "nginx",
+    label: "Nginx",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "php",
+    label: "PHP",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "powershell",
+    label: "PowerShell",
+    aliases: &["ps1", "pwsh"],
+  },
+  CodeLanguageOption {
+    id: "python",
+    label: "Python",
+    aliases: &["py"],
+  },
+  CodeLanguageOption {
+    id: "ruby",
+    label: "Ruby",
+    aliases: &["rb"],
+  },
+  CodeLanguageOption {
+    id: "rust",
+    label: "Rust",
+    aliases: &["rs"],
+  },
+  CodeLanguageOption {
+    id: "scala",
+    label: "Scala",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "shell",
+    label: "Shell",
+    aliases: &["sh", "zsh"],
+  },
+  CodeLanguageOption {
+    id: "sql",
+    label: "SQL",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "swift",
+    label: "Swift",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "toml",
+    label: "TOML",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "typescript",
+    label: "TypeScript",
+    aliases: &["ts", "tsx"],
+  },
+  CodeLanguageOption {
+    id: "xml",
+    label: "XML",
+    aliases: &["svg"],
+  },
+  CodeLanguageOption {
+    id: "yaml",
+    label: "YAML",
+    aliases: &["yml"],
+  },
+  CodeLanguageOption {
+    id: "plain",
+    label: "纯文本",
+    aliases: &["plaintext", "text", "txt"],
+  },
 ];
+
+fn code_language_matches_query(opt: &CodeLanguageOption, query_lower: &str) -> bool {
+  if query_lower.is_empty() {
+    return true;
+  }
+  opt.id.contains(query_lower)
+    || opt.label.to_lowercase().contains(query_lower)
+    || opt.aliases.iter().any(|alias| alias.contains(query_lower))
+}
+
+fn code_language_is_selected(opt: &CodeLanguageOption, current: &str) -> bool {
+  let norm = current.trim().to_ascii_lowercase();
+  opt.id == norm || opt.aliases.contains(&norm.as_str())
+}
+
+fn code_language_badge_label(raw_badge: &str) -> &str {
+  let norm = raw_badge.trim().to_ascii_lowercase();
+  CODE_LANGUAGES
+    .iter()
+    .find(|opt| opt.id == norm || opt.aliases.contains(&norm.as_str()))
+    .map(|opt| opt.label)
+    .unwrap_or(raw_badge)
+}
 
 /// Resolves `(highlight_lang, toolbar_badge_label)` for a code block:
 /// - Explicit user choice (non-empty and not `"auto"`) is preserved verbatim.
@@ -126,6 +304,7 @@ pub(crate) fn render_code_block_view(
   let hovered = signal(false);
   let lang_open = signal(false);
   let lang_query = signal(String::new());
+  let lang_search_focused = signal(false);
   let ai_open = signal(false);
   let more_open = signal(false);
   let copied = signal(false);
@@ -964,12 +1143,16 @@ pub(crate) fn render_code_block_view(
                     ai_open.set(false);
                     more_open.set(false);
                     lang_query.set(String::new());
+                    lang_search_focused.set(false);
                     lang_open.set(!lang_open.get_untracked());
                   })
                   .child(
-                    text(move || format!("{} ▾", live_lang.get().1))
-                      .text_size(px(12.0))
-                      .text_color(move || palette(dark_mode.get()).text_muted),
+                    text(move || {
+                      let badge = live_lang.get().1;
+                      format!("{} ▾", code_language_badge_label(&badge))
+                    })
+                    .text_size(px(12.0))
+                    .text_color(move || palette(dark_mode.get()).text_muted),
                   ),
               )
               .child(
@@ -1039,6 +1222,9 @@ pub(crate) fn render_code_block_view(
           let br_l = br_lang.clone();
           move || {
             let br_l2 = br_l.clone();
+            let search_ref = element_ref();
+            let did_focus = Rc::new(std::cell::Cell::new(false));
+            let did_focus_layout = did_focus.clone();
             overlay()
               .anchor(&lang_btn_ref)
               .placement(Placement::Bottom)
@@ -1049,87 +1235,114 @@ pub(crate) fn render_code_block_view(
               .child(
                 view()
                   .test_id("code-lang-picker")
-                  .w(px(210.0))
-                  .max_h(px(280.0))
-                  .p_2()
-                  .gap_1()
-                  .rounded(px(8.0))
+                  .w(px(220.0))
+                  .p(px(6.0))
+                  .gap(px(6.0))
+                  .rounded(px(10.0))
                   .bg(move || palette(dark_mode.get()).surface_overlay)
                   .border_1()
                   .border_color(move || palette(dark_mode.get()).border_normal)
+                  .shadow_md()
                   .child(
                     input()
+                      .element_ref(&search_ref)
                       .test_id("code-lang-search")
                       .placeholder("搜索语言...")
                       .w_full()
                       .h(px(30.0))
-                      .px_2()
+                      .px(px(10.0))
                       .rounded(px(6.0))
                       .border_1()
-                      .border_color(move || palette(dark_mode.get()).border_normal)
-                      .text_size(px(12.5))
+                      .border_color(move || {
+                        let p = palette(dark_mode.get());
+                        if lang_search_focused.get() {
+                          p.accent
+                        } else {
+                          p.border_normal
+                        }
+                      })
+                      .text_size(px(13.0))
                       .text_color(move || palette(dark_mode.get()).text_primary)
                       .bg(move || palette(dark_mode.get()).surface_base)
                       .value(move || lang_query.get())
+                      .on_layout(move |bounds: &Bounds<Points>| {
+                        crate::focus_utils::focus_once_after_layout(
+                          bounds,
+                          &did_focus_layout,
+                          search_ref,
+                          move || lang_open.try_get() == Some(true),
+                        );
+                      })
+                      .on_focus(move || {
+                        let _ = lang_search_focused.try_set(true);
+                      })
+                      .on_blur(move || {
+                        let _ = lang_search_focused.try_set(false);
+                      })
+                      .on_key_press(move |k: &str| {
+                        if k == "Escape" {
+                          let _ = lang_open.try_set(false);
+                        }
+                      })
                       .on_change(move |v: &str| lang_query.set(v.to_owned())),
                   )
-                  .child(scroll().w_full().h(px(220.0)).child(dynamic(move || {
-                    let q = lang_query.get().trim().to_ascii_lowercase();
+                  .child(scroll().w_full().max_h(px(268.0)).child(dynamic(move || {
+                    let q = lang_query.get().trim().to_lowercase();
                     let cur_l2 = live_lang.get().1;
                     let p = palette(dark_mode.get());
-                    let mut list = view().w_full();
+                    let mut list = view().w_full().gap(px(2.0));
                     let mut count = 0usize;
-                    for &lang in CODE_LANGUAGES {
-                      if !q.is_empty() && !lang.contains(&q) {
+                    for opt in CODE_LANGUAGES {
+                      if !code_language_matches_query(opt, &q) {
                         continue;
                       }
                       count += 1;
-                      let is_cur = lang == cur_l2;
+                      let is_cur = code_language_is_selected(opt, &cur_l2);
                       let br_item = br_l2.clone();
-                      let lang_owned = lang.to_string();
-                      list =
-                        list.child(
-                          button()
-                            .test_id(&format!("code-lang-{lang}"))
-                            .w_full()
-                            .h(px(30.0))
-                            .px_2()
-                            .rounded(px(5.0))
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                            .on_press(move || {
-                              lang_open.set(false);
-                              let val = if lang_owned == "auto" {
-                                Value::Null
-                              } else {
-                                Value::String(lang_owned.clone())
-                              };
-                              br_item.update_block_data_attr_at(live_index(at), "language", val);
+                      let lang_id = opt.id;
+                      let mut row = button()
+                        .test_id(&format!("code-lang-{lang_id}"))
+                        .w_full()
+                        .h(px(28.0))
+                        .px(px(10.0))
+                        .rounded(px(6.0))
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                        .on_press(move || {
+                          lang_open.set(false);
+                          let val = if lang_id == "auto" {
+                            Value::Null
+                          } else {
+                            Value::String(lang_id.to_string())
+                          };
+                          br_item.update_block_data_attr_at(live_index(at), "language", val);
+                        })
+                        .child(
+                          text(opt.label)
+                            .test_id(&format!("code-lang-label-{lang_id}"))
+                            .text_size(px(13.0))
+                            .font_weight(if is_cur {
+                              FontWeight::MEDIUM
+                            } else {
+                              FontWeight::NORMAL
                             })
-                            .child(
-                              view().w(px(16.0)).items_center().justify_center().children(
-                                is_cur.then(|| mica_icons::check_icon(p.text_primary_hex)),
-                              ),
-                            )
-                            .child(
-                              text(lang)
-                                .text_size(px(12.5))
-                                .font_weight(if is_cur {
-                                  FontWeight::MEDIUM
-                                } else {
-                                  FontWeight::NORMAL
-                                })
-                                .text_color(p.text_primary),
-                            ),
+                            .text_color(p.text_primary),
                         );
+                      if is_cur {
+                        row = row
+                          .bg(p.surface_hover)
+                          .child(mica_icons::check_icon(p.accent_hex));
+                      }
+                      list = list.child(row);
                     }
                     if count == 0 {
                       list = list.child(
                         view().w_full().py_4().items_center().child(
                           text("无匹配结果")
-                            .text_size(px(12.0))
+                            .text_size(px(12.5))
                             .text_color(p.text_faint),
                         ),
                       );
@@ -1577,4 +1790,32 @@ fn render_highlighted_code_text(
     root = root.child(text("\u{200B}"));
   }
   root
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn code_language_lookup_handles_aliases_and_display_labels() {
+    assert_eq!(code_language_badge_label("sh"), "Shell");
+    assert_eq!(code_language_badge_label("bash"), "Bash");
+    assert_eq!(code_language_badge_label("plain"), "纯文本");
+    assert_eq!(code_language_badge_label("auto"), "自动识别");
+    assert_eq!(code_language_badge_label("customlang"), "customlang");
+
+    let shell = CODE_LANGUAGES.iter().find(|o| o.id == "shell").unwrap();
+    assert!(code_language_is_selected(shell, "sh"));
+    assert!(code_language_is_selected(shell, "Shell"));
+    assert!(code_language_matches_query(shell, "sh"));
+    assert!(code_language_matches_query(shell, "shell"));
+
+    let cpp = CODE_LANGUAGES.iter().find(|o| o.id == "cpp").unwrap();
+    assert!(code_language_matches_query(cpp, "c++"));
+    assert!(code_language_matches_query(cpp, "cpp"));
+
+    let plain = CODE_LANGUAGES.iter().find(|o| o.id == "plain").unwrap();
+    assert!(code_language_matches_query(plain, "纯文本"));
+    assert!(code_language_matches_query(plain, "txt"));
+  }
 }

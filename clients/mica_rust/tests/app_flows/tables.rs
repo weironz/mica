@@ -77,13 +77,34 @@ fn regression_table_wysiwyg_chrome_handles_expand_bars_and_hscroll() {
     title_box.origin.x.0
   );
 
-  // 5. Code block language picker closes cleanly on Escape AND on outside click.
+  // 5. Code block language picker aligns labels flush with the search box (no empty left gutter)
+  //    and closes cleanly on Escape AND on outside click.
   app.press("id:ed-slash-open").unwrap();
   app.wait_for("id:slash-code").unwrap();
   app.press("id:slash-code").unwrap();
   app.wait_for("id:code-lang-btn").unwrap();
   app.press("id:code-lang-btn").unwrap();
   app.wait_for("id:code-lang-picker").unwrap();
+  app.wait_for("id:code-lang-search").unwrap();
+  app.wait_for("id:code-lang-label-bash").unwrap();
+  let picker_nodes = app.screen().layout_nodes();
+  let search_box = picker_nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("code-lang-search"))
+    .expect("code-lang-search must have layout bounds")
+    .bounds;
+  let label_box = picker_nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("code-lang-label-bash"))
+    .expect("code-lang-label-bash must have layout bounds")
+    .bounds;
+  let left_offset = label_box.origin.x.0 - search_box.origin.x.0;
+  assert!(
+    (8.0..=14.0).contains(&left_offset),
+    "code language label left edge ({}) must align with search box inner padding ({} + ~10px), got offset={left_offset}",
+    label_box.origin.x.0,
+    search_box.origin.x.0
+  );
   app.press_key("escape").unwrap();
   app
     .wait_for_gone("id:code-lang-picker", std::time::Duration::from_millis(800))
