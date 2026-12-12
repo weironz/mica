@@ -9,13 +9,14 @@
 //! - `main:clients/mica_flutter/lib/ui/overview_pane.dart`
 //! - `main:clients/mica_flutter/lib/ui/home_screen.dart`
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mica_client::TreeSortOrder;
 use nsh_base::{button, input};
 use nsh_core::{
   MouseEvent,
-  element::{ImageSrc, Svg, svg},
+  element::{ImageSrc, Svg, element_ref, svg},
   geometry::px,
   prelude::*,
 };
@@ -900,7 +901,12 @@ pub fn overview_pane_view(
         e.page_position.y.0 - e.position.y.0,
       ));
     })
-    .child(overview_breadcrumb(breadcrumb, dark_mode, on_nav_folder))
+    .child(overview_breadcrumb(
+      breadcrumb,
+      dark_mode,
+      on_nav_folder,
+      sidebar_cb.on_rename_view.clone(),
+    ))
     .child(
       scroll().flex_1().min_h(px(0.0)).child(
         view()
@@ -977,7 +983,13 @@ fn overview_breadcrumb(
   breadcrumb: Signal<Vec<(Option<Uuid>, String)>>,
   dark_mode: Signal<bool>,
   on_nav_folder: Rc<dyn Fn(Option<Uuid>)>,
+  on_rename_folder: Rc<dyn Fn(Uuid, String)>,
 ) -> impl IntoElement {
+  let editing_folder: Signal<Option<Uuid>> = signal(None);
+  let draft_sig = signal(String::new());
+  let draft_buf: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+  let committed = Rc::new(Cell::new(false));
+
   view()
     .test_id("overview-breadcrumb")
     .w_full()
@@ -987,6 +999,7 @@ fn overview_breadcrumb(
     .child(dynamic(move || {
       let p = palette(dark_mode.get());
       let raw = breadcrumb.get();
+      let active_edit = editing_folder.get();
       let mut trail: Vec<(Option<Uuid>, String)> = Vec::with_capacity(raw.len() + 1);
       if raw.first().is_none_or(|(id, _)| id.is_some()) {
         trail.push((None, "全部页面".to_string()));
@@ -1005,12 +1018,119 @@ fn overview_breadcrumb(
         }
         let is_current = i == last_idx;
         if is_current {
-          row = row.child(
-            text(label)
-              .text_size(px(13.0))
-              .font_weight(FontWeight::MEDIUM)
-              .text_color(p.text_primary),
-          );
+          if let Some(fid) = folder_id {
+            if active_edit == Some(fid) {
+              let input_ref = element_ref();
+              let iref_focus = input_ref;
+              let did_focus = Rc::new(Cell::new(false));
+              let draft_chg = draft_buf.clone();
+              let draft_blur = draft_buf.clone();
+              let committed_sub = committed.clone();
+              let committed_blur = committed.clone();
+              let committed_esc = committed.clone();
+              let orig_sub = label.clone();
+              let orig_blur = label.clone();
+              let ren_sub = on_rename_folder.clone();
+              let ren_blur = on_rename_folder.clone();
+
+              row = row.child(
+                input()
+                  .element_ref(&input_ref)
+                  .test_id("overview-breadcrumb-rename-input")
+                  .placeholder("文件夹名称")
+                  .submit_behavior(SubmitBehavior::Submit)
+                  .w(px(200.0))
+                  .h(px(26.0))
+                  .px(px(6.0))
+                  .rounded(px(5.0))
+                  .border_1()
+                  .border_color(p.accent)
+                  .bg(p.surface_base)
+                  .text_size(px(13.0))
+                  .font_weight(FontWeight::MEDIUM)
+                  .text_color(p.text_primary)
+                  .value(move || draft_sig.try_get().unwrap_or_default())
+                  .on_layout(move |b: &Bounds<Points>| {
+                    if !did_focus.get() && b.size.width.0 > 0.0 && b.size.height.0 > 0.0 {
+                      did_focus.set(true);
+                      spawn(async move {
+                        timer(std::time::Duration::from_millis(0)).await;
+                        if editing_folder.try_get() == Some(Some(fid)) {
+                          iref_focus.focus();
+                          iref_focus.select_all();
+                        }
+                      });
+                    }
+                  })
+                  .on_change(move |v: &str| {
+                    *draft_chg.borrow_mut() = v.to_owned();
+                    let _ = draft_sig.try_set(v.to_owned());
+                  })
+                  .on_submit(move |submitted: &str| {
+                    if committed_sub.get() {
+                      return;
+                    }
+                    committed_sub.set(true);
+                    let trimmed = submitted.trim();
+                    if !trimmed.is_empty() && trimmed != orig_sub {
+                      ren_sub(fid, trimmed.to_owned());
+                    }
+                    let _ = editing_folder.try_set(None);
+                  })
+                  .on_blur(move || {
+                    if committed_blur.get() || editing_folder.try_get() != Some(Some(fid)) {
+                      return;
+                    }
+                    committed_blur.set(true);
+                    let draft = draft_blur.borrow().clone();
+                    let trimmed = draft.trim();
+                    if !trimmed.is_empty() && trimmed != orig_blur {
+                      ren_blur(fid, trimmed.to_owned());
+                    }
+                    let _ = editing_folder.try_set(None);
+                  })
+                  .on_key_press(move |k: &str| {
+                    if k == "Escape" {
+                      committed_esc.set(true);
+                      let _ = editing_folder.try_set(None);
+                    }
+                  }),
+              );
+            } else {
+              let start_label = label.clone();
+              let draft_start = draft_buf.clone();
+              let committed_start = committed.clone();
+              row = row.child(crate::tooltip::with_tooltip(
+                button()
+                  .test_id("overview-breadcrumb-current")
+                  .accessibility_label("点击重命名文件夹")
+                  .px_1()
+                  .py(px(2.0))
+                  .rounded(px(6.0))
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    *draft_start.borrow_mut() = start_label.clone();
+                    let _ = draft_sig.try_set(start_label.clone());
+                    committed_start.set(false);
+                    let _ = editing_folder.try_set(Some(fid));
+                  })
+                  .child(
+                    text(label)
+                      .text_size(px(13.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(p.text_primary),
+                  ),
+                "点击重命名文件夹",
+              ));
+            }
+          } else {
+            row = row.child(
+              text(label)
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text_primary),
+            );
+          }
         } else {
           let nav = on_nav_folder.clone();
           row = row.child(
@@ -1021,7 +1141,10 @@ fn overview_breadcrumb(
               .py(px(2.0))
               .rounded(px(6.0))
               .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-              .on_press(move || nav(folder_id))
+              .on_press(move || {
+                let _ = editing_folder.try_set(None);
+                nav(folder_id);
+              })
               .child(text(label).text_size(px(13.0)).text_color(p.text_muted)),
           );
         }

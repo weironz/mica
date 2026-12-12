@@ -2372,3 +2372,84 @@ fn regression_mobile_compact_breadcrumb_back_card_menu_and_long_press_touch_drag
     "touch long-press drag must reorder card 1 above card 0 on mobile"
   );
 }
+
+#[test]
+fn regression_overview_breadcrumb_last_folder_click_to_rename() {
+  use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Double-click `知识库` (`sidebar-row-0`) to enter its folder overview pane.
+  let folder = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("sidebar-row-0"))
+    .expect("sidebar-row-0 folder missing");
+  let local = point(
+    px(folder.bounds.size.width.0 * 0.5),
+    px(folder.bounds.size.height.0 * 0.5),
+  );
+  let page = point(
+    folder.bounds.origin.x + local.x,
+    folder.bounds.origin.y + local.y,
+  );
+  for clicks in [1, 2] {
+    app.engine().control().dispatch_event(
+      folder.id,
+      EventKind::Press,
+      EventPayload::Press(PressEvent {
+        position: local,
+        page_position: page,
+        modifiers: Modifiers::default(),
+        clicks,
+      }),
+    );
+    app.settle();
+  }
+  app.wait_for("id:overview-pane").unwrap();
+  app.wait_for("id:overview-breadcrumb-current").unwrap();
+
+  // 1. Click the last folder crumb -> inline rename input opens; Escape cancels without changing.
+  app.press("id:overview-breadcrumb-current").unwrap();
+  app.wait_for("id:overview-breadcrumb-rename-input").unwrap();
+  app
+    .type_text("id:overview-breadcrumb-rename-input", "临时放弃名")
+    .unwrap();
+  app.press_key("escape").unwrap();
+  app.settle();
+  assert!(
+    !app.shows("id:overview-breadcrumb-rename-input"),
+    "Escape must exit overview folder breadcrumb rename"
+  );
+  app
+    .wait_for("id:overview-breadcrumb-current >> text:知识库")
+    .unwrap();
+
+  // 2. Click again -> enter new folder name + Enter -> commits to breadcrumb and sidebar!
+  app.press("id:overview-breadcrumb-current").unwrap();
+  app.wait_for("id:overview-breadcrumb-rename-input").unwrap();
+  app.press_key("ctrl+a").unwrap();
+  app
+    .type_text("id:overview-breadcrumb-rename-input", "架构沉淀")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.settle();
+  app
+    .wait_for("id:overview-breadcrumb-current >> text:架构沉淀")
+    .unwrap();
+  app.wait_for("id:sidebar-row-0 >> text:架构沉淀").unwrap();
+
+  // 3. Navigate up to root (`全部页面`): root label is not a folder, so no rename button is mounted.
+  app.press("id:overview-crumb-0").unwrap();
+  app.settle();
+  assert!(
+    !app.shows("id:overview-breadcrumb-current"),
+    "root `全部页面` crumb must remain non-editable"
+  );
+}
