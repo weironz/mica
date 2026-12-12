@@ -169,3 +169,120 @@ pub struct E2eeFileBlockMeta {
   pub name: String,
   pub plain_size: u64,
 }
+
+// ── Phase 3 Multi-Member E2EE Collaboration & Epoch Rotation DTOs ────────────
+
+/// Request to register or update the authenticated user's long-term hybrid
+/// `X25519 + ML-KEM-768` public identity bundle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterE2eeIdentityRequest {
+  pub pk_x25519_b64: String,
+  pub pk_mlkem_b64: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub encrypted_sk_b64: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub kdf_params: Option<serde_json::Value>,
+}
+
+/// Public hybrid identity key bundle returned for a user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eeUserIdentityResponse {
+  pub user_id: Uuid,
+  pub pk_x25519_b64: String,
+  pub pk_mlkem_b64: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub encrypted_sk_b64: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub kdf_params: Option<serde_json::Value>,
+  pub updated_at: DateTime<Utc>,
+}
+
+/// Single member key wrap uploaded by the workspace owner/admin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eeMemberWrapPayload {
+  pub user_id: Uuid,
+  pub ephemeral_pk_x25519_b64: String,
+  pub ct_kem_b64: String,
+  pub wrapped_wmk_b64: String,
+}
+
+/// Request to grant a single member's wrapped WMK for the current `key_epoch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantE2eeMemberWrapRequest {
+  pub key_epoch: i32,
+  pub ephemeral_pk_x25519_b64: String,
+  pub ct_kem_b64: String,
+  pub wrapped_wmk_b64: String,
+}
+
+/// Stored per-member key wrap returned to the member (`GET .../e2ee/my-wraps`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eeMemberWrapRecord {
+  pub workspace_id: Uuid,
+  pub user_id: Uuid,
+  pub key_epoch: i32,
+  pub granter_user_id: Uuid,
+  pub ephemeral_pk_x25519_b64: String,
+  pub ct_kem_b64: String,
+  pub wrapped_wmk_b64: String,
+  pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eeMyWrapsResponse {
+  pub workspace_id: Uuid,
+  pub current_epoch: i32,
+  pub kcv_b64: String,
+  pub wraps: Vec<E2eeMemberWrapRecord>,
+}
+
+/// Workspace member row enriched with E2EE public key & current-epoch wrap status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eeMemberKeyStatus {
+  pub user_id: Uuid,
+  pub email: String,
+  pub display_name: String,
+  pub role: String,
+  pub has_identity_key: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub pk_x25519_b64: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub pk_mlkem_b64: Option<String>,
+  pub has_current_epoch_wrap: bool,
+  pub wrapped_epoch: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eeMemberListResponse {
+  pub workspace_id: Uuid,
+  pub key_epoch: i32,
+  pub rotation_required: bool,
+  pub members: Vec<E2eeMemberKeyStatus>,
+}
+
+/// Atomic workspace `key_epoch + 1` rotation request (optionally revoking a
+/// member in the exact same DB transaction).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RotateE2eeEpochRequest {
+  /// Expected current workspace `key_epoch` (CAS guard against concurrent rotation).
+  pub expected_current_epoch: i32,
+  /// Optional collaborator to remove atomically as part of this key rotation.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub revoke_user_id: Option<Uuid>,
+  pub new_kcv_b64: String,
+  pub new_encrypted_name_b64: String,
+  pub new_recovery_wrap_b64: String,
+  pub new_recovery_kdf: serde_json::Value,
+  /// Fresh `key_epoch + 1` key wraps for remaining members who hold identity keys.
+  #[serde(default)]
+  pub member_wraps: Vec<E2eeMemberWrapPayload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RotateE2eeEpochResponse {
+  pub workspace_id: Uuid,
+  pub new_epoch: i32,
+  pub revoked_user_id: Option<Uuid>,
+  pub wrapped_members: usize,
+  pub rotation_required: bool,
+}

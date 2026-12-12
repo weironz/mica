@@ -1,0 +1,1025 @@
+//! Same-window Split View (dual-pane side-by-side reference & quick-edit pane).
+//!
+//! Opens any document in the right pane via:
+//! - Sidebar page context menu ("在右侧打开")
+//! - Folder overview card / list row `⋯` menu ("在右侧打开")
+//! - Editor header split button or `Ctrl+\` / `Cmd+\` shortcut
+//!
+//! Features:
+//! - Persistent draggable vertical splitter (`0.25..=0.75`, double-click resets to 50/50)
+//! - Rich block preview (headings, lists, quotes, callouts, todos, code blocks,
+//!   tables, math formulas, Mermaid diagrams, dividers) with active theme palette
+//! - One-click switch to inline Markdown quick-edit mode with live persistence
+//!   (ciphertext-only in `e2ee_v1` workspaces) and bidirectional sync when both
+//!   panes open the same document
+//! - One-click "切换到主栏" swap and clean collapse back to single-pane when closed
+
+use std::{
+  cell::{Cell, RefCell},
+  collections::HashMap,
+  rc::Rc,
+};
+
+use mica_client::storage::VaultStore;
+use mica_md::{Block, ParseMode, parse_body};
+use nsh_base::{button, input};
+use nsh_core::{
+  PressEvent,
+  color::Rgba,
+  element::{ImageSrc, ResponderEvent, TouchClaim},
+  geometry::{Bounds, Points, px},
+  prelude::*,
+};
+use uuid::Uuid;
+
+use crate::{
+  cloud_sync, e2ee_runtime,
+  e2ee_views::E2eeAppState,
+  editor_bridge::MicaDocumentBridge,
+  mica_theme::{MicaPalette, palette},
+  preview_render::{render_math_cached, render_mermaid_cached},
+  tooltip,
+};
+
+pub const SPLIT_RATIO_MIN: f32 = 0.25;
+pub const SPLIT_RATIO_MAX: f32 = 0.75;
+pub const SPLIT_RATIO_DEFAULT: f32 = 0.50;
+const SPLIT_RATIO_PREF_KEY: &str = "splitViewRatio";
+
+const TRANSPARENT: Rgba = Rgba {
+  r: 0.0,
+  g: 0.0,
+  b: 0.0,
+  a: 0.0,
+};
+
+/// Pure helper clamping split ratio within `[0.25, 0.75]`.
+pub fn clamp_split_ratio(raw: f32) -> f32 {
+  if !raw.is_finite() {
+    SPLIT_RATIO_DEFAULT
+  } else {
+    raw.clamp(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX)
+  }
+}
+
+/// Pure helper computing updated left-pane ratio from a horizontal drag delta.
+pub fn split_ratio_from_drag(start_ratio: f32, delta_x: f32, container_width: f32) -> f32 {
+  let w = container_width.max(320.0);
+  clamp_split_ratio(start_ratio + delta_x / w)
+}
+
+/// Reactive state bundle owning the right split pane.
+#[derive(Clone, Copy)]
+pub struct SplitPaneState {
+  pub open: Signal<bool>,
+  pub doc_id: Signal<Option<Uuid>>,
+  pub title: Signal<String>,
+  pub markdown: Signal<String>,
+  pub edit_mode: Signal<bool>,
+  pub ratio: Signal<f32>,
+  pub content_width: Signal<f32>,
+}
+
+impl SplitPaneState {
+  pub fn new(vault: &VaultStore) -> Self {
+    let saved_ratio = vault
+      .get_pref(SPLIT_RATIO_PREF_KEY)
+      .and_then(|s| s.parse::<f32>().ok())
+      .map(clamp_split_ratio)
+      .unwrap_or(SPLIT_RATIO_DEFAULT);
+    Self {
+      open: signal(false),
+      doc_id: signal(None),
+      title: signal(String::new()),
+      markdown: signal(String::new()),
+      edit_mode: signal(false),
+      ratio: signal(saved_ratio),
+      content_width: signal(960.0),
+    }
+  }
+
+  /// Open (or replace) the right split pane with `doc_id`.
+  pub fn open_doc(&self, doc_id: Uuid, title: String, markdown: String) {
+    self.doc_id.set(Some(doc_id));
+    self.title.set(title);
+    self.markdown.set(markdown);
+    self.edit_mode.set(false);
+    self.open.set(true);
+  }
+
+  /// Close the right split pane cleanly and collapse back to single-pane mode.
+  pub fn close(&self) {
+    self.open.set(false);
+    self.edit_mode.set(false);
+  }
+
+  /// Persist and apply a new left/right ratio.
+  pub fn set_ratio(&self, vault: &VaultStore, ratio: f32) {
+    let clamped = clamp_split_ratio(ratio);
+    self.ratio.set(clamped);
+    let _ = vault.set_pref(SPLIT_RATIO_PREF_KEY, &format!("{clamped:.4}"));
+  }
+
+  /// Reset ratio to 50/50.
+  pub fn reset_ratio(&self, vault: &VaultStore) {
+    self.set_ratio(vault, SPLIT_RATIO_DEFAULT);
+  }
+
+  /// Live-sync right pane content when the main editor updates the same doc.
+  pub fn sync_from_main(&self, doc_id: Uuid, title: Option<&str>, markdown: &str) {
+    if !self.open.get_untracked() || self.doc_id.get_untracked() != Some(doc_id) {
+      return;
+    }
+    if let Some(t) = title
+      && self.title.get_untracked() != t
+    {
+      self.title.set(t.to_string());
+    }
+    if self.markdown.get_untracked() != markdown {
+      self.markdown.set(markdown.to_string());
+    }
+  }
+
+  /// Update displayed title if the open split doc was renamed elsewhere.
+  pub fn sync_title(&self, doc_id: Uuid, title: &str) {
+    if self.doc_id.get_untracked() == Some(doc_id) && self.title.get_untracked() != title {
+      self.title.set(title.to_string());
+    }
+  }
+
+  /// Close right pane if its open doc was trashed/deleted.
+  pub fn close_if_doc(&self, doc_id: Uuid) {
+    if self.doc_id.get_untracked() == Some(doc_id) {
+      self.close();
+      self.doc_id.set(None);
+    }
+  }
+}
+
+pub struct SplitRightPaneProps {
+  pub state: SplitPaneState,
+  pub active_main_doc: Signal<Option<Uuid>>,
+  pub dark_mode: Signal<bool>,
+  pub vault: Rc<VaultStore>,
+  pub on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
+  pub on_save_markdown: Rc<dyn Fn(Uuid, String)>,
+}
+
+/// Draggable 6px vertical splitter between left main pane and right split pane.
+/// Double-clicking resets the ratio to 50/50.
+pub fn render_split_divider(
+  state: SplitPaneState,
+  vault: Rc<VaultStore>,
+  dark_mode: Signal<bool>,
+) -> impl IntoElement {
+  let dragging = signal(false);
+  let drag_start_x = Rc::new(Cell::new(0.0_f32));
+  let drag_start_ratio = Rc::new(Cell::new(SPLIT_RATIO_DEFAULT));
+  let last_click_ms = Rc::new(Cell::new(0.0_f64));
+
+  let start_x_grant = drag_start_x.clone();
+  let start_r_grant = drag_start_ratio.clone();
+  let start_x_move = drag_start_x;
+  let start_r_move = drag_start_ratio;
+  let v_move = vault.clone();
+  let v_dbl = vault;
+
+  view()
+    .test_id("split-view-divider")
+    .w(px(6.0))
+    .h_full()
+    .flex_shrink_0()
+    .items_center()
+    .justify_center()
+    .cursor(nsh_core::Cursor::ColResize)
+    .bg(TRANSPARENT)
+    .on_press(move |_: &PressEvent| {
+      let now = crate::touch_selection::now_ms();
+      let prev = last_click_ms.replace(now);
+      if prev > 0.0 && (now - prev) <= 360.0 {
+        state.reset_ratio(&v_dbl);
+        last_click_ms.set(0.0);
+      }
+    })
+    .claim_touches(TouchClaim::on_start().block_native(true))
+    .keep_touches(true)
+    .on_responder_grant(move |e: &ResponderEvent| {
+      dragging.set(true);
+      start_x_grant.set(e.page.x.0);
+      start_r_grant.set(state.ratio.get_untracked());
+    })
+    .on_responder_move(move |e: &ResponderEvent| {
+      if !dragging.get_untracked() {
+        return;
+      }
+      let dx = e.page.x.0 - start_x_move.get();
+      let next = split_ratio_from_drag(start_r_move.get(), dx, state.content_width.get_untracked());
+      state.set_ratio(&v_move, next);
+    })
+    .on_responder_release(move |_: &ResponderEvent| {
+      dragging.set(false);
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+      dragging.set(false);
+    })
+    .child(
+      view()
+        .w(move || px(if dragging.get() { 2.0 } else { 1.0 }))
+        .h_full()
+        .bg(move || {
+          let p = palette(dark_mode.get());
+          if dragging.get() {
+            p.accent
+          } else {
+            p.border_normal
+          }
+        }),
+    )
+}
+
+/// Right split pane view: compact header + scrollable rich block preview or
+/// live Markdown quick-edit area.
+pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
+  let SplitRightPaneProps {
+    state,
+    active_main_doc,
+    dark_mode,
+    vault,
+    on_swap_to_main,
+    on_save_markdown,
+  } = props;
+
+  view()
+    .test_id("split-right-pane")
+    .flex_1()
+    .min_w(px(240.0))
+    .min_h(px(0.0))
+    .h_full()
+    .flex_col()
+    .overflow_hidden()
+    .bg(move || palette(dark_mode.get()).surface_base)
+    .child(
+      // 44px header aligned visually with main editor_header
+      view()
+        .test_id("split-pane-header")
+        .w_full()
+        .h(px(44.0))
+        .px_3()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .border_b_1()
+        .border_color(move || palette(dark_mode.get()).border_subtle)
+        .bg(move || palette(dark_mode.get()).surface_base)
+        .child(
+          view()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .overflow_hidden()
+            .child(
+              view()
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .bg(move || palette(dark_mode.get()).surface_hover)
+                .flex_shrink_0()
+                .child(
+                  text("分屏")
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || palette(dark_mode.get()).text_muted),
+                ),
+            )
+            .child(
+              text(move || {
+                let t = state.title.get();
+                if t.trim().is_empty() {
+                  "未命名".to_string()
+                } else {
+                  t
+                }
+              })
+              .test_id("split-pane-title")
+              .text_size(px(13.0))
+              .font_weight(FontWeight::MEDIUM)
+              .truncate()
+              .text_color(move || palette(dark_mode.get()).text_primary),
+            )
+            .child(when(
+              move || state.doc_id.get().is_some() && state.doc_id.get() == active_main_doc.get(),
+              move || {
+                view()
+                  .test_id("split-pane-same-doc-badge")
+                  .px(px(6.0))
+                  .py(px(2.0))
+                  .rounded(px(4.0))
+                  .bg(move || palette(dark_mode.get()).accent_soft)
+                  .flex_shrink_0()
+                  .child(
+                    text("同步对照")
+                      .text_size(px(11.0))
+                      .text_color(move || palette(dark_mode.get()).accent),
+                  )
+              },
+            )),
+        )
+        .child(
+          view()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .flex_shrink_0()
+            .child(tooltip::with_tooltip(
+              button()
+                .test_id("split-pane-edit-toggle-btn")
+                .accessibility_label("切换右侧分屏快速编辑模式")
+                .h(px(26.0))
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .items_center()
+                .justify_center()
+                .bg(move || {
+                  let p = palette(dark_mode.get());
+                  if state.edit_mode.get() {
+                    p.accent_soft
+                  } else {
+                    TRANSPARENT
+                  }
+                })
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || {
+                  tooltip::hide_tooltip();
+                  state.edit_mode.set(!state.edit_mode.get_untracked());
+                })
+                .child(
+                  text(move || {
+                    if state.edit_mode.get() {
+                      "预览"
+                    } else {
+                      "编辑"
+                    }
+                  })
+                  .text_size(px(12.0))
+                  .text_color(move || {
+                    let p = palette(dark_mode.get());
+                    if state.edit_mode.get() {
+                      p.accent
+                    } else {
+                      p.text_muted
+                    }
+                  }),
+                ),
+              "切换预览 / Markdown 快速编辑",
+            ))
+            .child({
+              let swap = on_swap_to_main.clone();
+              tooltip::with_tooltip(
+                button()
+                  .test_id("split-pane-swap-btn")
+                  .accessibility_label("切换到主栏打开")
+                  .h(px(26.0))
+                  .px(px(8.0))
+                  .rounded(px(6.0))
+                  .items_center()
+                  .justify_center()
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    tooltip::hide_tooltip();
+                    if let Some(did) = state.doc_id.get_untracked() {
+                      swap(did, state.title.get_untracked());
+                    }
+                  })
+                  .child(
+                    text("⇄ 交换")
+                      .text_size(px(12.0))
+                      .text_color(move || palette(dark_mode.get()).text_muted),
+                  ),
+                "与主栏交换文档",
+              )
+            })
+            .child({
+              let v_reset = vault.clone();
+              tooltip::with_tooltip(
+                button()
+                  .test_id("split-pane-reset-ratio-btn")
+                  .accessibility_label("恢复左右均分宽度")
+                  .h(px(26.0))
+                  .px(px(6.0))
+                  .rounded(px(6.0))
+                  .items_center()
+                  .justify_center()
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    tooltip::hide_tooltip();
+                    state.reset_ratio(&v_reset);
+                  })
+                  .child(
+                    text("1:1")
+                      .text_size(px(11.0))
+                      .text_color(move || palette(dark_mode.get()).text_muted),
+                  ),
+                "恢复 50/50 均分",
+              )
+            })
+            .child(tooltip::with_tooltip(
+              button()
+                .test_id("split-pane-close-btn")
+                .accessibility_label("关闭右侧分屏")
+                .w(px(26.0))
+                .h(px(26.0))
+                .rounded(px(6.0))
+                .items_center()
+                .justify_center()
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || {
+                  tooltip::hide_tooltip();
+                  state.close();
+                })
+                .child(
+                  text("×")
+                    .text_size(px(16.0))
+                    .text_color(move || palette(dark_mode.get()).text_muted),
+                ),
+              "关闭分屏 (Ctrl+\\)",
+            )),
+        ),
+    )
+    .child(
+      // Scrollable body: rich preview OR live Markdown quick editor
+      scroll()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .px(px(28.0))
+        .py(px(20.0))
+        .child(dynamic(move || {
+          let dark = dark_mode.get();
+          let p = palette(dark);
+          let title = state.title.get();
+          let md = state.markdown.get();
+          if state.edit_mode.get() {
+            let save = on_save_markdown.clone();
+            return view()
+              .w_full()
+              .flex_col()
+              .gap(px(12.0))
+              .child(
+                text(if title.trim().is_empty() {
+                  "未命名".to_string()
+                } else {
+                  title
+                })
+                .text_size(px(24.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_primary),
+              )
+              .child(
+                input()
+                  .test_id("split-pane-md-editor")
+                  .value(md)
+                  .placeholder("在此直接编辑 Markdown，实时保存并与主栏同步…")
+                  .multiline(true)
+                  .w_full()
+                  .min_h(px(420.0))
+                  .p(px(12.0))
+                  .rounded(px(8.0))
+                  .border_1()
+                  .border_color(p.border_normal)
+                  .bg(p.surface_raised)
+                  .text_size(px(14.0))
+                  .text_color(p.text_primary)
+                  .on_change(move |next: &str| {
+                    let next = next.to_string();
+                    state.markdown.set(next.clone());
+                    if let Some(did) = state.doc_id.get_untracked() {
+                      save(did, next);
+                    }
+                  }),
+              )
+              .into_element();
+          }
+
+          let blocks = parse_body(&md, ParseMode::Document);
+          let mut col = view()
+            .test_id("split-pane-preview-body")
+            .w_full()
+            .max_w(px(760.0))
+            .flex_col()
+            .gap(px(8.0))
+            .pb(px(64.0));
+
+          col = col.child(
+            text(if title.trim().is_empty() {
+              "未命名".to_string()
+            } else {
+              title
+            })
+            .text_size(px(26.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .pb(px(6.0))
+            .text_color(p.text_primary),
+          );
+
+          if blocks.is_empty() {
+            col = col.child(
+              text("此文档暂无正文，点击右上角「编辑」即可直接写作。")
+                .text_size(px(14.0))
+                .text_color(p.text_muted),
+            );
+          } else {
+            for b in &blocks {
+              col = col.child(render_split_block(b, dark, p));
+            }
+          }
+          col.into_element()
+        })),
+    )
+}
+
+fn render_split_block(b: &Block, dark: bool, p: MicaPalette) -> AnyElement {
+  let indent_px = b
+    .data
+    .get("indent")
+    .and_then(|v| v.as_u64())
+    .unwrap_or(0)
+    .min(6) as f32
+    * 20.0;
+
+  match b.kind.as_str() {
+    "heading" => {
+      let level = b.data.get("level").and_then(|v| v.as_u64()).unwrap_or(1);
+      let fs = match level {
+        1 => 22.0,
+        2 => 18.5,
+        3 => 16.0,
+        _ => 14.5,
+      };
+      text(b.text.clone())
+        .text_size(px(fs))
+        .font_weight(FontWeight::SEMIBOLD)
+        .pt(px(if level <= 2 { 10.0 } else { 6.0 }))
+        .text_color(p.text_primary)
+        .into_element()
+    }
+    "divider" => view()
+      .w_full()
+      .h(px(1.0))
+      .my(px(8.0))
+      .bg(p.border_normal)
+      .into_element(),
+    "code" | "code_block" => {
+      let lang = b
+        .data
+        .get("language")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+      if lang == "mermaid"
+        && let Some(svg_markup) = render_mermaid_cached(&b.text, dark)
+      {
+        return view()
+          .w_full()
+          .p(px(10.0))
+          .rounded(px(8.0))
+          .border_1()
+          .border_color(p.border_subtle)
+          .bg(p.surface_raised)
+          .child(
+            nsh_core::prelude::svg(ImageSrc::svg_markup(&svg_markup))
+              .w_full()
+              .min_h(px(120.0)),
+          )
+          .into_element();
+      }
+      let mut box_v = view()
+        .w_full()
+        .p(px(12.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(p.border_subtle)
+        .bg(p.code_bg)
+        .flex_col()
+        .gap(px(4.0));
+      if !lang.is_empty() {
+        box_v = box_v.child(
+          text(lang.to_string())
+            .text_size(px(11.0))
+            .text_color(p.text_muted),
+        );
+      }
+      box_v
+        .child(
+          text(b.text.clone())
+            .text_size(px(13.0))
+            .text_color(p.text_primary),
+        )
+        .into_element()
+    }
+    "math" | "math_block" => {
+      if let Some(m) = render_math_cached(&b.text, true, p.text_primary_hex) {
+        view()
+          .w_full()
+          .py(px(8.0))
+          .items_center()
+          .child(nsh_core::prelude::svg(ImageSrc::svg_markup(&m.svg)).min_h(px(32.0)))
+          .into_element()
+      } else {
+        view()
+          .w_full()
+          .p(px(10.0))
+          .rounded(px(6.0))
+          .bg(p.code_bg)
+          .child(
+            text(b.text.clone())
+              .text_size(px(13.0))
+              .text_color(p.text_primary),
+          )
+          .into_element()
+      }
+    }
+    "quote" => view()
+      .w_full()
+      .pl(px(12.0 + indent_px))
+      .py(px(4.0))
+      .border_l_1()
+      .border_color(p.quote_bar)
+      .child(
+        text(b.text.clone())
+          .text_size(px(14.5))
+          .text_color(p.text_muted),
+      )
+      .into_element(),
+    "callout" => view()
+      .w_full()
+      .p(px(12.0))
+      .rounded(px(8.0))
+      .border_1()
+      .border_color(p.border_subtle)
+      .bg(p.surface_raised)
+      .child(
+        text(b.text.clone())
+          .text_size(px(14.0))
+          .text_color(p.text_primary),
+      )
+      .into_element(),
+    "bulleted_list" | "bullet_list" => view()
+      .w_full()
+      .pl(px(indent_px))
+      .flex_row()
+      .gap(px(8.0))
+      .child(text("•").text_size(px(14.5)).text_color(p.text_muted))
+      .child(
+        text(b.text.clone())
+          .flex_1()
+          .text_size(px(14.5))
+          .text_color(p.text_primary),
+      )
+      .into_element(),
+    "numbered_list" | "number_list" => {
+      let n = b.data.get("start").and_then(|v| v.as_u64()).unwrap_or(1);
+      view()
+        .w_full()
+        .pl(px(indent_px))
+        .flex_row()
+        .gap(px(8.0))
+        .child(
+          text(format!("{n}."))
+            .text_size(px(14.5))
+            .text_color(p.text_muted),
+        )
+        .child(
+          text(b.text.clone())
+            .flex_1()
+            .text_size(px(14.5))
+            .text_color(p.text_primary),
+        )
+        .into_element()
+    }
+    "todo" => {
+      let checked = b
+        .data
+        .get("checked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+      view()
+        .w_full()
+        .pl(px(indent_px))
+        .flex_row()
+        .gap(px(8.0))
+        .child(
+          text(if checked { "☑" } else { "☐" })
+            .text_size(px(14.5))
+            .text_color(if checked { p.accent } else { p.text_muted }),
+        )
+        .child(
+          text(b.text.clone())
+            .flex_1()
+            .text_size(px(14.5))
+            .text_color(if checked {
+              p.text_muted
+            } else {
+              p.text_primary
+            }),
+        )
+        .into_element()
+    }
+    "table" => {
+      let rows = b
+        .data
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+      let mut tbl = view()
+        .w_full()
+        .flex_col()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(p.border_normal)
+        .overflow_hidden();
+      for (ri, row) in rows.iter().enumerate() {
+        let mut r_view = view()
+          .w_full()
+          .flex_row()
+          .bg(if ri == 0 {
+            p.surface_raised
+          } else {
+            p.surface_base
+          })
+          .border_b_1()
+          .border_color(p.border_subtle);
+        if let Some(cells) = row.as_array() {
+          for cell in cells {
+            let ct = mica_md::decode_cell(cell).text;
+            r_view = r_view.child(
+              view()
+                .flex_1()
+                .min_w(px(60.0))
+                .px(px(8.0))
+                .py(px(6.0))
+                .child(text(ct).text_size(px(13.0)).text_color(p.text_primary)),
+            );
+          }
+        }
+        tbl = tbl.child(r_view);
+      }
+      tbl.into_element()
+    }
+    "image" => {
+      let caption = b
+        .data
+        .get("caption")
+        .and_then(|v| v.as_str())
+        .or_else(|| b.data.get("alt").and_then(|v| v.as_str()))
+        .unwrap_or("图片");
+      view()
+        .w_full()
+        .p(px(10.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(p.border_subtle)
+        .bg(p.surface_raised)
+        .child(
+          text(format!("🖼 {caption}"))
+            .text_size(px(13.0))
+            .text_color(p.text_muted),
+        )
+        .into_element()
+    }
+    _ => view()
+      .w_full()
+      .pl(px(indent_px))
+      .child(
+        text(if b.text.is_empty() {
+          " ".to_string()
+        } else {
+          b.text.clone()
+        })
+        .text_size(px(14.5))
+        .text_color(p.text_primary),
+      )
+      .into_element(),
+  }
+}
+
+pub struct SplitHandlersCtx {
+  pub state: SplitPaneState,
+  pub vault: Rc<VaultStore>,
+  pub bridge: Rc<MicaDocumentBridge>,
+  pub docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
+  pub e2ee_state: E2eeAppState,
+  pub active_origin: Signal<String>,
+  pub active_workspace_id: Signal<Uuid>,
+  pub active_doc: Signal<Option<Uuid>>,
+  pub active_title: Signal<String>,
+  pub doc_dirty_gen: Signal<u64>,
+  pub open_doc_internal: Rc<dyn Fn(Uuid, String, bool, bool)>,
+}
+
+pub struct SplitHandlers {
+  pub on_open_in_split: Rc<dyn Fn(Uuid, String)>,
+  pub on_toggle_split: Rc<dyn Fn()>,
+  pub on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
+  pub on_save_right_md: Rc<dyn Fn(Uuid, String)>,
+}
+
+/// Build all Split View orchestration callbacks (open, toggle, swap, live save).
+pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
+  let SplitHandlersCtx {
+    state,
+    vault,
+    bridge,
+    docs_store,
+    e2ee_state,
+    active_origin,
+    active_workspace_id,
+    active_doc,
+    active_title,
+    doc_dirty_gen,
+    open_doc_internal,
+  } = ctx;
+
+  let load_doc_md = {
+    let br = bridge.clone();
+    let docs = docs_store.clone();
+    let v = vault.clone();
+    let e2 = e2ee_state.clone();
+    Rc::new(move |doc_id: Uuid| -> String {
+      if active_doc.get_untracked() == Some(doc_id) {
+        br.export_markdown()
+      } else if let Some(md) = docs.borrow().get(&doc_id).cloned() {
+        md
+      } else {
+        let orig = active_origin.get_untracked();
+        let ws_id = active_workspace_id.get_untracked();
+        e2ee_runtime::load_local_doc_for_workspace(&v, &e2, &orig, ws_id, doc_id)
+          .unwrap_or_default()
+      }
+    })
+  };
+
+  let on_open_in_split: Rc<dyn Fn(Uuid, String)> = {
+    let loader = load_doc_md.clone();
+    Rc::new(move |doc_id: Uuid, title: String| {
+      let md = loader(doc_id);
+      state.open_doc(doc_id, title, md);
+    })
+  };
+
+  let on_toggle_split: Rc<dyn Fn()> = {
+    let open_s = on_open_in_split.clone();
+    Rc::new(move || {
+      if state.open.get_untracked() {
+        state.close();
+      } else if let Some(did) = active_doc.get_untracked() {
+        open_s(did, active_title.get_untracked());
+      } else if let Some(prev_id) = state.doc_id.get_untracked() {
+        open_s(prev_id, state.title.get_untracked());
+      }
+    })
+  };
+
+  let on_swap_to_main: Rc<dyn Fn(Uuid, String)> = {
+    let open_main = open_doc_internal;
+    let loader = load_doc_md;
+    Rc::new(move |right_id: Uuid, right_title: String| {
+      let prev_main_id = active_doc.get_untracked();
+      let prev_main_title = active_title.get_untracked();
+      let prev_main_md = prev_main_id.map(&*loader);
+      open_main(right_id, right_title, false, true);
+      if let (Some(pid), Some(pmd)) = (prev_main_id, prev_main_md)
+        && pid != right_id
+      {
+        state.open_doc(pid, prev_main_title, pmd);
+      }
+    })
+  };
+
+  let on_save_right_md: Rc<dyn Fn(Uuid, String)> = {
+    let br = bridge;
+    let docs = docs_store;
+    let v = vault;
+    let e2 = e2ee_state;
+    Rc::new(move |doc_id: Uuid, next_md: String| {
+      docs.borrow_mut().insert(doc_id, next_md.clone());
+      doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
+      let orig = active_origin.get_untracked();
+      let ws_id = active_workspace_id.get_untracked();
+      if !cloud_sync::is_cloud_origin(&orig) {
+        e2ee_runtime::save_local_doc_for_workspace(&v, &e2, &orig, ws_id, doc_id, &next_md, true);
+      }
+      if active_doc.get_untracked() == Some(doc_id) && br.export_markdown() != next_md {
+        br.load_markdown(&next_md);
+      }
+    })
+  };
+
+  SplitHandlers {
+    on_open_in_split,
+    on_toggle_split,
+    on_swap_to_main,
+    on_save_right_md,
+  }
+}
+
+/// Center workspace container that wraps `primary_pane` and dynamically mounts
+/// the draggable vertical splitter + right split pane when open on wide screens.
+#[allow(clippy::too_many_arguments)]
+pub fn render_split_container(
+  state: SplitPaneState,
+  is_narrow: Memo<bool>,
+  active_main_doc: Signal<Option<Uuid>>,
+  dark_mode: Signal<bool>,
+  vault: Rc<VaultStore>,
+  on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
+  on_save_markdown: Rc<dyn Fn(Uuid, String)>,
+  primary_pane: impl IntoElement,
+) -> impl IntoElement {
+  let v_div = vault.clone();
+  view()
+    .test_id("split-workspace-container")
+    .flex_1()
+    .flex_row()
+    .min_w(px(0.0))
+    .min_h(px(0.0))
+    .w_full()
+    .h_full()
+    .overflow_hidden()
+    .on_layout(move |bounds: &Bounds<Points>| {
+      let w = bounds.size.width.0;
+      if w > 0.0 && (state.content_width.get_untracked() - w).abs() > 1.0 {
+        state.content_width.set(w);
+      }
+    })
+    .child(
+      view()
+        .test_id("split-left-pane")
+        .min_w(px(240.0))
+        .min_h(px(0.0))
+        .h_full()
+        .flex_col()
+        .overflow_hidden()
+        .flex_1()
+        .w(move || {
+          if state.open.get() && !is_narrow.get() {
+            let total = (state.content_width.get() - 6.0).max(480.0);
+            px(
+              (total * state.ratio.get())
+                .round()
+                .clamp(240.0, total - 240.0),
+            )
+          } else {
+            px(state.content_width.get().max(320.0))
+          }
+        })
+        .child(primary_pane),
+    )
+    .child(when(
+      move || state.open.get() && !is_narrow.get(),
+      move || render_split_divider(state, v_div.clone(), dark_mode),
+    ))
+    .child(when(
+      move || state.open.get() && !is_narrow.get(),
+      move || {
+        view()
+          .min_w(px(240.0))
+          .min_h(px(0.0))
+          .h_full()
+          .flex_col()
+          .overflow_hidden()
+          .w(move || {
+            let total = (state.content_width.get() - 6.0).max(480.0);
+            let left = (total * state.ratio.get())
+              .round()
+              .clamp(240.0, total - 240.0);
+            px((total - left).max(240.0))
+          })
+          .child(render_split_right_pane(SplitRightPaneProps {
+            state,
+            active_main_doc,
+            dark_mode,
+            vault: vault.clone(),
+            on_swap_to_main: on_swap_to_main.clone(),
+            on_save_markdown: on_save_markdown.clone(),
+          }))
+      },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn split_ratio_clamps_and_drags_predictably() {
+    assert_eq!(clamp_split_ratio(f32::NAN), SPLIT_RATIO_DEFAULT);
+    assert_eq!(clamp_split_ratio(0.05), SPLIT_RATIO_MIN);
+    assert_eq!(clamp_split_ratio(0.95), SPLIT_RATIO_MAX);
+    assert!((split_ratio_from_drag(0.5, 100.0, 1000.0) - 0.6).abs() < 1e-4);
+    assert_eq!(split_ratio_from_drag(0.5, -500.0, 1000.0), SPLIT_RATIO_MIN);
+  }
+}

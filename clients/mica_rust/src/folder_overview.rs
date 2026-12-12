@@ -117,3 +117,82 @@ pub(crate) fn breadcrumb(
   chain.reverse();
   chain
 }
+
+pub(crate) struct OverviewPaneWiring {
+  pub(crate) tree: std::rc::Rc<std::cell::RefCell<PageTreeModel>>,
+  pub(crate) overview_crumbs: nsh_core::prelude::Signal<Vec<(Option<Uuid>, String)>>,
+  pub(crate) overview_items: nsh_core::prelude::Signal<Vec<OverviewItem>>,
+  pub(crate) overview_folder: nsh_core::prelude::Signal<Option<Uuid>>,
+  pub(crate) active_mode: nsh_core::prelude::Signal<u8>,
+  pub(crate) tree_sort_order: nsh_core::prelude::Signal<mica_client::TreeSortOrder>,
+  pub(crate) dark_mode: nsh_core::prelude::Signal<bool>,
+  pub(crate) on_select_doc: std::rc::Rc<dyn Fn(Uuid, String)>,
+  pub(crate) on_new_page: std::rc::Rc<dyn Fn()>,
+  pub(crate) on_reorder_views: std::rc::Rc<dyn Fn(Option<Uuid>, Vec<Uuid>)>,
+  pub(crate) sidebar_cb: std::rc::Rc<crate::sidebar::SidebarCallbacks>,
+}
+
+/// Mount the folder / workspace overview pane wired to tree navigation and 2D DnD.
+pub(crate) fn render_overview_pane(w: OverviewPaneWiring) -> impl nsh_core::prelude::IntoElement {
+  let OverviewPaneWiring {
+    tree,
+    overview_crumbs,
+    overview_items,
+    overview_folder,
+    active_mode,
+    tree_sort_order,
+    dark_mode,
+    on_select_doc,
+    on_new_page,
+    on_reorder_views,
+    sidebar_cb,
+  } = w;
+  let tree_into = tree.clone();
+  let reorder_cur = on_reorder_views.clone();
+  let reorder_into = on_reorder_views;
+  let on_sort = sidebar_cb.on_change_sort.clone();
+  crate::workspace_views::overview_pane_view(
+    overview_crumbs,
+    overview_items,
+    tree_sort_order,
+    dark_mode,
+    std::rc::Rc::new(move |id: Uuid, is_folder: bool| {
+      if is_folder {
+        overview_folder.set(Some(id));
+      } else {
+        let title = tree
+          .borrow()
+          .all_live_rows()
+          .into_iter()
+          .find(|r| r.object_id == id)
+          .map(|r| r.name)
+          .unwrap_or_default();
+        active_mode.set(crate::MODE_DOC);
+        on_select_doc(id, title);
+      }
+    }),
+    std::rc::Rc::new(move |f: Option<Uuid>| overview_folder.set(f)),
+    std::rc::Rc::new(move || {
+      active_mode.set(crate::MODE_DOC);
+      on_new_page();
+    }),
+    std::rc::Rc::new(move |ordered_ids: Vec<Uuid>| {
+      reorder_cur(overview_folder.get_untracked(), ordered_ids);
+    }),
+    std::rc::Rc::new(move |dragged_id: Uuid, folder_id: Uuid| {
+      let all_rows = tree_into.borrow().all_live_rows();
+      if !crate::folder_card_grid::can_move_into_folder(dragged_id, folder_id, &all_rows) {
+        return;
+      }
+      let existing: Vec<Uuid> = all_rows
+        .iter()
+        .filter(|r| r.parent_view_id == Some(folder_id))
+        .map(|r| r.view_id)
+        .collect();
+      let ordered = crate::tree_dnd::TreeDropPlanner::root_drop_order(&existing, &[dragged_id]);
+      reorder_into(Some(folder_id), ordered);
+    }),
+    on_sort,
+    sidebar_cb,
+  )
+}

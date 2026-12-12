@@ -19,10 +19,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use mica_api_types::e2ee::{
-  CreateE2eeWorkspaceRequest, E2eeFileBlockMeta, E2eeWorkspaceKeyInfo, PairingRecord,
+  CreateE2eeWorkspaceRequest, E2eeFileBlockMeta, E2eeMemberKeyStatus, E2eeWorkspaceKeyInfo,
+  PairingRecord,
 };
 use mica_client::E2eeKeyManager;
-use mica_crypto::{PairingSession, RecoveryKdfParams, WorkspaceMasterKey};
+use mica_crypto::{MemberPublicKeyBundle, PairingSession, RecoveryKdfParams, WorkspaceMasterKey};
 use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
@@ -101,6 +102,11 @@ pub struct E2eeAppState {
   pub settings_feedback: Signal<Option<(String, bool)>>,
   pub verify_code_input: Signal<String>,
   pub verify_feedback: Signal<Option<(String, bool)>>,
+
+  // Phase 3 Multi-Member E2EE Collaboration & Epoch Rotation
+  pub e2ee_members: Signal<Vec<E2eeMemberKeyStatus>>,
+  pub e2ee_rotation_required: Signal<bool>,
+  pub member_action_busy: Signal<bool>,
 }
 
 impl E2eeAppState {
@@ -136,6 +142,9 @@ impl E2eeAppState {
       settings_feedback: signal(None),
       verify_code_input: signal(String::new()),
       verify_feedback: signal(None),
+      e2ee_members: signal(Vec::new()),
+      e2ee_rotation_required: signal(false),
+      member_action_busy: signal(false),
     }
   }
 
@@ -783,15 +792,29 @@ pub fn e2ee_locked_gate_pane(
   on_unlock_recovery: Rc<dyn Fn(Uuid, String)>,
   on_start_pairing: Rc<dyn Fn(Uuid)>,
 ) -> View {
+  let gate_width = signal(1024.0_f32);
   view()
     .test_id("e2ee-locked-pane")
     .w_full()
     .flex_1()
-    .items_center()
-    .justify_center()
-    .p(px(24.0))
     .bg(move || palette(dark_mode.get()).surface_base)
-    .child(dynamic(move || {
+    .on_layout(
+      move |b: &nsh_core::geometry::Bounds<nsh_core::geometry::Points>| {
+        let w = b.size.width.0;
+        if w > 0.0 && (gate_width.get_untracked() - w).abs() > 2.0 {
+          gate_width.set(w);
+        }
+      },
+    )
+    .child(
+      scroll().w_full().h_full().child(
+        view()
+          .w_full()
+          .min_h(px(420.0))
+          .items_center()
+          .justify_center()
+          .p(px(16.0))
+          .child(dynamic(move || {
       let p = palette(dark_mode.get());
       let meta = state.workspace_meta(workspace_id);
       let is_web = state.is_web_client.get();
@@ -833,10 +856,11 @@ pub fn e2ee_locked_gate_pane(
       let on_unlock_sub = on_unlock_recovery.clone();
       let on_pair = on_start_pairing.clone();
 
+      let is_compact_mobile = gate_width.get() < 768.0;
       let mut card = view()
         .w(px(440.0))
-        .max_w(relative(0.92))
-        .p(px(24.0))
+        .max_w(relative(0.94))
+        .p(px(if is_compact_mobile { 16.0 } else { 24.0 }))
         .rounded(px(12.0))
         .border_1()
         .border_color(p.border_normal)
@@ -870,7 +894,7 @@ pub fn e2ee_locked_gate_pane(
               button()
                 .test_id("e2ee-unlock-tab-recovery")
                 .flex_1()
-                .h(px(32.0))
+                .h(px(if is_compact_mobile { 40.0 } else { 32.0 }))
                 .items_center()
                 .justify_center()
                 .rounded(px(6.0))
@@ -887,7 +911,7 @@ pub fn e2ee_locked_gate_pane(
               button()
                 .test_id("e2ee-unlock-tab-pairing")
                 .flex_1()
-                .h(px(32.0))
+                .h(px(if is_compact_mobile { 40.0 } else { 32.0 }))
                 .items_center()
                 .justify_center()
                 .rounded(px(6.0))
@@ -909,11 +933,11 @@ pub fn e2ee_locked_gate_pane(
         card = card.child(
           input()
             .test_id("e2ee-unlock-recovery-input")
-            .auto_focus(true)
+            .auto_focus(!is_compact_mobile)
             .submit_behavior(SubmitBehavior::Submit)
             .placeholder("输入分组恢复码，如 XXXX-XXXX-…")
             .w_full()
-            .h(px(36.0))
+            .h(px(if is_compact_mobile { 42.0 } else { 36.0 }))
             .px_3()
             .rounded(px(6.0))
             .border_1()
@@ -990,26 +1014,65 @@ pub fn e2ee_locked_gate_pane(
                 .text_color(p.text_primary),
             )
             .child(if let Some(code) = sas {
+              let grouped = format_sas_display(&code);
+              let copy_sas = code.clone();
               view()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
-                  text("请在已解锁设备上核对下方 6 位安全码并点击「允许授权」：")
+                  text("请在已解锁设备打开「工作区设置 → 设备配对授权」，核对下方 6 位安全码并点击「允许授权」：")
                     .text_size(px(12.0))
                     .text_color(p.text_muted),
                 )
                 .child(
-                  text(code)
-                    .test_id("e2ee-pairing-sas-code")
-                    .text_size(px(26.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(p.accent),
+                  view()
+                    .w_full()
+                    .py(px(10.0))
+                    .px(px(12.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(p.border_normal)
+                    .bg(p.surface_base)
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                      text(grouped)
+                        .test_id("e2ee-pairing-sas-code")
+                        .text_size(px(26.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.accent),
+                    )
+                    .child(
+                      button()
+                        .test_id("e2ee-copy-sas-btn")
+                        .px_3()
+                        .h(px(32.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(p.border_subtle)
+                        .bg(p.surface_sunken)
+                        .on_press(move || {
+                          let txt = copy_sas.clone();
+                          spawn(async move {
+                            let _ = set_clipboard_text(&txt).await;
+                          });
+                        })
+                        .child(text("复制").text_size(px(12.0)).text_color(p.text_primary)),
+                    ),
+                )
+                .child(
+                  text("配对中，已自动每 2 秒等待授权回传…")
+                    .text_size(px(11.5))
+                    .text_color(p.text_muted),
                 )
             } else {
               view().child(
                 button()
                   .test_id("e2ee-start-pairing-btn")
                   .w_full()
-                  .h(px(34.0))
+                  .h(px(if is_compact_mobile { 42.0 } else { 34.0 }))
                   .items_center()
                   .justify_center()
                   .rounded(px(6.0))
@@ -1036,7 +1099,9 @@ pub fn e2ee_locked_gate_pane(
       }
 
       card
-    }))
+          })),
+      ),
+    )
 }
 
 // ============================================================================
@@ -1224,6 +1289,9 @@ pub struct E2eeSettingsHooks {
   pub on_verify_recovery: Rc<dyn Fn(Uuid, String)>,
   pub on_lock_now: Rc<dyn Fn(Uuid)>,
   pub on_open_pairings: Rc<dyn Fn()>,
+  pub on_refresh_members: Rc<dyn Fn(Uuid)>,
+  pub on_grant_member_wrap: Rc<dyn Fn(Uuid, E2eeMemberKeyStatus)>,
+  pub on_rotate_epoch: Rc<dyn Fn(Uuid, Option<Uuid>)>,
 }
 
 /// Embedded inside Workspace Settings when the active workspace is `e2ee_v1`.
@@ -1252,6 +1320,14 @@ pub fn e2ee_workspace_settings_section(
     let on_verify_sub = hooks.on_verify_recovery.clone();
     let on_lock = hooks.on_lock_now.clone();
     let on_pair = hooks.on_open_pairings.clone();
+    let on_ref_m = hooks.on_refresh_members.clone();
+    let on_grant_m = hooks.on_grant_member_wrap.clone();
+    let on_rot_ep = hooks.on_rotate_epoch.clone();
+    let on_rot_ep_manual = hooks.on_rotate_epoch.clone();
+    let cur_epoch = meta.as_ref().map(|m| m.key_epoch).unwrap_or(1);
+    let members_list = hooks.state.e2ee_members.get();
+    let rot_required = hooks.state.e2ee_rotation_required.get();
+    let member_busy = hooks.state.member_action_busy.get();
     let st_v_in = hooks.state.clone();
     let st_v_val = hooks.state.clone();
     let st_v_btn = hooks.state.clone();
@@ -1268,13 +1344,13 @@ pub fn e2ee_workspace_settings_section(
           .bg(p.surface_sunken)
           .gap(px(4.0))
           .child(
-            text("🔒 端到端加密工作区（e2ee_v1）")
+            text(format!("🔒 端到端加密工作区（e2ee_v1 · Key Epoch v{cur_epoch}）"))
               .text_size(px(13.0))
               .font_weight(FontWeight::SEMIBOLD)
               .text_color(p.text_primary),
           )
           .child(
-            text("文档、标题与图片均在本地加密（MCEF / MCE1）。成员邀请、公开分享与云端 AI 已停用；搜索与导出仅在本地解密后运行。")
+            text("文档、标题与图片均在本地加密（MCEF / MCE1），支持按成员分发混合后量子密钥包裹与移除成员密钥轮换；公开分享与云端 AI 已停用，搜索与导出仅在本地解密后运行。")
               .test_id("e2ee-members-disabled-notice")
               .text_size(px(12.0))
               .text_color(p.text_muted),
@@ -1583,8 +1659,170 @@ pub fn e2ee_workspace_settings_section(
       );
     }
 
+    // Phase 3 Multi-Member Collaboration & Atomic `key_epoch + 1` Rotation Card
+    let mut member_card = view()
+      .test_id("e2ee-multi-member-panel")
+      .w_full()
+      .p(px(12.0))
+      .rounded(px(8.0))
+      .border_1()
+      .border_color(if rot_required { p.danger } else { p.border_subtle })
+      .bg(p.surface_base)
+      .gap(px(8.0))
+      .child(
+        view()
+          .w_full()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .child(
+            text(format!("👥 多人加密协作 · Epoch v{cur_epoch}"))
+              .text_size(px(12.5))
+              .font_weight(FontWeight::SEMIBOLD)
+              .text_color(p.text_primary),
+          )
+          .child(
+            button()
+              .test_id("e2ee-members-refresh-btn")
+              .px_2()
+              .h(px(24.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(6.0))
+              .border_1()
+              .border_color(p.border_subtle)
+              .on_press(move || on_ref_m(ws_id))
+              .child(text("刷新成员").text_size(px(11.5)).text_color(p.text_muted)),
+          ),
+      );
+
+    if rot_required {
+      member_card = member_card.child(
+        text("⚠ 检测到有成员退出或被移除，请立即轮换密钥（Epoch + 1）以撤销旧密钥的后续解密权限。")
+          .test_id("e2ee-rotation-required-banner")
+          .text_size(px(11.5))
+          .text_color(p.danger),
+      );
+    }
+
+    if members_list.is_empty() {
+      member_card = member_card.child(
+        text("点击「刷新成员」同步协作者的身份公钥与每成员密钥包裹状态。")
+          .text_size(px(11.5))
+          .text_color(p.text_muted),
+      );
+    } else {
+      for (idx, m) in members_list.iter().enumerate() {
+        let m_grant = m.clone();
+        let grant_cb = on_grant_m.clone();
+        let rot_cb = on_rot_ep.clone();
+        let target_uid = m.user_id;
+        let is_owner_row = m.role == "owner";
+        let status_label = if m.has_current_epoch_wrap {
+          format!("已授权 v{cur_epoch}")
+        } else if m.has_identity_key {
+          "待分发密钥包裹".to_string()
+        } else {
+          "未上传身份公钥".to_string()
+        };
+        let mut row = view()
+          .w_full()
+          .py(px(6.0))
+          .px(px(8.0))
+          .rounded(px(6.0))
+          .bg(p.surface_sunken)
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .gap_2()
+          .child(
+            view()
+              .flex_1()
+              .min_w(px(0.0))
+              .child(
+                text(format!("{} ({})", m.display_name, m.role))
+                  .text_size(px(12.0))
+                  .font_weight(FontWeight::MEDIUM)
+                  .text_color(p.text_primary),
+              )
+              .child(
+                text(format!("{} · {status_label}", m.email))
+                  .text_size(px(11.0))
+                  .text_color(p.text_muted),
+              ),
+          );
+        let mut acts = view().flex_row().items_center().gap(px(4.0));
+        if m.has_identity_key && !m.has_current_epoch_wrap && !member_busy {
+          acts = acts.child(
+            button()
+              .test_id(&format!("e2ee-member-grant-wrap-{idx}"))
+              .px_2()
+              .h(px(24.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(5.0))
+              .bg(p.accent)
+              .on_press(move || grant_cb(ws_id, m_grant.clone()))
+              .child(text("分发密钥").text_size(px(11.0)).text_color(p.on_primary)),
+          );
+        }
+        if !is_owner_row && !member_busy {
+          acts = acts.child(
+            button()
+              .test_id(&format!("e2ee-member-revoke-rotate-{idx}"))
+              .px_2()
+              .h(px(24.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(5.0))
+              .border_1()
+              .border_color(p.danger)
+              .on_press(move || rot_cb(ws_id, Some(target_uid)))
+              .child(text("移除并轮换").text_size(px(11.0)).text_color(p.danger)),
+          );
+        }
+        row = row.child(acts);
+        member_card = member_card.child(row);
+      }
+    }
+
+    member_card = member_card.child(
+      button()
+        .test_id("e2ee-rotate-epoch-btn")
+        .w_full()
+        .h(px(30.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(if rot_required { p.danger } else { p.border_normal })
+        .bg(if rot_required { p.danger } else { p.surface_sunken })
+        .on_press(move || {
+          if !member_busy {
+            on_rot_ep_manual(ws_id, None);
+          }
+        })
+        .child(
+          text(format!("轮换工作区主密钥（升级至 Epoch v{}）", cur_epoch + 1))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if rot_required { p.on_primary } else { p.text_primary }),
+        ),
+    );
+    col = col.child(member_card);
+
     col
   }))
+}
+
+/// Group a 6-digit SAS code as `"123 - 456"` for clear phone-to-desktop comparison.
+pub(crate) fn format_sas_display(raw: &str) -> String {
+  let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+  if digits.len() == 6 {
+    format!("{} - {}", &digits[..3], &digits[3..])
+  } else {
+    raw.to_string()
+  }
 }
 
 // ============================================================================
@@ -2274,6 +2512,224 @@ pub(crate) fn build_e2ee_app_callbacks(
         e2.approval_status.set(String::new());
         e2.approval_modal_open.set(true);
         refresh();
+      })
+    },
+    on_refresh_members: {
+      let e2 = e2ee.clone();
+      let cs = cloud_session.clone();
+      Rc::new(move |ws_id| {
+        let orig = active_origin.get_untracked();
+        if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
+          return;
+        }
+        let mut conn = cs.cloud_connector.borrow().clone();
+        let e2_a = e2.clone();
+        app_owner.run(move || {
+          spawn(async move {
+            match crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
+              c.list_e2ee_members(ws_id).await
+            })
+            .await
+            {
+              Ok((resp, _)) => {
+                e2_a.e2ee_members.set(resp.members);
+                e2_a.e2ee_rotation_required.set(resp.rotation_required);
+                e2_a.settings_feedback.set(None);
+              }
+              Err(err) => {
+                e2_a
+                  .settings_feedback
+                  .set(Some((format!("拉取加密成员列表失败：{err}"), true)));
+              }
+            }
+          });
+        });
+      })
+    },
+    on_grant_member_wrap: {
+      let e2 = e2ee.clone();
+      let cs = cloud_session.clone();
+      let th = toast_host;
+      Rc::new(move |ws_id, member| {
+        let orig = active_origin.get_untracked();
+        let (Some(pk_x_b64), Some(pk_m_b64)) = (&member.pk_x25519_b64, &member.pk_mlkem_b64) else {
+          e2.settings_feedback
+            .set(Some(("该成员尚未上传 E2EE 身份公钥".to_string(), true)));
+          return;
+        };
+        let (Some(pk_x), Some(pk_m)) = (
+          crate::clipboard_platform::decode_base64(pk_x_b64),
+          crate::clipboard_platform::decode_base64(pk_m_b64),
+        ) else {
+          e2.settings_feedback
+            .set(Some(("成员公钥格式无效".to_string(), true)));
+          return;
+        };
+        let pub_bundle = MemberPublicKeyBundle {
+          pk_x25519: pk_x,
+          pk_mlkem768: pk_m,
+        };
+        let req = match e2.key_manager.prepare_member_wrap_request(
+          &orig,
+          ws_id,
+          member.user_id,
+          &pub_bundle,
+        ) {
+          Ok(r) => r,
+          Err(err) => {
+            e2.settings_feedback
+              .set(Some((format!("封装成员密钥失败：{err}"), true)));
+            return;
+          }
+        };
+        if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
+          return;
+        }
+        e2.member_action_busy.set(true);
+        let mut conn = cs.cloud_connector.borrow().clone();
+        let e2_a = e2.clone();
+        let target_uid = member.user_id;
+        app_owner.run(move || {
+          spawn(async move {
+            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
+              let r = req.clone();
+              async move { c.grant_e2ee_member_wrap(ws_id, target_uid, &r).await }
+            })
+            .await;
+            e2_a.member_action_busy.set(false);
+            match res {
+              Ok(_) => {
+                th.show("🔐 已为协作者分发加密密钥包裹");
+                if let Ok((resp, _)) =
+                  crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
+                    c.list_e2ee_members(ws_id).await
+                  })
+                  .await
+                {
+                  e2_a.e2ee_members.set(resp.members);
+                  e2_a.e2ee_rotation_required.set(resp.rotation_required);
+                }
+              }
+              Err(err) => {
+                e2_a
+                  .settings_feedback
+                  .set(Some((format!("分发成员密钥失败：{err}"), true)));
+              }
+            }
+          });
+        });
+      })
+    },
+    on_rotate_epoch: {
+      let e2 = e2ee.clone();
+      let cs = cloud_session.clone();
+      let th = toast_host;
+      Rc::new(move |ws_id, revoke_uid| {
+        let orig = active_origin.get_untracked();
+        let ws_name = workspaces
+          .get_untracked()
+          .into_iter()
+          .find(|w| w.id == ws_id)
+          .map(|w| w.name)
+          .unwrap_or_else(|| "加密工作区".to_string());
+        let remaining: Vec<(Uuid, MemberPublicKeyBundle)> = e2
+          .e2ee_members
+          .get_untracked()
+          .into_iter()
+          .filter(|m| Some(m.user_id) != revoke_uid)
+          .filter_map(|m| {
+            let pk_x = crate::clipboard_platform::decode_base64(m.pk_x25519_b64.as_deref()?)?;
+            let pk_m = crate::clipboard_platform::decode_base64(m.pk_mlkem_b64.as_deref()?)?;
+            Some((
+              m.user_id,
+              MemberPublicKeyBundle {
+                pk_x25519: pk_x,
+                pk_mlkem768: pk_m,
+              },
+            ))
+          })
+          .collect();
+        let kdf = if fast_kdf {
+          RecoveryKdfParams::fast_for_test()
+        } else {
+          RecoveryKdfParams::standard()
+        };
+        let (req, new_code, new_wmk, new_epoch) = match e2
+          .key_manager
+          .prepare_rotate_epoch_request(&orig, ws_id, &ws_name, revoke_uid, &remaining, kdf)
+        {
+          Ok(tuple) => tuple,
+          Err(err) => {
+            e2.settings_feedback
+              .set(Some((format!("生成轮换密钥失败：{err}"), true)));
+            return;
+          }
+        };
+        let new_code_str = new_code.to_formatted_string();
+        let persist = !e2.is_web_client.get_untracked() && e2.remember_on_device.get_untracked();
+        if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
+          let _ = e2
+            .key_manager
+            .install_key(&orig, ws_id, new_epoch, new_wmk, persist);
+          if let Some(mut meta) = e2.workspace_meta(ws_id) {
+            meta.key_epoch = new_epoch as i32;
+            e2.register_encrypted_workspace(meta);
+          }
+          e2.e2ee_rotation_required.set(false);
+          e2.rotated_recovery_code.set(Some(new_code_str));
+          e2.settings_feedback
+            .set(Some((format!("✓ 已轮换至 Key Epoch v{new_epoch}"), false)));
+          th.show(format!("🔐 已轮换工作区主密钥至 Epoch v{new_epoch}"));
+          return;
+        }
+        e2.member_action_busy.set(true);
+        let mut conn = cs.cloud_connector.borrow().clone();
+        let e2_a = e2.clone();
+        app_owner.run(move || {
+          spawn(async move {
+            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
+              let r = req.clone();
+              async move { c.rotate_e2ee_epoch(ws_id, &r).await }
+            })
+            .await;
+            e2_a.member_action_busy.set(false);
+            match res {
+              Ok((resp, _)) => {
+                let _ = e2_a.key_manager.install_key(
+                  &orig,
+                  ws_id,
+                  resp.new_epoch as u32,
+                  new_wmk,
+                  persist,
+                );
+                if let Some(mut meta) = e2_a.workspace_meta(ws_id) {
+                  meta.key_epoch = resp.new_epoch;
+                  e2_a.register_encrypted_workspace(meta);
+                }
+                e2_a.e2ee_rotation_required.set(false);
+                e2_a.rotated_recovery_code.set(Some(new_code_str));
+                e2_a.settings_feedback.set(Some((
+                  format!("✓ 已轮换至 Key Epoch v{}", resp.new_epoch),
+                  false,
+                )));
+                th.show(format!("🔐 已轮换工作区主密钥至 Epoch v{}", resp.new_epoch));
+                if let Ok((list, _)) =
+                  crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
+                    c.list_e2ee_members(ws_id).await
+                  })
+                  .await
+                {
+                  e2_a.e2ee_members.set(list.members);
+                }
+              }
+              Err(err) => {
+                e2_a
+                  .settings_feedback
+                  .set(Some((format!("轮换密钥失败：{err}"), true)));
+              }
+            }
+          });
+        });
       })
     },
   };

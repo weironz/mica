@@ -620,7 +620,7 @@ pub(crate) fn render_code_block_view(
           touch_lp_drag_code.arm(ws_pos, we_pos, (0.0, 0.0));
         }
       })
-      .on_press(move || {
+      .on_press(move |e: &PressEvent| {
         if let Some(tap) = pending_code_touch_press.borrow_mut().take() {
           focused_code.set(None);
           focused_cell.set(None);
@@ -665,8 +665,13 @@ pub(crate) fn render_code_block_view(
             touch_sel_code_press.set(false);
             br_press.set_selection(DocSelection::caret(idx, off));
           }
-          if crate::touch_selection::should_request_keyboard_focus_on_touch_tap(click_count, false)
-          {
+          if crate::touch_selection::should_focus_keyboard_after_touch(
+            click_count,
+            false,
+            br_press.reading_mode().get_untracked(),
+            (tap.page_x, tap.page_y),
+            (f32::from(e.page_position.x), f32::from(e.page_position.y)),
+          ) {
             br_press.request_focus();
           }
           return;

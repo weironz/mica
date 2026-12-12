@@ -18,6 +18,7 @@
 pub mod envelope;
 pub mod file_stream;
 pub mod keys;
+pub mod member_keys;
 pub mod pairing;
 pub mod recovery;
 
@@ -30,6 +31,10 @@ pub use file_stream::{
   encrypt_file_bytes,
 };
 pub use keys::{DerivedKey, EncryptedViewMeta, KCV_LEN, WorkspaceMasterKey};
+pub use member_keys::{
+  EpochRotationBundle, MemberIdentityKeypair, MemberIdentitySecretBytes, MemberKeyWrap,
+  MemberPublicKeyBundle, prepare_epoch_rotation, wrap_wmk_for_member,
+};
 pub use pairing::{
   MLKEM768_CT_LEN, MLKEM768_PK_LEN, PairingApprovalPayload, PairingPublicBundle, PairingSession,
   X25519_PK_LEN, approve_pairing, compute_sas_code,

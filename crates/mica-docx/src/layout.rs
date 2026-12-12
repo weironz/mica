@@ -8,11 +8,25 @@ pub(super) const BODY_WIDTH_PX: f64 = BODY_TWIPS as f64 / 15.0;
 // Reserve a paragraph line for the inline picture's line box.
 pub(super) const BODY_HEIGHT_PX: f64 = (HEIGHT_TWIPS - MARGIN * 2 - 360) as f64 / 15.0;
 
-pub(super) fn document() -> Docx {
+fn sanitize_hex(raw: &str, fallback: &str) -> String {
+  let trimmed = raw.trim().trim_start_matches('#');
+  if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+    trimmed.to_ascii_uppercase()
+  } else {
+    fallback.to_string()
+  }
+}
+
+pub(super) fn document_with_style(theme: &DocxThemeStyle) -> Docx {
   let font = RunFonts::new()
-    .ascii("Calibri")
-    .hi_ansi("Calibri")
-    .east_asia("Microsoft YaHei");
+    .ascii(&theme.body_font_ascii)
+    .hi_ansi(&theme.body_font_ascii)
+    .east_asia(&theme.body_font_east_asia);
+  let title_hex = sanitize_hex(&theme.title_color, "1F344A");
+  let heading_hex = sanitize_hex(&theme.heading_color, "243C54");
+  let text_hex = sanitize_hex(&theme.text_color, "37352F");
+  let quote_hex = sanitize_hex(&theme.quote_color, "425466");
+  let code_bg_hex = sanitize_hex(&theme.code_bg, "F7F6F3");
   let style = |id: &str, name: &str| Style::new(id, StyleType::Paragraph).name(name);
   let mut doc = Docx::new()
     .page_size(WIDTH_TWIPS as u32, HEIGHT_TWIPS as u32)
@@ -27,13 +41,41 @@ pub(super) fn document() -> Docx {
     })
     .default_size(BODY_FONT_HALF_POINTS)
     .default_fonts(font)
-    .add_style(style("Title", "Title").size(44).bold().color("1F344A"))
-    .add_style(style("Quote", "Quote").italic().color("425466"))
+    .default_line_spacing(
+      LineSpacing::new()
+        .line(312)
+        .line_rule(LineSpacingType::Auto)
+        .after(120),
+    )
+    .add_style(
+      style("Normal", "Normal")
+        .color(&text_hex)
+        .size(BODY_FONT_HALF_POINTS),
+    )
+    .add_style(
+      style("Title", "Title")
+        .size(44)
+        .bold()
+        .color(&title_hex)
+        .line_spacing(LineSpacing::new().before(0).after(220)),
+    )
+    .add_style(style("Quote", "Quote").italic().color(&quote_hex).indent(
+      Some(420),
+      None,
+      None,
+      None,
+    ))
     .add_style(style("Caption", "Caption").size(19).color("51606E"))
     .add_style(
       style("MicaCode", "Code")
-        .fonts(RunFonts::new().ascii("Consolas").hi_ansi("Consolas"))
-        .size(20),
+        .fonts(
+          RunFonts::new()
+            .ascii(&theme.code_font)
+            .hi_ansi(&theme.code_font)
+            .east_asia(&theme.body_font_east_asia),
+        )
+        .size(20)
+        .shading(Shading::new().shd_type(ShdType::Clear).fill(&code_bg_hex)),
     );
   for (i, size) in [36, 32, 28, 26, 24, 22].into_iter().enumerate() {
     doc = doc.add_style(
@@ -41,7 +83,8 @@ pub(super) fn document() -> Docx {
         .size(size)
         .bold()
         .outline_lvl(i)
-        .color("243C54"),
+        .color(&heading_hex)
+        .line_spacing(LineSpacing::new().before(240).after(100)),
     );
   }
   for (id, format, marker) in [
@@ -124,7 +167,13 @@ impl Lists {
   }
 }
 
-pub(super) fn table(b: &Block, graphics: &Graphics) -> Result<Option<Table>, ExportError> {
+pub(super) fn table_with_style(
+  b: &Block,
+  graphics: &Graphics,
+  theme: &DocxThemeStyle,
+) -> Result<Option<Table>, ExportError> {
+  let header_bg = sanitize_hex(&theme.table_header_bg, "F3F4F6");
+  let border_hex = sanitize_hex(&theme.border_color, "D9D9D7");
   let cols = table_rows(b).map(<[Value]>::len).max().unwrap_or(0);
   if cols == 0 {
     return Ok(None);
@@ -166,19 +215,31 @@ pub(super) fn table(b: &Block, graphics: &Graphics) -> Result<Option<Table>, Exp
         (width as f64 / 15.0 - 12.0).max(1.0),
         r == 0,
       )?;
-      cells.push(
-        TableCell::new()
-          .width(width, WidthType::Dxa)
-          .add_paragraph(p),
-      );
+      let mut cell = TableCell::new()
+        .width(width, WidthType::Dxa)
+        .add_paragraph(p);
+      if r == 0 {
+        cell = cell.shading(Shading::new().shd_type(ShdType::Clear).fill(&header_bg));
+      }
+      cells.push(cell);
     }
     let row = TableRow::new(cells);
     rows.push(row);
   }
+  let border = |pos| TableBorder::new(pos).size(4).color(&border_hex);
   Ok(Some(
     Table::new(rows)
       .set_grid(grid)
       .width(BODY_TWIPS, WidthType::Dxa)
-      .layout(TableLayoutType::Fixed),
+      .layout(TableLayoutType::Fixed)
+      .set_borders(
+        TableBorders::new()
+          .set(border(TableBorderPosition::Top))
+          .set(border(TableBorderPosition::Bottom))
+          .set(border(TableBorderPosition::Left))
+          .set(border(TableBorderPosition::Right))
+          .set(border(TableBorderPosition::InsideH))
+          .set(border(TableBorderPosition::InsideV)),
+      ),
   ))
 }

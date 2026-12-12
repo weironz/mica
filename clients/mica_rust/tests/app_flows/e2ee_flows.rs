@@ -364,3 +364,52 @@ fn e2ee_encrypted_image_block_roundtrip_and_tamper_rejection() {
   mcef[20] ^= 0x80;
   assert!(decrypt_image_from_e2ee_block(ws_id, file_id, &mcef, &meta).is_err());
 }
+
+#[test]
+fn e2ee_mobile_viewport_pairing_layout_grouped_sas_and_copy() {
+  struct MobilePairingHarness;
+  impl Component for MobilePairingHarness {
+    type Props = ();
+    type Event = NoEvent;
+
+    fn view(_: (), _: Scope<NoEvent>) -> impl IntoElement {
+      let ws_id = Uuid::new_v4();
+      let e2ee = E2eeAppState::new(E2eeKeyManager::in_memory());
+      e2ee.register_encrypted_workspace(E2eeWorkspaceUiMeta {
+        workspace_id: ws_id,
+        key_epoch: 1,
+        allow_web_unlock: true,
+        encrypted_name_b64: String::new(),
+        key_info: None,
+      });
+      let dm = signal(false);
+      let e2_pair = e2ee.clone();
+      mica_rust::e2ee_views::e2ee_locked_gate_pane(
+        e2ee,
+        ws_id,
+        dm,
+        Rc::new(|_, _| {}),
+        Rc::new(move |_| {
+          e2_pair.active_pairing_id.set(Some(Uuid::new_v4()));
+          e2_pair.active_pairing_sas.set(Some("482917".to_string()));
+        }),
+      )
+    }
+  }
+
+  let mut config = EngineConfig::new(windowed_root::<MobilePairingHarness>());
+  // iPhone / compact Android phone viewport
+  config.viewport = size(px(390.0), px(844.0));
+  config.environment.os = nsh_core::platform::Os::Android;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:e2ee-locked-pane").unwrap();
+  app.wait_for("id:e2ee-unlock-tab-pairing").unwrap();
+
+  // Switch to trusted-device pairing tab and start pairing on phone viewport.
+  app.press("id:e2ee-unlock-tab-pairing").unwrap();
+  app.wait_for("id:e2ee-start-pairing-btn").unwrap();
+  app.press("id:e2ee-start-pairing-btn").unwrap();
+  app.wait_for("id:e2ee-pairing-sas-code").unwrap();
+  app.wait_for("482 - 917").unwrap();
+  app.wait_for("id:e2ee-copy-sas-btn").unwrap();
+}

@@ -131,28 +131,18 @@ async fn e2ee_pg_migration_0043_triggers_and_projections_enforce_invariants() {
     "workspaces_freeze_encryption_mode must reject mode downgrade"
   );
 
-  // 3. Single-owner enforcement: adding a second member to e2ee_v1 fails.
-  let second_member = sqlx::query(
+  // 3. Phase 3 multi-member collaboration: adding a collaborator & invitation succeeds,
+  //    while removing a collaborator deletes their key wraps and flags rotation_required.
+  sqlx::query(
     "INSERT INTO workspace_members(workspace_id, user_id, role, position) VALUES($1, $2, 'editor', '0000000010')",
   )
   .bind(e2ee_ws)
   .bind(other_user)
   .execute(&db)
-  .await;
-  assert!(
-    second_member.is_err(),
-    "trg_e2ee_single_member_v1 must reject >1 member in Phase 1"
-  );
+  .await
+  .expect("Phase 3 migration 0044 allows multi-member e2ee workspaces");
 
-  // 4. Invitations & plaintext board are rejected by DB triggers.
-  let inv = sqlx::query(
-    "INSERT INTO workspace_invitations(workspace_id, email, role, invited_by) VALUES($1, 'bob@test.com', 'editor', $2)",
-  )
-  .bind(e2ee_ws)
-  .bind(owner)
-  .execute(&db)
-  .await;
-  assert!(inv.is_err(), "trg_no_invitations_in_e2ee must reject");
+  // 4. Plaintext board is STILL rejected by DB triggers.
 
   let board = sqlx::query("INSERT INTO workspace_boards(workspace_id, yrs_state) VALUES($1, $2)")
     .bind(e2ee_ws)
@@ -472,4 +462,165 @@ async fn e2ee_pg_cas_compaction_preserves_concurrent_file_refs_and_blob_gc_fails
     .execute(&db)
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn e2ee_pg_migration_0044_multi_member_wraps_and_removal_rotation_trigger() {
+  use mica_crypto::{MemberIdentityKeypair, prepare_epoch_rotation, wrap_wmk_for_member};
+
+  let Some(url) = mica_infra::test_database_url() else {
+    return;
+  };
+  let db = sqlx::PgPool::connect(&url).await.unwrap();
+  mica_infra::run_migrations(&db).await.unwrap();
+
+  let owner = setup_user(&db).await;
+  let bob = setup_user(&db).await;
+  let charlie = setup_user(&db).await;
+  let (ws_id, wmk1) = setup_e2ee_workspace(&db, owner).await;
+
+  let bob_kp = MemberIdentityKeypair::generate();
+  let charlie_kp = MemberIdentityKeypair::generate();
+
+  for (uid, kp) in [(bob, &bob_kp), (charlie, &charlie_kp)] {
+    sqlx::query(
+      "INSERT INTO workspace_members(workspace_id, user_id, role, position) VALUES($1, $2, 'editor', '0000000020')",
+    )
+    .bind(ws_id)
+    .bind(uid)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    sqlx::query(
+      "INSERT INTO user_e2ee_identities(user_id, pk_x25519, pk_mlkem) VALUES($1, $2, $3)",
+    )
+    .bind(uid)
+    .bind(&kp.public_bundle().pk_x25519)
+    .bind(&kp.public_bundle().pk_mlkem768)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let wrap = wrap_wmk_for_member(ws_id, uid, 1, &wmk1, kp.public_bundle()).unwrap();
+    sqlx::query(
+      r#"
+        INSERT INTO e2ee_member_key_wraps(
+          workspace_id, user_id, key_epoch, granter_user_id,
+          ephemeral_pk_x25519, ct_kem, wrapped_wmk
+        ) VALUES($1, $2, 1, $3, $4, $5, $6)
+      "#,
+    )
+    .bind(ws_id)
+    .bind(uid)
+    .bind(owner)
+    .bind(&wrap.ephemeral_pk_x25519)
+    .bind(&wrap.ct_mlkem768)
+    .bind(&wrap.wrapped_wmk)
+    .execute(&db)
+    .await
+    .unwrap();
+  }
+
+  // Removing Charlie automatically purges Charlie's key wraps and flags rotation_required = true!
+  sqlx::query("DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2")
+    .bind(ws_id)
+    .bind(charlie)
+    .execute(&db)
+    .await
+    .unwrap();
+
+  let charlie_wraps: i64 = sqlx::query_scalar(
+    "SELECT count(*) FROM e2ee_member_key_wraps WHERE workspace_id = $1 AND user_id = $2",
+  )
+  .bind(ws_id)
+  .bind(charlie)
+  .fetch_one(&db)
+  .await
+  .unwrap();
+  assert_eq!(charlie_wraps, 0, "removed member's wraps must be purged");
+
+  let rot_req: bool =
+    sqlx::query_scalar("SELECT e2ee_rotation_required FROM workspaces WHERE id = $1")
+      .bind(ws_id)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+  assert!(
+    rot_req,
+    "removing a member from an e2ee_v1 workspace must set e2ee_rotation_required = true"
+  );
+
+  // Rotate epoch to 2 for Bob only and clear rotation_required!
+  let rot = prepare_epoch_rotation(
+    ws_id,
+    2,
+    "机密库-Epoch2",
+    &RecoveryCode::generate(),
+    RecoveryKdfParams::fast_for_test(),
+    &[(bob, bob_kp.public_bundle().clone())],
+  )
+  .unwrap();
+  sqlx::query(
+    r#"
+      UPDATE workspaces
+      SET e2ee_key_epoch = 2,
+          e2ee_kcv = $2,
+          encrypted_name = $3,
+          e2ee_recovery_wrap = $4,
+          e2ee_recovery_kdf = $5,
+          e2ee_rotation_required = false
+      WHERE id = $1
+    "#,
+  )
+  .bind(ws_id)
+  .bind(rot.new_kcv.as_slice())
+  .bind(&rot.new_encrypted_name)
+  .bind(&rot.new_recovery_wrap)
+  .bind(serde_json::to_value(&rot.new_recovery_kdf).unwrap())
+  .execute(&db)
+  .await
+  .unwrap();
+
+  let bob_wrap2 = &rot.member_wraps[0].1;
+  sqlx::query(
+    r#"
+      INSERT INTO e2ee_member_key_wraps(
+        workspace_id, user_id, key_epoch, granter_user_id,
+        ephemeral_pk_x25519, ct_kem, wrapped_wmk
+      ) VALUES($1, $2, 2, $3, $4, $5, $6)
+    "#,
+  )
+  .bind(ws_id)
+  .bind(bob)
+  .bind(owner)
+  .bind(&bob_wrap2.ephemeral_pk_x25519)
+  .bind(&bob_wrap2.ct_mlkem768)
+  .bind(&bob_wrap2.wrapped_wmk)
+  .execute(&db)
+  .await
+  .unwrap();
+
+  let (epoch_after, rot_after): (i32, bool) =
+    sqlx::query_as("SELECT e2ee_key_epoch, e2ee_rotation_required FROM workspaces WHERE id = $1")
+      .bind(ws_id)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+  assert_eq!(epoch_after, 2);
+  assert!(!rot_after);
+
+  // Cleanup
+  sqlx::query("DELETE FROM workspaces WHERE id = $1")
+    .bind(ws_id)
+    .execute(&db)
+    .await
+    .unwrap();
+  for uid in [owner, bob, charlie] {
+    sqlx::query("DELETE FROM users WHERE id = $1")
+      .bind(uid)
+      .execute(&db)
+      .await
+      .unwrap();
+  }
 }

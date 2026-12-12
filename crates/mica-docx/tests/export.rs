@@ -161,3 +161,38 @@ fn stored_attachment_is_preferred_over_its_expired_original_url() {
     .with_data(json!({"file_id":"saved-file","url":"https://example.org/expired.png"}));
   assert_eq!(graphic_keys(&[b])[0].source, "saved-file");
 }
+
+#[test]
+fn themed_word_export_applies_custom_fonts_colors_code_shading_and_table_header() {
+  let theme = mica_docx::DocxThemeStyle {
+    body_font_ascii: "Georgia".into(),
+    body_font_east_asia: "SimSun".into(),
+    code_font: "JetBrains Mono".into(),
+    title_color: "8C4F16".into(),
+    heading_color: "8C4F16".into(),
+    text_color: "2B241D".into(),
+    quote_color: "665B4F".into(),
+    code_bg: "F2EAD9".into(),
+    table_header_bg: "F1E9D8".into(),
+    border_color: "D7CBB6".into(),
+  };
+  let blocks = vec![
+    Block::new("h1", "heading")
+      .with_text("纸质衬线标题")
+      .with_data(json!({"level": 1})),
+    Block::new("c1", "code_block").with_text("let x = 42;"),
+    Block::new("t1", "table").with_data(json!({
+      "rows": [[{"text": "列A"}, {"text": "列B"}], [{"text": "值1"}, {"text": "值2"}]]
+    })),
+  ];
+  let bytes =
+    mica_docx::write_docx_with_style("纸质主题文档", &blocks, &HashMap::new(), &theme).unwrap();
+  let zip = unpack(&bytes);
+  let styles_xml = xml(&zip, "word/styles.xml");
+  let doc_xml = xml(&zip, "word/document.xml");
+  assert!(styles_xml.contains("Georgia"));
+  assert!(styles_xml.contains("SimSun"));
+  assert!(styles_xml.contains("8C4F16"));
+  assert!(styles_xml.contains("F2EAD9"));
+  assert!(doc_xml.contains("F1E9D8"));
+}

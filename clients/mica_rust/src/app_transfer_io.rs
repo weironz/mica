@@ -236,7 +236,21 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
         let blocks = mica_md::parse_body(&md, mica_md::ParseMode::Document);
         mica_md::render_html_body(&blocks, &mica_md::HtmlOptions::default())
       };
-      let full_html = transfer::wrap_standalone_html(&title, &html_body);
+      let prof = crate::extension_themes::export_theme_profile();
+      let print_theme = transfer::PrintHtmlTheme {
+        bg_hex: prof.bg_hex,
+        text_hex: prof.text_hex,
+        muted_hex: prof.muted_hex,
+        accent_hex: prof.accent_hex,
+        border_hex: prof.border_hex,
+        code_bg_hex: prof.code_bg_hex,
+        quote_hex: prof.quote_hex,
+        table_header_hex: prof.table_header_hex,
+        body_font_css: prof.body_font_css,
+        heading_font_css: prof.heading_font_css,
+        code_font_css: prof.code_font_css,
+      };
+      let full_html = transfer::wrap_themed_print_html(&title, &html_body, &print_theme, false);
       let suggested = format!("{}.html", transfer::sanitize_filename(&title, "untitled"));
       spawn_save_dialog(
         suggested,
@@ -280,7 +294,21 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
         exp(doc_id);
       } else {
         let title = active_title.get_untracked();
-        let full = transfer::wrap_standalone_html(&title, &br.export_html());
+        let prof = crate::extension_themes::export_theme_profile();
+        let print_theme = transfer::PrintHtmlTheme {
+          bg_hex: prof.bg_hex,
+          text_hex: prof.text_hex,
+          muted_hex: prof.muted_hex,
+          accent_hex: prof.accent_hex,
+          border_hex: prof.border_hex,
+          code_bg_hex: prof.code_bg_hex,
+          quote_hex: prof.quote_hex,
+          table_header_hex: prof.table_header_hex,
+          body_font_css: prof.body_font_css,
+          heading_font_css: prof.heading_font_css,
+          code_font_css: prof.code_font_css,
+        };
+        let full = transfer::wrap_themed_print_html(&title, &br.export_html(), &print_theme, false);
         let suggested = format!("{}.html", transfer::sanitize_filename(&title, "untitled"));
         spawn_save_dialog(
           suggested,

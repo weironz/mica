@@ -85,6 +85,7 @@ pub struct SidebarCallbacks {
   pub on_open_workspace_settings: Rc<dyn Fn()>,
   pub on_remove_favorite: Rc<dyn Fn(Uuid)>,
   pub on_open_in_new_tab: Rc<dyn Fn(Uuid, String)>,
+  pub on_open_in_split_pane: Rc<dyn Fn(Uuid, String)>,
   pub on_new_child_page: Rc<dyn Fn(Uuid)>,
   pub on_new_child_folder: Rc<dyn Fn(Uuid)>,
   pub on_set_icon: Rc<dyn Fn(Uuid, Option<String>)>,
@@ -131,6 +132,7 @@ impl Default for SidebarCallbacks {
       on_open_workspace_settings: noop0(),
       on_remove_favorite: noop_u(),
       on_open_in_new_tab: noop_us(),
+      on_open_in_split_pane: noop_us(),
       on_new_child_page: noop_u(),
       on_new_child_folder: noop_u(),
       on_set_icon: Rc::new(|_, _| {}),
@@ -2714,6 +2716,8 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
             .find(|r| !r.is_folder && (r.object_id == doc_id || r.view_id == doc_id))
             .map(|r| r.name)
             .unwrap_or_else(|| "新页面".to_string());
+          let cb_split = ctx_in.cb.clone();
+          let fav_title_split = fav_title.clone();
           panel = panel
             .child(menu_item_row(
               "ctx-favorite-open-new-tab",
@@ -2723,6 +2727,16 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
               move || {
                 context_menu.set(None);
                 (cb_tab.on_open_in_new_tab)(doc_id, fav_title.clone());
+              },
+            ))
+            .child(menu_item_row(
+              "ctx-favorite-open-split-pane",
+              "在右侧打开",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_split.on_open_in_split_pane)(doc_id, fav_title_split.clone());
               },
             ))
             .child(menu_divider(dark_mode))
@@ -2809,16 +2823,29 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
 
           if !is_folder {
             let cb_tab = ctx_in.cb.clone();
-            panel = panel.child(menu_item_row(
-              "ctx-open-new-tab",
-              "在新标签页打开",
-              dark_mode,
-              false,
-              move || {
-                context_menu.set(None);
-                (cb_tab.on_open_in_new_tab)(object_id, name.clone());
-              },
-            ));
+            let cb_split = ctx_in.cb.clone();
+            let name_split = name.clone();
+            panel = panel
+              .child(menu_item_row(
+                "ctx-open-new-tab",
+                "在新标签页打开",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_tab.on_open_in_new_tab)(object_id, name.clone());
+                },
+              ))
+              .child(menu_item_row(
+                "ctx-open-split-pane",
+                "在右侧打开",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_split.on_open_in_split_pane)(object_id, name_split.clone());
+                },
+              ));
           } else {
             let (cb_np, cb_nf) = (ctx_in.cb.clone(), ctx_in.cb.clone());
             panel = panel

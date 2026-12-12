@@ -281,6 +281,30 @@ pub fn api_router() -> Router<AppState> {
       post(e2ee::approve_pairing),
     )
     .route(
+      "/e2ee/identity",
+      axum::routing::put(e2ee::register_identity),
+    )
+    .route(
+      "/e2ee/users/{user_id}/identity",
+      get(e2ee::get_user_identity),
+    )
+    .route(
+      "/workspaces/{workspace_id}/e2ee/members",
+      get(e2ee::list_e2ee_members),
+    )
+    .route(
+      "/workspaces/{workspace_id}/e2ee/members/{member_user_id}/wrap",
+      post(e2ee::grant_member_wrap),
+    )
+    .route(
+      "/workspaces/{workspace_id}/e2ee/my-wraps",
+      get(e2ee::get_my_wraps),
+    )
+    .route(
+      "/workspaces/{workspace_id}/e2ee/rotate-epoch",
+      post(e2ee::rotate_epoch),
+    )
+    .route(
       "/workspaces/{workspace_id}/board",
       get(boards::get)
         .post(boards::merge)

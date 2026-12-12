@@ -80,6 +80,7 @@ pub mod share_dialog;
 pub mod sidebar;
 pub mod sidebar_drag_fx;
 pub mod single_instance;
+pub mod split_view;
 pub mod startup_prefs;
 pub mod table_view;
 pub mod text_geometry;
@@ -732,6 +733,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let doc_fetch_gen = signal(0u64);
   let doc_save_gen = signal(0u64);
   let doc_dirty_gen = signal(0u64);
+  let split_pane = split_view::SplitPaneState::new(&vault);
   extension_access::mount(
     move || {
       let server = server_url.get();
@@ -994,6 +996,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
               &vault_s, &e2_s, &orig, ws_id, doc_id, &md, true,
             );
           }
+          split_pane.sync_from_main(doc_id, Some(&active_title.get_untracked()), &md);
           let next_bl = compute_backlinks_for(
             &tree_s.borrow(),
             &docs_s.borrow(),
@@ -1384,6 +1387,19 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let inner = open_doc_internal.clone();
     Rc::new(move |doc_id: Uuid, title: String| inner(doc_id, title, true, true))
   };
+  let split_handlers = split_view::build_split_handlers(split_view::SplitHandlersCtx {
+    state: split_pane,
+    vault: vault.clone(),
+    bridge: bridge.clone(),
+    docs_store: docs_store.clone(),
+    e2ee_state: e2ee_state.clone(),
+    active_origin,
+    active_workspace_id,
+    active_doc,
+    active_title,
+    doc_dirty_gen,
+    open_doc_internal: open_doc_internal.clone(),
+  });
 
   let on_nav_back: Rc<dyn Fn()> = {
     let inner = open_doc_internal.clone();
@@ -1922,6 +1938,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         if active_doc.get_untracked() == Some(row.object_id) {
           active_title.set(next_name.clone());
         }
+        split_pane.sync_title(row.object_id, &next_name);
         let mut tabs = open_tabs.get_untracked();
         for tab in &mut tabs {
           if tab.doc_id == row.object_id {
@@ -1946,6 +1963,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         cs.bridge.set_status_flash(format!("移入回收站失败：{err}"));
         return;
       }
+      split_pane.close_if_doc(vid);
       reload(true);
       cs.spawn_cloud_op("云端移入回收站", move |c| async move {
         c.delete_view(cur_ws, vid).await
@@ -2553,6 +2571,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_open_search_with: on_open_search_with.clone(),
     on_open_settings: on_open_settings.clone(),
     on_new_page: on_new_page.clone(),
+    on_toggle_split_pane: split_handlers.on_toggle_split.clone(),
     on_close_tab_at: on_close_tab_at.clone(),
     open_doc_internal: open_doc_internal.clone(),
     close_all_popovers: close_all_popovers.clone(),
@@ -2588,6 +2607,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_open_workspace_settings: Rc::new(move || workspace_settings_open.set(true)),
     on_remove_favorite,
     on_open_in_new_tab: on_open_in_new_tab.clone(),
+    on_open_in_split_pane: split_handlers.on_open_in_split.clone(),
     on_new_child_page: {
       let create = create_page_in_parent.clone();
       let tree_ref = tree.clone();
@@ -2831,6 +2851,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         }
       }) as Rc<dyn Fn()>
     }),
+    split_pane_open: Some(split_pane.open),
+    on_toggle_split_pane: Some(split_handlers.on_toggle_split.clone()),
     is_cloud_signed_in,
     sync_phase: doc_sync_phase,
     sync_badge: doc_sync_badge,
@@ -3621,7 +3643,14 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 )
               },
             ))
-            .child(
+            .child(split_view::render_split_container(
+              split_pane,
+              is_narrow,
+              active_doc,
+              dark_mode,
+              vault.clone(),
+              split_handlers.on_swap_to_main.clone(),
+              split_handlers.on_save_right_md.clone(),
               view()
                 .flex_1()
                 .relative()
@@ -3785,75 +3814,30 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                   },
                 ))
                 .child(when(move || active_mode.get() == MODE_FOLDER, {
-                  let (sel, np, reorder, ov_sidebar_cb) = (
+                  let (sel, np, reorder, ov_sidebar_cb, tree_f) = (
                     on_select_doc.clone(),
                     on_new_page.clone(),
                     on_reorder_views.clone(),
                     sidebar_cb.clone(),
+                    tree.clone(),
                   );
-                  let tree_f = tree.clone();
                   move || {
-                    let (sel, tree_f, reorder_cur, reorder_into, scb) = (
-                      sel.clone(),
-                      tree_f.clone(),
-                      reorder.clone(),
-                      reorder.clone(),
-                      ov_sidebar_cb.clone(),
-                    );
-                    let tree_into = tree_f.clone();
-                    let on_sort = scb.on_change_sort.clone();
-                    workspace_views::overview_pane_view(
+                    folder_overview::render_overview_pane(folder_overview::OverviewPaneWiring {
+                      tree: tree_f.clone(),
                       overview_crumbs,
                       overview_items,
+                      overview_folder,
+                      active_mode,
                       tree_sort_order,
                       dark_mode,
-                      Rc::new(move |id: Uuid, is_folder: bool| {
-                        if is_folder {
-                          overview_folder.set(Some(id));
-                        } else {
-                          let title = tree_f
-                            .borrow()
-                            .all_live_rows()
-                            .into_iter()
-                            .find(|r| r.object_id == id)
-                            .map(|r| r.name)
-                            .unwrap_or_default();
-                          active_mode.set(MODE_DOC);
-                          sel(id, title);
-                        }
-                      }),
-                      Rc::new(move |f: Option<Uuid>| overview_folder.set(f)),
-                      {
-                        let np = np.clone();
-                        Rc::new(move || {
-                          active_mode.set(MODE_DOC);
-                          np();
-                        })
-                      },
-                      Rc::new(move |ordered_ids: Vec<Uuid>| {
-                        reorder_cur(overview_folder.get_untracked(), ordered_ids);
-                      }),
-                      Rc::new(move |dragged_id: Uuid, folder_id: Uuid| {
-                        let all_rows = tree_into.borrow().all_live_rows();
-                        if !folder_card_grid::can_move_into_folder(dragged_id, folder_id, &all_rows)
-                        {
-                          return;
-                        }
-                        let existing: Vec<Uuid> = all_rows
-                          .iter()
-                          .filter(|r| r.parent_view_id == Some(folder_id))
-                          .map(|r| r.view_id)
-                          .collect();
-                        let ordered =
-                          tree_dnd::TreeDropPlanner::root_drop_order(&existing, &[dragged_id]);
-                        reorder_into(Some(folder_id), ordered);
-                      }),
-                      on_sort,
-                      scb,
-                    )
+                      on_select_doc: sel.clone(),
+                      on_new_page: np.clone(),
+                      on_reorder_views: reorder.clone(),
+                      sidebar_cb: ov_sidebar_cb.clone(),
+                    })
                   }
                 })),
-            ),
+            )),
         )
         .child(when(
           move || {

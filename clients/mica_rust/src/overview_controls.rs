@@ -517,6 +517,21 @@ pub fn overview_item_menu_overlay(
             },
           ))
           .child(ov_menu_item(
+            "ov-ctx-open-split-pane",
+            "在右侧打开",
+            false,
+            dark_mode,
+            p,
+            {
+              let cb = cb_outer.clone();
+              let name_c = name.clone();
+              move || {
+                menu_state.set(None);
+                (cb.on_open_in_split_pane)(oid, name_c.clone());
+              }
+            },
+          ))
+          .child(ov_menu_item(
             "ov-ctx-duplicate",
             "创建副本",
             false,

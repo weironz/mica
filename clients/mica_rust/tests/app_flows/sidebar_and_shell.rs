@@ -2453,3 +2453,44 @@ fn regression_overview_breadcrumb_last_folder_click_to_rename() {
     "root `全部页面` crumb must remain non-editable"
   );
 }
+
+#[test]
+fn regression_split_view_open_toggle_swap_and_close() {
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:toggle-split-pane-btn").unwrap();
+  assert!(
+    !app.shows("id:split-right-pane"),
+    "split pane must start closed by default"
+  );
+
+  // 1. Click header split-view toggle button -> opens right split pane showing current doc with `同步对照` badge.
+  app.press("id:toggle-split-pane-btn").unwrap();
+  app.wait_for("id:split-right-pane").unwrap();
+  app.wait_for("id:split-view-divider").unwrap();
+  app.wait_for("id:split-pane-same-doc-badge").unwrap();
+
+  // 2. Toggle quick-edit mode inside right pane and back to preview.
+  app.press("id:split-pane-edit-toggle-btn").unwrap();
+  app.wait_for("id:split-pane-md-editor").unwrap();
+  app.press("id:split-pane-edit-toggle-btn").unwrap();
+  app.wait_for("id:split-pane-preview-body").unwrap();
+
+  // 3. Close split pane -> cleanly collapses back to single-pane mode.
+  app.press("id:split-pane-close-btn").unwrap();
+  app
+    .wait_for_gone("id:split-right-pane", Duration::from_millis(600))
+    .unwrap();
+
+  // 4. `Ctrl+\` re-opens split pane cleanly.
+  app.press_key("ctrl+\\").unwrap();
+  app.wait_for("id:split-right-pane").unwrap();
+  app.press_key("ctrl+\\").unwrap();
+  app
+    .wait_for_gone("id:split-right-pane", Duration::from_millis(600))
+    .unwrap();
+}

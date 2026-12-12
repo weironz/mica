@@ -2341,6 +2341,7 @@ fn appearance_preview_card(
 fn shortcuts_tab(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
   const APP_ROWS_DESKTOP: &[(&str, &str)] = &[
     ("Ctrl + N", "新建页面"),
+    ("Ctrl + \\", "打开 / 关闭同窗口右侧双栏分屏"),
     ("Ctrl + F", "页内查找"),
     ("Ctrl + Shift + P", "插件命令面板"),
     ("Ctrl + Alt + Shift + 1…9", "已绑定的插件命令"),
@@ -2357,6 +2358,7 @@ fn shortcuts_tab(dm: Signal<bool>, allow_local: bool) -> impl IntoElement {
     ("Ctrl + 滚轮 / Ctrl + = / - / 0", "缩放界面 / 重置缩放"),
   ];
   const APP_ROWS_WEB: &[(&str, &str)] = &[
+    ("Ctrl + \\", "打开 / 关闭同窗口右侧双栏分屏"),
     ("Ctrl + F", "页内查找"),
     ("Ctrl + Shift + P", "插件命令面板"),
     ("Ctrl + Alt + Shift + 1…9", "已绑定的插件命令"),

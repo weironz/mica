@@ -5,9 +5,11 @@ use mica_api_types::{
   View, Workspace,
   e2ee::{
     ApprovePairingRequest, CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest,
-    E2eeCompactRequest, E2eeCompactResponse, E2eeVersionEntry, E2eeVersionListResponse,
-    E2eeWorkspaceKeyInfo, PairingListResponse, PairingRecord, StartPairingRequest,
-    StartPairingResponse, UpdateE2eeWorkspaceRequest,
+    E2eeCompactRequest, E2eeCompactResponse, E2eeMemberListResponse, E2eeMemberWrapRecord,
+    E2eeMyWrapsResponse, E2eeUserIdentityResponse, E2eeVersionEntry, E2eeVersionListResponse,
+    E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest, PairingListResponse, PairingRecord,
+    RegisterE2eeIdentityRequest, RotateE2eeEpochRequest, RotateE2eeEpochResponse,
+    StartPairingRequest, StartPairingResponse, UpdateE2eeWorkspaceRequest,
   },
 };
 use serde_json::{Value, json};
@@ -421,5 +423,93 @@ impl CloudConnector {
         30,
       )
       .await
+  }
+
+  // ── Phase 3 Multi-Member Collaboration & Epoch Rotation ──────────────────
+
+  /// `PUT /api/e2ee/identity`
+  pub async fn register_e2ee_identity(
+    &self,
+    req: &RegisterE2eeIdentityRequest,
+  ) -> Result<E2eeUserIdentityResponse, String> {
+    let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
+    let raw = self
+      .authed_put_json("/api/e2ee/identity", &body, E2EE_API_TIMEOUT_SECS)
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid register_e2ee_identity json: {e}"))
+  }
+
+  /// `GET /api/e2ee/users/{user_id}/identity`
+  pub async fn get_user_e2ee_identity(
+    &self,
+    user_id: Uuid,
+  ) -> Result<E2eeUserIdentityResponse, String> {
+    let raw = self
+      .authed_get(
+        &format!("/api/e2ee/users/{user_id}/identity"),
+        E2EE_API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid user_e2ee_identity json: {e}"))
+  }
+
+  /// `GET /api/workspaces/{ws}/e2ee/members`
+  pub async fn list_e2ee_members(
+    &self,
+    workspace_id: Uuid,
+  ) -> Result<E2eeMemberListResponse, String> {
+    let raw = self
+      .authed_get(
+        &format!("/api/workspaces/{workspace_id}/e2ee/members"),
+        E2EE_API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid list_e2ee_members json: {e}"))
+  }
+
+  /// `POST /api/workspaces/{ws}/e2ee/members/{member_user_id}/wrap`
+  pub async fn grant_e2ee_member_wrap(
+    &self,
+    workspace_id: Uuid,
+    member_user_id: Uuid,
+    req: &GrantE2eeMemberWrapRequest,
+  ) -> Result<E2eeMemberWrapRecord, String> {
+    let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
+    let raw = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace_id}/e2ee/members/{member_user_id}/wrap"),
+        &body,
+        E2EE_API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid grant_e2ee_member_wrap json: {e}"))
+  }
+
+  /// `GET /api/workspaces/{ws}/e2ee/my-wraps`
+  pub async fn get_my_e2ee_wraps(&self, workspace_id: Uuid) -> Result<E2eeMyWrapsResponse, String> {
+    let raw = self
+      .authed_get(
+        &format!("/api/workspaces/{workspace_id}/e2ee/my-wraps"),
+        E2EE_API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid get_my_e2ee_wraps json: {e}"))
+  }
+
+  /// `POST /api/workspaces/{ws}/e2ee/rotate-epoch`
+  pub async fn rotate_e2ee_epoch(
+    &self,
+    workspace_id: Uuid,
+    req: &RotateE2eeEpochRequest,
+  ) -> Result<RotateE2eeEpochResponse, String> {
+    let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
+    let raw = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace_id}/e2ee/rotate-epoch"),
+        &body,
+        E2EE_API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid rotate_e2ee_epoch json: {e}"))
   }
 }

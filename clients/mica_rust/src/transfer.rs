@@ -158,15 +158,70 @@ fn escape_html_text(input: &str) -> String {
   out
 }
 
+/// Typography & palette tokens for standalone HTML / printable PDF export.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrintHtmlTheme {
+  pub bg_hex: String,
+  pub text_hex: String,
+  pub muted_hex: String,
+  pub accent_hex: String,
+  pub border_hex: String,
+  pub code_bg_hex: String,
+  pub quote_hex: String,
+  pub table_header_hex: String,
+  pub body_font_css: String,
+  pub heading_font_css: String,
+  pub code_font_css: String,
+}
+
+impl Default for PrintHtmlTheme {
+  fn default() -> Self {
+    Self {
+      bg_hex: "#FFFFFF".into(),
+      text_hex: "#37352F".into(),
+      muted_hex: "#5F5E5B".into(),
+      accent_hex: "#2563EB".into(),
+      border_hex: "#E9E9E7".into(),
+      code_bg_hex: "#F7F6F3".into(),
+      quote_hex: "#D3D2CE".into(),
+      table_header_hex: "#F7F7F5".into(),
+      body_font_css:
+        "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif"
+          .into(),
+      heading_font_css:
+        "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif"
+          .into(),
+      code_font_css: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace".into(),
+    }
+  }
+}
+
 /// Wrap an HTML fragment in a standalone warm-paper HTML5 document using
-/// Mica's Notion-inspired `#FFFFFF` / `#37352F` typography.
+/// Mica's Notion-inspired `#FFFFFF` / `#37352F` typography and A4 `@media print`
+/// PDF pagination rules.
 pub fn wrap_standalone_html(title: &str, html_body: &str) -> String {
+  wrap_themed_print_html(title, html_body, &PrintHtmlTheme::default(), false)
+}
+
+/// Wrap an HTML fragment in a print-ready standalone HTML5 document styled by
+/// `theme` with refined A4 `@page` / `@media print` pagination rules.
+pub fn wrap_themed_print_html(
+  title: &str,
+  html_body: &str,
+  theme: &PrintHtmlTheme,
+  auto_print: bool,
+) -> String {
   let display_title = if title.trim().is_empty() {
     "Untitled"
   } else {
     title.trim()
   };
   let safe_title = escape_html_text(display_title);
+  let print_script = if auto_print {
+    "\n  <script>window.addEventListener('load', () => { setTimeout(() => window.print(), 120); });</script>"
+  } else {
+    ""
+  };
 
   format!(
     r#"<!DOCTYPE html>
@@ -181,9 +236,9 @@ pub fn wrap_standalone_html(title: &str, html_body: &str) -> String {
     html, body {{
       margin: 0;
       padding: 0;
-      background: #FFFFFF;
-      color: #37352F;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: {bg};
+      color: {text};
+      font-family: {body_font};
       font-size: 16px;
       line-height: 1.7;
       -webkit-font-smoothing: antialiased;
@@ -194,7 +249,8 @@ pub fn wrap_standalone_html(title: &str, html_body: &str) -> String {
       padding: 0 24px 72px;
     }}
     h1, h2, h3, h4 {{
-      color: #37352F;
+      color: {text};
+      font-family: {heading_font};
       font-weight: 600;
       line-height: 1.3;
       margin: 1.5em 0 0.5em;
@@ -203,18 +259,18 @@ pub fn wrap_standalone_html(title: &str, html_body: &str) -> String {
     h2 {{ font-size: 1.45rem; }}
     h3 {{ font-size: 1.18rem; }}
     p {{ margin: 0.65em 0; }}
-    a {{ color: #2563EB; text-decoration: none; }}
+    a {{ color: {accent}; text-decoration: none; }}
     a:hover {{ text-decoration: underline; }}
     blockquote {{
       margin: 1em 0;
       padding: 0.25em 0 0.25em 1em;
-      border-left: 3px solid #D3D2CE;
-      color: #5F5E5B;
+      border-left: 3px solid {quote};
+      color: {muted};
     }}
     code {{
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-family: {code_font};
       font-size: 0.9em;
-      background: #F7F6F3;
+      background: {code_bg};
       padding: 0.15em 0.35em;
       border-radius: 4px;
     }}
@@ -225,14 +281,14 @@ pub fn wrap_standalone_html(title: &str, html_body: &str) -> String {
       border-radius: 3px;
     }}
     pre {{
-      background: #F7F6F3;
-      border: 1px solid #E9E9E7;
+      background: {code_bg};
+      border: 1px solid {border};
       border-radius: 8px;
       padding: 14px 16px;
       overflow-x: auto;
     }}
     pre code {{ background: transparent; padding: 0; }}
-    hr {{ border: 0; border-top: 1px solid #E9E9E7; margin: 1.5em 0; }}
+    hr {{ border: 0; border-top: 1px solid {border}; margin: 1.5em 0; }}
     table {{
       width: 100%;
       border-collapse: collapse;
@@ -240,21 +296,67 @@ pub fn wrap_standalone_html(title: &str, html_body: &str) -> String {
       font-size: 0.94rem;
     }}
     th, td {{
-      border: 1px solid #E9E9E7;
+      border: 1px solid {border};
       padding: 8px 12px;
       text-align: left;
     }}
-    th {{ background: #F7F7F5; font-weight: 600; }}
+    th {{ background: {table_header}; font-weight: 600; }}
     img {{ max-width: 100%; border-radius: 6px; }}
+    @page {{
+      size: A4;
+      margin: 18mm 16mm;
+    }}
+    @media print {{
+      html, body {{
+        background: {bg} !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+        font-size: 11pt;
+        line-height: 1.62;
+      }}
+      main.mica-doc {{
+        max-width: none;
+        margin: 0;
+        padding: 0;
+      }}
+      h1, h2, h3, h4 {{
+        break-after: avoid;
+        page-break-after: avoid;
+      }}
+      pre, blockquote, table, img, figure {{
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }}
+      pre {{
+        white-space: pre-wrap;
+        word-break: break-word;
+      }}
+      a[href^="http"]::after {{
+        content: " (" attr(href) ")";
+        font-size: 0.82em;
+        color: {muted};
+      }}
+    }}
   </style>
 </head>
 <body>
   <main class="mica-doc">
 {html_body}
-  </main>
+  </main>{print_script}
 </body>
 </html>
-"#
+"#,
+    bg = theme.bg_hex,
+    text = theme.text_hex,
+    muted = theme.muted_hex,
+    accent = theme.accent_hex,
+    border = theme.border_hex,
+    code_bg = theme.code_bg_hex,
+    quote = theme.quote_hex,
+    table_header = theme.table_header_hex,
+    body_font = theme.body_font_css,
+    heading_font = theme.heading_font_css,
+    code_font = theme.code_font_css,
   )
 }
 
@@ -1007,7 +1109,19 @@ mod tests {
     assert!(html.contains("<title>A &lt;B&gt; &amp; &quot;C&quot;</title>"));
     assert!(html.contains("background: #FFFFFF;"));
     assert!(html.contains("color: #37352F;"));
+    assert!(html.contains("@media print"));
+    assert!(html.contains("size: A4;"));
     assert!(html.contains("<h1>Hello</h1><p>Body</p>"));
+
+    let paper = PrintHtmlTheme {
+      bg_hex: "#FAF6EE".into(),
+      text_hex: "#2B241D".into(),
+      accent_hex: "#8C4F16".into(),
+      ..PrintHtmlTheme::default()
+    };
+    let themed = wrap_themed_print_html("Paper", "<p>Hi</p>", &paper, true);
+    assert!(themed.contains("background: #FAF6EE;"));
+    assert!(themed.contains("window.print()"));
   }
 
   #[cfg(not(target_arch = "wasm32"))]

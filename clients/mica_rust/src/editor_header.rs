@@ -48,6 +48,9 @@ pub struct EditorHeaderProps {
   pub on_toggle_sidebar: Option<Rc<dyn Fn()>>,
   /// Web-shell only: show `toggle-right-panel-btn` in the page header right cluster.
   pub on_toggle_right_panel: Option<Rc<dyn Fn()>>,
+  /// Optional same-window Split View state & toggle callback (`Ctrl+\`).
+  pub split_pane_open: Option<Signal<bool>>,
+  pub on_toggle_split_pane: Option<Rc<dyn Fn()>>,
   pub on_rename_title: Rc<dyn Fn(String)>,
   pub on_title_focus_change: Option<Rc<dyn Fn(bool)>>,
   pub on_toggle_favorite: Rc<dyn Fn()>,
@@ -477,6 +480,8 @@ pub(crate) fn editor_header_view(
   let show_sb_toggle = header.show_sidebar_toggle;
   let on_toggle_sb = header.on_toggle_sidebar.clone();
   let on_toggle_rp = header.on_toggle_right_panel.clone();
+  let split_open_sig = header.split_pane_open;
+  let on_toggle_split = header.on_toggle_split_pane.clone();
   let b_copy_path = bridge.clone();
   let b_copy_link = bridge;
 
@@ -1218,6 +1223,59 @@ pub(crate) fn editor_header_view(
               page_menu_open,
               move || page_menu_open.set(!page_menu_open.get_untracked()),
               mica_icons::more_dots,
+            ))
+            .child(when(
+              {
+                let has_split = on_toggle_split.is_some();
+                move || has_split
+              },
+              move || {
+                let toggle = on_toggle_split.clone();
+                crate::tooltip::with_dynamic_tooltip(
+                  button()
+                    .test_id("toggle-split-pane-btn")
+                    .accessibility_label("双栏分屏对照")
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .bg(move || {
+                      if split_open_sig.is_some_and(|s| s.get()) {
+                        palette(dark_mode.get()).surface_hover
+                      } else {
+                        nsh_core::color::Rgba {
+                          r: 0.0,
+                          g: 0.0,
+                          b: 0.0,
+                          a: 0.0,
+                        }
+                      }
+                    })
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || {
+                      crate::tooltip::hide_tooltip();
+                      if let Some(ref f) = toggle {
+                        f();
+                      }
+                    })
+                    .child(text("◫").text_size(px(14.0)).text_color(move || {
+                      let p = palette(dark_mode.get());
+                      if split_open_sig.is_some_and(|s| s.get()) {
+                        p.accent
+                      } else {
+                        p.text_muted
+                      }
+                    })),
+                  move || {
+                    if split_open_sig.is_some_and(|s| s.get_untracked()) {
+                      "关闭右侧分屏 (Ctrl+\\)"
+                    } else {
+                      "在右侧分屏打开 (Ctrl+\\)"
+                    }
+                  },
+                )
+              },
             ))
             .child(when(
               {

@@ -4,9 +4,15 @@
 //! envelopes, and ONLY validates ciphertext framing (`MCE1` header, size bounds,
 //! epoch consistency, and public key lengths).
 
+pub mod members;
 #[cfg(test)]
 mod pg_tests;
 pub mod ws_e2ee;
+
+pub use members::{
+  get_my_wraps, get_user_identity, grant_member_wrap, list_e2ee_members, register_identity,
+  rotate_epoch,
+};
 
 use axum::{
   Json,
@@ -142,17 +148,14 @@ pub(crate) fn is_web_client_request(headers: &HeaderMap) -> bool {
     .is_some_and(|v| v.eq_ignore_ascii_case("web"))
 }
 
-pub(crate) async fn ensure_e2ee_workspace_owner(
+pub(crate) async fn ensure_e2ee_workspace_member(
   db: &PgPool,
   workspace_id: Uuid,
   user_id: Uuid,
-) -> ApiResult<E2eeWorkspaceMetaRow> {
+) -> ApiResult<(E2eeWorkspaceMetaRow, String)> {
   let role = workspace_role(db, workspace_id, user_id)
     .await?
     .ok_or(ApiError::NotFound)?;
-  if role != "owner" {
-    return Err(ApiError::Forbidden);
-  }
   let row = sqlx::query_as::<_, E2eeWorkspaceMetaRow>(
     r#"
       SELECT
@@ -177,6 +180,30 @@ pub(crate) async fn ensure_e2ee_workspace_owner(
       "workspace_not_e2ee",
       "workspace is not an e2ee_v1 encrypted workspace".into(),
     ));
+  }
+  Ok((row, role))
+}
+
+pub(crate) async fn ensure_e2ee_workspace_writer(
+  db: &PgPool,
+  workspace_id: Uuid,
+  user_id: Uuid,
+) -> ApiResult<E2eeWorkspaceMetaRow> {
+  let (row, role) = ensure_e2ee_workspace_member(db, workspace_id, user_id).await?;
+  if role == "viewer" {
+    return Err(ApiError::Forbidden);
+  }
+  Ok(row)
+}
+
+pub(crate) async fn ensure_e2ee_workspace_owner(
+  db: &PgPool,
+  workspace_id: Uuid,
+  user_id: Uuid,
+) -> ApiResult<E2eeWorkspaceMetaRow> {
+  let (row, role) = ensure_e2ee_workspace_member(db, workspace_id, user_id).await?;
+  if role != "owner" {
+    return Err(ApiError::Forbidden);
   }
   Ok(row)
 }
@@ -275,7 +302,7 @@ pub async fn get_key_info(
   Path(workspace_id): Path<Uuid>,
 ) -> ApiResult<Json<E2eeWorkspaceKeyInfo>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let row = ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
+  let (row, _) = ensure_e2ee_workspace_member(&state.db, workspace_id, user_id).await?;
   if is_web_client_request(&headers) && !row.e2ee_allow_web_unlock {
     return Err(ApiError::ForbiddenCode(
       "e2ee_web_unlock_disabled",
@@ -568,7 +595,7 @@ pub async fn compact_document(
   Json(payload): Json<E2eeCompactRequest>,
 ) -> ApiResult<Json<E2eeCompactResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let ws = ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
+  let ws = ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
   match execute_e2ee_compaction(
     &state.db,
     workspace_id,
@@ -604,7 +631,7 @@ pub async fn list_versions(
   Path((workspace_id, document_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<E2eeVersionListResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let _ = ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
+  let _ = ensure_e2ee_workspace_member(&state.db, workspace_id, user_id).await?;
 
   #[derive(FromRow)]
   struct VersionRow {
@@ -655,7 +682,7 @@ pub async fn create_version(
   Json(payload): Json<CreateE2eeVersionRequest>,
 ) -> ApiResult<Json<E2eeVersionEntry>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let ws = ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
+  let ws = ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
   if payload.key_epoch != ws.e2ee_key_epoch {
     return Err(ApiError::BadRequest("key_epoch mismatch".into()));
   }
@@ -738,7 +765,7 @@ pub async fn get_board(
   Path(workspace_id): Path<Uuid>,
 ) -> ApiResult<Json<E2eeBoardResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let _ = ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
+  let _ = ensure_e2ee_workspace_member(&state.db, workspace_id, user_id).await?;
 
   let row: Option<(i32, Vec<u8>)> = sqlx::query_as(
     "SELECT key_epoch, ciphertext FROM e2ee_workspace_boards WHERE workspace_id = $1",
@@ -763,7 +790,7 @@ pub async fn put_board(
   Json(payload): Json<E2eeBoardPayload>,
 ) -> ApiResult<Json<E2eeBoardResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let ws = ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
+  let ws = ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
   if payload.key_epoch != ws.e2ee_key_epoch {
     return Err(ApiError::BadRequest("key_epoch mismatch".into()));
   }
@@ -842,7 +869,7 @@ pub async fn start_pairing(
   Json(payload): Json<StartPairingRequest>,
 ) -> ApiResult<Json<StartPairingResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let ws = ensure_e2ee_workspace_owner(&state.db, payload.workspace_id, user_id).await?;
+  let (ws, _) = ensure_e2ee_workspace_member(&state.db, payload.workspace_id, user_id).await?;
   if is_web_client_request(&headers) && !ws.e2ee_allow_web_unlock {
     return Err(ApiError::ForbiddenCode(
       "e2ee_web_unlock_disabled",

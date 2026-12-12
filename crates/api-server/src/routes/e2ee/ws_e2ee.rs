@@ -141,7 +141,7 @@ pub(crate) async fn run_e2ee_connection(
   loop {
     tokio::select! {
       _ = membership.tick() => {
-        if !matches!(workspace_role(&state.db, workspace_id, user_id).await, Ok(Some(r)) if r == "owner") {
+        if !matches!(workspace_role(&state.db, workspace_id, user_id).await, Ok(Some(_))) {
           let _ = socket
             .send(Message::Close(Some(CloseFrame {
               code: WS_CLOSE_NOT_A_MEMBER,

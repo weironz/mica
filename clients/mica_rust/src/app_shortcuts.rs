@@ -35,6 +35,7 @@ pub(crate) struct AppShortcutsCtx {
   pub(crate) on_open_search_with: Rc<dyn Fn(Option<String>, bool)>,
   pub(crate) on_open_settings: Rc<dyn Fn()>,
   pub(crate) on_new_page: Rc<dyn Fn()>,
+  pub(crate) on_toggle_split_pane: Rc<dyn Fn()>,
   pub(crate) on_close_tab_at: Rc<dyn Fn(usize)>,
   pub(crate) open_doc_internal: Rc<dyn Fn(Uuid, String, bool, bool)>,
   pub(crate) close_all_popovers: Rc<dyn Fn()>,
@@ -64,6 +65,7 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
     on_open_search_with,
     on_open_settings,
     on_new_page,
+    on_toggle_split_pane,
     on_close_tab_at,
     open_doc_internal,
     close_all_popovers,
@@ -113,6 +115,19 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
       },
       move |_| {
         new_p();
+      },
+    );
+  }
+  {
+    let toggle_split = on_toggle_split_pane;
+    on_key_with(
+      "mod+\\",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        toggle_split();
       },
     );
   }

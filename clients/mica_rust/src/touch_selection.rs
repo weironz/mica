@@ -44,10 +44,73 @@ pub struct PendingTouchTap {
   pub alt: bool,
 }
 
+/// Maximum pointer travel (px) between touch press-down and release for a
+/// touch interaction to count as an intentional tap rather than a scroll.
+pub const MOBILE_TAP_SLOP_PX: f32 = 10.0;
+
 /// Only a clean single touch tap on editable content (not multi-tap word/block
 /// selection and not opening a link) should raise the mobile soft keyboard.
 pub fn should_request_keyboard_focus_on_touch_tap(click_count: u32, opened_link: bool) -> bool {
   click_count == 1 && !opened_link
+}
+
+/// Stricter mobile keyboard guard combining tap count, link click, reading mode,
+/// and touch travel distance so scrolling or reading-mode taps never falsely
+/// pop up the iOS/Android soft keyboard.
+pub fn should_focus_keyboard_after_touch(
+  click_count: u32,
+  opened_link: bool,
+  reading_mode: bool,
+  press_down_page: (f32, f32),
+  release_page: (f32, f32),
+) -> bool {
+  if reading_mode || !should_request_keyboard_focus_on_touch_tap(click_count, opened_link) {
+    return false;
+  }
+  let dx = release_page.0 - press_down_page.0;
+  let dy = release_page.1 - press_down_page.1;
+  (dx * dx + dy * dy).sqrt() <= MOBILE_TAP_SLOP_PX
+}
+
+/// Clamp lightbox `(pan_x, pan_y)` so pinching or dragging never loses the
+/// media completely off-screen on phones/tablets.
+pub fn clamp_lightbox_pan(
+  pan: (f32, f32),
+  canvas: (f32, f32),
+  base: (f32, f32),
+  zoom: f32,
+) -> (f32, f32) {
+  let z = zoom.clamp(LightboxGesture::MIN_ZOOM, LightboxGesture::MAX_ZOOM);
+  let scaled_w = base.0 * z;
+  let scaled_h = base.1 * z;
+  let max_x = ((scaled_w - canvas.0).max(0.0) * 0.5 + canvas.0 * 0.25).max(32.0);
+  let max_y = ((scaled_h - canvas.1).max(0.0) * 0.5 + canvas.1 * 0.25).max(32.0);
+  (pan.0.clamp(-max_x, max_x), pan.1.clamp(-max_y, max_y))
+}
+
+/// Mobile gallery gesture: at unzoomed `<= 1.05x`, dragging downward by at
+/// least `96px` with predominantly vertical motion dismisses the lightbox.
+pub fn should_swipe_down_dismiss_lightbox(zoom: f32, drag_dx: f32, drag_dy: f32) -> bool {
+  zoom <= 1.05 && drag_dy >= 96.0 && drag_dy > drag_dx.abs() * 1.6
+}
+
+/// Double-tap toggle zoom inside the lightbox: zooms to `2.25x` anchored on
+/// `(tap_x, tap_y)` when near `1.0x`, or resets cleanly to `(1.0, (0, 0))`.
+pub fn toggle_lightbox_double_tap_zoom(
+  current_zoom: f32,
+  canvas: (f32, f32),
+  tap_local: (f32, f32),
+) -> (f32, (f32, f32)) {
+  if current_zoom > 1.15 {
+    (1.0, (0.0, 0.0))
+  } else {
+    let target = 2.25_f32;
+    let cx = canvas.0 * 0.5;
+    let cy = canvas.1 * 0.5;
+    let pan_x = (cx - tap_local.0) * (target - 1.0);
+    let pan_y = (cy - tap_local.1) * (target - 1.0);
+    (target, (pan_x, pan_y))
+  }
 }
 
 /// Normalized pointer snapshot consumed by [`LightboxGesture`].
@@ -1695,5 +1758,72 @@ mod tests {
       ),
       None
     );
+  }
+
+  #[test]
+  fn mobile_keyboard_suppression_blocks_scroll_reading_mode_links_and_multitap() {
+    // Clean single tap in edit mode -> focus allowed.
+    assert!(should_focus_keyboard_after_touch(
+      1,
+      false,
+      false,
+      (100.0, 200.0),
+      (103.0, 204.0)
+    ));
+    // Vertical scroll gesture (> 10px) -> NEVER raise virtual keyboard.
+    assert!(!should_focus_keyboard_after_touch(
+      1,
+      false,
+      false,
+      (100.0, 200.0),
+      (100.0, 218.0)
+    ));
+    // Reading mode tap -> NEVER raise virtual keyboard.
+    assert!(!should_focus_keyboard_after_touch(
+      1,
+      false,
+      true,
+      (100.0, 200.0),
+      (100.0, 200.0)
+    ));
+    // Double-tap word selection or link tap -> NEVER raise virtual keyboard.
+    assert!(!should_focus_keyboard_after_touch(
+      2,
+      false,
+      false,
+      (100.0, 200.0),
+      (100.0, 200.0)
+    ));
+    assert!(!should_focus_keyboard_after_touch(
+      1,
+      true,
+      false,
+      (100.0, 200.0),
+      (100.0, 200.0)
+    ));
+  }
+
+  #[test]
+  fn lightbox_pan_clamp_double_tap_zoom_and_swipe_down_dismiss() {
+    // Extreme pan is clamped so media never disappears off-screen.
+    let clamped = clamp_lightbox_pan((5000.0, -5000.0), (390.0, 844.0), (360.0, 240.0), 2.0);
+    assert!(clamped.0 > 0.0 && clamped.0 < 400.0);
+    assert!(clamped.1 < 0.0 && clamped.1 > -400.0);
+
+    // Double-tap toggles 1.0x -> 2.25x anchored at tap, then resets to 1.0x centered.
+    let (z1, p1) = toggle_lightbox_double_tap_zoom(1.0, (390.0, 844.0), (260.0, 422.0));
+    assert!((z1 - 2.25).abs() < 1e-4);
+    assert!(
+      p1.0 < 0.0,
+      "tapping right of center shifts image left to zoom into tap"
+    );
+    let (z2, p2) = toggle_lightbox_double_tap_zoom(z1, (390.0, 844.0), (260.0, 422.0));
+    assert_eq!(z2, 1.0);
+    assert_eq!(p2, (0.0, 0.0));
+
+    // Swipe down at 1.0x dismisses, horizontal swipe or zoomed swipe does NOT.
+    assert!(should_swipe_down_dismiss_lightbox(1.0, 12.0, 110.0));
+    assert!(!should_swipe_down_dismiss_lightbox(1.0, 90.0, 110.0));
+    assert!(!should_swipe_down_dismiss_lightbox(2.0, 5.0, 140.0));
   }
 }

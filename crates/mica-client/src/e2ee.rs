@@ -17,16 +17,19 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mica_api_types::{
   View,
   e2ee::{
-    ApprovePairingRequest, CreateE2eeWorkspaceRequest, E2eeFileBlockMeta, E2eeWorkspaceKeyInfo,
-    PairingRecord, StartPairingRequest, UpdateE2eeWorkspaceRequest,
+    ApprovePairingRequest, CreateE2eeWorkspaceRequest, E2eeFileBlockMeta, E2eeMemberWrapPayload,
+    E2eeMyWrapsResponse, E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest, PairingRecord,
+    RotateE2eeEpochRequest, StartPairingRequest, UpdateE2eeWorkspaceRequest,
   },
 };
 use mica_core::MicaDoc;
 use mica_crypto::{
-  CryptoError, DEFAULT_FILE_CHUNK_SIZE, EncryptedViewMeta, FileDek, PairingApprovalPayload,
-  PairingPublicBundle, PairingSession, RecoveryCode, RecoveryKdfParams, WorkspaceMasterKey,
+  CryptoError, DEFAULT_FILE_CHUNK_SIZE, EncryptedViewMeta, FileDek, MemberIdentityKeypair,
+  MemberKeyWrap, MemberPublicKeyBundle, PairingApprovalPayload, PairingPublicBundle,
+  PairingSession, RecoveryCode, RecoveryKdfParams, WorkspaceMasterKey,
   approve_pairing as crypto_approve_pairing, compute_sas_code, decrypt_file_bytes,
-  encrypt_file_bytes, unwrap_wmk_with_recovery, wrap_wmk_with_recovery,
+  encrypt_file_bytes, peek_envelope_epoch, prepare_epoch_rotation, unwrap_wmk_with_recovery,
+  wrap_wmk_for_member, wrap_wmk_with_recovery,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -174,6 +177,32 @@ impl KeyPersistence for DesktopFileKeyPersistence {
 struct UnlockedEntry {
   key_epoch: u32,
   wmk: WorkspaceMasterKey,
+  /// Historical & current epoch keys keyed by `key_epoch` so Phase 3 key
+  /// rotation can encrypt under `key_epoch` while decrypting historical epochs.
+  epoch_keys: HashMap<u32, WorkspaceMasterKey>,
+}
+
+impl UnlockedEntry {
+  fn single(key_epoch: u32, wmk: WorkspaceMasterKey) -> Self {
+    let mut epoch_keys = HashMap::new();
+    epoch_keys.insert(key_epoch, WorkspaceMasterKey::from_bytes(*wmk.as_bytes()));
+    Self {
+      key_epoch,
+      wmk,
+      epoch_keys,
+    }
+  }
+
+  fn key_for_epoch(&self, epoch: u32) -> Option<WorkspaceMasterKey> {
+    if epoch == self.key_epoch {
+      Some(WorkspaceMasterKey::from_bytes(*self.wmk.as_bytes()))
+    } else {
+      self
+        .epoch_keys
+        .get(&epoch)
+        .map(|k| WorkspaceMasterKey::from_bytes(*k.as_bytes()))
+    }
+  }
 }
 
 /// Thread-safe manager holding unlocked `WorkspaceMasterKey` instances in memory.
@@ -221,10 +250,7 @@ impl E2eeKeyManager {
         raw.copy_from_slice(&bytes);
         map.insert(
           (item.origin, item.workspace_id),
-          UnlockedEntry {
-            key_epoch: item.key_epoch,
-            wmk: WorkspaceMasterKey::from_bytes(raw),
-          },
+          UnlockedEntry::single(item.key_epoch, WorkspaceMasterKey::from_bytes(raw)),
         );
       }
     }
@@ -321,6 +347,33 @@ impl E2eeKeyManager {
     })
   }
 
+  /// Fetch the workspace key for a specific `key_epoch` (falls back to current
+  /// key only when `epoch == current_epoch`).
+  pub fn get_key_for_epoch(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    epoch: u32,
+  ) -> Option<WorkspaceMasterKey> {
+    let guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+      .get(&(origin.to_string(), workspace_id))
+      .and_then(|e| e.key_for_epoch(epoch))
+  }
+
+  /// Auto-select the matching epoch key by peeking the `MCE1` header epoch.
+  pub fn get_key_for_envelope(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    envelope: &[u8],
+  ) -> Option<(u32, WorkspaceMasterKey)> {
+    let ep = peek_envelope_epoch(envelope).ok()?;
+    self
+      .get_key_for_epoch(origin, workspace_id, ep)
+      .map(|k| (ep, k))
+  }
+
   pub fn install_key(
     &self,
     origin: &str,
@@ -342,11 +395,146 @@ impl E2eeKeyManager {
         .map_err(E2eeClientError::Storage)?;
     }
     let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
-    guard.insert(
-      (origin.to_string(), workspace_id),
-      UnlockedEntry { key_epoch, wmk },
-    );
+    let key = (origin.to_string(), workspace_id);
+    if let Some(existing) = guard.get_mut(&key) {
+      existing
+        .epoch_keys
+        .insert(key_epoch, WorkspaceMasterKey::from_bytes(*wmk.as_bytes()));
+      if key_epoch >= existing.key_epoch {
+        existing.key_epoch = key_epoch;
+        existing.wmk = wmk;
+      }
+    } else {
+      guard.insert(key, UnlockedEntry::single(key_epoch, wmk));
+    }
     Ok(())
+  }
+
+  /// Phase 3: Unlock a workspace using the collaborator's own hybrid identity
+  /// keypair and per-epoch wraps fetched from `GET .../e2ee/my-wraps`.
+  /// Installs ALL historical & current epoch keys into the keyring.
+  pub fn unlock_with_member_wraps(
+    &self,
+    origin: &str,
+    my_user_id: Uuid,
+    identity: &MemberIdentityKeypair,
+    my_wraps: &E2eeMyWrapsResponse,
+    persist: bool,
+  ) -> Result<u32, E2eeClientError> {
+    let kcv = STANDARD
+      .decode(my_wraps.kcv_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("kcv_b64"))?;
+    let mut installed_latest = 0u32;
+    for rec in &my_wraps.wraps {
+      let ep = rec.key_epoch.max(1) as u32;
+      let eph_pk = STANDARD
+        .decode(rec.ephemeral_pk_x25519_b64.trim())
+        .map_err(|_| E2eeClientError::InvalidBase64("ephemeral_pk_x25519_b64"))?;
+      let ct_kem = STANDARD
+        .decode(rec.ct_kem_b64.trim())
+        .map_err(|_| E2eeClientError::InvalidBase64("ct_kem_b64"))?;
+      let wrapped_wmk = STANDARD
+        .decode(rec.wrapped_wmk_b64.trim())
+        .map_err(|_| E2eeClientError::InvalidBase64("wrapped_wmk_b64"))?;
+      let expected_kcv = (rec.key_epoch == my_wraps.current_epoch).then_some(kcv.as_slice());
+      let wmk = identity.unwrap_wmk_for_member(
+        my_wraps.workspace_id,
+        my_user_id,
+        ep,
+        expected_kcv,
+        &MemberKeyWrap {
+          ephemeral_pk_x25519: eph_pk,
+          ct_mlkem768: ct_kem,
+          wrapped_wmk,
+        },
+      )?;
+      let persist_this = persist && rec.key_epoch == my_wraps.current_epoch;
+      self.install_key(origin, my_wraps.workspace_id, ep, wmk, persist_this)?;
+      installed_latest = installed_latest.max(ep);
+    }
+    if installed_latest == 0 {
+      return Err(E2eeClientError::WorkspaceLocked);
+    }
+    Ok(installed_latest)
+  }
+
+  /// Phase 3: Prepare a `POST .../e2ee/members/{uid}/wrap` request wrapping the
+  /// current workspace WMK for `recipient_user_id`.
+  pub fn prepare_member_wrap_request(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    recipient_user_id: Uuid,
+    recipient_pub: &MemberPublicKeyBundle,
+  ) -> Result<GrantE2eeMemberWrapRequest, E2eeClientError> {
+    let (epoch, wmk) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let wrap = wrap_wmk_for_member(workspace_id, recipient_user_id, epoch, &wmk, recipient_pub)?;
+    Ok(GrantE2eeMemberWrapRequest {
+      key_epoch: epoch as i32,
+      ephemeral_pk_x25519_b64: STANDARD.encode(&wrap.ephemeral_pk_x25519),
+      ct_kem_b64: STANDARD.encode(&wrap.ct_mlkem768),
+      wrapped_wmk_b64: STANDARD.encode(&wrap.wrapped_wmk),
+    })
+  }
+
+  /// Phase 3: Prepare an atomic `POST .../e2ee/rotate-epoch` request that bumps
+  /// `key_epoch + 1`, optionally revokes `revoke_user_id`, generates a fresh
+  /// recovery code & WMK, and wraps the new WMK for all `remaining_members`.
+  #[allow(clippy::too_many_arguments)]
+  pub fn prepare_rotate_epoch_request(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    workspace_name: &str,
+    revoke_user_id: Option<Uuid>,
+    remaining_members: &[(Uuid, MemberPublicKeyBundle)],
+    kdf: RecoveryKdfParams,
+  ) -> Result<
+    (
+      RotateE2eeEpochRequest,
+      RecoveryCode,
+      WorkspaceMasterKey,
+      u32,
+    ),
+    E2eeClientError,
+  > {
+    let (cur_epoch, _) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let new_epoch = cur_epoch + 1;
+    let new_recovery = RecoveryCode::generate();
+    let bundle = prepare_epoch_rotation(
+      workspace_id,
+      new_epoch,
+      workspace_name,
+      &new_recovery,
+      kdf,
+      remaining_members,
+    )?;
+    let kdf_val = serde_json::to_value(&bundle.new_recovery_kdf)
+      .map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
+    let member_wraps = bundle
+      .member_wraps
+      .into_iter()
+      .map(|(uid, w)| E2eeMemberWrapPayload {
+        user_id: uid,
+        ephemeral_pk_x25519_b64: STANDARD.encode(&w.ephemeral_pk_x25519),
+        ct_kem_b64: STANDARD.encode(&w.ct_mlkem768),
+        wrapped_wmk_b64: STANDARD.encode(&w.wrapped_wmk),
+      })
+      .collect();
+    let req = RotateE2eeEpochRequest {
+      expected_current_epoch: cur_epoch as i32,
+      revoke_user_id,
+      new_kcv_b64: STANDARD.encode(bundle.new_kcv),
+      new_encrypted_name_b64: STANDARD.encode(&bundle.new_encrypted_name),
+      new_recovery_wrap_b64: STANDARD.encode(&bundle.new_recovery_wrap),
+      new_recovery_kdf: kdf_val,
+      member_wraps,
+    };
+    Ok((req, new_recovery, bundle.new_wmk, new_epoch))
   }
 
   /// Lock a single workspace immediately, zeroizing its in-memory WMK and
@@ -616,12 +804,13 @@ impl E2eeKeyManager {
     workspace_id: Uuid,
     encrypted_name_b64: &str,
   ) -> Result<String, E2eeClientError> {
-    let (epoch, wmk) = self
-      .get_key(origin, workspace_id)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
     let bytes = STANDARD
       .decode(encrypted_name_b64.trim())
       .map_err(|_| E2eeClientError::InvalidBase64("encrypted_name"))?;
+    let (epoch, wmk) = self
+      .get_key_for_envelope(origin, workspace_id, &bytes)
+      .or_else(|| self.get_key(origin, workspace_id))
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
     Ok(wmk.decrypt_workspace_name(workspace_id, epoch, &bytes)?)
   }
 
@@ -651,12 +840,13 @@ impl E2eeKeyManager {
     view_id: Uuid,
     encrypted_meta_b64: &str,
   ) -> Result<EncryptedViewMeta, E2eeClientError> {
-    let (epoch, wmk) = self
-      .get_key(origin, workspace_id)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
     let bytes = STANDARD
       .decode(encrypted_meta_b64.trim())
       .map_err(|_| E2eeClientError::InvalidBase64("encrypted_meta"))?;
+    let (epoch, wmk) = self
+      .get_key_for_envelope(origin, workspace_id, &bytes)
+      .or_else(|| self.get_key(origin, workspace_id))
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
     Ok(wmk.decrypt_view_meta(workspace_id, view_id, epoch, &bytes)?)
   }
 
@@ -1504,5 +1694,100 @@ mod tests {
     let decrypted = E2eeVaultBridge::load_views_decrypted(&vault, origin, ws_id, &km);
     assert_eq!(decrypted[0].name, "私密文件夹");
     assert_eq!(decrypted[0].icon.as_deref(), Some("🛡️"));
+  }
+
+  #[test]
+  fn phase3_multi_member_wraps_and_epoch_rotation_preserve_historical_decryption() {
+    use chrono::Utc;
+    use mica_api_types::e2ee::{E2eeMemberWrapRecord, E2eeMyWrapsResponse};
+
+    let origin = "https://mica.example";
+    let ws_id = Uuid::new_v4();
+    let owner_id = Uuid::new_v4();
+    let bob_id = Uuid::new_v4();
+    let charlie_id = Uuid::new_v4();
+
+    let owner_km = E2eeKeyManager::in_memory();
+    let bob_km = E2eeKeyManager::in_memory();
+    let bob_kp = MemberIdentityKeypair::generate();
+
+    // Epoch 1: Owner creates workspace and grants Bob a wrap.
+    let wmk1 = WorkspaceMasterKey::generate();
+    owner_km.install_key(origin, ws_id, 1, wmk1, false).unwrap();
+    let vid1 = Uuid::new_v4();
+    let enc_meta_ep1 = owner_km
+      .encrypt_view_meta(origin, ws_id, vid1, "Epoch1 机密页", None)
+      .unwrap();
+
+    let bob_grant1 = owner_km
+      .prepare_member_wrap_request(origin, ws_id, bob_id, bob_kp.public_bundle())
+      .unwrap();
+
+    // Owner revokes Charlie & rotates workspace to Epoch 2 for Bob only.
+    let (rot_req, _new_code, new_wmk2, new_epoch) = owner_km
+      .prepare_rotate_epoch_request(
+        origin,
+        ws_id,
+        "加密团队库",
+        Some(charlie_id),
+        &[(bob_id, bob_kp.public_bundle().clone())],
+        RecoveryKdfParams::fast_for_test(),
+      )
+      .unwrap();
+    assert_eq!(new_epoch, 2);
+    assert_eq!(rot_req.expected_current_epoch, 1);
+    assert_eq!(rot_req.revoke_user_id, Some(charlie_id));
+    owner_km
+      .install_key(origin, ws_id, new_epoch, new_wmk2, false)
+      .unwrap();
+
+    let vid2 = Uuid::new_v4();
+    let enc_meta_ep2 = owner_km
+      .encrypt_view_meta(origin, ws_id, vid2, "Epoch2 机密页", None)
+      .unwrap();
+
+    // Bob fetches his wraps across epoch 1 + epoch 2 and unlocks both!
+    let bob_w2 = &rot_req.member_wraps[0];
+    let my_wraps = E2eeMyWrapsResponse {
+      workspace_id: ws_id,
+      current_epoch: 2,
+      kcv_b64: rot_req.new_kcv_b64.clone(),
+      wraps: vec![
+        E2eeMemberWrapRecord {
+          workspace_id: ws_id,
+          user_id: bob_id,
+          key_epoch: 1,
+          granter_user_id: owner_id,
+          ephemeral_pk_x25519_b64: bob_grant1.ephemeral_pk_x25519_b64,
+          ct_kem_b64: bob_grant1.ct_kem_b64,
+          wrapped_wmk_b64: bob_grant1.wrapped_wmk_b64,
+          created_at: Utc::now(),
+        },
+        E2eeMemberWrapRecord {
+          workspace_id: ws_id,
+          user_id: bob_id,
+          key_epoch: 2,
+          granter_user_id: owner_id,
+          ephemeral_pk_x25519_b64: bob_w2.ephemeral_pk_x25519_b64.clone(),
+          ct_kem_b64: bob_w2.ct_kem_b64.clone(),
+          wrapped_wmk_b64: bob_w2.wrapped_wmk_b64.clone(),
+          created_at: Utc::now(),
+        },
+      ],
+    };
+    let latest = bob_km
+      .unlock_with_member_wraps(origin, bob_id, &bob_kp, &my_wraps, false)
+      .unwrap();
+    assert_eq!(latest, 2);
+
+    // Bob can decrypt BOTH historical Epoch 1 and new Epoch 2 view metadata!
+    let m1 = bob_km
+      .decrypt_view_meta(origin, ws_id, vid1, &enc_meta_ep1)
+      .unwrap();
+    let m2 = bob_km
+      .decrypt_view_meta(origin, ws_id, vid2, &enc_meta_ep2)
+      .unwrap();
+    assert_eq!(m1.name, "Epoch1 机密页");
+    assert_eq!(m2.name, "Epoch2 机密页");
   }
 }

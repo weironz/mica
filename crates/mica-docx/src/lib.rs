@@ -147,13 +147,57 @@ fn graphic_run(
   Ok(run)
 }
 
-/// Write the ordered body blocks of one page, excluding its structural root.
+/// Customizable Word (`.docx`) typography and palette derived from the active
+/// Mica document theme preset (or defaults when none is active).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocxThemeStyle {
+  pub body_font_ascii: String,
+  pub body_font_east_asia: String,
+  pub code_font: String,
+  /// 6-digit uppercase hex RGB without leading `#` (e.g. `"1F344A"`).
+  pub title_color: String,
+  pub heading_color: String,
+  pub text_color: String,
+  pub quote_color: String,
+  pub code_bg: String,
+  pub table_header_bg: String,
+  pub border_color: String,
+}
+
+impl Default for DocxThemeStyle {
+  fn default() -> Self {
+    Self {
+      body_font_ascii: "Calibri".into(),
+      body_font_east_asia: "Microsoft YaHei".into(),
+      code_font: "Consolas".into(),
+      title_color: "1F344A".into(),
+      heading_color: "243C54".into(),
+      text_color: "37352F".into(),
+      quote_color: "425466".into(),
+      code_bg: "F7F6F3".into(),
+      table_header_bg: "F3F4F6".into(),
+      border_color: "D9D9D7".into(),
+    }
+  }
+}
+
+/// Write the ordered body blocks of one page using default Word styling.
 pub fn write_docx(
   title: &str,
   blocks: &[Block],
   graphics: &HashMap<GraphicKey, WordGraphic>,
 ) -> Result<Vec<u8>, ExportError> {
-  let mut doc = layout::document();
+  write_docx_with_style(title, blocks, graphics, &DocxThemeStyle::default())
+}
+
+/// Write the ordered body blocks of one page using an explicit [`DocxThemeStyle`].
+pub fn write_docx_with_style(
+  title: &str,
+  blocks: &[Block],
+  graphics: &HashMap<GraphicKey, WordGraphic>,
+  style: &DocxThemeStyle,
+) -> Result<Vec<u8>, ExportError> {
+  let mut doc = layout::document_with_style(style);
   if !title.is_empty() {
     doc = doc.add_paragraph(
       Paragraph::new()
@@ -212,7 +256,7 @@ pub fn write_docx(
     }
     match b.kind.as_str() {
       "table" => {
-        if let Some(table) = layout::table(b, graphics)? {
+        if let Some(table) = layout::table_with_style(b, graphics, style)? {
           doc = doc.add_table(table);
         }
       }

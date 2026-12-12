@@ -72,8 +72,9 @@ pub(crate) fn action(
           if !current() {
             return Ok(None);
           }
-          let bytes =
-            mica_docx::write_docx(&title, &blocks, &graphics).map_err(|e| e.to_string())?;
+          let docx_style = crate::extension_themes::export_theme_profile().docx_style;
+          let bytes = mica_docx::write_docx_with_style(&title, &blocks, &graphics, &docx_style)
+            .map_err(|e| e.to_string())?;
           let name = format!("{}.docx", sanitize_filename(&title, "未命名"));
           save_bytes_with_dialog(&name, "Word 文档", &["docx"], &bytes).await
         }

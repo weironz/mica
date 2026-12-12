@@ -1025,7 +1025,7 @@ fn render_prose_block_view(
         }
         br_click.request_focus();
       })
-      .on_press(move || {
+      .on_press(move |e: &PressEvent| {
         if let Some(tap) = pending_touch_press.borrow_mut().take() {
           focused_code.set(None);
           focused_cell.set(None);
@@ -1105,9 +1105,12 @@ fn render_prose_block_view(
               br_touch_press.set_selection(DocSelection::caret(idx, off));
             }
           }
-          if crate::touch_selection::should_request_keyboard_focus_on_touch_tap(
+          if crate::touch_selection::should_focus_keyboard_after_touch(
             click_count,
             opened_link,
+            br_touch_press.reading_mode().get_untracked(),
+            (tap.page_x, tap.page_y),
+            (f32::from(e.page_position.x), f32::from(e.page_position.y)),
           ) {
             br_touch_press.request_focus();
           }
@@ -2303,8 +2306,11 @@ pub fn render_lightbox_modal(
             })
             .claim_touches(TouchClaim::on_start().block_native(true))
             .keep_touches(true)
-            .on_touch(move |e: &nsh_core::TouchEvent| {
-              if frameless {
+            .on_touch({
+              let last_tap_ms = Rc::new(Cell::new(0.0_f64));
+              let last_tap_pos = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
+              let close_swipe = close_tap.clone();
+              move |e: &nsh_core::TouchEvent| {
                 match e.phase {
                   nsh_core::TouchPhase::Start if e.points.len() == 1 => {
                     let p = &e.points[0];
@@ -2324,8 +2330,10 @@ pub fn render_lightbox_modal(
                       }
                     }
                   }
-                  nsh_core::TouchPhase::End if !tap_dragged.get_untracked() => {
-                    if let Some((tx, ty)) = tap_origin.get_untracked() {
+                  nsh_core::TouchPhase::End => {
+                    if !tap_dragged.get_untracked()
+                      && let Some((tx, ty)) = tap_origin.get_untracked()
+                    {
                       let (cw, ch) = canvas_size.get_untracked();
                       let (bw, bh) = base_size.get_untracked();
                       let z = zoom.get_untracked();
@@ -2335,8 +2343,42 @@ pub fn render_lightbox_modal(
                       let inside =
                         tx >= img_l && tx <= img_l + bw * z && ty >= img_t && ty <= img_t + bh * z;
                       tap_origin.set(None);
-                      if !inside {
+                      if frameless && !inside {
                         close_tap();
+                        return;
+                      }
+                      if inside {
+                        let now = crate::touch_selection::now_ms();
+                        let prev = last_tap_ms.replace(now);
+                        let (px0, py0) = last_tap_pos.replace((tx, ty));
+                        let near = (tx - px0).hypot(ty - py0) <= 36.0;
+                        if prev > 0.0 && (now - prev) <= 320.0 && near {
+                          last_tap_ms.set(0.0);
+                          let (nz, np) = crate::touch_selection::toggle_lightbox_double_tap_zoom(
+                            z,
+                            (cw, ch),
+                            (tx, ty),
+                          );
+                          let clamped =
+                            crate::touch_selection::clamp_lightbox_pan(np, (cw, ch), (bw, bh), nz);
+                          zoom.set(nz);
+                          pan.set(clamped);
+                          return;
+                        }
+                      }
+                    } else if tap_dragged.get_untracked()
+                      && let (Some((sx, sy)), Some(p)) =
+                        (tap_origin.get_untracked(), e.points.first())
+                    {
+                      let dx = f32::from(p.location.x) - sx;
+                      let dy = f32::from(p.location.y) - sy;
+                      tap_origin.set(None);
+                      if crate::touch_selection::should_swipe_down_dismiss_lightbox(
+                        zoom.get_untracked(),
+                        dx,
+                        dy,
+                      ) {
+                        close_swipe();
                         return;
                       }
                     }
@@ -2346,29 +2388,33 @@ pub fn render_lightbox_modal(
                   }
                   _ => {}
                 }
-              }
 
-              let pts: Vec<crate::touch_selection::LightboxTouchPt> = e
-                .points
-                .iter()
-                .map(|p| crate::touch_selection::LightboxTouchPt {
-                  id: p.id,
-                  page: (f32::from(p.page.x), f32::from(p.page.y)),
-                  location: (f32::from(p.location.x), f32::from(p.location.y)),
-                  changed: p.changed,
-                })
-                .collect();
-              if let Some((next_zoom, next_pan)) = gesture_touch.borrow_mut().handle_touch(
-                e.phase,
-                &pts,
-                canvas_size.get_untracked(),
-                zoom.get_untracked(),
-                pan.get_untracked(),
-              ) {
-                if (next_zoom - zoom.get_untracked()).abs() > 1e-4 {
-                  zoom.set(next_zoom);
+                let pts: Vec<crate::touch_selection::LightboxTouchPt> = e
+                  .points
+                  .iter()
+                  .map(|p| crate::touch_selection::LightboxTouchPt {
+                    id: p.id,
+                    page: (f32::from(p.page.x), f32::from(p.page.y)),
+                    location: (f32::from(p.location.x), f32::from(p.location.y)),
+                    changed: p.changed,
+                  })
+                  .collect();
+                let cs = canvas_size.get_untracked();
+                let bs = base_size.get_untracked();
+                if let Some((next_zoom, next_pan)) = gesture_touch.borrow_mut().handle_touch(
+                  e.phase,
+                  &pts,
+                  cs,
+                  zoom.get_untracked(),
+                  pan.get_untracked(),
+                ) {
+                  let clamped =
+                    crate::touch_selection::clamp_lightbox_pan(next_pan, cs, bs, next_zoom);
+                  if (next_zoom - zoom.get_untracked()).abs() > 1e-4 {
+                    zoom.set(next_zoom);
+                  }
+                  pan.set(clamped);
                 }
-                pan.set(next_pan);
               }
             })
             .child(

@@ -125,6 +125,14 @@ pub fn aad_doc_version(ws_id: Uuid, doc_id: Uuid, version_id: Uuid, key_epoch: u
   b.finish()
 }
 
+pub fn aad_member_wrap(ws_id: Uuid, recipient_user_id: Uuid, key_epoch: u32) -> Vec<u8> {
+  let mut b = AadBuilder::new("member_wrap");
+  b.push_uuid(ws_id)
+    .push_uuid(recipient_user_id)
+    .push_u32(key_epoch);
+  b.finish()
+}
+
 pub fn aad_view_meta(ws_id: Uuid, view_id: Uuid, key_epoch: u32) -> Vec<u8> {
   let mut b = AadBuilder::new("view_meta");
   b.push_uuid(ws_id).push_uuid(view_id).push_u32(key_epoch);
