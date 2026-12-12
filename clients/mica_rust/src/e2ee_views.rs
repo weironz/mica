@@ -1815,6 +1815,7 @@ pub(crate) fn build_e2ee_app_callbacks(
             e2.unlock_code_input.set(String::new());
             e2.unlock_error.set(String::new());
             e2.bump_rev();
+            cs.refresh_after_e2ee_unlock(orig.clone(), ws_id, ws_name.clone());
             th.show(format!("🔓 已解锁工作区「{ws_name}」"));
           }
           Err(_) => {
@@ -1828,6 +1829,7 @@ pub(crate) fn build_e2ee_app_callbacks(
       if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
         let mut conn = cs.cloud_connector.borrow().clone();
         let e2_a = e2.clone();
+        let cs_a = cs.clone();
         let th_a = th;
         let ws_name_sig = cs.workspace_name;
         app_owner.run(move || {
@@ -1869,6 +1871,7 @@ pub(crate) fn build_e2ee_app_callbacks(
                       ws_name_sig.set(ws_name.clone());
                     }
                     e2_a.bump_rev();
+                    cs_a.refresh_after_e2ee_unlock(orig.clone(), ws_id, ws_name.clone());
                     th_a.show(format!("🔓 已解锁工作区「{ws_name}」"));
                   }
                   Err(_) => e2_a
@@ -1894,6 +1897,7 @@ pub(crate) fn build_e2ee_app_callbacks(
       if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
         let mut conn = cs.cloud_connector.borrow().clone();
         let e2_a = e2.clone();
+        let cs_p = cs.clone();
         let th_a = th;
         let ws_name_sig = cs.workspace_name;
         let orig_poll = orig.clone();
@@ -2002,6 +2006,7 @@ pub(crate) fn build_e2ee_app_callbacks(
                     ws_name_sig.set(ws_name.clone());
                   }
                   e2_a.bump_rev();
+                  cs_p.refresh_after_e2ee_unlock(orig_poll.clone(), ws_id, ws_name.clone());
                   th_a.show(format!("🔓 配对成功，已解锁工作区「{ws_name}」"));
                   let _ = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
                     c.consume_e2ee_pairing(pid).await

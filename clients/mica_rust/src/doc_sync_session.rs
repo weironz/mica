@@ -25,6 +25,7 @@ use std::time::Duration;
 use mica_sync::{IdbMirrorOp, MemoryMirrorStorage};
 use mica_sync::{
   PresenceUser, SyncConfig, SyncEffect, SyncEngine, SyncEvent, SyncPhase, TimerKind,
+  e2ee::{E2eeCompactionConfig, E2eeCompactionState, E2eeSyncEffect, E2eeSyncEngine},
   is_empty_yrs_update, merge_yrs_updates, reconnect_backoff_ms,
 };
 use nsh_core::prelude::{Owner, Signal, spawn, timer};
@@ -82,6 +83,9 @@ struct DocSyncInner {
   target: Option<ActiveTarget>,
   client_id: Option<u64>,
   engine: Option<SyncEngine>,
+  e2ee_engine: Option<E2eeSyncEngine>,
+  e2ee_reconnect_attempt: u32,
+  e2ee_compact_timer_gen: u64,
   ws_handle: Option<WsHandle>,
   ws_epoch: u64,
   timer_gens: HashMap<TimerKind, u64>,
@@ -117,6 +121,7 @@ pub(crate) struct DocSyncController {
   sync_badge: Signal<String>,
   doc_loading: Signal<bool>,
   doc_load_error: Signal<Option<String>>,
+  e2ee_state: Option<crate::e2ee_views::E2eeAppState>,
 
   on_session_expired: Rc<RefCell<Option<SessionExpiredCallback>>>,
 }
@@ -148,9 +153,17 @@ impl DocSyncController {
       sync_badge,
       doc_loading,
       doc_load_error,
+      e2ee_state: None,
 
       on_session_expired: Rc::new(RefCell::new(None)),
     }
+  }
+
+  /// Attach [`E2eeAppState`] so `e2ee_v1` workspaces automatically sync over
+  /// the authenticated-encrypted `e2ee.*` WebSocket channel (`E2eeSyncEngine`).
+  pub(crate) fn with_e2ee_state(mut self, e2ee: crate::e2ee_views::E2eeAppState) -> Self {
+    self.e2ee_state = Some(e2ee);
+    self
   }
 
   pub(crate) fn set_on_session_expired(&self, cb: SessionExpiredCallback) {
@@ -199,6 +212,7 @@ impl DocSyncController {
               .engine
               .as_ref()
               .and_then(SyncEngine::doc)
+              .or_else(|| inner.e2ee_engine.as_ref().map(E2eeSyncEngine::doc))
               .map(|d| (d.encode_state(), inner.client_id))
           } else {
             None
@@ -240,6 +254,9 @@ impl DocSyncController {
       });
       inner.client_id = client_id;
       inner.engine = None;
+      inner.e2ee_engine = None;
+      inner.e2ee_reconnect_attempt = 0;
+      inner.e2ee_compact_timer_gen = inner.e2ee_compact_timer_gen.wrapping_add(1);
       inner.ws_handle = None;
       inner.ws_epoch = 0;
       inner.timer_gens.clear();
@@ -257,6 +274,63 @@ impl DocSyncController {
     self.sync_phase.set(SyncPhase::Offline);
     self.presence_users.set(Vec::new());
     self.update_badge(SyncPhase::Offline, 0);
+
+    // E2EE workspaces use `E2eeSyncEngine` over `/ws/...` (`e2ee.*` ciphertext
+    // frames) and store ONLY `MCE1` envelopes in local `VaultStore`.
+    if let Some(e2ee) = self.e2ee_state.as_ref()
+      && e2ee.is_workspace_encrypted(ws_id)
+    {
+      let Some((key_epoch, wmk)) = e2ee.key_manager.get_key(&cache_origin, ws_id) else {
+        // Workspace is locked; leave engine detached until unlocked.
+        self.doc_loading.set(false);
+        return;
+      };
+      let cached_doc = mica_client::E2eeVaultBridge::load_doc_decrypted(
+        &self.vault,
+        &cache_origin,
+        ws_id,
+        doc_id,
+        &e2ee.key_manager,
+      )
+      .ok()
+      .flatten();
+      let has_cached = cached_doc.is_some();
+      let initial_doc = cached_doc.unwrap_or_else(|| {
+        mica_core::MicaDoc::from_update_with_client_id(&[0, 0], client_id).unwrap_or_else(|_| {
+          mica_core::MicaDoc::from_blocks_with_client_id("root", &[], client_id)
+        })
+      });
+      let initial_state = has_cached.then(|| initial_doc.encode_state());
+      let engine = E2eeSyncEngine::new(
+        ws_id,
+        doc_id,
+        key_epoch,
+        wmk,
+        initial_doc,
+        E2eeCompactionConfig::default(),
+      );
+      {
+        let mut inner = self.inner.borrow_mut();
+        if inner.session_gen != sgen {
+          return;
+        }
+        inner.e2ee_engine = Some(engine);
+        inner.ready = has_cached;
+      }
+      if let Some(state) = initial_state
+        && self.bridge.load_crdt_doc(&state, client_id).is_ok()
+      {
+        self.doc_loading.set(false);
+        self.doc_load_error.set(None);
+        self
+          .docs_store
+          .borrow_mut()
+          .insert(doc_id, self.bridge.export_markdown());
+      }
+      self.update_badge(SyncPhase::Syncing, 0);
+      self.open_socket(sgen, 1);
+      return;
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -436,6 +510,9 @@ impl DocSyncController {
       }
       inner.session_gen = inner.session_gen.wrapping_add(1);
       inner.coalesce_gen = inner.coalesce_gen.wrapping_add(1);
+      inner.e2ee_engine = None;
+      inner.e2ee_reconnect_attempt = 0;
+      inner.e2ee_compact_timer_gen = inner.e2ee_compact_timer_gen.wrapping_add(1);
       inner.target = None;
       inner.client_id = None;
       inner.ready = false;
@@ -466,6 +543,44 @@ impl DocSyncController {
   }
 
   fn flush_coalesced_diffs(&self, expected_gen: u64) {
+    let added_file_ids: Vec<Uuid> = self
+      .bridge
+      .document_image_file_ids()
+      .into_iter()
+      .filter_map(|(fid, _)| Uuid::parse_str(&fid).ok())
+      .collect();
+    let e2ee_outcome: Option<(u64, Vec<E2eeSyncEffect>)> = {
+      let mut inner = self.inner.borrow_mut();
+      if inner.session_gen != expected_gen || inner.pending_diffs.is_empty() {
+        return;
+      }
+      if inner.e2ee_engine.is_some() {
+        let batch = std::mem::take(&mut inner.pending_diffs);
+        let merged = if batch.len() == 1 {
+          batch.into_iter().next().unwrap_or_default()
+        } else {
+          let slices: Vec<&[u8]> = batch.iter().map(Vec::as_slice).collect();
+          merge_yrs_updates(&slices).unwrap_or_else(|_| batch.into_iter().flatten().collect())
+        };
+        if is_empty_yrs_update(&merged) {
+          return;
+        }
+        let ws_ep = inner.ws_epoch;
+        let effects = inner
+          .e2ee_engine
+          .as_mut()
+          .and_then(|e| e.push_local_update(merged, added_file_ids, true).ok())
+          .unwrap_or_default();
+        Some((ws_ep, effects))
+      } else {
+        None
+      }
+    };
+    if let Some((ws_ep, effects)) = e2ee_outcome {
+      self.apply_e2ee_effects(expected_gen, ws_ep, effects);
+      return;
+    }
+
     let effects = {
       let mut inner = self.inner.borrow_mut();
       if inner.session_gen != expected_gen || inner.pending_diffs.is_empty() {
@@ -819,6 +934,57 @@ impl DocSyncController {
             return;
           }
           let is_unauth = ev.requires_session_refresh();
+          let is_e2ee = ctrl.inner.borrow().e2ee_engine.is_some();
+          if is_e2ee {
+            match ev {
+              WsEvent::Opened => {
+                let effects = {
+                  let mut inner = ctrl.inner.borrow_mut();
+                  if inner.session_gen != sgen || inner.ws_epoch != epoch {
+                    return;
+                  }
+                  inner.e2ee_reconnect_attempt = 0;
+                  inner
+                    .e2ee_engine
+                    .as_mut()
+                    .map(E2eeSyncEngine::on_connected)
+                    .unwrap_or_default()
+                };
+                ctrl.apply_e2ee_effects(sgen, epoch, effects);
+              }
+              WsEvent::Text(json) => {
+                let res = {
+                  let mut inner = ctrl.inner.borrow_mut();
+                  if inner.session_gen != sgen || inner.ws_epoch != epoch {
+                    return;
+                  }
+                  inner
+                    .e2ee_engine
+                    .as_mut()
+                    .map(|e| e.on_server_frame(&json, now_ms()))
+                };
+                match res {
+                  Some(Ok(effects)) => ctrl.apply_e2ee_effects(sgen, epoch, effects),
+                  Some(Err(err)) => {
+                    ctrl.cloud_status.set(format!("加密同步帧解析异常：{err}"));
+                  }
+                  None => {}
+                }
+              }
+              WsEvent::Closed(_, _) | WsEvent::Error(_) => {
+                closed_reported = true;
+                ctrl.handle_e2ee_disconnect(
+                  sgen,
+                  epoch,
+                  is_unauth,
+                  target.server_url.clone(),
+                  handshake.clone(),
+                );
+                break;
+              }
+            }
+            continue;
+          }
           match ev {
             WsEvent::Opened => {
               ctrl.dispatch_engine_event(sgen, SyncEvent::SocketOpened { epoch });
@@ -841,19 +1007,246 @@ impl DocSyncController {
           }
         }
         if !closed_reported {
-          let still_owner = {
+          let (still_owner, is_e2ee) = {
             let inner = ctrl.inner.borrow();
-            inner.session_gen == sgen && inner.ws_epoch == epoch
+            (
+              inner.session_gen == sgen && inner.ws_epoch == epoch,
+              inner.e2ee_engine.is_some(),
+            )
           };
           if still_owner {
-            ctrl.dispatch_engine_event(
-              sgen,
-              SyncEvent::SocketClosed {
+            if is_e2ee {
+              ctrl.handle_e2ee_disconnect(
+                sgen,
                 epoch,
-                reason: "socket_eof".to_string(),
-              },
+                false,
+                target.server_url.clone(),
+                handshake.clone(),
+              );
+            } else {
+              ctrl.dispatch_engine_event(
+                sgen,
+                SyncEvent::SocketClosed {
+                  epoch,
+                  reason: "socket_eof".to_string(),
+                },
+              );
+            }
+          }
+        }
+      });
+    });
+  }
+
+  fn handle_e2ee_disconnect(
+    &self,
+    sgen: u64,
+    epoch: u64,
+    is_unauth: bool,
+    server_url: String,
+    handshake: CloudConnector,
+  ) {
+    let (effects, next_delay_ms) = {
+      let mut inner = self.inner.borrow_mut();
+      if inner.session_gen != sgen || inner.ws_epoch != epoch {
+        return;
+      }
+      let attempt = inner.e2ee_reconnect_attempt;
+      inner.e2ee_reconnect_attempt = attempt.saturating_add(1);
+      let delay = reconnect_backoff_ms(attempt);
+      let effects = inner
+        .e2ee_engine
+        .as_mut()
+        .map(E2eeSyncEngine::on_disconnected)
+        .unwrap_or_default();
+      (effects, delay)
+    };
+    self.apply_e2ee_effects(sgen, epoch, effects);
+    if is_unauth {
+      self.refresh_after_ws_unauthorized(sgen, server_url, handshake);
+    }
+    let ctrl = self.clone();
+    let next_epoch = epoch.wrapping_add(1).max(1);
+    self.owner.run(move || {
+      spawn(async move {
+        timer(Duration::from_millis(next_delay_ms)).await;
+        let still_owner = {
+          let inner = ctrl.inner.borrow();
+          inner.session_gen == sgen && inner.ws_epoch == epoch && inner.e2ee_engine.is_some()
+        };
+        if still_owner {
+          ctrl.open_socket(sgen, next_epoch);
+        }
+      });
+    });
+  }
+
+  fn apply_e2ee_effects(&self, sgen: u64, epoch: u64, effects: Vec<E2eeSyncEffect>) {
+    for effect in effects {
+      if self.inner.borrow().session_gen != sgen {
+        return;
+      }
+      match effect {
+        E2eeSyncEffect::SendFrame(payload) => {
+          let handle = {
+            let inner = self.inner.borrow();
+            if inner.session_gen == sgen && inner.ws_epoch == epoch {
+              inner.ws_handle.clone()
+            } else {
+              None
+            }
+          };
+          if let Some(ws) = handle {
+            let _ = ws.send_text(payload);
+          }
+        }
+        E2eeSyncEffect::PersistLocalCiphertext { doc_id, envelope } => {
+          let cache_origin = self
+            .inner
+            .borrow()
+            .target
+            .as_ref()
+            .map(|t| t.cache_origin.clone());
+          if let Some(orig) = cache_origin {
+            let _ = mica_client::E2eeVaultBridge::save_raw_doc_envelope(
+              &self.vault,
+              &orig,
+              doc_id,
+              &envelope,
             );
           }
+        }
+        E2eeSyncEffect::DocumentChanged => {
+          self.sync_e2ee_engine_to_bridge(sgen, false);
+        }
+        E2eeSyncEffect::StatusChanged(phase) => {
+          if phase == SyncPhase::Synced {
+            self.sync_e2ee_engine_to_bridge(sgen, true);
+          }
+          self.sync_phase.set(phase);
+          self.update_badge(phase, 0);
+        }
+        E2eeSyncEffect::CompactionHalted { reason } => {
+          self
+            .cloud_status
+            .set(format!("端到端加密压实已暂停：{reason}"));
+        }
+      }
+    }
+    self.maybe_schedule_e2ee_compaction_timer(sgen, epoch);
+  }
+
+  fn sync_e2ee_engine_to_bridge(&self, sgen: u64, mark_ready_if_empty: bool) {
+    let needs_full = !self.bridge.is_crdt_synced() || !self.inner.borrow().ready;
+    if needs_full {
+      let full = {
+        let mut inner = self.inner.borrow_mut();
+        if inner.session_gen != sgen {
+          return;
+        }
+        let doc_id = inner.target.as_ref().map(|t| t.document_id);
+        let cid = inner.client_id;
+        let state = inner.e2ee_engine.as_ref().map(|e| e.doc().encode_state());
+        if state.is_some() {
+          inner.ready = true;
+        }
+        state.map(|s| (s, cid, doc_id))
+      };
+      let pre_sync_md = if self.bridge.take_pre_sync_dirty() {
+        let md = self.bridge.export_markdown();
+        (!md.trim().is_empty()).then_some(md)
+      } else {
+        None
+      };
+      if let Some((state, cid, doc_id)) = full
+        && self.bridge.load_crdt_doc(&state, cid).is_ok()
+        && let Some(did) = doc_id
+      {
+        self.doc_loading.set(false);
+        self.doc_load_error.set(None);
+        if let Some(pending_md) = pre_sync_md
+          && self.bridge.is_effectively_empty()
+        {
+          self.bridge.replay_pending_markdown(&pending_md);
+        }
+        self
+          .docs_store
+          .borrow_mut()
+          .insert(did, self.bridge.export_markdown());
+      } else if mark_ready_if_empty {
+        self.doc_loading.set(false);
+        self.doc_load_error.set(None);
+      }
+      return;
+    }
+
+    let bridge_sv = self.bridge.state_vector();
+    let remote_diff = {
+      let inner = self.inner.borrow();
+      if inner.session_gen != sgen || !inner.ready {
+        return;
+      }
+      let doc_id = inner.target.as_ref().map(|t| t.document_id);
+      let diff = inner
+        .e2ee_engine
+        .as_ref()
+        .and_then(|e| e.doc().encode_diff(&bridge_sv).ok())
+        .filter(|d| !is_empty_yrs_update(d));
+      diff.map(|d| (d, doc_id))
+    };
+    if let Some((diff, doc_id)) = remote_diff
+      && self.bridge.apply_remote_update(&diff).is_ok()
+      && let Some(did) = doc_id
+    {
+      self
+        .docs_store
+        .borrow_mut()
+        .insert(did, self.bridge.export_markdown());
+    }
+  }
+
+  fn maybe_schedule_e2ee_compaction_timer(&self, sgen: u64, epoch: u64) {
+    let delay_and_gen = {
+      let mut inner = self.inner.borrow_mut();
+      if inner.session_gen != sgen || inner.ws_epoch != epoch {
+        return;
+      }
+      let run_at = match inner
+        .e2ee_engine
+        .as_ref()
+        .map(E2eeSyncEngine::compaction_state)
+      {
+        Some(E2eeCompactionState::Scheduled { run_at_ms }) => *run_at_ms,
+        _ => return,
+      };
+      inner.e2ee_compact_timer_gen = inner.e2ee_compact_timer_gen.wrapping_add(1);
+      let cgen = inner.e2ee_compact_timer_gen;
+      let delay = run_at.saturating_sub(now_ms()).max(50);
+      Some((delay, cgen))
+    };
+    let Some((delay_ms, cgen)) = delay_and_gen else {
+      return;
+    };
+    let ctrl = self.clone();
+    self.owner.run(move || {
+      spawn(async move {
+        timer(Duration::from_millis(delay_ms)).await;
+        let effects = {
+          let mut inner = ctrl.inner.borrow_mut();
+          if inner.session_gen != sgen
+            || inner.ws_epoch != epoch
+            || inner.e2ee_compact_timer_gen != cgen
+          {
+            return;
+          }
+          inner
+            .e2ee_engine
+            .as_mut()
+            .and_then(|e| e.tick_compaction(now_ms()).ok())
+            .unwrap_or_default()
+        };
+        if !effects.is_empty() {
+          ctrl.apply_e2ee_effects(sgen, epoch, effects);
         }
       });
     });
@@ -888,10 +1281,14 @@ impl DocSyncController {
   }
 
   fn update_badge(&self, phase: SyncPhase, peer_count: usize) {
-    let base = match phase {
-      SyncPhase::Synced => "已实时同步",
-      SyncPhase::Syncing => "正在同步…",
-      SyncPhase::Offline => "离线缓存",
+    let is_e2ee = self.inner.borrow().e2ee_engine.is_some();
+    let base = match (is_e2ee, phase) {
+      (true, SyncPhase::Synced) => "🔒 已加密同步",
+      (true, SyncPhase::Syncing) => "🔒 加密同步中…",
+      (true, SyncPhase::Offline) => "🔒 离线密文缓存",
+      (false, SyncPhase::Synced) => "已实时同步",
+      (false, SyncPhase::Syncing) => "正在同步…",
+      (false, SyncPhase::Offline) => "离线缓存",
     };
     let label = if peer_count > 0 {
       format!("{base} · {} 人在线", peer_count + 1)
@@ -1443,6 +1840,192 @@ mod tests {
       );
       assert_eq!(bridge.block_at(0).unwrap().text, "测试");
       assert_eq!(bridge.block_at(1).unwrap().text, "工作");
+      ctrl.close();
+    });
+  }
+
+  #[test]
+  fn e2ee_doc_sync_controller_roundtrips_ciphertext_ws_frames_and_persists_only_ciphertext() {
+    use mica_crypto::{RecoveryKdfParams, WorkspaceMasterKey};
+    use nsh_core::prelude::signal;
+
+    with_runtime(|| {
+      let vault = Rc::new(VaultStore::in_memory());
+      let origin = "https://mica.example.test::u1".to_string();
+      let doc_id = Uuid::new_v4();
+      let kdf = RecoveryKdfParams::fast_for_test();
+      let (req, _code, wmk) =
+        mica_client::E2eeKeyManager::prepare_create_workspace("同步密文测试", true, &kdf).unwrap();
+      let ws_id = req.workspace_id;
+      let wmk_peer = WorkspaceMasterKey::from_bytes(*wmk.as_bytes());
+
+      let km = mica_client::E2eeKeyManager::in_memory();
+      km.install_key(&origin, ws_id, 1, wmk, false).unwrap();
+      let e2ee = crate::e2ee_views::E2eeAppState::new(km.clone());
+      e2ee.register_encrypted_workspace(crate::e2ee_views::E2eeWorkspaceUiMeta {
+        workspace_id: ws_id,
+        key_epoch: 1,
+        allow_web_unlock: true,
+        encrypted_name_b64: req.encrypted_name_b64,
+        key_info: None,
+      });
+
+      let bridge = MicaDocumentBridge::from_markdown("");
+      let docs_store = Rc::new(RefCell::new(HashMap::new()));
+      let connector = Rc::new(RefCell::new(CloudConnector::new(
+        crate::net::CloudConfig::default(),
+      )));
+      let sync_badge = signal(String::new());
+      let ctrl = DocSyncController::new(
+        vault.clone(),
+        bridge.clone(),
+        docs_store,
+        connector,
+        signal(String::new()),
+        signal(SyncPhase::Offline),
+        signal(Vec::new()),
+        sync_badge,
+        signal(false),
+        signal(None),
+      )
+      .with_e2ee_state(e2ee);
+
+      // Attach an E2eeSyncEngine without opening a real TCP socket.
+      let initial_doc = mica_core::MicaDoc::from_update_with_client_id(&[0, 0], Some(7)).unwrap();
+      let e2ee_engine = E2eeSyncEngine::new(
+        ws_id,
+        doc_id,
+        1,
+        WorkspaceMasterKey::from_bytes(*wmk_peer.as_bytes()),
+        initial_doc,
+        E2eeCompactionConfig::default(),
+      );
+      {
+        let mut inner = ctrl.inner.borrow_mut();
+        inner.session_gen = 1;
+        inner.ws_epoch = 1;
+        inner.client_id = Some(7);
+        inner.target = Some(ActiveTarget {
+          server_url: "https://mica.example.test".to_string(),
+          cache_origin: origin.clone(),
+          workspace_id: ws_id,
+          document_id: doc_id,
+        });
+        inner.e2ee_engine = Some(e2ee_engine);
+      }
+
+      // Connect -> receive `e2ee.hello` + `e2ee.batch` carrying an encrypted remote update from Device B.
+      let conn_effs = ctrl
+        .inner
+        .borrow_mut()
+        .e2ee_engine
+        .as_mut()
+        .unwrap()
+        .on_connected();
+      ctrl.apply_e2ee_effects(1, 1, conn_effs);
+
+      let peer_blocks = vec![
+        mica_core::Block {
+          id: "root".into(),
+          kind: "page".into(),
+          text: String::new(),
+          data: serde_json::json!({}),
+          children: vec!["p_remote".into()],
+        },
+        mica_core::Block {
+          id: "p_remote".into(),
+          kind: "paragraph".into(),
+          text: "远端密文段-B".into(),
+          data: serde_json::json!({}),
+          children: vec![],
+        },
+      ];
+      let peer_doc = mica_core::MicaDoc::from_blocks_with_client_id("root", &peer_blocks, Some(99));
+      let peer_op_id = Uuid::new_v4();
+      let peer_ct = wmk_peer
+        .encrypt_doc_update(ws_id, doc_id, 1, peer_op_id, &peer_doc.encode_state())
+        .unwrap();
+      let batch_frame = serde_json::json!({
+        "type": "e2ee.batch",
+        "latest_rid": 1,
+        "has_more": false,
+        "updates": [{
+          "rid": 1,
+          "key_epoch": 1,
+          "client_op_id": peer_op_id,
+          "ciphertext": crate::clipboard_platform::encode_base64(&peer_ct),
+        }]
+      })
+      .to_string();
+
+      let batch_effs = ctrl
+        .inner
+        .borrow_mut()
+        .e2ee_engine
+        .as_mut()
+        .unwrap()
+        .on_server_frame(&batch_frame, 1000)
+        .unwrap();
+      ctrl.apply_e2ee_effects(1, 1, batch_effs);
+
+      assert!(bridge.is_crdt_synced());
+      assert_eq!(sync_badge.get_untracked(), "🔒 已加密同步");
+      assert!(bridge.export_markdown().contains("远端密文段-B"));
+
+      // Local edit on bridge -> produces encrypted `e2ee.push` wire frame containing ZERO plaintext!
+      let captured_diff = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+      {
+        let cap = captured_diff.clone();
+        bridge.set_on_crdt_diff(Rc::new(move |d| cap.borrow_mut().push(d)));
+      }
+      bridge.set_selection(mica_editor::DocSelection::caret(0, 7));
+      bridge.dispatch(mica_editor::EditorCommand::InsertText {
+        text: " + 本地密文段-A".to_string(),
+      });
+      let local_diffs: Vec<Vec<u8>> = captured_diff.borrow_mut().drain(..).collect();
+      assert!(!local_diffs.is_empty());
+      for d in local_diffs {
+        ctrl.inner.borrow_mut().pending_diffs.push(d);
+      }
+      let push_effs = {
+        let mut inner = ctrl.inner.borrow_mut();
+        let batch = std::mem::take(&mut inner.pending_diffs);
+        let slices: Vec<&[u8]> = batch.iter().map(Vec::as_slice).collect();
+        let merged = merge_yrs_updates(&slices).unwrap();
+        inner
+          .e2ee_engine
+          .as_mut()
+          .unwrap()
+          .push_local_update(merged, Vec::new(), true)
+          .unwrap()
+      };
+      let push_frame = push_effs
+        .iter()
+        .find_map(|e| match e {
+          E2eeSyncEffect::SendFrame(f) => Some(f.clone()),
+          _ => None,
+        })
+        .expect("must emit encrypted e2ee.push frame");
+      assert!(push_frame.contains("\"type\":\"e2ee.push\""));
+      assert!(
+        !push_frame.contains("本地密文段-A") && !push_frame.contains("远端密文段-B"),
+        "wire frame must never contain plaintext"
+      );
+      ctrl.apply_e2ee_effects(1, 1, push_effs);
+
+      // Verify VaultStore holds ZERO plaintext markdown on disk, while E2eeVaultBridge
+      // decrypts BOTH remote & local edits seamlessly!
+      assert!(
+        vault.load_markdown(&origin, doc_id).is_none(),
+        "plaintext vault table must remain empty for e2ee_v1 documents"
+      );
+      let decrypted_md = mica_client::E2eeVaultBridge::load_doc_markdown_decrypted(
+        &vault, &origin, ws_id, doc_id, &km,
+      )
+      .expect("ciphertext cache must decrypt cleanly");
+      assert!(decrypted_md.contains("远端密文段-B"));
+      assert!(decrypted_md.contains("本地密文段-A"));
+
       ctrl.close();
     });
   }

@@ -541,13 +541,21 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
             },
           )
         };
+        let is_e2ee_ws = !cur_ws.is_nil() && cs_s.is_workspace_e2ee(cur_ws);
         let supplemental_local_search: Option<search_view::SupplementalLocalSearchFn> = {
           let vault_q = vault_s.clone();
           let orig_q = cur_origin.clone();
           let path_q = resolve_hit_path.clone();
+          let km_q = cs_s.e2ee_state.key_manager.clone();
           Some(Rc::new(move |q: &str| {
-            vault_q
-              .search_origin(&orig_q, Some(cur_ws), q, 50)
+            let hits = if is_e2ee_ws {
+              mica_client::E2eeVaultBridge::search_workspace_local(
+                &vault_q, &orig_q, cur_ws, q, &km_q,
+              )
+            } else {
+              vault_q.search_origin(&orig_q, Some(cur_ws), q, 50)
+            };
+            hits
               .into_iter()
               .map(|h| RichSearchHit {
                 view_id: h.view_id,
@@ -562,38 +570,42 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
               .collect()
           }))
         };
-        let remote_search: Option<search_view::RemoteSearchFn> =
-          if crate::cloud_sync::is_cloud_origin(&cur_origin) && signed_in_sig.get_untracked() {
-            let cs_r = cs_s.clone();
-            let path_r = resolve_hit_path.clone();
-            Some(Rc::new(move |q: String, on_done| {
-              let path_cb = path_r.clone();
-              cs_r.search_cloud_all_workspaces(
-                q,
-                Some(cur_ws),
-                Rc::new(move |res| {
-                  let mapped = res.map(|rows| {
-                    rows
-                      .into_iter()
-                      .map(|r| RichSearchHit {
-                        view_id: r.view_id,
-                        document_id: r.object_id,
-                        workspace_id: Some(r.workspace_id),
-                        title: r.name,
-                        is_folder: r.is_folder,
-                        title_match: r.title_match,
-                        snippet: r.snippet,
-                        ancestor_path: path_cb(r.workspace_id, r.view_id, r.parent_view_id),
-                      })
-                      .collect()
-                  });
-                  on_done(mapped);
-                }),
-              );
-            }))
-          } else {
-            None
-          };
+        // Never send secret search queries to the cloud server for `e2ee_v1` workspaces;
+        // search executes strictly locally over decrypted memory/cache.
+        let remote_search: Option<search_view::RemoteSearchFn> = if !is_e2ee_ws
+          && crate::cloud_sync::is_cloud_origin(&cur_origin)
+          && signed_in_sig.get_untracked()
+        {
+          let cs_r = cs_s.clone();
+          let path_r = resolve_hit_path.clone();
+          Some(Rc::new(move |q: String, on_done| {
+            let path_cb = path_r.clone();
+            cs_r.search_cloud_all_workspaces(
+              q,
+              Some(cur_ws),
+              Rc::new(move |res| {
+                let mapped = res.map(|rows| {
+                  rows
+                    .into_iter()
+                    .map(|r| RichSearchHit {
+                      view_id: r.view_id,
+                      document_id: r.object_id,
+                      workspace_id: Some(r.workspace_id),
+                      title: r.name,
+                      is_folder: r.is_folder,
+                      title_match: r.title_match,
+                      snippet: r.snippet,
+                      ancestor_path: path_cb(r.workspace_id, r.view_id, r.parent_view_id),
+                    })
+                    .collect()
+                });
+                on_done(mapped);
+              }),
+            );
+          }))
+        } else {
+          None
+        };
         let sw_c = sw.clone();
         let cs_open_doc = cs_s.clone();
         let cs_reveal_folder = cs_s.clone();

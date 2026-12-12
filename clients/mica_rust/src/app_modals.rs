@@ -908,33 +908,25 @@ pub(crate) fn build_world_and_account_states(
 }
 
 pub(crate) struct VersionHistoryCtx {
-  pub(crate) vault: Rc<VaultStore>,
-  pub(crate) bridge: Rc<MicaDocumentBridge>,
-  pub(crate) active_origin: Signal<String>,
-  pub(crate) active_doc: Signal<Option<Uuid>>,
   pub(crate) open: Signal<bool>,
   pub(crate) items: Signal<Vec<VersionHistoryItem>>,
   pub(crate) selected_id: Signal<Option<String>>,
   pub(crate) current_md: Signal<String>,
   pub(crate) prev_md: Signal<Option<String>>,
   pub(crate) on_select: Rc<dyn Fn(String)>,
-  pub(crate) refresh_snapshots: Rc<dyn Fn(Uuid)>,
+  pub(crate) on_create_checkpoint: Rc<dyn Fn(String)>,
   pub(crate) on_restore: Rc<dyn Fn(String)>,
 }
 
 pub(crate) fn build_version_history_state(ctx: VersionHistoryCtx) -> VersionHistoryState {
   let VersionHistoryCtx {
-    vault,
-    bridge,
-    active_origin,
-    active_doc,
     open,
     items,
     selected_id,
     current_md,
     prev_md,
     on_select,
-    refresh_snapshots,
+    on_create_checkpoint,
     on_restore,
   } = ctx;
   VersionHistoryState {
@@ -947,24 +939,7 @@ pub(crate) fn build_version_history_state(ctx: VersionHistoryCtx) -> VersionHist
     preview_loading: signal(false),
     error: signal(None),
     on_select,
-    on_create_checkpoint: Rc::new(move |name: String| {
-      bridge.flush_pending_persist();
-      if let Some(doc_id) = active_doc.get_untracked() {
-        let orig = active_origin.get_untracked();
-        let label = if name.trim().is_empty() {
-          "检查点"
-        } else {
-          name.trim()
-        };
-        if vault
-          .create_version_snapshot(&orig, doc_id, Some(label))
-          .is_ok()
-        {
-          refresh_snapshots(doc_id);
-          bridge.set_status_flash("已保存检查点");
-        }
-      }
-    }),
+    on_create_checkpoint,
     on_restore,
     on_close: Rc::new(move || open.set(false)),
   }

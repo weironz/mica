@@ -228,18 +228,13 @@ impl E2eeSyncEngine {
   }
 
   /// Encrypt the current full `MicaDoc` state for ciphertext-only local persistence.
+  ///
+  /// Uses `(base_rid = 0, snapshot_gen = 0)` AAD to match `E2eeVaultBridge::load_doc_decrypted`.
   pub fn seal_local_ciphertext(&self) -> Result<Vec<u8>, String> {
     let state = self.doc.encode_state();
     self
       .wmk
-      .encrypt_doc_snapshot(
-        self.ws_id,
-        self.doc_id,
-        self.key_epoch,
-        self.last_rid,
-        self.snapshot_gen,
-        &state,
-      )
+      .encrypt_doc_snapshot(self.ws_id, self.doc_id, self.key_epoch, 0, 0, &state)
       .map_err(|e| e.to_string())
   }
 
@@ -415,6 +410,12 @@ impl E2eeSyncEngine {
             self.updates_since_snapshot = 0;
             self.bytes_since_snapshot = 0;
             effects.push(E2eeSyncEffect::DocumentChanged);
+            if let Ok(env) = self.seal_local_ciphertext() {
+              effects.push(E2eeSyncEffect::PersistLocalCiphertext {
+                doc_id: self.doc_id,
+                envelope: env,
+              });
+            }
           }
           Err(err) => {
             self.halt_compaction(format!("snapshot decryption failed: {err}"), &mut effects);
@@ -867,7 +868,7 @@ mod tests {
       doc_id,
       1,
       WorkspaceMasterKey::from_bytes(*wmk.as_bytes()),
-      MicaDoc::from_blocks("", &[]),
+      MicaDoc::from_update(&[0, 0]).unwrap(),
       compact_cfg,
     );
     let mut dev_b = E2eeSyncEngine::new(
@@ -875,7 +876,7 @@ mod tests {
       doc_id,
       1,
       WorkspaceMasterKey::from_bytes(*wmk.as_bytes()),
-      MicaDoc::from_blocks("", &[]),
+      MicaDoc::from_update(&[0, 0]).unwrap(),
       compact_cfg,
     );
 
@@ -971,7 +972,7 @@ mod tests {
       doc_id,
       1,
       WorkspaceMasterKey::from_bytes(*wmk.as_bytes()),
-      MicaDoc::from_blocks("", &[]),
+      MicaDoc::from_update(&[0, 0]).unwrap(),
       compact_cfg,
     );
     for eff in dev_c.on_connected() {
@@ -998,7 +999,7 @@ mod tests {
       doc_id,
       1,
       wmk,
-      MicaDoc::from_blocks("", &[]),
+      MicaDoc::from_update(&[0, 0]).unwrap(),
       E2eeCompactionConfig {
         min_updates: 1,
         min_bytes: 1,

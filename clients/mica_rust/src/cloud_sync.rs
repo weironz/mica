@@ -875,6 +875,130 @@ impl CloudSessionHandles {
 
   /// Sync a renamed view (page or folder) to cloud with pending-title protection
   /// so concurrent `views_changed` broadcasts cannot revert it mid-flight.
+  /// Return `true` when `ws_id` is registered as an `e2ee_v1` encrypted workspace.
+  pub(crate) fn is_workspace_e2ee(&self, ws_id: Uuid) -> bool {
+    !ws_id.is_nil() && self.e2ee_state.is_workspace_encrypted(ws_id)
+  }
+
+  /// Load views for `ws_id` from local SQLite, decrypting `encrypted_meta` in
+  /// memory when `ws_id` is an `e2ee_v1` workspace.
+  pub(crate) fn load_workspace_views(&self, origin: &str, ws_id: Uuid) -> Vec<View> {
+    if self.is_workspace_e2ee(ws_id) {
+      mica_client::E2eeVaultBridge::load_views_decrypted(
+        &self.vault,
+        origin,
+        ws_id,
+        &self.e2ee_state.key_manager,
+      )
+    } else {
+      self.vault.list_workspace_views(origin, ws_id)
+    }
+  }
+
+  /// Hydrate decrypted `{name, icon}` onto views in memory when `ws_id` is `e2ee_v1`.
+  pub(crate) fn hydrate_views_for_workspace(
+    &self,
+    origin: &str,
+    ws_id: Uuid,
+    views: Vec<View>,
+  ) -> Vec<View> {
+    if self.is_workspace_e2ee(ws_id) {
+      self
+        .e2ee_state
+        .key_manager
+        .hydrate_views_in_memory(origin, ws_id, views)
+    } else {
+      views
+    }
+  }
+
+  /// Persist a workspace's full view list to local SQLite; for `e2ee_v1`
+  /// workspaces scrubs `name`/`icon` and writes ONLY `MCE1` `encrypted_meta`.
+  pub(crate) fn save_workspace_views(&self, origin: &str, ws_id: Uuid, views: &[View]) {
+    if self.is_workspace_e2ee(ws_id) {
+      let _ = mica_client::E2eeVaultBridge::replace_workspace_views_ciphertext(
+        &self.vault,
+        origin,
+        ws_id,
+        views,
+      );
+    } else {
+      let _ = self.vault.replace_workspace_views(origin, ws_id, views);
+    }
+  }
+
+  /// Persist a single view to local SQLite; for `e2ee_v1` workspaces ensures
+  /// `encrypted_meta` is populated and writes ONLY ciphertext to disk.
+  pub(crate) fn save_single_view(&self, origin: &str, ws_id: Uuid, view: &View) {
+    if self.is_workspace_e2ee(ws_id) {
+      let mut row = view.clone();
+      if row
+        .encrypted_meta
+        .as_deref()
+        .is_none_or(|s| s.trim().is_empty())
+        && let Ok(enc) = self.e2ee_state.key_manager.encrypt_view_meta(
+          origin,
+          ws_id,
+          row.id,
+          &row.name,
+          row.icon.clone(),
+        )
+      {
+        row.encrypted_meta = Some(enc);
+      }
+      let _ = mica_client::E2eeVaultBridge::save_view_ciphertext(&self.vault, origin, &row);
+    } else {
+      let _ = self.vault.save_view(origin, view);
+    }
+  }
+
+  /// Load a cached document's Markdown from local SQLite, decrypting in memory
+  /// for `e2ee_v1` workspaces.
+  pub(crate) fn load_doc_markdown_for_workspace(
+    &self,
+    origin: &str,
+    ws_id: Uuid,
+    doc_id: Uuid,
+  ) -> Option<String> {
+    if self.is_workspace_e2ee(ws_id) {
+      mica_client::E2eeVaultBridge::load_doc_markdown_decrypted(
+        &self.vault,
+        origin,
+        ws_id,
+        doc_id,
+        &self.e2ee_state.key_manager,
+      )
+    } else {
+      self.vault.load_markdown(origin, doc_id)
+    }
+  }
+
+  /// Re-hydrate decrypted sidebar views and reopen the active workspace after a
+  /// locked `e2ee_v1` workspace unlocks via recovery code or hybrid pairing.
+  pub(crate) fn refresh_after_e2ee_unlock(&self, origin: String, ws_id: Uuid, ws_name: String) {
+    if self.active_origin.get_untracked() != origin
+      || self.active_workspace_id.get_untracked() != ws_id
+    {
+      return;
+    }
+    let views = self.load_workspace_views(&origin, ws_id);
+    if !views.is_empty() {
+      self.apply_workspace_views_with_options(
+        origin.clone(),
+        ws_id,
+        ws_name.clone(),
+        views,
+        None,
+        self.active_doc.get_untracked(),
+        false,
+        false,
+      );
+    }
+    if is_cloud_origin(&origin) && self.is_cloud_signed_in.get_untracked() {
+      self.refresh_workspace_with_target(origin, ws_id, ws_name, None, None);
+    }
+  }
+
   pub(crate) fn rename_cloud_view(
     &self,
     origin: &str,
@@ -895,14 +1019,32 @@ impl CloudSessionHandles {
       .set_pending_title(view_id, next_name.clone());
     let rename_req = next_name.clone();
     let ops_done = self.pending_view_ops.clone();
+    let e2ee_meta_opt = if self.is_workspace_e2ee(ws_id) {
+      let cur_icon = self.tree.borrow().get(view_id).and_then(|v| v.icon.clone());
+      self
+        .e2ee_state
+        .key_manager
+        .encrypt_view_meta(origin, ws_id, view_id, &rename_req, cur_icon)
+        .ok()
+    } else {
+      None
+    };
+    let is_e2ee = self.is_workspace_e2ee(ws_id);
     self.spawn_cloud_op_with_done(
       "云端重命名",
       move |c| {
         let rename_req = rename_req.clone();
+        let e2ee_meta_opt = e2ee_meta_opt.clone();
         async move {
-          c.update_view(ws_id, view_id, &rename_req, None)
-            .await
-            .map(|_| ())
+          if is_e2ee {
+            let meta =
+              e2ee_meta_opt.ok_or_else(|| "加密工作区已锁定，无法加密视图标题".to_string())?;
+            c.update_e2ee_view(ws_id, view_id, &meta).await.map(|_| ())
+          } else {
+            c.update_view(ws_id, view_id, &rename_req, None)
+              .await
+              .map(|_| ())
+          }
         }
       },
       Some(Box::new(move |_ok| {
@@ -1117,14 +1259,27 @@ impl CloudSessionHandles {
       .borrow_mut()
       .clear_all_pending_titles();
     let is_cloud = is_cloud_origin(&origin);
+    let is_e2ee = self.is_workspace_e2ee(ws_id);
     if mirror_to_vault {
-      let _ = self.vault.replace_workspace_views(&origin, ws_id, &views);
-      // For cloud origins, `SqliteSyncStorage` owns the authoritative Yrs CRDT
-      // `doc_snapshot`; never overwrite it with a synthetic Markdown parse.
+      self.save_workspace_views(&origin, ws_id, &views);
+      // For cloud origins, `SqliteSyncStorage` / `E2eeSyncEngine` owns the authoritative
+      // Yrs CRDT snapshot; never overwrite it with a synthetic Markdown parse.
       if !is_cloud && let Some((did, ref md)) = initial_doc {
-        let _ = self.vault.save_markdown(&origin, did, md);
+        if is_e2ee {
+          let _ = mica_client::E2eeVaultBridge::save_markdown_ciphertext(
+            &self.vault,
+            &origin,
+            ws_id,
+            did,
+            md,
+            &self.e2ee_state.key_manager,
+          );
+        } else {
+          let _ = self.vault.save_markdown(&origin, did, md);
+        }
       }
     }
+    let views = self.hydrate_views_for_workspace(&origin, ws_id, views);
 
     let explicit_doc = if is_startup {
       None
@@ -1157,14 +1312,14 @@ impl CloudSessionHandles {
       }
       if let Some(page) = opening_page
         && !next_docs.contains_key(&page.object_id)
-        && let Some(md) = self.vault.load_markdown(&origin, page.object_id)
+        && let Some(md) = self.load_doc_markdown_for_workspace(&origin, ws_id, page.object_id)
       {
         next_docs.insert(page.object_id, md);
       }
     } else {
       for row in &views {
         if is_page_view(row)
-          && let Some(md) = self.vault.load_markdown(&origin, row.object_id)
+          && let Some(md) = self.load_doc_markdown_for_workspace(&origin, ws_id, row.object_id)
         {
           next_docs.insert(row.object_id, md);
         }
@@ -1389,7 +1544,9 @@ impl CloudSessionHandles {
       {
         return;
       }
-      if let Ok(mut merged) = res {
+      if let Ok(merged) = res {
+        h.save_workspace_views(&cache_origin, ws_id, &merged);
+        let mut merged = h.hydrate_views_for_workspace(&cache_origin, ws_id, merged);
         // Preserve any locally typed, not-yet-flushed title edits so a background
         // `views_changed` refresh never reverts the sidebar or title input mid-edit.
         {
@@ -1400,9 +1557,6 @@ impl CloudSessionHandles {
             }
           }
         }
-        let _ = h
-          .vault
-          .replace_workspace_views(&cache_origin, ws_id, &merged);
         let page_cnt = merged
           .iter()
           .filter(|v| is_page_view(v) && !v.is_deleted)
@@ -1550,8 +1704,10 @@ impl CloudSessionHandles {
             }
           }
           h.workspaces.set(all);
-          let initial_hint =
-            preferred_doc.and_then(|did| h.vault.load_markdown(&origin, did).map(|md| (did, md)));
+          let initial_hint = preferred_doc.and_then(|did| {
+            h.load_doc_markdown_for_workspace(&origin, ws_id, did)
+              .map(|md| (did, md))
+          });
           h.apply_workspace_views_with_options(
             origin,
             ws_id,
@@ -1597,10 +1753,9 @@ impl CloudSessionHandles {
   /// Switch to `entry` and immediately open `doc_id` (even when `doc_id` is not
   /// yet cached in the local SQLite vault).
   pub(crate) fn switch_workspace_and_open_doc(&self, entry: WorkspaceEntry, doc_id: Uuid) {
-    let ws_views = self.vault.list_workspace_views(&entry.origin, entry.id);
+    let ws_views = self.load_workspace_views(&entry.origin, entry.id);
     let initial_hint = self
-      .vault
-      .load_markdown(&entry.origin, doc_id)
+      .load_doc_markdown_for_workspace(&entry.origin, entry.id, doc_id)
       .map(|md| (doc_id, md));
     if is_cloud_origin(&entry.origin) {
       if ws_views.is_empty() {
@@ -1639,7 +1794,7 @@ impl CloudSessionHandles {
     entry: WorkspaceEntry,
     folder_view_id: Uuid,
   ) {
-    let ws_views = self.vault.list_workspace_views(&entry.origin, entry.id);
+    let ws_views = self.load_workspace_views(&entry.origin, entry.id);
     if is_cloud_origin(&entry.origin) {
       if ws_views.is_empty() {
         self.begin_cloud_workspace_switch(entry.origin.clone(), entry.id, entry.name.clone());
@@ -2027,7 +2182,7 @@ impl CloudSessionHandles {
         .and_then(|pid| cached_ws.iter().find(|(id, _)| *id == pid))
         .or_else(|| cached_ws.first())
       {
-        let cached_views = self.vault.list_workspace_views(cache_key, *target_id);
+        let cached_views = self.load_workspace_views(cache_key, *target_id);
         self.apply_workspace_views_with_mode(
           cache_key.clone(),
           *target_id,
@@ -2270,25 +2425,26 @@ impl CloudSessionHandles {
     );
   }
 
-  /// Reload `tree` from `vault` after a local `reorder_views`, preserving every
-  /// currently expanded folder and ensuring `reveal_id`'s ancestors (and optionally
-  /// `reveal_id` itself, for folders) are expanded.
-  pub(crate) fn reload_tree_preserving_expanded(
-    tree_ref: &RefCell<PageTreeModel>,
-    vault: &VaultStore,
+  /// Reload `tree` from `vault` after a local `reorder_views`, decrypting
+  /// `encrypted_meta` in memory for `e2ee_v1` workspaces, preserving every
+  /// currently expanded folder and ensuring `reveal_id`'s ancestors (and
+  /// optionally `reveal_id` itself, for folders) are expanded.
+  pub(crate) fn reload_tree_preserving_expanded_for(
+    &self,
     origin: &str,
     ws_id: Uuid,
     reveal_id: Uuid,
     expand_self: bool,
   ) {
-    let expanded: Vec<Uuid> = tree_ref
+    let expanded: Vec<Uuid> = self
+      .tree
       .borrow()
       .all_live_rows()
       .into_iter()
       .filter(|r| r.is_folder && r.expanded)
       .map(|r| r.view_id)
       .collect();
-    let views = vault.list_workspace_views(origin, ws_id);
+    let views = self.load_workspace_views(origin, ws_id);
     let mut next_tree = PageTreeModel::new(views);
     for id in expanded {
       next_tree.set_expanded(id, true);
@@ -2297,7 +2453,7 @@ impl CloudSessionHandles {
     if expand_self {
       next_tree.set_expanded(reveal_id, true);
     }
-    *tree_ref.borrow_mut() = next_tree;
+    *self.tree.borrow_mut() = next_tree;
   }
 
   /// Create a cloud page via `POST /api/workspaces/{ws}/documents` so its `id`
@@ -2323,20 +2479,54 @@ impl CloudSessionHandles {
     let is_blank = markdown.is_empty();
     let name_req = name.clone();
     let md_req = markdown.clone();
+    let is_e2ee = self.is_workspace_e2ee(ws_id);
+    let e2ee_create_meta = if is_e2ee {
+      let vid = Uuid::new_v4();
+      match self
+        .e2ee_state
+        .key_manager
+        .encrypt_view_meta(&origin, ws_id, vid, &name_req, None)
+      {
+        Ok(meta) => Some((vid, meta)),
+        Err(err) => {
+          self
+            .cloud_status
+            .set(format!("加密工作区未解锁，无法新建页面：{err}"));
+          return;
+        }
+      }
+    } else {
+      None
+    };
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
       let res = async {
         let name_c = name_req.clone();
-        let (mut view, _) = with_auto_refresh(&mut conn, move |c| {
-          let n = name_c.clone();
-          async move { c.create_document(ws_id, &n, parent).await }
-        })
-        .await?;
+        let (mut view, _) = if let Some((vid, enc_meta)) = e2ee_create_meta.clone() {
+          with_auto_refresh(&mut conn, move |c| {
+            let meta = enc_meta.clone();
+            async move { c.create_e2ee_document(ws_id, vid, parent, &meta).await }
+          })
+          .await?
+        } else {
+          with_auto_refresh(&mut conn, move |c| {
+            let n = name_c.clone();
+            async move { c.create_document(ws_id, &n, parent).await }
+          })
+          .await?
+        };
         if view.workspace_id.is_nil() {
           view.workspace_id = ws_id;
         }
-        if !md_req.trim().is_empty() {
+        if is_e2ee {
+          if let Some((_, ref enc_meta)) = e2ee_create_meta
+            && view.encrypted_meta.is_none()
+          {
+            view.encrypted_meta = Some(enc_meta.clone());
+          }
+          view.name = name_req.clone();
+        } else if !md_req.trim().is_empty() {
           let obj_id = view.object_id;
           let md_c = md_req.clone();
           with_auto_refresh(&mut conn, move |c| {
@@ -2359,7 +2549,7 @@ impl CloudSessionHandles {
           let view_id = view.id;
           let doc_id = view.object_id;
           let title = view.name.clone();
-          let _ = h.vault.save_view(&origin, &view);
+          h.save_single_view(&origin, ws_id, &view);
           {
             let mut t = h.tree.borrow_mut();
             t.upsert_view(view);
@@ -2372,9 +2562,7 @@ impl CloudSessionHandles {
           if let Some(ref ordered) = reorder_ids
             && h.vault.reorder_views(&origin, parent, ordered).is_ok()
           {
-            Self::reload_tree_preserving_expanded(
-              &h.tree, &h.vault, &origin, ws_id, view_id, false,
-            );
+            h.reload_tree_preserving_expanded_for(&origin, ws_id, view_id, false);
           }
           h.root_focused.set(false);
           h.focused_nav_id.set(Some(view_id));
@@ -2440,18 +2628,53 @@ impl CloudSessionHandles {
     let mut conn = self.cloud_connector.borrow().clone();
     let auth_epoch = self.active_auth_epoch.get_untracked();
     let h = self.clone();
+    let is_e2ee = self.is_workspace_e2ee(ws_id);
+    let e2ee_create_meta = if is_e2ee {
+      let vid = Uuid::new_v4();
+      match self
+        .e2ee_state
+        .key_manager
+        .encrypt_view_meta(&origin, ws_id, vid, &name, None)
+      {
+        Ok(meta) => Some((vid, meta)),
+        Err(err) => {
+          self
+            .cloud_status
+            .set(format!("加密工作区未解锁，无法新建文件夹：{err}"));
+          return;
+        }
+      }
+    } else {
+      None
+    };
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
       let res = async {
         let name_c = name.clone();
-        let (mut view, _) = with_auto_refresh(&mut conn, move |c| {
-          let n = name_c.clone();
-          async move { c.create_folder(ws_id, &n, parent).await }
-        })
-        .await?;
+        let (mut view, _) = if let Some((vid, enc_meta)) = e2ee_create_meta.clone() {
+          with_auto_refresh(&mut conn, move |c| {
+            let meta = enc_meta.clone();
+            async move { c.create_e2ee_folder(ws_id, vid, parent, &meta).await }
+          })
+          .await?
+        } else {
+          with_auto_refresh(&mut conn, move |c| {
+            let n = name_c.clone();
+            async move { c.create_folder(ws_id, &n, parent).await }
+          })
+          .await?
+        };
         if view.workspace_id.is_nil() {
           view.workspace_id = ws_id;
+        }
+        if is_e2ee {
+          if let Some((_, ref enc_meta)) = e2ee_create_meta
+            && view.encrypted_meta.is_none()
+          {
+            view.encrypted_meta = Some(enc_meta.clone());
+          }
+          view.name = name.clone();
         }
         Ok::<_, String>(view)
       }
@@ -2465,7 +2688,7 @@ impl CloudSessionHandles {
       match res {
         Ok(view) => {
           let fid = view.id;
-          let _ = h.vault.save_view(&origin, &view);
+          h.save_single_view(&origin, ws_id, &view);
           {
             let mut t = h.tree.borrow_mut();
             t.upsert_view(view);
@@ -2479,7 +2702,7 @@ impl CloudSessionHandles {
           if let Some(ref ordered) = reorder_ids
             && h.vault.reorder_views(&origin, parent, ordered).is_ok()
           {
-            Self::reload_tree_preserving_expanded(&h.tree, &h.vault, &origin, ws_id, fid, true);
+            h.reload_tree_preserving_expanded_for(&origin, ws_id, fid, true);
           }
           h.root_focused.set(false);
           h.focused_nav_id.set(Some(fid));
@@ -2583,7 +2806,8 @@ impl CloudSessionHandles {
               v.workspace_id = ws_id;
             }
           }
-          let _ = h.vault.replace_workspace_views(&origin, ws_id, &merged);
+          h.save_workspace_views(&origin, ws_id, &merged);
+          let merged = h.hydrate_views_for_workspace(&origin, ws_id, merged);
           let page_cnt = merged
             .iter()
             .filter(|v| is_page_view(v) && !v.is_deleted)
@@ -2596,7 +2820,7 @@ impl CloudSessionHandles {
           }
           h.workspaces.set(all);
           if let Some(new_id) = report.new_root_view_id {
-            Self::reload_tree_preserving_expanded(&h.tree, &h.vault, &origin, ws_id, new_id, false);
+            h.reload_tree_preserving_expanded_for(&origin, ws_id, new_id, false);
             h.root_focused.set(false);
             h.focused_nav_id.set(Some(new_id));
           } else {

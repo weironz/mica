@@ -40,6 +40,7 @@ pub mod comment_panel;
 mod comments;
 pub mod doc_sync_session;
 pub mod doc_thumb_view;
+mod e2ee_runtime;
 pub mod e2ee_views;
 pub mod editor_bridge;
 pub mod editor_header;
@@ -854,7 +855,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     doc_sync_badge,
     doc_loading,
     doc_load_error,
-  );
+  )
+  .with_e2ee_state(e2ee_state.clone());
   // Share the local caret with peers in the same document room (their
   // positions arrive in `presence_users`). Only real moves are sent; the
   // server's per-connection presence budget bounds the rate.
@@ -905,14 +907,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let cc_c = cc_p.clone();
       let ds_c = ds_p.clone();
       let br_c = bridge.clone();
+      let e2_c = e2ee_state.clone();
       Rc::new(move |orig: String, ws_id: Uuid, doc_id: Uuid, md: String| {
         // Never run HTTP `PATCH /markdown` (`replace_all`) whenever `doc_sync`
-        // owns this document (even before `Ready` fires: pre-sync edits are
-        // replayed through `pre_sync_dirty` + `replay_pending_markdown`).
-        // Racing `replace_all` against an active WS room broadcasts fresh block
-        // UUIDs back to the editor, yanking the caret to offset 0 and duplicating
-        // local blocks.
-        if ds_c.is_active_for(&orig, ws_id, doc_id) || br_c.is_crdt_synced() {
+        // owns this document or the workspace is `e2ee_v1` (server refuses
+        // plaintext markdown writes for encrypted workspaces).
+        if ds_c.is_active_for(&orig, ws_id, doc_id)
+          || br_c.is_crdt_synced()
+          || e2_c.is_workspace_encrypted(ws_id)
+        {
           return;
         }
         if cloud_sync::is_cloud_origin(&orig)
@@ -975,6 +978,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let tree_s = tree_p.clone();
       let seqs_s = disk_save_seqs.clone();
       let cloud_s = schedule_cloud_patch.clone();
+      let e2_s = e2ee_state.clone();
       bridge.set_on_persist(Rc::new(move |md: String, _crdt: Option<Vec<u8>>| {
         doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
         if let Some(doc_id) = active_doc.get_untracked() {
@@ -986,12 +990,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             *entry = entry.wrapping_add(1);
           }
           if !cloud_sync::is_cloud_origin(&orig) {
-            let _ = vault_s.save_markdown_tracked(
-              &orig,
-              ws_id,
-              doc_id,
-              &md,
-              mica_core::ActivitySource::Manual,
+            e2ee_runtime::save_local_doc_for_workspace(
+              &vault_s, &e2_s, &orig, ws_id, doc_id, &md, true,
             );
           }
           let next_bl = compute_backlinks_for(
@@ -1017,6 +1017,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let docs_d = docs_p.clone();
       let seqs_d = disk_save_seqs.clone();
       let cloud_d = schedule_cloud_patch;
+      let e2_d = e2ee_state.clone();
       bridge.set_on_dirty(Rc::new(move || {
         let epoch = doc_dirty_gen.get_untracked().wrapping_add(1);
         doc_dirty_gen.set(epoch);
@@ -1030,6 +1031,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         let docs_a = docs_d.clone();
         let seqs_a = seqs_d.clone();
         let cloud_a = cloud_d.clone();
+        let e2_is_enc = !ws_id.is_nil() && e2_d.is_workspace_encrypted(ws_id);
+        let km_bg = e2_d.key_manager.clone();
         app_owner.run(move || {
           spawn(async move {
             timer(std::time::Duration::from_millis(300)).await;
@@ -1074,13 +1077,19 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 .and_then(|map| map.get(&(orig_bg.clone(), doc_id)).copied())
                 .is_none_or(|cur| cur == write_seq);
               if still_latest && !cloud_sync::is_cloud_origin(&orig_bg) {
-                let _ = v_bg.save_markdown_tracked(
-                  &orig_bg,
-                  ws_id,
-                  doc_id,
-                  &md,
-                  mica_core::ActivitySource::Manual,
-                );
+                if e2_is_enc {
+                  let _ = mica_client::E2eeVaultBridge::save_markdown_ciphertext(
+                    &v_bg, &orig_bg, ws_id, doc_id, &md, &km_bg,
+                  );
+                } else {
+                  let _ = v_bg.save_markdown_tracked(
+                    &orig_bg,
+                    ws_id,
+                    doc_id,
+                    &md,
+                    mica_core::ActivitySource::Manual,
+                  );
+                }
               }
               md
             })
@@ -1166,16 +1175,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let cc = cloud_connector.clone();
     let ds = doc_sync.clone();
     let exp_slot = on_cloud_expired_slot.clone();
+    let e2_open = e2ee_state.clone();
     Rc::new(
       move |doc_id: Uuid, title: String, record_history: bool, force_new_tab: bool| {
         br.flush_pending_persist();
         let orig = active_origin.get_untracked();
         let ws_id = active_workspace_id.get_untracked();
-        let cached_md = docs
-          .borrow()
-          .get(&doc_id)
-          .cloned()
-          .or_else(|| v.load_markdown(&orig, doc_id));
+        let cached_md = docs.borrow().get(&doc_id).cloned().or_else(|| {
+          e2ee_runtime::load_local_doc_for_workspace(&v, &e2_open, &orig, ws_id, doc_id)
+        });
         let is_cloud_orig = cloud_sync::is_cloud_origin(&orig) && !ws_id.is_nil();
         let is_cloud_signed = is_cloud_orig && is_cloud_signed_in.get_untracked();
         let already_synced_here = is_cloud_signed && ds.is_active_for(&orig, ws_id, doc_id);
@@ -1280,6 +1288,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             doc_id,
             account_name.get_untracked(),
           );
+          // For `e2ee_v1` cloud workspaces, plaintext `GET /markdown` is forbidden
+          // by the server; `DocSyncController` (`E2eeSyncEngine` over `e2ee.*` WS)
+          // is the sole authoritative encrypted document source.
+          if e2_open.is_workspace_encrypted(ws_id) {
+            return;
+          }
           let auth_epoch = active_auth_epoch.get_untracked();
           let fetch_epoch = doc_fetch_gen.get_untracked().wrapping_add(1);
           doc_fetch_gen.set(fetch_epoch);
@@ -1586,15 +1600,25 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         let pos = tree_dnd::next_sibling_position(&tree_ref.borrow(), valid_parent);
         let view_row = make_view(cur_ws, new_doc_id, &name, "page", valid_parent, &pos);
         let new_view_id = view_row.id;
-        let _ = v.save_view(&orig, &view_row);
-        let _ = v.save_markdown(&orig, new_doc_id, &markdown);
-        v.record_doc_created(
+        e2ee_runtime::save_local_view_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws, &view_row);
+        e2ee_runtime::save_local_doc_for_workspace(
+          &v,
+          &cs.e2ee_state,
           &orig,
           cur_ws,
           new_doc_id,
-          mica_core::ActivitySource::Manual,
           &markdown,
+          false,
         );
+        if !cs.is_workspace_e2ee(cur_ws) {
+          v.record_doc_created(
+            &orig,
+            cur_ws,
+            new_doc_id,
+            mica_core::ActivitySource::Manual,
+            &markdown,
+          );
+        }
         {
           let mut t = tree_ref.borrow_mut();
           t.upsert_view(view_row);
@@ -1612,14 +1636,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         if let Some(ordered) = reorder_ids
           && v.reorder_views(&orig, valid_parent, &ordered).is_ok()
         {
-          cloud_sync::CloudSessionHandles::reload_tree_preserving_expanded(
-            &tree_ref,
-            &v,
-            &orig,
-            cur_ws,
-            new_view_id,
-            false,
-          );
+          cs.reload_tree_preserving_expanded_for(&orig, cur_ws, new_view_id, false);
         }
         let is_blank = markdown.is_empty();
         root_focused.set(false);
@@ -1685,7 +1702,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         let pos = tree_dnd::next_sibling_position(&tree_ref.borrow(), valid_parent);
         let folder = make_view(cur_ws, fid, &name, "folder", valid_parent, &pos);
         let folder_view_id = folder.id;
-        let _ = v.save_view(&orig, &folder);
+        e2ee_runtime::save_local_view_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws, &folder);
         {
           let mut t = tree_ref.borrow_mut();
           t.upsert_view(folder);
@@ -1707,14 +1724,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         if let Some(ordered) = reorder_ids
           && v.reorder_views(&orig, valid_parent, &ordered).is_ok()
         {
-          cloud_sync::CloudSessionHandles::reload_tree_preserving_expanded(
-            &tree_ref,
-            &v,
-            &orig,
-            cur_ws,
-            folder_view_id,
-            true,
-          );
+          cs.reload_tree_preserving_expanded_for(&orig, cur_ws, folder_view_id, true);
         }
         root_focused.set(false);
         focused_nav_id.set(Some(folder_view_id));
@@ -1782,7 +1792,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
               let fid = Uuid::new_v4();
               let pos = format!("{:010}", (tree_ref.borrow().all_live_rows().len() + 1) * 10);
               let f = make_view(cur_ws, fid, &seg_trim, "folder", parent, &pos);
-              let _ = v.save_view(&orig, &f);
+              e2ee_runtime::save_local_view_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws, &f);
               {
                 let mut t = tree_ref.borrow_mut();
                 t.upsert_view(f);
@@ -1796,15 +1806,25 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           let doc_id = Uuid::new_v4();
           let pos = format!("{:010}", (tree_ref.borrow().all_live_rows().len() + 1) * 10);
           let page = make_view(cur_ws, doc_id, &spec.title, "page", parent, &pos);
-          let _ = v.save_view(&orig, &page);
-          let _ = v.save_markdown(&orig, doc_id, &spec.markdown);
-          v.record_doc_created(
+          e2ee_runtime::save_local_view_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws, &page);
+          e2ee_runtime::save_local_doc_for_workspace(
+            &v,
+            &cs.e2ee_state,
             &orig,
             cur_ws,
             doc_id,
-            mica_core::ActivitySource::Import,
             &spec.markdown,
+            false,
           );
+          if !cs.is_workspace_e2ee(cur_ws) {
+            v.record_doc_created(
+              &orig,
+              cur_ws,
+              doc_id,
+              mica_core::ActivitySource::Import,
+              &spec.markdown,
+            );
+          }
           {
             let mut t = tree_ref.borrow_mut();
             t.upsert_view(page);
@@ -1835,12 +1855,18 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     Rc::new(move |after_trash: bool| {
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
-      let views = v.list_workspace_views(&orig, cur_ws);
+      let views = e2ee_runtime::load_local_views_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws);
       let mut next_docs = docs.borrow().clone();
       for row in &views {
         if cloud_sync::is_page_view(row)
           && !next_docs.contains_key(&row.object_id)
-          && let Some(md) = v.load_markdown(&orig, row.object_id)
+          && let Some(md) = e2ee_runtime::load_local_doc_for_workspace(
+            &v,
+            &cs.e2ee_state,
+            &orig,
+            cur_ws,
+            row.object_id,
+          )
         {
           next_docs.insert(row.object_id, md);
         }
@@ -1891,7 +1917,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         })
       };
       if let Some(row) = updated {
-        let _ = v.save_view(&orig, &row);
+        e2ee_runtime::save_local_view_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws, &row);
         cs.rename_cloud_view(&orig, cur_ws, vid, next_name.clone());
         if active_doc.get_untracked() == Some(row.object_id) {
           active_title.set(next_name.clone());
@@ -2021,14 +2047,20 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let v = vault.clone();
     let tree_ref = tree.clone();
     let sync_t = sync_tree_snapshots.clone();
+    let cs = cloud_session.clone();
     Rc::new(move |vid: Uuid, icon: Option<String>| {
-      let _ = v.set_view_icon(vid, icon.as_deref());
-      {
+      let orig = active_origin.get_untracked();
+      let cur_ws = active_workspace_id.get_untracked();
+      let updated = {
         let mut t = tree_ref.borrow_mut();
-        if let Some(mut row) = t.get(vid).cloned() {
+        t.get(vid).cloned().map(|mut row| {
           row.icon = icon;
-          t.upsert_view(row);
-        }
+          t.upsert_view(row.clone());
+          row
+        })
+      };
+      if let Some(row) = updated {
+        e2ee_runtime::persist_view_icon_for_workspace(&v, &cs.e2ee_state, &cs, &orig, cur_ws, &row);
       }
       sync_t();
     })
@@ -2067,7 +2099,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let cs = cloud_session.clone();
     Rc::new(move |entry: WorkspaceEntry| {
       workspace_menu_open.set(false);
-      let mut ws_views = v.list_workspace_views(&entry.origin, entry.id);
+      let mut ws_views =
+        e2ee_runtime::load_local_views_for_workspace(&v, &cs.e2ee_state, &entry.origin, entry.id);
       if cloud_sync::is_cloud_origin(&entry.origin) {
         if ws_views.is_empty() {
           cs.begin_cloud_workspace_switch(entry.origin.clone(), entry.id, entry.name.clone());
@@ -2090,9 +2123,29 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         let did = Uuid::new_v4();
         let f = make_view(entry.id, fid, "知识库", "folder", None, "0000000010");
         let p = make_view(entry.id, did, "工作区首页", "page", Some(fid), "0000000010");
-        let _ = v.save_view(&entry.origin, &f);
-        let _ = v.save_view(&entry.origin, &p);
-        let _ = v.save_markdown(&entry.origin, did, "# 工作区首页\n\n在此开始记录。");
+        e2ee_runtime::save_local_view_for_workspace(
+          &v,
+          &cs.e2ee_state,
+          &entry.origin,
+          entry.id,
+          &f,
+        );
+        e2ee_runtime::save_local_view_for_workspace(
+          &v,
+          &cs.e2ee_state,
+          &entry.origin,
+          entry.id,
+          &p,
+        );
+        e2ee_runtime::save_local_doc_for_workspace(
+          &v,
+          &cs.e2ee_state,
+          &entry.origin,
+          entry.id,
+          did,
+          "# 工作区首页\n\n在此开始记录。",
+          false,
+        );
         ws_views = vec![f, p];
       } else if !ws_views
         .iter()
@@ -2104,8 +2157,22 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           .map(|r| r.id);
         let did = Uuid::new_v4();
         let p = make_view(entry.id, did, "新页面", "page", fid, "0000000010");
-        let _ = v.save_view(&entry.origin, &p);
-        let _ = v.save_markdown(&entry.origin, did, "");
+        e2ee_runtime::save_local_view_for_workspace(
+          &v,
+          &cs.e2ee_state,
+          &entry.origin,
+          entry.id,
+          &p,
+        );
+        e2ee_runtime::save_local_doc_for_workspace(
+          &v,
+          &cs.e2ee_state,
+          &entry.origin,
+          entry.id,
+          did,
+          "",
+          false,
+        );
         ws_views.push(p);
       }
       cs.apply_workspace_views(entry.origin, entry.id, entry.name, ws_views, None, false);
@@ -2197,7 +2264,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         })
       };
       if let Some(row) = updated {
-        let _ = v.save_view(&orig, &row);
+        e2ee_runtime::save_local_view_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws, &row);
         let mut tabs = open_tabs.get_untracked();
         for tab in &mut tabs {
           if tab.doc_id == row.object_id {
@@ -2330,103 +2397,36 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     import_page_specs: import_page_specs.clone(),
   });
 
-  // Snapshots & 980×640 Version History Diff callbacks
-  let load_version_diff_preview: Rc<dyn Fn(String)> = {
-    let v = vault.clone();
-    let id_map = snapshot_id_map.clone();
-    Rc::new(move |ver_id: String| {
-      version_selected_id.set(Some(ver_id.clone()));
-      let Some(doc_id) = active_doc.get_untracked() else {
-        return;
-      };
-      let orig = active_origin.get_untracked();
-      if let Ok(curr_md) = v.load_version_markdown(&orig, doc_id, &ver_id) {
-        version_current_md.set(curr_md);
-      }
-      let ids = id_map.borrow();
-      let prev = ids
-        .iter()
-        .position(|x| x == &ver_id)
-        .and_then(|pos| ids.get(pos + 1))
-        .and_then(|prev_id| v.load_version_markdown(&orig, doc_id, prev_id).ok());
-      version_prev_md.set(prev);
-    })
-  };
-
-  let on_open_version_history: Rc<dyn Fn()> = {
-    let ref_snaps = refresh_snapshots.clone();
-    let load_prev = load_version_diff_preview.clone();
-    let id_map = snapshot_id_map.clone();
-    Rc::new(move || {
-      if let Some(doc_id) = active_doc.get_untracked() {
-        ref_snaps(doc_id);
-        let first_id = id_map.borrow().first().cloned();
-        if let Some(first_id) = first_id {
-          load_prev(first_id);
-        }
-      }
-      version_modal_open.set(true);
-    })
-  };
-
-  let on_save_snapshot: Rc<dyn Fn()> = {
-    let v = vault.clone();
-    let br = bridge.clone();
-    let ref_snaps = refresh_snapshots.clone();
-    Rc::new(move || {
-      br.flush_pending_persist();
-      if let Some(doc_id) = active_doc.get_untracked() {
-        let orig = active_origin.get_untracked();
-        match v.create_version_snapshot(&orig, doc_id, Some("手动快照")) {
-          Ok(()) => {
-            ref_snaps(doc_id);
-            let count = snapshot_count.get_untracked();
-            export_preview.set(format!("版本快照已保存（共 {count} 个）"));
-            br.set_status_flash(format!("已保存快照 #{count}"));
-          }
-          Err(e) => export_preview.set(format!("保存快照失败：{e}")),
-        }
-      }
-    })
-  };
-
-  let on_restore_version_by_id: Rc<dyn Fn(String)> = {
-    let v = vault.clone();
-    let br = bridge.clone();
-    let docs = docs_store.clone();
-    let ref_snaps = refresh_snapshots.clone();
-    Rc::new(move |ver_id: String| {
-      if reading_mode.get_untracked() {
-        br.set_status_flash("请先退出阅读模式再恢复版本");
-        return;
-      }
-      let Some(doc_id) = active_doc.get_untracked() else {
-        return;
-      };
-      let orig = active_origin.get_untracked();
-      match v.restore_version_markdown(&orig, doc_id, &ver_id) {
-        Ok(md) => {
-          docs.borrow_mut().insert(doc_id, md.clone());
-          br.load_markdown(&md);
-          ref_snaps(doc_id);
-          version_modal_open.set(false);
-          br.set_status_flash("已恢复历史版本");
-        }
-        Err(e) => br.set_status_flash(format!("恢复失败：{e}")),
-      }
-    })
-  };
-
-  let on_restore_snapshot: Rc<dyn Fn(i64)> = {
-    let id_map = snapshot_id_map.clone();
-    let restore_id = on_restore_version_by_id.clone();
-    Rc::new(move |idx: i64| {
-      let ver_id = id_map.borrow().get(idx as usize).cloned();
-      if let Some(ver_id) = ver_id {
-        restore_id(ver_id);
-      }
-    })
-  };
+  // Snapshots & 980×640 Version History Diff callbacks (plaintext + encrypted cloud `e2ee/versions`)
+  let e2ee_runtime::VersionHandlers {
+    load_version_diff_preview,
+    on_open_version_history,
+    on_save_snapshot,
+    on_create_named_checkpoint,
+    on_restore_version_by_id,
+    on_restore_snapshot,
+  } = e2ee_runtime::build_version_history_handlers(e2ee_runtime::VersionHandlersCtx {
+    app_owner,
+    vault: vault.clone(),
+    bridge: bridge.clone(),
+    docs_store: docs_store.clone(),
+    cloud_session: cloud_session.clone(),
+    e2ee: e2ee_state.clone(),
+    active_origin,
+    active_workspace_id,
+    active_doc,
+    reading_mode,
+    version_modal_open,
+    version_selected_id,
+    version_current_md,
+    version_prev_md,
+    snapshot_id_map: snapshot_id_map.clone(),
+    snapshot_count,
+    snapshots_sig,
+    version_items_sig,
+    export_preview,
+    refresh_snapshots: refresh_snapshots.clone(),
+  });
 
   let on_open_graph: Rc<dyn Fn()> = {
     let tree_ref = tree.clone();
@@ -3194,17 +3194,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   });
 
   let version_history_state = build_version_history_state(VersionHistoryCtx {
-    vault: vault.clone(),
-    bridge: bridge.clone(),
-    active_origin,
-    active_doc,
     open: version_modal_open,
     items: version_items_sig,
     selected_id: version_selected_id,
     current_md: version_current_md,
     prev_md: version_prev_md,
     on_select: load_version_diff_preview,
-    refresh_snapshots: refresh_snapshots.clone(),
+    on_create_checkpoint: on_create_named_checkpoint,
     on_restore: on_restore_version_by_id,
   });
 
