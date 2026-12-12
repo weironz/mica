@@ -52,6 +52,13 @@ pub const CODE_MONO_FONT_FAMILY: &str = "ui-monospace, \"Cascadia Mono\", \"Casc
 pub const BODY_SANS_FONT_FAMILY: &str =
   "system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif";
 
+/// Cross-platform color emoji font stack for keycap sequences (`1️⃣`..`9️⃣`,
+/// `#️⃣`, `*️⃣`) and Variation Selector-16 (`U+FE0F`) emoji clusters so Windows
+/// DirectWrite does not split the base glyph onto `Segoe UI` and draw `U+20E3`
+/// as an overlapping hollow square.
+pub const EMOJI_FONT_FAMILY: &str =
+  "\"Segoe UI Emoji\", \"Apple Color Emoji\", \"Noto Color Emoji\", sans-serif";
+
 /// Resolve `(code_font_px, code_line_h)` from ambient `UiAppearance` so code
 /// blocks track editor font size and zoom consistently on Desktop and Web.
 pub fn editor_code_typography() -> (f32, f32) {

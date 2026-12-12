@@ -1815,3 +1815,59 @@ fn regression_editor_surfaces_keep_ime_sink_focus_across_presses() {
     app.screen().texts()
   );
 }
+
+#[test]
+fn regression_keycap_and_vs16_emoji_receive_color_emoji_font_span() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "### 1️⃣ 低时延（Latency）\n\n### 2️⃣ 高带宽 ⚠️".to_owned();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("1️⃣ 低时延（Latency）").unwrap();
+  app.wait_for("2️⃣ 高带宽 ⚠️").unwrap();
+
+  let keycap_style = app
+    .screen()
+    .span_style("id:block-text-0 >> text:1️⃣")
+    .expect("1️⃣ span style must resolve");
+  assert_eq!(
+    keycap_style.font_family.map(|f| f.name().to_string()),
+    Some(mica_rust::mica_theme::EMOJI_FONT_FAMILY.to_owned()),
+    "keycap emoji span must explicitly use EMOJI_FONT_FAMILY"
+  );
+  assert_eq!(
+    keycap_style.font_weight, 400,
+    "keycap emoji span must use Normal weight so DirectWrite does not distort color emoji"
+  );
+
+  let heading_style = app
+    .screen()
+    .span_style("id:block-text-0 >> text:低时延")
+    .expect("heading text span style must resolve");
+  assert_eq!(
+    heading_style.font_weight, 600,
+    "adjacent heading text must retain SemiBold weight"
+  );
+  assert_ne!(
+    heading_style.font_family.map(|f| f.name().to_string()),
+    Some(mica_rust::mica_theme::EMOJI_FONT_FAMILY.to_owned()),
+    "adjacent heading text must not inherit EMOJI_FONT_FAMILY"
+  );
+
+  let warn_style = app
+    .screen()
+    .span_style("id:block-text-1 >> text:⚠️")
+    .expect("⚠️ span style must resolve");
+  assert_eq!(
+    warn_style.font_family.map(|f| f.name().to_string()),
+    Some(mica_rust::mica_theme::EMOJI_FONT_FAMILY.to_owned()),
+    "VS16 BMP emoji span must explicitly use EMOJI_FONT_FAMILY"
+  );
+}

@@ -534,16 +534,26 @@ fn outline_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
               .rounded(px(6.0))
               .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
               .on_press(move || jump(target_pos))
-              .child(
-                text(lbl)
+              .child({
+                let mut t = text("")
                   .text_size(px(12.5))
                   .text_color(if item.level <= 1 {
                     p.text_primary
                   } else {
                     p.text_muted
                   })
-                  .truncate(),
-              ),
+                  .truncate();
+                for (seg, is_emoji) in crate::block_views::split_emoji_font_segments(&lbl) {
+                  let mut span = text(seg.to_owned());
+                  if is_emoji {
+                    span = span
+                      .font_family(crate::mica_theme::EMOJI_FONT_FAMILY)
+                      .font_weight(FontWeight::NORMAL);
+                  }
+                  t = t.child(span);
+                }
+                t
+              }),
           );
         }
       }

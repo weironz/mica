@@ -1795,6 +1795,89 @@ pub(crate) struct InlineRun {
   link: bool,
   math: bool,
   preedit: bool,
+  /// True for keycap emoji (`1️⃣`..`9️⃣`, `#️⃣`, `*️⃣`) and Variation Selector-16
+  /// (`U+FE0F`) emoji clusters that must be assigned an explicit color emoji font
+  /// family so Windows DirectWrite does not split the base glyph onto `Segoe UI`.
+  emoji: bool,
+}
+
+/// Split a text slice into `(segment, is_emoji_cluster)` parts without altering
+/// a single character or UTF-16 offset. Fast-paths to a single non-emoji slice
+/// whenever neither `U+20E3` (Combining Enclosing Keycap) nor `U+FE0F` (VS16)
+/// appears.
+pub(crate) fn split_emoji_font_segments(s: &str) -> Vec<(&str, bool)> {
+  if s.is_empty() {
+    return Vec::new();
+  }
+  if !s.contains('\u{20E3}') && !s.contains('\u{FE0F}') {
+    return vec![(s, false)];
+  }
+  let mut out: Vec<(&str, bool)> = Vec::new();
+  let mut plain_start = 0usize;
+  let mut idx = 0usize;
+  while idx < s.len() {
+    let rest = &s[idx..];
+    let Some(ch) = rest.chars().next() else {
+      break;
+    };
+    let ch_len = ch.len_utf8();
+    let after_ch = &rest[ch_len..];
+    let emoji_len: Option<usize> = if matches!(ch, '0'..='9' | '#' | '*') {
+      if let Some(after_vs) = after_ch.strip_prefix('\u{FE0F}') {
+        after_vs
+          .starts_with('\u{20E3}')
+          .then_some(ch_len + '\u{FE0F}'.len_utf8() + '\u{20E3}'.len_utf8())
+      } else if after_ch.starts_with('\u{20E3}') {
+        Some(ch_len + '\u{20E3}'.len_utf8())
+      } else {
+        None
+      }
+    } else if ch >= '\u{0080}'
+      && ch != '\u{FE0F}'
+      && ch != '\u{200D}'
+      && after_ch.starts_with('\u{FE0F}')
+    {
+      let mut len = ch_len + '\u{FE0F}'.len_utf8();
+      // Keep ZWJ emoji chains (e.g. `❤️‍🔥`, `🏳️‍🌈`, `⛹️‍♀️`) intact in one run.
+      while let Some(after_zwj) = rest[len..].strip_prefix('\u{200D}') {
+        let Some(next_c) = after_zwj.chars().next() else {
+          break;
+        };
+        len += '\u{200D}'.len_utf8() + next_c.len_utf8();
+        while let Some(mod_c) = rest[len..].chars().next() {
+          if mod_c == '\u{FE0F}' || matches!(mod_c, '\u{1F3FB}'..='\u{1F3FF}') {
+            len += mod_c.len_utf8();
+          } else {
+            break;
+          }
+        }
+      }
+      Some(len)
+    } else {
+      None
+    };
+
+    if let Some(elen) = emoji_len {
+      if plain_start < idx {
+        out.push((&s[plain_start..idx], false));
+      }
+      let seg = &s[idx..idx + elen];
+      if let Some((prev, true)) = out.last_mut() {
+        let start = prev.as_ptr() as usize - s.as_ptr() as usize;
+        *prev = &s[start..idx + elen];
+      } else {
+        out.push((seg, true));
+      }
+      idx += elen;
+      plain_start = idx;
+    } else {
+      idx += ch_len;
+    }
+  }
+  if plain_start < s.len() {
+    out.push((&s[plain_start..], false));
+  }
+  out
 }
 
 pub(crate) fn build_inline_runs(
@@ -1839,6 +1922,7 @@ pub(crate) fn build_inline_runs(
         link: false,
         math: false,
         preedit: true,
+        emoji: false,
       });
     }
     if a == b {
@@ -1848,8 +1932,8 @@ pub(crate) fn build_inline_runs(
     if slice.is_empty() {
       continue;
     }
-    let mut r = InlineRun {
-      text: slice.to_owned(),
+    let mut base = InlineRun {
+      text: String::new(),
       bold: false,
       italic: false,
       strike: false,
@@ -1859,23 +1943,29 @@ pub(crate) fn build_inline_runs(
       link: false,
       math: false,
       preedit: false,
+      emoji: false,
     };
     for m in marks {
       if m.start <= a && m.end >= b {
         match m.kind.as_str() {
-          "bold" => r.bold = true,
-          "italic" => r.italic = true,
-          "strike" => r.strike = true,
-          "highlight" => r.highlight = true,
-          "underline" => r.underline = true,
-          "code" => r.code = true,
-          "link" => r.link = true,
-          "math" => r.math = true,
+          "bold" => base.bold = true,
+          "italic" => base.italic = true,
+          "strike" => base.strike = true,
+          "highlight" => base.highlight = true,
+          "underline" => base.underline = true,
+          "code" => base.code = true,
+          "link" => base.link = true,
+          "math" => base.math = true,
           _ => {}
         }
       }
     }
-    runs.push(r);
+    for (seg, is_emoji) in split_emoji_font_segments(slice) {
+      let mut r = base.clone();
+      r.text = seg.to_owned();
+      r.emoji = is_emoji;
+      runs.push(r);
+    }
   }
   if let Some((_, poff, ptxt)) = preedit
     && *poff >= total
@@ -1892,6 +1982,7 @@ pub(crate) fn build_inline_runs(
       link: false,
       math: false,
       preedit: true,
+      emoji: false,
     });
   }
   runs
@@ -1903,10 +1994,17 @@ pub(crate) fn render_inline_span(
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
   let mut t = text(run.text);
-  if run.bold {
+  if run.emoji {
+    // Explicit color emoji font family + Normal weight so DirectWrite shapes
+    // keycap (`1️⃣`) and VS16 (`⚠️`, `❤️`) clusters atomically in `Segoe UI Emoji`
+    // without splitting onto `Segoe UI` or synthesizing bold distortion.
+    t = t
+      .font_family(crate::mica_theme::EMOJI_FONT_FAMILY)
+      .font_weight(FontWeight::NORMAL);
+  } else if run.bold {
     t = t.font_weight(FontWeight::BOLD);
   }
-  if run.italic {
+  if run.italic && !run.emoji {
     t = t.italic();
   }
   if run.strike {
@@ -1918,9 +2016,11 @@ pub(crate) fn render_inline_span(
   if run.code {
     t = t
       .text_size(px((font_px - 1.0).max(12.5)))
-      .font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY)
       .text_color(move || palette(dark_mode.get()).inline_code_ink)
       .bg(move || palette(dark_mode.get()).inline_code_bg);
+    if !run.emoji {
+      t = t.font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY);
+    }
   } else if run.math {
     t = t
       .text_color(move || palette(dark_mode.get()).accent)
@@ -3030,6 +3130,112 @@ mod tests {
     assert!(runs[2].highlight && !runs[2].bold);
     assert_eq!(runs[3].text, "内容");
     assert!(!runs[3].highlight);
+  }
+
+  #[test]
+  fn build_inline_runs_isolates_keycap_and_vs16_emoji_without_changing_text() {
+    let sample = "1️⃣ 低时延 & 2️⃣ 高带宽 ⚠️ ❤️‍🔥 123 #️⃣ *️⃣ 1\u{20E3}";
+    let segs = split_emoji_font_segments(sample);
+    assert_eq!(
+      segs,
+      vec![
+        ("1\u{FE0F}\u{20E3}", true),
+        (" 低时延 & ", false),
+        ("2\u{FE0F}\u{20E3}", true),
+        (" 高带宽 ", false),
+        ("\u{26A0}\u{FE0F}", true),
+        (" ", false),
+        ("\u{2764}\u{FE0F}\u{200D}\u{1F525}", true),
+        (" 123 ", false),
+        ("#\u{FE0F}\u{20E3}", true),
+        (" ", false),
+        ("*\u{FE0F}\u{20E3}", true),
+        (" ", false),
+        ("1\u{20E3}", true),
+      ]
+    );
+    // Concatenating all inline runs must reproduce the original string byte-for-byte.
+    let runs = build_inline_runs(sample, &[], None);
+    let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(joined, sample);
+    assert!(runs[0].emoji);
+    assert!(!runs[1].emoji);
+    assert!(runs[2].emoji);
+
+    // Ordinary prose without VS16 or U+20E3 takes the zero-split fast path.
+    let plain = "普通中文 123 👇 👉";
+    assert_eq!(split_emoji_font_segments(plain), vec![(plain, false)]);
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn windows_dwrite_keycap_emoji_span_measures_as_single_cluster() {
+    use nsh_core::{
+      AttributedText, FontFamily, ResolvedTextStyle, TextEngine, TextPosition, TextSpan,
+    };
+
+    let engine = nsh_platform_windows::DWriteTextEngine::default();
+    let sample = "1\u{FE0F}\u{20E3} 低时延";
+    let keycap_end = "1\u{FE0F}\u{20E3}".encode_utf16().count() as u32;
+    let total_end = sample.encode_utf16().count() as u32;
+
+    let mut emoji_style = ResolvedTextStyle {
+      font_size: px(20.0),
+      font_weight: 400,
+      ..Default::default()
+    };
+    emoji_style.font_family = Some(FontFamily::new(crate::mica_theme::EMOJI_FONT_FAMILY));
+    let heading_style = ResolvedTextStyle {
+      font_size: px(20.0),
+      font_weight: 600,
+      ..Default::default()
+    };
+
+    let t = AttributedText {
+      text: sample.to_owned(),
+      spans: vec![
+        TextSpan {
+          start: 0,
+          end: keycap_end,
+          style: emoji_style,
+        },
+        TextSpan {
+          start: keycap_end,
+          end: total_end,
+          style: heading_style,
+        },
+      ],
+      ..Default::default()
+    };
+    let prepared = engine.prepare(&t);
+    let measured = engine.measure(&prepared, None);
+    let layout = engine.layout(&prepared, measured);
+    let caret_after = engine
+      .caret_rect(
+        &layout,
+        TextPosition::new(keycap_end, nsh_core::Affinity::Downstream),
+      )
+      .expect("caret rect after keycap must resolve");
+    let caret_mid = engine
+      .caret_rect(
+        &layout,
+        TextPosition::new(1, nsh_core::Affinity::Downstream),
+      )
+      .expect("caret rect inside keycap must resolve");
+    // In `Segoe UI Emoji` at 20px, `1️⃣` is shaped as one atomic cluster:
+    // offset 1 (mid-cluster) snaps to cluster edge 0.0 (NOT split at '1' ~11px!),
+    // and the end of the cluster advances ~1em (~18..34px).
+    assert!(
+      caret_mid.origin.x.0.abs() < 0.5,
+      "1️⃣ must be shaped as a single atomic cluster (offset 1 should snap to x=0, not split onto Segoe UI), got mid_x={} end_x={}",
+      caret_mid.origin.x.0,
+      caret_after.origin.x.0
+    );
+    assert!(
+      caret_after.origin.x.0 >= 16.0 && caret_after.origin.x.0 <= 34.0,
+      "expected unified Segoe UI Emoji keycap advance at 20px, got x={}",
+      caret_after.origin.x.0
+    );
   }
 
   #[test]
