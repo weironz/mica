@@ -4,16 +4,24 @@
 //! - New-Tab `+` 2-item popup menu
 //! - Embedded document board fullscreen modal with 3-way semantic merge
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+  cell::{Cell, RefCell},
+  rc::Rc,
+};
 
 use mica_board::BoardSession;
 use nsh_base::button;
-use nsh_core::{element::desktop::title_bar, geometry::px, prelude::*};
+use nsh_core::{
+  ContextMenuEvent,
+  element::{ResponderEvent, TouchClaim, desktop::title_bar, overlay},
+  geometry::px,
+  prelude::*,
+};
 use uuid::Uuid;
 
 use crate::{
   MODE_DOC, OpenTab, atomic_blocks, board_view, editor_bridge::MicaDocumentBridge, mica_icons,
-  mica_theme::palette, responsive_shell, tooltip,
+  mica_theme::palette, responsive_shell, split_view::SplitPaneState, tooltip,
 };
 
 #[derive(Clone)]
@@ -53,6 +61,8 @@ pub(crate) struct TopBarProps {
   pub(crate) on_nav_forward: Rc<dyn Fn()>,
   pub(crate) on_select_tab: Rc<dyn Fn(Uuid, String)>,
   pub(crate) on_close_tab: Rc<dyn Fn(usize)>,
+  pub(crate) split_pane: SplitPaneState,
+  pub(crate) on_open_in_split: Rc<dyn Fn(Uuid, String)>,
 }
 
 /// 1. Unified 34px frameless top bar (`TitleBarStyle::Hidden` + `window_drag`).
@@ -79,7 +89,13 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
     on_nav_forward,
     on_select_tab,
     on_close_tab,
+    split_pane,
+    on_open_in_split,
   } = props;
+
+  let tab_ctx_menu: Signal<Option<(usize, Uuid, String, f32)>> = signal(None);
+  let on_split_for_menu = on_open_in_split.clone();
+  let on_close_for_menu = on_close_tab.clone();
 
   view()
     .h(px(34.0))
@@ -266,8 +282,11 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             let is_active = mode == MODE_DOC && idx == active_idx;
             let sel_cb = on_select_tab.clone();
             let close_cb = on_close_tab.clone();
+            let split_cb_drop = on_open_in_split.clone();
             let doc_id = tab.doc_id;
             let title_for_sel = tab.title.clone();
+            let title_for_ctx = tab.title.clone();
+            let title_for_drag = tab.title.clone();
             let title_display = if tab.title.trim().is_empty() {
               "新页面".to_string()
             } else {
@@ -275,6 +294,14 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             };
             let title_for_tooltip = title_display.clone();
             let can_close = tabs.len() > 1;
+            let drag_start = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
+            let drag_started = Rc::new(Cell::new(false));
+            let ds_grant = drag_start.clone();
+            let df_grant = drag_started.clone();
+            let ds_move = drag_start;
+            let df_move = drag_started.clone();
+            let df_rel = drag_started.clone();
+            let df_term = drag_started;
 
             let mut tab_el = view()
               .h(px(28.0))
@@ -291,6 +318,46 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                 p.surface_base
               } else {
                 p.surface_sunken
+              })
+              .on_context_menu(move |e: &ContextMenuEvent| {
+                tooltip::hide_tooltip();
+                tab_ctx_menu.set(Some((
+                  idx,
+                  doc_id,
+                  title_for_ctx.clone(),
+                  e.page_position.x.0,
+                )));
+              })
+              .claim_touches(TouchClaim::on_move().block_native(true))
+              .keep_touches(true)
+              .on_responder_grant(move |e: &ResponderEvent| {
+                ds_grant.set((e.page.x.0, e.page.y.0));
+                df_grant.set(false);
+              })
+              .on_responder_move(move |e: &ResponderEvent| {
+                let (sx, sy) = ds_move.get();
+                let dist = (e.page.x.0 - sx).hypot(e.page.y.0 - sy);
+                if !df_move.get() && dist >= 12.0 {
+                  df_move.set(true);
+                  tooltip::hide_tooltip();
+                  tab_ctx_menu.set(None);
+                  split_pane.begin_tab_drag(doc_id, title_for_drag.clone());
+                }
+                if df_move.get() {
+                  split_pane.update_tab_drag(e.page.x.0, e.page.y.0);
+                }
+              })
+              .on_responder_release(move |_: &ResponderEvent| {
+                if df_rel.replace(false)
+                  && let Some((did, t)) = split_pane.finish_tab_drag()
+                {
+                  split_cb_drop(did, t);
+                }
+              })
+              .on_responder_terminate(move |_: &ResponderEvent| {
+                if df_term.replace(false) {
+                  let _ = split_pane.finish_tab_drag();
+                }
               });
 
             tab_el = tab_el.child(tooltip::with_shrinkable_tooltip(
@@ -379,6 +446,116 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
               "新建标签页",
             )),
         )
+        .child(when(
+          move || tab_ctx_menu.get().is_some(),
+          move || {
+            let split_a = on_split_for_menu.clone();
+            let split_b = on_split_for_menu.clone();
+            let close_a = on_close_for_menu.clone();
+            let close_b = on_close_for_menu.clone();
+            overlay().child(dynamic(move || {
+              let Some((idx, did, title, page_x)) = tab_ctx_menu.get() else {
+                return view().into_element();
+              };
+              let p = palette(dark_mode.get());
+              let can_close = open_tabs.get_untracked().len() > 1;
+              let left_x = page_x.max(12.0);
+              let s1 = split_a.clone();
+              let s2 = split_b.clone();
+              let c1 = close_a.clone();
+              let c2 = close_b.clone();
+              let t1 = title.clone();
+              let t2 = title;
+
+              let mut panel = view()
+                .test_id("doc-tab-ctx-menu")
+                .absolute()
+                .top(px(36.0))
+                .left(px(left_x))
+                .w(px(184.0))
+                .p(px(6.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(p.border_normal)
+                .bg(p.surface_overlay)
+                .flex_col()
+                .gap(px(2.0))
+                .z_index(80)
+                .child(
+                  button()
+                    .test_id("doc-tab-ctx-split")
+                    .w_full()
+                    .h(px(30.0))
+                    .px_2()
+                    .rounded(px(6.0))
+                    .items_center()
+                    .justify_start()
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || {
+                      tab_ctx_menu.set(None);
+                      s1(did, t1.clone());
+                    })
+                    .child(
+                      text("◫ 在右侧分屏打开")
+                        .text_size(px(12.5))
+                        .text_color(p.text_primary),
+                    ),
+                );
+              if can_close {
+                panel = panel
+                  .child(
+                    button()
+                      .test_id("doc-tab-ctx-move-split")
+                      .w_full()
+                      .h(px(30.0))
+                      .px_2()
+                      .rounded(px(6.0))
+                      .items_center()
+                      .justify_start()
+                      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                      .on_press(move || {
+                        tab_ctx_menu.set(None);
+                        s2(did, t2.clone());
+                        c1(idx);
+                      })
+                      .child(
+                        text("⇄ 移至右侧分屏")
+                          .text_size(px(12.5))
+                          .text_color(p.text_primary),
+                      ),
+                  )
+                  .child(
+                    button()
+                      .test_id("doc-tab-ctx-close")
+                      .w_full()
+                      .h(px(30.0))
+                      .px_2()
+                      .rounded(px(6.0))
+                      .items_center()
+                      .justify_start()
+                      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                      .on_press(move || {
+                        tab_ctx_menu.set(None);
+                        c2(idx);
+                      })
+                      .child(text("关闭标签页").text_size(px(12.5)).text_color(p.danger)),
+                  );
+              }
+              view()
+                .absolute()
+                .inset_0()
+                .z_index(79)
+                .child(
+                  button()
+                    .absolute()
+                    .inset_0()
+                    .on_press(move || tab_ctx_menu.set(None)),
+                )
+                .child(panel)
+                .into_element()
+            }))
+          },
+        ))
         .child(when(
           move || !is_narrow.get(),
           move || view().flex_1().min_w(px(16.0)).h_full().window_drag(true),

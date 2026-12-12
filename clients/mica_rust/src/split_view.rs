@@ -1,18 +1,11 @@
-//! Same-window Split View (dual-pane side-by-side reference & quick-edit pane).
-//!
-//! Opens any document in the right pane via:
-//! - Sidebar page context menu ("在右侧打开")
-//! - Folder overview card / list row `⋯` menu ("在右侧打开")
-//! - Editor header split button or `Ctrl+\` / `Cmd+\` shortcut
-//!
-//! Features:
-//! - Persistent draggable vertical splitter (`0.25..=0.75`, double-click resets to 50/50)
-//! - Rich block preview (headings, lists, quotes, callouts, todos, code blocks,
-//!   tables, math formulas, Mermaid diagrams, dividers) with active theme palette
-//! - One-click switch to inline Markdown quick-edit mode with live persistence
-//!   (ciphertext-only in `e2ee_v1` workspaces) and bidirectional sync when both
-//!   panes open the same document
-//! - One-click "切换到主栏" swap and clean collapse back to single-pane when closed
+//! Same-window Split View Phase 2:
+//! - Independent right-pane multi-tab group (`SplitTab` strip with per-tab close)
+//! - Drag-a-top-tab-to-split translucent right-half drop zone overlay
+//! - Draggable vertical splitter (`0.25..=0.75`, double-click / `1:1` resets 50/50)
+//! - Rich block preview with interactive Todo checkbox toggling (live-saved and
+//!   bidirectionally synced with the left main editor)
+//! - One-click Markdown quick-edit mode & swap-to-main (`⇄ 交换`)
+//! - Auto-collapses cleanly back to single-pane when the last right tab closes
 
 use std::{
   cell::{Cell, RefCell},
@@ -21,10 +14,10 @@ use std::{
 };
 
 use mica_client::storage::VaultStore;
-use mica_md::{Block, ParseMode, parse_body};
+use mica_md::{Block, ParseMode, SerializeOptions, parse_body, serialize_body};
 use nsh_base::{button, input};
 use nsh_core::{
-  PressEvent,
+  PointerEvents, PressEvent,
   color::Rgba,
   element::{ImageSrc, ResponderEvent, TouchClaim},
   geometry::{Bounds, Points, px},
@@ -36,6 +29,7 @@ use crate::{
   cloud_sync, e2ee_runtime,
   e2ee_views::E2eeAppState,
   editor_bridge::MicaDocumentBridge,
+  mica_icons,
   mica_theme::{MicaPalette, palette},
   preview_render::{render_math_cached, render_mermaid_cached},
   tooltip,
@@ -68,16 +62,64 @@ pub fn split_ratio_from_drag(start_ratio: f32, delta_x: f32, container_width: f3
   clamp_split_ratio(start_ratio + delta_x / w)
 }
 
-/// Reactive state bundle owning the right split pane.
+/// Pure helper checking whether a dragged tab pointer `(page_x, page_y)` is
+/// inside the right-half split drop zone of the workspace container.
+pub fn is_pointer_in_split_drop_zone(
+  page_x: f32,
+  page_y: f32,
+  container_origin: (f32, f32),
+  container_width: f32,
+) -> bool {
+  let right_half_left = container_origin.0 + container_width * 0.48;
+  page_x >= right_half_left && page_y >= container_origin.1 - 8.0
+}
+
+/// Toggle the `todo` checkbox at `block_idx` inside a Markdown document,
+/// preserving every other block via `mica-md` round-trip serialization.
+pub fn toggle_todo_block_in_markdown(md: &str, block_idx: usize) -> Option<String> {
+  let mut blocks = parse_body(md, ParseMode::Document);
+  let blk = blocks.get_mut(block_idx)?;
+  if blk.kind != "todo" {
+    return None;
+  }
+  let cur = blk
+    .data
+    .get("checked")
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false);
+  if let Some(obj) = blk.data.as_object_mut() {
+    obj.insert("checked".to_string(), serde_json::Value::Bool(!cur));
+  } else {
+    blk.data = serde_json::json!({ "checked": !cur });
+  }
+  Some(serialize_body(&blocks, &SerializeOptions::default()))
+}
+
+/// Single open tab inside the right split-pane tab group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitTab {
+  pub doc_id: Uuid,
+  pub title: String,
+  pub markdown: String,
+}
+
+/// Reactive state bundle owning the right split pane multi-tab group & drag-to-split overlay.
 #[derive(Clone, Copy)]
 pub struct SplitPaneState {
   pub open: Signal<bool>,
+  pub tabs: Signal<Vec<SplitTab>>,
+  pub active_idx: Signal<usize>,
   pub doc_id: Signal<Option<Uuid>>,
   pub title: Signal<String>,
   pub markdown: Signal<String>,
   pub edit_mode: Signal<bool>,
   pub ratio: Signal<f32>,
+  pub content_origin: Signal<(f32, f32)>,
   pub content_width: Signal<f32>,
+  /// Active top-bar tab drag payload `(doc_id, title)` for drag-to-split.
+  pub drag_tab: Signal<Option<(Uuid, String)>>,
+  /// True while dragged top-bar tab hovers over the right-half split drop zone.
+  pub drag_over_right: Signal<bool>,
 }
 
 impl SplitPaneState {
@@ -89,28 +131,144 @@ impl SplitPaneState {
       .unwrap_or(SPLIT_RATIO_DEFAULT);
     Self {
       open: signal(false),
+      tabs: signal(Vec::new()),
+      active_idx: signal(0),
       doc_id: signal(None),
       title: signal(String::new()),
       markdown: signal(String::new()),
       edit_mode: signal(false),
       ratio: signal(saved_ratio),
+      content_origin: signal((0.0, 0.0)),
       content_width: signal(960.0),
+      drag_tab: signal(None),
+      drag_over_right: signal(false),
     }
   }
 
-  /// Open (or replace) the right split pane with `doc_id`.
+  fn sync_active_signals(&self, tabs: &[SplitTab], idx: usize) {
+    if let Some(tab) = tabs.get(idx) {
+      self.active_idx.set(idx);
+      self.doc_id.set(Some(tab.doc_id));
+      self.title.set(tab.title.clone());
+      self.markdown.set(tab.markdown.clone());
+    } else {
+      self.active_idx.set(0);
+      self.doc_id.set(None);
+      self.title.set(String::new());
+      self.markdown.set(String::new());
+    }
+  }
+
+  /// Open `doc_id` inside the right split-pane tab group (activating an
+  /// existing tab if already open, or appending a new tab).
   pub fn open_doc(&self, doc_id: Uuid, title: String, markdown: String) {
-    self.doc_id.set(Some(doc_id));
-    self.title.set(title);
-    self.markdown.set(markdown);
+    let mut list = self.tabs.get_untracked();
+    let idx = if let Some(pos) = list.iter().position(|t| t.doc_id == doc_id) {
+      list[pos].title = title;
+      list[pos].markdown = markdown;
+      pos
+    } else {
+      list.push(SplitTab {
+        doc_id,
+        title,
+        markdown,
+      });
+      list.len() - 1
+    };
+    self.sync_active_signals(&list, idx);
+    self.tabs.set(list);
     self.edit_mode.set(false);
     self.open.set(true);
+  }
+
+  /// Switch active tab within the right split-pane tab group.
+  pub fn select_tab(&self, idx: usize) {
+    let list = self.tabs.get_untracked();
+    if idx < list.len() {
+      self.sync_active_signals(&list, idx);
+      self.edit_mode.set(false);
+    }
+  }
+
+  /// Close a single tab in the right split-pane tab group; collapses Split View
+  /// back to single-pane automatically when the last right tab is closed.
+  pub fn close_tab(&self, idx: usize) {
+    let mut list = self.tabs.get_untracked();
+    if idx >= list.len() {
+      return;
+    }
+    list.remove(idx);
+    if list.is_empty() {
+      self.tabs.set(list);
+      self.sync_active_signals(&[], 0);
+      self.close();
+      return;
+    }
+    let cur = self.active_idx.get_untracked();
+    let next_idx = if cur >= list.len() {
+      list.len() - 1
+    } else if idx < cur {
+      cur - 1
+    } else {
+      cur
+    };
+    self.sync_active_signals(&list, next_idx);
+    self.tabs.set(list);
+    self.edit_mode.set(false);
+  }
+
+  /// Replace the active right tab's Markdown (e.g. from quick-edit or todo toggle).
+  pub fn update_active_markdown(&self, doc_id: Uuid, next_md: String) {
+    let mut list = self.tabs.get_untracked();
+    for t in &mut list {
+      if t.doc_id == doc_id {
+        t.markdown = next_md.clone();
+      }
+    }
+    self.tabs.set(list);
+    if self.doc_id.get_untracked() == Some(doc_id) {
+      self.markdown.set(next_md);
+    }
   }
 
   /// Close the right split pane cleanly and collapse back to single-pane mode.
   pub fn close(&self) {
     self.open.set(false);
     self.edit_mode.set(false);
+    self.drag_tab.set(None);
+    self.drag_over_right.set(false);
+  }
+
+  /// Begin dragging a top-bar tab toward the split drop zone.
+  pub fn begin_tab_drag(&self, doc_id: Uuid, title: String) {
+    self.drag_tab.set(Some((doc_id, title)));
+    self.drag_over_right.set(false);
+  }
+
+  /// Update hover state while dragging a top-bar tab.
+  pub fn update_tab_drag(&self, page_x: f32, page_y: f32) {
+    if self.drag_tab.get_untracked().is_none() {
+      return;
+    }
+    let over = is_pointer_in_split_drop_zone(
+      page_x,
+      page_y,
+      self.content_origin.get_untracked(),
+      self.content_width.get_untracked(),
+    );
+    if self.drag_over_right.get_untracked() != over {
+      self.drag_over_right.set(over);
+    }
+  }
+
+  /// Complete or cancel a top-bar tab drag, returning `Some((doc_id, title))`
+  /// when dropped inside the right split drop zone.
+  pub fn finish_tab_drag(&self) -> Option<(Uuid, String)> {
+    let should_open = self.drag_over_right.get_untracked();
+    let payload = self.drag_tab.get_untracked();
+    self.drag_tab.set(None);
+    self.drag_over_right.set(false);
+    if should_open { payload } else { None }
   }
 
   /// Persist and apply a new left/right ratio.
@@ -125,33 +283,63 @@ impl SplitPaneState {
     self.set_ratio(vault, SPLIT_RATIO_DEFAULT);
   }
 
-  /// Live-sync right pane content when the main editor updates the same doc.
+  /// Live-sync matching right-pane tab(s) when the main editor updates a doc.
   pub fn sync_from_main(&self, doc_id: Uuid, title: Option<&str>, markdown: &str) {
-    if !self.open.get_untracked() || self.doc_id.get_untracked() != Some(doc_id) {
-      return;
+    let mut list = self.tabs.get_untracked();
+    let mut changed = false;
+    for tab in &mut list {
+      if tab.doc_id == doc_id {
+        if let Some(t) = title
+          && tab.title != t
+        {
+          tab.title = t.to_string();
+          changed = true;
+        }
+        if tab.markdown != markdown {
+          tab.markdown = markdown.to_string();
+          changed = true;
+        }
+      }
     }
-    if let Some(t) = title
-      && self.title.get_untracked() != t
-    {
-      self.title.set(t.to_string());
+    if changed {
+      self.tabs.set(list);
     }
-    if self.markdown.get_untracked() != markdown {
-      self.markdown.set(markdown.to_string());
+    if self.open.get_untracked() && self.doc_id.get_untracked() == Some(doc_id) {
+      if let Some(t) = title
+        && self.title.get_untracked() != t
+      {
+        self.title.set(t.to_string());
+      }
+      if self.markdown.get_untracked() != markdown {
+        self.markdown.set(markdown.to_string());
+      }
     }
   }
 
-  /// Update displayed title if the open split doc was renamed elsewhere.
+  /// Update displayed title if an open split tab doc was renamed elsewhere.
   pub fn sync_title(&self, doc_id: Uuid, title: &str) {
+    let mut list = self.tabs.get_untracked();
+    let mut changed = false;
+    for tab in &mut list {
+      if tab.doc_id == doc_id && tab.title != title {
+        tab.title = title.to_string();
+        changed = true;
+      }
+    }
+    if changed {
+      self.tabs.set(list);
+    }
     if self.doc_id.get_untracked() == Some(doc_id) && self.title.get_untracked() != title {
       self.title.set(title.to_string());
     }
   }
 
-  /// Close right pane if its open doc was trashed/deleted.
+  /// Remove a trashed/deleted doc from the right split tab group (collapsing
+  /// Split View if it was the only right tab).
   pub fn close_if_doc(&self, doc_id: Uuid) {
-    if self.doc_id.get_untracked() == Some(doc_id) {
-      self.close();
-      self.doc_id.set(None);
+    let list = self.tabs.get_untracked();
+    if let Some(pos) = list.iter().position(|t| t.doc_id == doc_id) {
+      self.close_tab(pos);
     }
   }
 }
@@ -237,8 +425,9 @@ pub fn render_split_divider(
     )
 }
 
-/// Right split pane view: compact header + scrollable rich block preview or
-/// live Markdown quick-edit area.
+/// Right split pane view: independent multi-tab strip + compact actions +
+/// scrollable rich block preview (with interactive todo checkboxes) or live
+/// Markdown quick-edit area.
 pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
   let SplitRightPaneProps {
     state,
@@ -259,11 +448,101 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
     .overflow_hidden()
     .bg(move || palette(dark_mode.get()).surface_base)
     .child(
-      // 44px header aligned visually with main editor_header
+      // 1. Independent 32px right-pane multi-tab strip (`split-pane-tab-strip`)
+      view()
+        .test_id("split-pane-tab-strip")
+        .w_full()
+        .h(px(32.0))
+        .px_2()
+        .flex_row()
+        .items_end()
+        .gap(px(2.0))
+        .bg(move || palette(dark_mode.get()).surface_sunken)
+        .border_b_1()
+        .border_color(move || palette(dark_mode.get()).border_subtle)
+        .child(dynamic(move || {
+          let p = palette(dark_mode.get());
+          let tabs = state.tabs.get();
+          let active_i = state.active_idx.get();
+          let mut row = view()
+            .flex_1()
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .flex_row()
+            .items_end()
+            .gap(px(2.0));
+          for (idx, tab) in tabs.iter().enumerate() {
+            let is_active = idx == active_i;
+            let disp = if tab.title.trim().is_empty() {
+              "未命名".to_string()
+            } else {
+              tab.title.clone()
+            };
+            row = row.child(
+              view()
+                .h(px(26.0))
+                .min_w(px(56.0))
+                .max_w(px(180.0))
+                .flex_shrink(1.0)
+                .px_2()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .rounded_t(px(6.0))
+                .bg(if is_active {
+                  p.surface_base
+                } else {
+                  p.surface_sunken
+                })
+                .child(
+                  button()
+                    .test_id(&format!("split-tab-{idx}"))
+                    .accessibility_label(format!("切换到右侧分屏标签 {disp}"))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .on_press(move || state.select_tab(idx))
+                    .child(
+                      text(disp)
+                        .text_size(px(11.5))
+                        .font_weight(if is_active {
+                          FontWeight::MEDIUM
+                        } else {
+                          FontWeight::NORMAL
+                        })
+                        .truncate()
+                        .text_color(if is_active {
+                          p.text_primary
+                        } else {
+                          p.text_muted
+                        }),
+                    ),
+                )
+                .child(
+                  button()
+                    .test_id(&format!("split-tab-close-{idx}"))
+                    .accessibility_label("关闭右侧分屏标签")
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || state.close_tab(idx))
+                    .child(mica_icons::close_sm(p.text_faint_hex)),
+                ),
+            );
+          }
+          row
+        })),
+    )
+    .child(
+      // 2. Compact 38px pane toolbar (title + sync badge + edit/swap/ratio/close)
       view()
         .test_id("split-pane-header")
         .w_full()
-        .h(px(44.0))
+        .h(px(38.0))
         .px_3()
         .flex_row()
         .items_center()
@@ -304,7 +583,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                 }
               })
               .test_id("split-pane-title")
-              .text_size(px(13.0))
+              .text_size(px(12.5))
               .font_weight(FontWeight::MEDIUM)
               .truncate()
               .text_color(move || palette(dark_mode.get()).text_primary),
@@ -337,7 +616,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
               button()
                 .test_id("split-pane-edit-toggle-btn")
                 .accessibility_label("切换右侧分屏快速编辑模式")
-                .h(px(26.0))
+                .h(px(24.0))
                 .px(px(8.0))
                 .rounded(px(6.0))
                 .items_center()
@@ -381,7 +660,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                 button()
                   .test_id("split-pane-swap-btn")
                   .accessibility_label("切换到主栏打开")
-                  .h(px(26.0))
+                  .h(px(24.0))
                   .px(px(8.0))
                   .rounded(px(6.0))
                   .items_center()
@@ -407,7 +686,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                 button()
                   .test_id("split-pane-reset-ratio-btn")
                   .accessibility_label("恢复左右均分宽度")
-                  .h(px(26.0))
+                  .h(px(24.0))
                   .px(px(6.0))
                   .rounded(px(6.0))
                   .items_center()
@@ -429,8 +708,8 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
               button()
                 .test_id("split-pane-close-btn")
                 .accessibility_label("关闭右侧分屏")
-                .w(px(26.0))
-                .h(px(26.0))
+                .w(px(24.0))
+                .h(px(24.0))
                 .rounded(px(6.0))
                 .items_center()
                 .justify_center()
@@ -449,7 +728,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
         ),
     )
     .child(
-      // Scrollable body: rich preview OR live Markdown quick editor
+      // 3. Scrollable body: rich preview (interactive todo toggles) OR live Markdown quick editor
       scroll()
         .flex_1()
         .min_h(px(0.0))
@@ -494,8 +773,8 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                   .text_color(p.text_primary)
                   .on_change(move |next: &str| {
                     let next = next.to_string();
-                    state.markdown.set(next.clone());
                     if let Some(did) = state.doc_id.get_untracked() {
+                      state.update_active_markdown(did, next.clone());
                       save(did, next);
                     }
                   }),
@@ -531,8 +810,9 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                 .text_color(p.text_muted),
             );
           } else {
-            for b in &blocks {
-              col = col.child(render_split_block(b, dark, p));
+            for (bi, b) in blocks.iter().enumerate() {
+              let save_todo = on_save_markdown.clone();
+              col = col.child(render_split_block(b, bi, dark, p, state, save_todo));
             }
           }
           col.into_element()
@@ -540,7 +820,14 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
     )
 }
 
-fn render_split_block(b: &Block, dark: bool, p: MicaPalette) -> AnyElement {
+fn render_split_block(
+  b: &Block,
+  block_idx: usize,
+  dark: bool,
+  p: MicaPalette,
+  state: SplitPaneState,
+  on_save: Rc<dyn Fn(Uuid, String)>,
+) -> AnyElement {
   let indent_px = b
     .data
     .get("indent")
@@ -709,11 +996,32 @@ fn render_split_block(b: &Block, dark: bool, p: MicaPalette) -> AnyElement {
         .w_full()
         .pl(px(indent_px))
         .flex_row()
+        .items_center()
         .gap(px(8.0))
         .child(
-          text(if checked { "☑" } else { "☐" })
-            .text_size(px(14.5))
-            .text_color(if checked { p.accent } else { p.text_muted }),
+          button()
+            .test_id(&format!("split-todo-toggle-{block_idx}"))
+            .accessibility_label("切换右侧分屏待办勾选状态")
+            .w(px(22.0))
+            .h(px(22.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+            .on_press(move || {
+              let cur_md = state.markdown.get_untracked();
+              if let (Some(did), Some(next_md)) = (
+                state.doc_id.get_untracked(),
+                toggle_todo_block_in_markdown(&cur_md, block_idx),
+              ) {
+                state.update_active_markdown(did, next_md.clone());
+                on_save(did, next_md);
+              }
+            })
+            .child(
+              text(if checked { "☑" } else { "☐" })
+                .text_size(px(14.5))
+                .text_color(if checked { p.accent } else { p.text_muted }),
+            ),
         )
         .child(
           text(b.text.clone())
@@ -927,7 +1235,8 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
 }
 
 /// Center workspace container that wraps `primary_pane` and dynamically mounts
-/// the draggable vertical splitter + right split pane when open on wide screens.
+/// the draggable vertical splitter, right multi-tab split pane, and translucent
+/// drag-a-tab-to-split right-half drop overlay.
 #[allow(clippy::too_many_arguments)]
 pub fn render_split_container(
   state: SplitPaneState,
@@ -942,6 +1251,7 @@ pub fn render_split_container(
   let v_div = vault.clone();
   view()
     .test_id("split-workspace-container")
+    .relative()
     .flex_1()
     .flex_row()
     .min_w(px(0.0))
@@ -951,8 +1261,14 @@ pub fn render_split_container(
     .overflow_hidden()
     .on_layout(move |bounds: &Bounds<Points>| {
       let w = bounds.size.width.0;
+      let ox = bounds.origin.x.0;
+      let oy = bounds.origin.y.0;
       if w > 0.0 && (state.content_width.get_untracked() - w).abs() > 1.0 {
         state.content_width.set(w);
+      }
+      let prev_o = state.content_origin.get_untracked();
+      if (prev_o.0 - ox).abs() > 1.0 || (prev_o.1 - oy).abs() > 1.0 {
+        state.content_origin.set((ox, oy));
       }
     })
     .child(
@@ -1008,6 +1324,70 @@ pub fn render_split_container(
           }))
       },
     ))
+    .child(when(
+      move || state.drag_tab.get().is_some() && !is_narrow.get(),
+      move || {
+        view()
+          .test_id("split-tab-drop-zone")
+          .absolute()
+          .top(px(8.0))
+          .bottom(px(8.0))
+          .right(px(8.0))
+          .w(move || px((state.content_width.get() * 0.48).max(220.0)))
+          .z_index(45)
+          .rounded(px(12.0))
+          .border_1()
+          .border_color(move || {
+            let p = palette(dark_mode.get());
+            if state.drag_over_right.get() {
+              p.accent
+            } else {
+              p.border_normal
+            }
+          })
+          .bg(move || {
+            let p = palette(dark_mode.get());
+            if state.drag_over_right.get() {
+              p.accent_soft
+            } else {
+              p.surface_overlay
+            }
+          })
+          .items_center()
+          .justify_center()
+          .pointer_events(PointerEvents::None)
+          .child(
+            text(move || {
+              let title = state
+                .drag_tab
+                .get()
+                .map(|(_, t)| {
+                  if t.trim().is_empty() {
+                    "新页面".to_string()
+                  } else {
+                    t
+                  }
+                })
+                .unwrap_or_default();
+              if state.drag_over_right.get() {
+                format!("◫ 松手在右侧分屏打开「{title}」")
+              } else {
+                format!("拖到此处在右侧分屏打开「{title}」")
+              }
+            })
+            .text_size(px(14.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || {
+              let p = palette(dark_mode.get());
+              if state.drag_over_right.get() {
+                p.accent
+              } else {
+                p.text_muted
+              }
+            }),
+          )
+      },
+    ))
 }
 
 #[cfg(test)]
@@ -1021,5 +1401,28 @@ mod tests {
     assert_eq!(clamp_split_ratio(0.95), SPLIT_RATIO_MAX);
     assert!((split_ratio_from_drag(0.5, 100.0, 1000.0) - 0.6).abs() < 1e-4);
     assert_eq!(split_ratio_from_drag(0.5, -500.0, 1000.0), SPLIT_RATIO_MIN);
+  }
+
+  #[test]
+  fn split_drop_zone_and_todo_toggle_roundtrip() {
+    assert!(!is_pointer_in_split_drop_zone(
+      400.0,
+      200.0,
+      (280.0, 34.0),
+      1000.0
+    ));
+    assert!(is_pointer_in_split_drop_zone(
+      800.0,
+      200.0,
+      (280.0, 34.0),
+      1000.0
+    ));
+
+    let md = "# 计划\n\n- [ ] 写单测\n- [x] 写代码\n";
+    let toggled = toggle_todo_block_in_markdown(md, 1).expect("todo block toggled");
+    assert!(toggled.contains("[x] 写单测"));
+    let toggled_back = toggle_todo_block_in_markdown(&toggled, 1).expect("todo toggled back");
+    assert!(toggled_back.contains("[ ] 写单测"));
+    assert!(toggle_todo_block_in_markdown(md, 0).is_none());
   }
 }

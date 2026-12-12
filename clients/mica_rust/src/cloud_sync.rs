@@ -973,6 +973,95 @@ impl CloudSessionHandles {
     }
   }
 
+  /// Phase 3: Automatically register this user's hybrid `X25519 + ML-KEM-768`
+  /// public identity key (`PUT /api/e2ee/identity`) and attempt zero-touch
+  /// member-wrap unlock (`GET /api/workspaces/{ws}/e2ee/my-wraps`) for every
+  /// locked `e2ee_v1` workspace so invited collaborators never need the owner's
+  /// recovery code.
+  pub(crate) fn ensure_e2ee_identity_and_auto_unlock(
+    &self,
+    cache_origin: String,
+    account_id_str: String,
+    locked_e2ee_ws_ids: Vec<(Uuid, String)>,
+  ) {
+    let Ok(user_id) = Uuid::parse_str(account_id_str.trim()) else {
+      return;
+    };
+    let Ok((identity_kp, reg_req)) = self
+      .e2ee_state
+      .key_manager
+      .ensure_member_identity(&cache_origin, user_id)
+    else {
+      return;
+    };
+    let mut conn = self.cloud_connector.borrow().clone();
+    let claim = conn.claims().capture();
+    let shared_conn = self.cloud_connector.clone();
+    let h = self.clone();
+    self.app_owner.run(move || {
+      spawn(async move {
+        let _ = with_auto_refresh(&mut conn, move |c| {
+          let r = reg_req.clone();
+          async move { c.register_e2ee_identity(&r).await }
+        })
+        .await;
+        if !shared_conn.borrow().claims().is_current(&claim) {
+          return;
+        }
+        let is_web = h.e2ee_state.is_web_client.get_untracked();
+        let persist = !is_web && h.e2ee_state.remember_on_device.get_untracked();
+        for (ws_id, enc_name_b64) in locked_e2ee_ws_ids {
+          if h.e2ee_state.key_manager.is_unlocked(&cache_origin, ws_id) {
+            continue;
+          }
+          if is_web
+            && h
+              .e2ee_state
+              .workspace_meta(ws_id)
+              .is_some_and(|m| !m.allow_web_unlock)
+          {
+            continue;
+          }
+          let wraps_res = with_auto_refresh(&mut conn, move |c| async move {
+            c.get_my_e2ee_wraps(ws_id).await
+          })
+          .await;
+          if !shared_conn.borrow().claims().is_current(&claim) {
+            return;
+          }
+          if let Ok((wraps, _)) = wraps_res
+            && !wraps.wraps.is_empty()
+            && h
+              .e2ee_state
+              .key_manager
+              .unlock_with_member_wraps(&cache_origin, user_id, &identity_kp, &wraps, persist)
+              .is_ok()
+          {
+            h.e2ee_state.bump_rev();
+            let dec_name = if !enc_name_b64.is_empty() {
+              h.e2ee_state
+                .key_manager
+                .decrypt_workspace_name(&cache_origin, ws_id, &enc_name_b64)
+                .unwrap_or_else(|_| "加密工作区".to_string())
+            } else {
+              "加密工作区".to_string()
+            };
+            h.workspaces.update(|list| {
+              if let Some(entry) = list.iter_mut().find(|e| e.id == ws_id) {
+                entry.name = dec_name.clone();
+              }
+            });
+            if h.active_origin.get_untracked() == cache_origin
+              && h.active_workspace_id.get_untracked() == ws_id
+            {
+              h.refresh_after_e2ee_unlock(cache_origin.clone(), ws_id, dec_name);
+            }
+          }
+        }
+      });
+    });
+  }
+
   /// Re-hydrate decrypted sidebar views and reopen the active workspace after a
   /// locked `e2ee_v1` workspace unlocks via recovery code or hybrid pairing.
   pub(crate) fn refresh_after_e2ee_unlock(&self, origin: String, ws_id: Uuid, ws_name: String) {
@@ -1362,6 +1451,23 @@ impl CloudSessionHandles {
     self.active_folder_name.set(fname);
     self.root_focused.set(false);
     self.focused_nav_id.set(opening_page.map(|p| p.id));
+
+    if is_cloud
+      && self.is_cloud_signed_in.get_untracked()
+      && !ws_id.is_nil()
+      && self.e2ee_state.is_workspace_locked(&origin, ws_id)
+    {
+      let enc_name = self
+        .e2ee_state
+        .workspace_meta(ws_id)
+        .map(|m| m.encrypted_name_b64)
+        .unwrap_or_default();
+      self.ensure_e2ee_identity_and_auto_unlock(
+        origin.clone(),
+        self.account_id.get_untracked(),
+        vec![(ws_id, enc_name)],
+      );
+    }
 
     if let Some(page) = opening_page {
       let doc_id = page.object_id;
@@ -1953,6 +2059,7 @@ impl CloudSessionHandles {
       .replace_origin_workspaces(&cache_origin, &ws_pairs);
 
     let mut ws_entries: Vec<WorkspaceEntry> = Vec::with_capacity(payload.workspaces.len());
+    let mut locked_e2ee_ws: Vec<(Uuid, String)> = Vec::new();
     for w in &payload.workspaces {
       let mut display_name = w.name.clone();
       if w.is_encrypted() {
@@ -1976,6 +2083,8 @@ impl CloudSessionHandles {
               .decrypt_workspace_name(&cache_origin, w.id, &enc_name)
         {
           display_name = dec;
+        } else if !self.e2ee_state.key_manager.is_unlocked(&cache_origin, w.id) {
+          locked_e2ee_ws.push((w.id, enc_name));
         }
       }
       ws_entries.push(WorkspaceEntry {
@@ -1989,6 +2098,11 @@ impl CloudSessionHandles {
     cache_workspace_writers(&self.vault, &cache_origin, &ws_entries);
     let ws_count = ws_entries.len();
     self.workspaces.set(ws_entries.clone());
+    self.ensure_e2ee_identity_and_auto_unlock(
+      cache_origin.clone(),
+      self.account_id.get_untracked(),
+      locked_e2ee_ws,
+    );
 
     if let Some(ws_id) = payload.active_workspace_id {
       let ws_name = ws_entries

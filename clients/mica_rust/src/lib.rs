@@ -3564,6 +3564,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           on_nav_forward: on_nav_forward.clone(),
           on_select_tab: sel_for_tabs.clone(),
           on_close_tab: close_tab_ui.clone(),
+          split_pane,
+          on_open_in_split: split_handlers.on_open_in_split.clone(),
         })
       }
     }))

@@ -2468,9 +2468,11 @@ fn regression_split_view_open_toggle_swap_and_close() {
     "split pane must start closed by default"
   );
 
-  // 1. Click header split-view toggle button -> opens right split pane showing current doc with `同步对照` badge.
+  // 1. Click header split-view toggle button -> opens right split pane with independent tab strip & `同步对照` badge.
   app.press("id:toggle-split-pane-btn").unwrap();
   app.wait_for("id:split-right-pane").unwrap();
+  app.wait_for("id:split-pane-tab-strip").unwrap();
+  app.wait_for("id:split-tab-0").unwrap();
   app.wait_for("id:split-view-divider").unwrap();
   app.wait_for("id:split-pane-same-doc-badge").unwrap();
 
@@ -2480,13 +2482,27 @@ fn regression_split_view_open_toggle_swap_and_close() {
   app.press("id:split-pane-edit-toggle-btn").unwrap();
   app.wait_for("id:split-pane-preview-body").unwrap();
 
-  // 3. Close split pane -> cleanly collapses back to single-pane mode.
-  app.press("id:split-pane-close-btn").unwrap();
+  // 3. Create a second page and open it via top-tab context menu -> right pane now holds 2 independent tabs!
+  app.press("id:new-page-btn").unwrap();
+  app.settle();
+  // Right pane still open with tab 0; right-click top tab 0 -> `在右侧分屏打开` appends tab 1 in right pane.
+  app.right_click("id:doc-tab-0").unwrap();
+  app.wait_for("id:doc-tab-ctx-menu").unwrap();
+  app.press("id:doc-tab-ctx-split").unwrap();
+  app.wait_for("id:split-tab-1").unwrap();
+
+  // Close tab 1 -> split pane stays open with tab 0; close last tab 0 -> cleanly collapses back to single-pane!
+  app.press("id:split-tab-close-1").unwrap();
+  app
+    .wait_for_gone("id:split-tab-1", Duration::from_millis(600))
+    .unwrap();
+  app.wait_for("id:split-tab-0").unwrap();
+  app.press("id:split-tab-close-0").unwrap();
   app
     .wait_for_gone("id:split-right-pane", Duration::from_millis(600))
     .unwrap();
 
-  // 4. `Ctrl+\` re-opens split pane cleanly.
+  // 4. `Ctrl+\` re-opens split pane cleanly and closes it again.
   app.press_key("ctrl+\\").unwrap();
   app.wait_for("id:split-right-pane").unwrap();
   app.press_key("ctrl+\\").unwrap();

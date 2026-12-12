@@ -19,7 +19,8 @@ use mica_api_types::{
   e2ee::{
     ApprovePairingRequest, CreateE2eeWorkspaceRequest, E2eeFileBlockMeta, E2eeMemberWrapPayload,
     E2eeMyWrapsResponse, E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest, PairingRecord,
-    RotateE2eeEpochRequest, StartPairingRequest, UpdateE2eeWorkspaceRequest,
+    RegisterE2eeIdentityRequest, RotateE2eeEpochRequest, StartPairingRequest,
+    UpdateE2eeWorkspaceRequest,
   },
 };
 use mica_core::MicaDoc;
@@ -30,6 +31,11 @@ use mica_crypto::{
   approve_pairing as crypto_approve_pairing, compute_sas_code, decrypt_file_bytes,
   encrypt_file_bytes, peek_envelope_epoch, prepare_epoch_rotation, unwrap_wmk_with_recovery,
   wrap_wmk_for_member, wrap_wmk_with_recovery,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use mica_crypto::{
+  MemberIdentitySecretBytes,
+  envelope::{aad_member_wrap, decrypt_envelope, encrypt_envelope},
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -205,10 +211,16 @@ impl UnlockedEntry {
   }
 }
 
-/// Thread-safe manager holding unlocked `WorkspaceMasterKey` instances in memory.
+const IDENTITY_SEAL_ORIGIN_PREFIX: &str = "identity-seal:";
+
+type MemberIdentityCache = Arc<Mutex<HashMap<(String, Uuid), Arc<MemberIdentityKeypair>>>>;
+
+/// Thread-safe manager holding unlocked `WorkspaceMasterKey` instances and
+/// per-user hybrid `X25519 + ML-KEM-768` member identity keypairs in memory.
 #[derive(Clone)]
 pub struct E2eeKeyManager {
   keys: Arc<Mutex<HashMap<(String, Uuid), UnlockedEntry>>>,
+  identities: MemberIdentityCache,
   persistence: Arc<dyn KeyPersistence>,
 }
 
@@ -243,6 +255,9 @@ impl E2eeKeyManager {
   pub fn with_persistence(persistence: Arc<dyn KeyPersistence>) -> Self {
     let mut map = HashMap::new();
     for item in persistence.load_all() {
+      if item.origin.starts_with(IDENTITY_SEAL_ORIGIN_PREFIX) {
+        continue;
+      }
       if let Ok(bytes) = STANDARD.decode(item.wmk_b64.trim())
         && bytes.len() == 32
       {
@@ -256,8 +271,148 @@ impl E2eeKeyManager {
     }
     Self {
       keys: Arc::new(Mutex::new(map)),
+      identities: Arc::new(Mutex::new(HashMap::new())),
       persistence,
     }
+  }
+
+  /// Load an existing per-user hybrid `X25519 + ML-KEM-768` identity keypair
+  /// for `(origin, user_id)` (from memory or OS-keychain-sealed storage on
+  /// Desktop), or generate and seal a fresh one, returning both the keypair and
+  /// the public [`RegisterE2eeIdentityRequest`] ready for `PUT /api/e2ee/identity`.
+  pub fn ensure_member_identity(
+    &self,
+    origin: &str,
+    user_id: Uuid,
+  ) -> Result<(Arc<MemberIdentityKeypair>, RegisterE2eeIdentityRequest), E2eeClientError> {
+    if let Some(existing) = self.get_member_identity(origin, user_id) {
+      let req = identity_to_register_request(&existing);
+      return Ok((existing, req));
+    }
+    let fresh = Arc::new(MemberIdentityKeypair::generate());
+    let _ = self.persist_member_identity(origin, user_id, &fresh);
+    {
+      let mut guard = self.identities.lock().unwrap_or_else(|e| e.into_inner());
+      guard.insert((origin.to_string(), user_id), fresh.clone());
+    }
+    let req = identity_to_register_request(&fresh);
+    Ok((fresh, req))
+  }
+
+  /// Retrieve the cached or OS-keychain-sealed member identity keypair for
+  /// `(origin, user_id)` if already created on this device.
+  pub fn get_member_identity(
+    &self,
+    origin: &str,
+    user_id: Uuid,
+  ) -> Option<Arc<MemberIdentityKeypair>> {
+    {
+      let guard = self.identities.lock().unwrap_or_else(|e| e.into_inner());
+      if let Some(kp) = guard.get(&(origin.to_string(), user_id)) {
+        return Some(kp.clone());
+      }
+    }
+    if let Some(kp) = self.load_persisted_member_identity(origin, user_id) {
+      let arc = Arc::new(kp);
+      let mut guard = self.identities.lock().unwrap_or_else(|e| e.into_inner());
+      guard.insert((origin.to_string(), user_id), arc.clone());
+      return Some(arc);
+    }
+    None
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  fn sealed_identity_path(origin: &str, user_id: Uuid) -> Option<std::path::PathBuf> {
+    let hash = crate::net::sha256_hex(origin.as_bytes());
+    let short = &hash[..16];
+    dirs_next::data_local_dir().map(|d| {
+      d.join("mica")
+        .join(format!("e2ee_identity_{short}_{user_id}.sealed"))
+    })
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  fn persist_member_identity(
+    &self,
+    origin: &str,
+    user_id: Uuid,
+    kp: &MemberIdentityKeypair,
+  ) -> Result<(), String> {
+    if self.persistence.backend_label() == "仅内存" {
+      return Ok(());
+    }
+    let Some(path) = Self::sealed_identity_path(origin, user_id) else {
+      return Ok(());
+    };
+    let seal_origin = format!("{IDENTITY_SEAL_ORIGIN_PREFIX}{origin}");
+    let seal_key = WorkspaceMasterKey::generate();
+    self.persistence.save_entry(&StoredKeyEntry {
+      origin: seal_origin,
+      workspace_id: user_id,
+      key_epoch: 1,
+      wmk_b64: STANDARD.encode(seal_key.as_bytes()),
+    })?;
+    let plain = serde_json::to_vec(&kp.to_secret_bytes()).map_err(|e| e.to_string())?;
+    let aad = aad_member_wrap(Uuid::nil(), user_id, 1);
+    let env = encrypt_envelope(seal_key.as_bytes(), 1, &plain, &aad).map_err(|e| e.to_string())?;
+    if let Some(parent) = path.parent() {
+      std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, env).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+  }
+
+  #[cfg(target_arch = "wasm32")]
+  fn persist_member_identity(
+    &self,
+    _origin: &str,
+    _user_id: Uuid,
+    _kp: &MemberIdentityKeypair,
+  ) -> Result<(), String> {
+    Ok(())
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  fn load_persisted_member_identity(
+    &self,
+    origin: &str,
+    user_id: Uuid,
+  ) -> Option<MemberIdentityKeypair> {
+    if self.persistence.backend_label() == "仅内存" {
+      return None;
+    }
+    let path = Self::sealed_identity_path(origin, user_id)?;
+    let env = std::fs::read(&path).ok()?;
+    let seal_origin = format!("{IDENTITY_SEAL_ORIGIN_PREFIX}{origin}");
+    let entry = self
+      .persistence
+      .load_all()
+      .into_iter()
+      .find(|e| e.origin == seal_origin && e.workspace_id == user_id)?;
+    let key_bytes = STANDARD.decode(entry.wmk_b64.trim()).ok()?;
+    if key_bytes.len() != 32 {
+      return None;
+    }
+    let mut raw = [0u8; 32];
+    raw.copy_from_slice(&key_bytes);
+    let aad = aad_member_wrap(Uuid::nil(), user_id, 1);
+    let plain = decrypt_envelope(&raw, 1, &env, &aad).ok()?;
+    let secret: MemberIdentitySecretBytes = serde_json::from_slice(&plain).ok()?;
+    MemberIdentityKeypair::from_secret_bytes(&secret).ok()
+  }
+
+  #[cfg(target_arch = "wasm32")]
+  fn load_persisted_member_identity(
+    &self,
+    _origin: &str,
+    _user_id: Uuid,
+  ) -> Option<MemberIdentityKeypair> {
+    None
   }
 
   pub fn is_unlocked(&self, origin: &str, workspace_id: Uuid) -> bool {
@@ -554,6 +709,10 @@ impl E2eeKeyManager {
     {
       let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
       guard.retain(|(o, _), _| o != origin);
+    }
+    {
+      let mut id_guard = self.identities.lock().unwrap_or_else(|e| e.into_inner());
+      id_guard.retain(|(o, _), _| o != origin);
     }
     if forget_persisted {
       let _ = self.persistence.remove_origin(origin);
@@ -1029,6 +1188,16 @@ impl E2eeKeyManager {
 }
 
 // ── Ciphertext-Only Local SQLite Vault Bridge ────────────────────────────────
+
+/// Build a public-only [`RegisterE2eeIdentityRequest`] from a member identity keypair.
+fn identity_to_register_request(kp: &MemberIdentityKeypair) -> RegisterE2eeIdentityRequest {
+  RegisterE2eeIdentityRequest {
+    pk_x25519_b64: STANDARD.encode(&kp.public_bundle().pk_x25519),
+    pk_mlkem_b64: STANDARD.encode(&kp.public_bundle().pk_mlkem768),
+    encrypted_sk_b64: None,
+    kdf_params: None,
+  }
+}
 
 /// Persists `e2ee_v1` workspace views and documents into local `VaultStore`
 /// (`store.db`) strictly as `MCE1` ciphertext — zero plaintext ever touches disk.
@@ -1789,5 +1958,42 @@ mod tests {
       .unwrap();
     assert_eq!(m1.name, "Epoch1 机密页");
     assert_eq!(m2.name, "Epoch2 机密页");
+  }
+
+  #[test]
+  fn ensure_member_identity_caches_and_reloads_sealed_identity_cleanly() {
+    let origin = format!("https://identity-test-{}.mica.local", Uuid::new_v4());
+    let uid = Uuid::new_v4();
+
+    // 1. In-memory manager generates & caches deterministically within a session.
+    let mem_km = E2eeKeyManager::in_memory();
+    let (kp1, req1) = mem_km.ensure_member_identity(&origin, uid).unwrap();
+    let (kp2, req2) = mem_km.ensure_member_identity(&origin, uid).unwrap();
+    assert_eq!(kp1.public_bundle(), kp2.public_bundle());
+    assert_eq!(req1, req2);
+
+    // 2. File/keychain-backed manager seals identity private key under OS-keychain seal key
+    //    and reloads the exact same hybrid public bundle after a simulated restart!
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let tmp = std::env::temp_dir().join(format!("mica-id-store-{}.json", Uuid::new_v4()));
+      let p1 = Arc::new(DesktopFileKeyPersistence::new(tmp.clone()));
+      let km_a = E2eeKeyManager::with_persistence(p1);
+      let (id_a, req_a) = km_a.ensure_member_identity(&origin, uid).unwrap();
+
+      let p2 = Arc::new(DesktopFileKeyPersistence::new(tmp.clone()));
+      let km_b = E2eeKeyManager::with_persistence(p2);
+      // Synthetic `identity-seal:` entry must NOT be misread as an unlocked workspace key!
+      assert!(!km_b.is_unlocked(&origin, uid));
+      let (id_b, req_b) = km_b.ensure_member_identity(&origin, uid).unwrap();
+      assert_eq!(id_a.public_bundle(), id_b.public_bundle());
+      assert_eq!(req_a, req_b);
+
+      // Cleanup temp files
+      let _ = std::fs::remove_file(&tmp);
+      if let Some(sealed) = E2eeKeyManager::sealed_identity_path(&origin, uid) {
+        let _ = std::fs::remove_file(sealed);
+      }
+    }
   }
 }

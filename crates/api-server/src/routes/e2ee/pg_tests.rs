@@ -624,3 +624,304 @@ async fn e2ee_pg_migration_0044_multi_member_wraps_and_removal_rotation_trigger(
       .unwrap();
   }
 }
+
+#[tokio::test]
+async fn e2ee_pg_two_account_full_collab_unlock_and_revocation_rotation() {
+  use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, header::AUTHORIZATION},
+  };
+  use mica_api_types::e2ee::{
+    CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest, E2eeMemberWrapPayload,
+    GrantE2eeMemberWrapRequest, RegisterE2eeIdentityRequest, RotateE2eeEpochRequest,
+  };
+  use mica_app_core::AppState;
+  use mica_crypto::{
+    MemberIdentityKeypair, MemberKeyWrap, MemberPublicKeyBundle, prepare_epoch_rotation,
+    wrap_wmk_for_member,
+  };
+  use mica_infra::{Environment, LogMailer};
+
+  const JWT_SECRET: &str = "e2ee-two-account-pg-test-secret";
+
+  let Some(url) = mica_infra::test_database_url() else {
+    return;
+  };
+  let db = sqlx::PgPool::connect(&url).await.unwrap();
+  mica_infra::run_migrations(&db).await.unwrap();
+
+  let mut config = mica_infra::AppConfig::from_env().unwrap();
+  config.jwt_secret = JWT_SECRET.into();
+  config.environment = Environment::Test;
+  let state = AppState::new(config, db.clone(), std::sync::Arc::new(LogMailer));
+
+  let bearer = |user: Uuid| -> HeaderMap {
+    #[derive(serde::Serialize)]
+    struct Claims {
+      sub: String,
+      exp: usize,
+    }
+    let token = jsonwebtoken::encode(
+      &jsonwebtoken::Header::default(),
+      &Claims {
+        sub: user.to_string(),
+        exp: (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp() as usize,
+      },
+      &jsonwebtoken::EncodingKey::from_secret(JWT_SECRET.as_bytes()),
+    )
+    .unwrap();
+    let mut h = HeaderMap::new();
+    h.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+    h
+  };
+
+  let alice = setup_user(&db).await;
+  let bob = setup_user(&db).await;
+  let alice_kp = MemberIdentityKeypair::generate();
+  let bob_kp = MemberIdentityKeypair::generate();
+
+  // 1. Both Alice (owner) and Bob (collaborator) register their hybrid X25519+ML-KEM-768 identities.
+  for (uid, kp) in [(alice, &alice_kp), (bob, &bob_kp)] {
+    let Json(id_resp) = super::register_identity(
+      State(state.clone()),
+      bearer(uid),
+      Json(RegisterE2eeIdentityRequest {
+        pk_x25519_b64: STANDARD.encode(&kp.public_bundle().pk_x25519),
+        pk_mlkem_b64: STANDARD.encode(&kp.public_bundle().pk_mlkem768),
+        encrypted_sk_b64: None,
+        kdf_params: None,
+      }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(id_resp.user_id, uid);
+  }
+
+  // 2. Alice creates an `e2ee_v1` workspace via REST `create_workspace`.
+  let ws_id = Uuid::new_v4();
+  let wmk1 = WorkspaceMasterKey::generate();
+  let kdf = RecoveryKdfParams::fast_for_test();
+  let recovery1 = RecoveryCode::generate();
+  let enc_name1 = wmk1
+    .encrypt_workspace_name(ws_id, 1, "双人加密研发库")
+    .unwrap();
+  let wrap1 = wrap_wmk_with_recovery(&wmk1, ws_id, 1, &recovery1, &kdf).unwrap();
+  let Json(created) = super::create_workspace(
+    State(state.clone()),
+    bearer(alice),
+    Json(CreateE2eeWorkspaceRequest {
+      workspace_id: ws_id,
+      encrypted_name_b64: STANDARD.encode(&enc_name1),
+      kcv_b64: STANDARD.encode(wmk1.kcv(ws_id)),
+      recovery_wrap_b64: STANDARD.encode(&wrap1),
+      recovery_kdf: serde_json::to_value(&kdf).unwrap(),
+      allow_web_unlock: true,
+    }),
+  )
+  .await
+  .unwrap();
+  assert_eq!(created.workspace.id, ws_id);
+  assert_eq!(created.workspace.e2ee_key_epoch, Some(1));
+
+  // Create a document row in the workspace for encrypted version checkpoint tests.
+  let doc_id = Uuid::new_v4();
+  sqlx::query(
+    "INSERT INTO documents(id, workspace_id, root_block_id, created_by) VALUES($1, $2, 'root', $3)",
+  )
+  .bind(doc_id)
+  .bind(ws_id)
+  .bind(alice)
+  .execute(&db)
+  .await
+  .unwrap();
+
+  // 3. Bob joins the workspace as `editor`. Alice lists E2EE members, sees Bob needs a wrap,
+  //    wraps WMK1 to Bob's public key, and uploads via `grant_member_wrap`.
+  sqlx::query(
+    "INSERT INTO workspace_members(workspace_id, user_id, role, position) VALUES($1, $2, 'editor', '0000000020')",
+  )
+  .bind(ws_id)
+  .bind(bob)
+  .execute(&db)
+  .await
+  .unwrap();
+
+  let Json(members_before) =
+    super::list_e2ee_members(State(state.clone()), bearer(alice), Path(ws_id))
+      .await
+      .unwrap();
+  assert_eq!(members_before.key_epoch, 1);
+  let bob_status = members_before
+    .members
+    .iter()
+    .find(|m| m.user_id == bob)
+    .unwrap();
+  assert!(bob_status.has_identity_key);
+  assert!(!bob_status.has_current_epoch_wrap);
+
+  let bob_pub = MemberPublicKeyBundle {
+    pk_x25519: STANDARD
+      .decode(bob_status.pk_x25519_b64.as_deref().unwrap())
+      .unwrap(),
+    pk_mlkem768: STANDARD
+      .decode(bob_status.pk_mlkem_b64.as_deref().unwrap())
+      .unwrap(),
+  };
+  let bob_wrap1 = wrap_wmk_for_member(ws_id, bob, 1, &wmk1, &bob_pub).unwrap();
+  let Json(granted) = super::grant_member_wrap(
+    State(state.clone()),
+    bearer(alice),
+    Path((ws_id, bob)),
+    Json(GrantE2eeMemberWrapRequest {
+      key_epoch: 1,
+      ephemeral_pk_x25519_b64: STANDARD.encode(&bob_wrap1.ephemeral_pk_x25519),
+      ct_kem_b64: STANDARD.encode(&bob_wrap1.ct_mlkem768),
+      wrapped_wmk_b64: STANDARD.encode(&bob_wrap1.wrapped_wmk),
+    }),
+  )
+  .await
+  .unwrap();
+  assert_eq!(granted.key_epoch, 1);
+
+  // 4. Bob calls `get_my_wraps` (WITHOUT knowing Alice's recovery code!), unwraps WMK1 locally,
+  //    decrypts the workspace name, and writes an encrypted version checkpoint!
+  let Json(bob_wraps) = super::get_my_wraps(State(state.clone()), bearer(bob), Path(ws_id))
+    .await
+    .unwrap();
+  assert_eq!(bob_wraps.current_epoch, 1);
+  assert_eq!(bob_wraps.wraps.len(), 1);
+  let kcv1 = STANDARD.decode(&bob_wraps.kcv_b64).unwrap();
+  let rec1 = &bob_wraps.wraps[0];
+  let bob_wmk1 = bob_kp
+    .unwrap_wmk_for_member(
+      ws_id,
+      bob,
+      1,
+      Some(&kcv1),
+      &MemberKeyWrap {
+        ephemeral_pk_x25519: STANDARD.decode(&rec1.ephemeral_pk_x25519_b64).unwrap(),
+        ct_mlkem768: STANDARD.decode(&rec1.ct_kem_b64).unwrap(),
+        wrapped_wmk: STANDARD.decode(&rec1.wrapped_wmk_b64).unwrap(),
+      },
+    )
+    .unwrap();
+  assert_eq!(
+    bob_wmk1
+      .decrypt_workspace_name(ws_id, 1, &enc_name1)
+      .unwrap(),
+    "双人加密研发库"
+  );
+
+  let ver1_id = Uuid::new_v4();
+  let ver1_ct = bob_wmk1
+    .encrypt_doc_version(
+      ws_id,
+      doc_id,
+      ver1_id,
+      1,
+      b"bob epoch 1 encrypted checkpoint",
+    )
+    .unwrap();
+  let Json(ver_saved) = super::create_version(
+    State(state.clone()),
+    bearer(bob),
+    Path((ws_id, doc_id)),
+    Json(CreateE2eeVersionRequest {
+      version_id: ver1_id,
+      key_epoch: 1,
+      is_named: true,
+      encrypted_label_b64: None,
+      ciphertext_b64: STANDARD.encode(&ver1_ct),
+      referenced_file_ids: vec![],
+    }),
+  )
+  .await
+  .unwrap();
+  assert_eq!(ver_saved.id, ver1_id);
+
+  // 5. Alice revokes Bob via atomic `rotate_epoch` (Epoch 1 -> 2, wrapping WMK2 for Alice only).
+  let rot = prepare_epoch_rotation(
+    ws_id,
+    2,
+    "双人加密研发库-轮换后",
+    &RecoveryCode::generate(),
+    RecoveryKdfParams::fast_for_test(),
+    &[(alice, alice_kp.public_bundle().clone())],
+  )
+  .unwrap();
+  let alice_wrap2 = &rot.member_wraps[0].1;
+  let Json(rot_resp) = super::rotate_epoch(
+    State(state.clone()),
+    bearer(alice),
+    Path(ws_id),
+    Json(RotateE2eeEpochRequest {
+      expected_current_epoch: 1,
+      revoke_user_id: Some(bob),
+      new_kcv_b64: STANDARD.encode(rot.new_kcv),
+      new_encrypted_name_b64: STANDARD.encode(&rot.new_encrypted_name),
+      new_recovery_wrap_b64: STANDARD.encode(&rot.new_recovery_wrap),
+      new_recovery_kdf: serde_json::to_value(&rot.new_recovery_kdf).unwrap(),
+      member_wraps: vec![E2eeMemberWrapPayload {
+        user_id: alice,
+        ephemeral_pk_x25519_b64: STANDARD.encode(&alice_wrap2.ephemeral_pk_x25519),
+        ct_kem_b64: STANDARD.encode(&alice_wrap2.ct_mlkem768),
+        wrapped_wmk_b64: STANDARD.encode(&alice_wrap2.wrapped_wmk),
+      }],
+    }),
+  )
+  .await
+  .unwrap();
+  assert_eq!(rot_resp.new_epoch, 2);
+  assert_eq!(rot_resp.revoked_user_id, Some(bob));
+  assert_eq!(rot_resp.wrapped_members, 1);
+  assert!(!rot_resp.rotation_required);
+
+  // 6. Verify revoked Bob is rejected by ALL workspace E2EE endpoints AND cannot decrypt Epoch 2!
+  assert!(
+    super::get_my_wraps(State(state.clone()), bearer(bob), Path(ws_id))
+      .await
+      .is_err()
+  );
+  assert!(
+    super::get_key_info(State(state.clone()), bearer(bob), Path(ws_id))
+      .await
+      .is_err()
+  );
+  assert!(
+    super::list_versions(State(state.clone()), bearer(bob), Path((ws_id, doc_id)))
+      .await
+      .is_err()
+  );
+  let ver2_id = Uuid::new_v4();
+  let ver2_ct = rot
+    .new_wmk
+    .encrypt_doc_version(
+      ws_id,
+      doc_id,
+      ver2_id,
+      2,
+      b"alice epoch 2 post-revocation secret",
+    )
+    .unwrap();
+  assert!(
+    bob_wmk1
+      .decrypt_doc_version(ws_id, doc_id, ver2_id, 2, &ver2_ct)
+      .is_err(),
+    "revoked collaborator's WMK1 must fail cryptographically on Epoch 2 data"
+  );
+
+  // Cleanup
+  sqlx::query("DELETE FROM workspaces WHERE id = $1")
+    .bind(ws_id)
+    .execute(&db)
+    .await
+    .unwrap();
+  for uid in [alice, bob] {
+    sqlx::query("DELETE FROM users WHERE id = $1")
+      .bind(uid)
+      .execute(&db)
+      .await
+      .unwrap();
+  }
+}
