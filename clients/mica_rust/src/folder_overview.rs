@@ -21,7 +21,7 @@ pub(crate) fn overview_items_with_previews(
   vault: &VaultStore,
   cache: &mut DocPreviewCache,
 ) -> Vec<OverviewItem> {
-  let rows = tree.all_live_rows();
+  let rows = tree.all_live_rows_sorted();
   let now = Utc::now();
   let mut load_for = |view_id: Uuid, object_id: Uuid| -> Option<DocThumbPreview> {
     let stamp = tree
@@ -64,6 +64,20 @@ pub(crate) fn overview_items_with_previews(
       } else {
         load_for(r.view_id, r.object_id)
       };
+      let view_meta = tree.get(r.view_id);
+      let updated_label = view_meta
+        .map(|v| crate::settings_view::format_relative_time(v.updated_at, now))
+        .unwrap_or_default();
+      let modified_col_label = view_meta
+        .map(|v| crate::overview_controls::format_overview_datetime(v.updated_at, now))
+        .unwrap_or_else(|| "—".to_string());
+      let created_label = view_meta
+        .map(|v| crate::overview_controls::format_overview_datetime(v.created_at, now))
+        .unwrap_or_else(|| "—".to_string());
+      let visited_label = crate::overview_controls::format_overview_timestamp_ms(
+        tree.last_visited_ms(r.view_id),
+        now,
+      );
       OverviewItem {
         view_id: r.view_id,
         object_id: r.object_id,
@@ -71,10 +85,10 @@ pub(crate) fn overview_items_with_previews(
         icon: r.icon.clone(),
         is_folder: r.is_folder,
         child_count,
-        updated_label: tree
-          .get(r.view_id)
-          .map(|v| crate::settings_view::format_relative_time(v.updated_at, now))
-          .unwrap_or_default(),
+        updated_label,
+        created_label,
+        modified_col_label,
+        visited_label,
         preview_children,
         preview,
       }

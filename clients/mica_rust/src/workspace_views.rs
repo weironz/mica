@@ -11,8 +11,10 @@
 
 use std::rc::Rc;
 
+use mica_client::TreeSortOrder;
 use nsh_base::{button, input};
 use nsh_core::{
+  MouseEvent,
   element::{ImageSrc, Svg, svg},
   geometry::px,
   prelude::*,
@@ -22,6 +24,11 @@ use uuid::Uuid;
 use crate::{
   mica_icons,
   mica_theme::{MicaPalette, palette},
+  overview_controls::{
+    OverviewItemMenuState, overview_item_menu_overlay, overview_multi_column_list,
+    sort_menu_popover, sort_trigger_button,
+  },
+  sidebar::SidebarCallbacks,
 };
 
 const INVITE_ROLES: &[&str] = &["admin", "editor", "viewer"];
@@ -787,6 +794,9 @@ pub struct OverviewItem {
   pub is_folder: bool,
   pub child_count: usize,
   pub updated_label: String,
+  pub created_label: String,
+  pub modified_col_label: String,
+  pub visited_label: String,
   pub preview_children: Vec<OverviewChildPeek>,
   pub preview: Option<mica_client::DocThumbPreview>,
 }
@@ -798,8 +808,9 @@ pub enum OverviewMode {
 }
 
 /// Workspace / folder overview pane with breadcrumb (`全部页面 › Folder`),
-/// `内容` header with Cards / List toggle (`卡片视图` / `列表视图`),
-/// responsive card grid vs dashed-leader directory list, and empty state.
+/// `内容` header with sort menu (`排序`) + Cards / List toggle (`卡片视图` / `列表视图`),
+/// responsive 2D card grid with top-right `⋯` action menu vs multi-column directory list,
+/// and empty state.
 ///
 /// `on_open_item` receives `(id, is_folder)` where `id` is `view_id` for folders
 /// and `object_id` for pages.
@@ -807,20 +818,46 @@ pub enum OverviewMode {
 pub fn overview_pane_view(
   breadcrumb: Signal<Vec<(Option<Uuid>, String)>>,
   items: Signal<Vec<OverviewItem>>,
+  sort_order: Signal<TreeSortOrder>,
   dark_mode: Signal<bool>,
   on_open_item: Rc<dyn Fn(Uuid, bool)>,
   on_nav_folder: Rc<dyn Fn(Option<Uuid>)>,
   on_new_page: Rc<dyn Fn()>,
   on_reorder_current: Rc<dyn Fn(Vec<Uuid>)>,
   on_move_into_folder: Rc<dyn Fn(Uuid, Uuid)>,
+  on_change_sort: Rc<dyn Fn(TreeSortOrder)>,
+  sidebar_cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
   let mode = signal(OverviewMode::Cards);
   let pane_width = signal(960.0_f32);
+  let pane_height = signal(720.0_f32);
+  let pane_origin: Signal<(f32, f32)> = signal((280.0_f32, 36.0_f32));
   let content_width = signal(912.0_f32);
+  let sort_menu_open = signal(false);
+  let item_menu_state: Signal<Option<OverviewItemMenuState>> = signal(None);
+
+  let open_item_menu: Rc<dyn Fn(OverviewItem, f32, f32)> = Rc::new(move |item, page_x, page_y| {
+    sort_menu_open.set(false);
+    let (ox, oy) = pane_origin.get_untracked();
+    item_menu_state.set(Some(OverviewItemMenuState {
+      view_id: item.view_id,
+      object_id: item.object_id,
+      name: item.name,
+      icon: item.icon,
+      is_folder: item.is_folder,
+      x: page_x - ox,
+      y: page_y - oy,
+    }));
+  });
+
+  let manual_sort_enabled = computed(move || sort_order.get().is_manual());
+
   let grid_cb = crate::folder_card_grid::OverviewGridCallbacks {
     on_open_item: on_open_item.clone(),
     on_reorder_current,
     on_move_into_folder,
+    on_open_item_menu: open_item_menu.clone(),
+    manual_sort_enabled,
   };
 
   let is_empty = computed(move || items.get().is_empty());
@@ -829,16 +866,27 @@ pub fn overview_pane_view(
 
   view()
     .test_id("overview-pane")
+    .relative()
     .flex_1()
     .min_h(px(0.0))
     .w_full()
     .bg(move || palette(dark_mode.get()).surface_base)
     .on_layout(move |b: &Bounds<Points>| {
       let w = f32::from(b.size.width).max(260.0);
+      let h = f32::from(b.size.height).max(260.0);
       if (pane_width.get_untracked() - w).abs() > 2.0 {
         pane_width.set(w);
         content_width.set((w - 48.0).max(220.0));
       }
+      if (pane_height.get_untracked() - h).abs() > 2.0 {
+        pane_height.set(h);
+      }
+    })
+    .on_mouse_move(move |e: &MouseEvent| {
+      pane_origin.set((
+        e.page_position.x.0 - e.position.x.0,
+        e.page_position.y.0 - e.position.y.0,
+      ));
     })
     .child(overview_breadcrumb(breadcrumb, dark_mode, on_nav_folder))
     .child(
@@ -848,7 +896,7 @@ pub fn overview_pane_view(
           .px(px(24.0))
           .pb(px(24.0))
           .gap(px(18.0))
-          .child(overview_header(mode, dark_mode))
+          .child(overview_header(mode, sort_order, sort_menu_open, dark_mode))
           .child(when(move || is_empty.get(), {
             let np = on_new_page.clone();
             move || {
@@ -869,18 +917,48 @@ pub fn overview_pane_view(
           }))
           .child(when(move || show_list.get(), {
             let open_cb = on_open_item.clone();
+            let sort_cb = on_change_sort.clone();
+            let menu_cb = open_item_menu.clone();
             move || {
               let open_inner = open_cb.clone();
+              let sort_inner = sort_cb.clone();
+              let menu_inner = menu_cb.clone();
               dynamic(move || {
                 let list = items.get();
+                let cur_sort = sort_order.get();
                 let p = palette(dark_mode.get());
                 let content_w = (pane_width.get() - 48.0).max(220.0);
-                overview_directory_list(list, content_w, dark_mode, p, open_inner.clone())
+                overview_multi_column_list(
+                  list,
+                  content_w,
+                  cur_sort,
+                  dark_mode,
+                  p,
+                  open_inner.clone(),
+                  sort_inner.clone(),
+                  menu_inner.clone(),
+                )
               })
             }
           })),
       ),
     )
+    .child(sort_menu_popover(
+      sort_menu_open,
+      sort_order,
+      dark_mode,
+      None,
+      Some(24.0),
+      84.0,
+      on_change_sort,
+    ))
+    .child(overview_item_menu_overlay(
+      item_menu_state,
+      pane_width,
+      pane_height,
+      dark_mode,
+      sidebar_cb,
+    ))
 }
 
 fn overview_breadcrumb(
@@ -940,7 +1018,12 @@ fn overview_breadcrumb(
     }))
 }
 
-fn overview_header(mode: Signal<OverviewMode>, dark_mode: Signal<bool>) -> impl IntoElement {
+fn overview_header(
+  mode: Signal<OverviewMode>,
+  sort_order: Signal<TreeSortOrder>,
+  sort_menu_open: Signal<bool>,
+  dark_mode: Signal<bool>,
+) -> impl IntoElement {
   view()
     .w_full()
     .flex_row()
@@ -952,44 +1035,56 @@ fn overview_header(mode: Signal<OverviewMode>, dark_mode: Signal<bool>) -> impl 
         .font_weight(FontWeight::MEDIUM)
         .text_color(move || palette(dark_mode.get()).text_muted),
     )
-    .child(dynamic(move || {
-      let p = palette(dark_mode.get());
-      let cur = mode.get();
+    .child(
       view()
-        .p(px(2.0))
         .flex_row()
         .items_center()
-        .gap(px(2.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(p.border_normal)
-        .child(mode_toggle_btn(
-          "overview-mode-cards",
-          "卡片视图",
-          cur == OverviewMode::Cards,
+        .gap(px(8.0))
+        .child(sort_trigger_button(
+          "overview-sort-btn",
+          sort_order,
+          sort_menu_open,
           dark_mode,
-          p,
-          grid_icon(if cur == OverviewMode::Cards {
-            p.text_primary_hex
-          } else {
-            p.text_faint_hex
-          }),
-          move || mode.set(OverviewMode::Cards),
         ))
-        .child(mode_toggle_btn(
-          "overview-mode-list",
-          "列表视图",
-          cur == OverviewMode::List,
-          dark_mode,
-          p,
-          mica_icons::list_bullet(if cur == OverviewMode::List {
-            p.text_primary_hex
-          } else {
-            p.text_faint_hex
-          }),
-          move || mode.set(OverviewMode::List),
-        ))
-    }))
+        .child(dynamic(move || {
+          let p = palette(dark_mode.get());
+          let cur = mode.get();
+          view()
+            .p(px(2.0))
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(p.border_normal)
+            .child(mode_toggle_btn(
+              "overview-mode-cards",
+              "卡片视图",
+              cur == OverviewMode::Cards,
+              dark_mode,
+              p,
+              grid_icon(if cur == OverviewMode::Cards {
+                p.text_primary_hex
+              } else {
+                p.text_faint_hex
+              }),
+              move || mode.set(OverviewMode::Cards),
+            ))
+            .child(mode_toggle_btn(
+              "overview-mode-list",
+              "列表视图",
+              cur == OverviewMode::List,
+              dark_mode,
+              p,
+              mica_icons::list_bullet(if cur == OverviewMode::List {
+                p.text_primary_hex
+              } else {
+                p.text_faint_hex
+              }),
+              move || mode.set(OverviewMode::List),
+            ))
+        })),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1025,112 +1120,6 @@ fn mode_toggle_btn(
     })
     .on_press(on_press)
     .child(icon)
-}
-
-fn overview_directory_list(
-  items: Vec<OverviewItem>,
-  width: f32,
-  dark_mode: Signal<bool>,
-  p: MicaPalette,
-  on_open_item: Rc<dyn Fn(Uuid, bool)>,
-) -> impl IntoElement {
-  let name_max_w = (width * 0.55).clamp(80.0, 520.0);
-  let mut col = view().w_full().gap(px(2.0));
-
-  for (i, item) in items.into_iter().enumerate() {
-    let open = on_open_item.clone();
-    let target_id = if item.is_folder {
-      item.view_id
-    } else {
-      item.object_id
-    };
-    let is_folder = item.is_folder;
-    let trailing = if is_folder {
-      format!("{}", item.child_count)
-    } else {
-      item.updated_label.clone()
-    };
-
-    col = col.child(
-      button()
-        .test_id(&format!("overview-row-{i}"))
-        .accessibility_label(item.name.clone())
-        .w_full()
-        .px(px(8.0))
-        .py(px(7.0))
-        .flex_row()
-        .items_center()
-        .rounded(px(6.0))
-        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_sunken))
-        .on_press(move || open(target_id, is_folder))
-        .child(item_glyph(&item, p, 16.0))
-        .child(view().w(px(8.0)))
-        .child(
-          view().max_w(px(name_max_w)).child(
-            text(item.name)
-              .text_size(px(13.0))
-              .font_weight(if is_folder {
-                FontWeight::MEDIUM
-              } else {
-                FontWeight::NORMAL
-              })
-              .text_color(p.text_primary)
-              .truncate(),
-          ),
-        )
-        .child(dashed_leader(dark_mode))
-        .child(text(trailing).text_size(px(12.0)).text_color(p.text_faint)),
-    );
-  }
-  col
-}
-
-fn dashed_leader(dark_mode: Signal<bool>) -> impl IntoElement {
-  let leader_w = signal(120.0_f32);
-  view()
-    .flex_1()
-    .min_w(px(16.0))
-    .h(px(1.0))
-    .mx(px(10.0))
-    .child(
-      canvas(move || {
-        let w = leader_w.get().max(1.0);
-        let col = palette(dark_mode.get()).border_normal;
-        let mut p = Painter::new()
-          .stroke_color(col)
-          .line_width(px(1.0))
-          .line_dash(&[px(3.0), px(3.0)]);
-        p = p
-          .begin_path()
-          .move_to(px(0.0), px(0.5))
-          .line_to(px(w), px(0.5))
-          .stroke();
-        p
-      })
-      .w_full()
-      .h_full()
-      .on_layout(move |b: &Bounds<Points>| {
-        let w = f32::from(b.size.width).max(1.0);
-        if (leader_w.get_untracked() - w).abs() > 1.0 {
-          leader_w.set(w);
-        }
-      }),
-    )
-}
-
-fn item_glyph(item: &OverviewItem, p: MicaPalette, size_px: f32) -> impl IntoElement {
-  if let Some(emoji) = item.icon.as_deref()
-    && !emoji.is_empty()
-  {
-    return text(emoji.to_string())
-      .text_size(px(size_px))
-      .into_element();
-  }
-  if item.is_folder {
-    mica_icons::folder(p.text_faint_hex).into_element()
-  } else {
-    mica_icons::file_doc(p.text_faint_hex).into_element()
-  }
 }
 
 fn overview_empty_state(

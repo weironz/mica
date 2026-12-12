@@ -2055,3 +2055,206 @@ fn regression_overview_live_doc_thumbnails_and_folder_cover_peek() {
   app.wait_for("id:folder-peek-thumb-body").unwrap();
   app.wait_for("核心能力").unwrap();
 }
+
+#[test]
+fn regression_editor_breadcrumb_click_navigates_to_parent_folder_and_root() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.wait_for("id:ed-breadcrumb-root").unwrap();
+  app.wait_for("id:ed-breadcrumb-folder-0").unwrap();
+
+  // Clicking the immediate ancestor folder (`知识库`) opens that folder's overview pane.
+  app.press("id:ed-breadcrumb-folder-0").unwrap();
+  app.wait_for("id:overview-pane").unwrap();
+  app.wait_for("id:overview-card-0").unwrap();
+  app
+    .wait_for("id:overview-breadcrumb >> text:知识库")
+    .unwrap();
+
+  // Re-open the document from the card, then click the workspace root breadcrumb segment.
+  app.press("id:overview-card-0").unwrap();
+  app.wait_for("id:ed-breadcrumb-root").unwrap();
+  app.press("id:ed-breadcrumb-root").unwrap();
+  app.wait_for("id:overview-pane").unwrap();
+  app.wait_for("id:overview-folder-label-0").unwrap();
+}
+
+#[test]
+fn regression_overview_card_menu_and_multi_column_list_view() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:ed-breadcrumb-folder-0").unwrap();
+  app.wait_for("id:overview-pane").unwrap();
+  app.wait_for("id:overview-card-menu-0").unwrap();
+
+  // 1. Clicking card top-right `⋯` opens the floating item menu without opening the page.
+  app.press("id:overview-card-menu-0").unwrap();
+  app.wait_for("id:overview-item-menu").unwrap();
+  app.wait_for("id:ov-ctx-duplicate").unwrap();
+  app.wait_for("id:ov-ctx-rename").unwrap();
+  app.wait_for("id:ov-ctx-delete").unwrap();
+
+  // Trigger `创建副本` from the card menu and verify a second card appears.
+  app.press("id:ov-ctx-duplicate").unwrap();
+  app
+    .wait_for_gone(
+      "id:overview-item-menu",
+      std::time::Duration::from_millis(600),
+    )
+    .unwrap();
+  app.wait_for("id:overview-card-1").unwrap();
+
+  // 2. Switch to multi-column list view and verify all four attribute columns + row `⋯` menu.
+  app.press("id:overview-mode-list").unwrap();
+  app.wait_for("id:overview-list-header").unwrap();
+  app.wait_for("id:overview-col-title").unwrap();
+  app.wait_for("id:overview-col-updated").unwrap();
+  app.wait_for("id:overview-col-created").unwrap();
+  app.wait_for("id:overview-col-visited").unwrap();
+  app.wait_for("id:overview-row-0").unwrap();
+  app.wait_for("id:overview-row-1").unwrap();
+
+  app.press("id:overview-row-menu-0").unwrap();
+  app.wait_for("id:overview-item-menu").unwrap();
+  app.press_key("escape").unwrap();
+  app
+    .wait_for_gone(
+      "id:overview-item-menu",
+      std::time::Duration::from_millis(600),
+    )
+    .unwrap();
+}
+
+#[test]
+fn regression_multi_dimension_sort_preserves_lossless_manual_order() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Create two pages inside `知识库` in explicit manual order: `Zeta` first, then `Alpha`.
+  // (Alphabetical Title order will invert them to `Alpha` before `Zeta`.)
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:ed-breadcrumb-title").unwrap();
+  app.press("id:ed-breadcrumb-title").unwrap();
+  app.wait_for("id:ed-breadcrumb-title-input").unwrap();
+  app
+    .type_text("id:ed-breadcrumb-title-input", "Zeta")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .wait_for_gone(
+      "id:ed-breadcrumb-title-input",
+      std::time::Duration::from_millis(600),
+    )
+    .unwrap();
+
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:ed-breadcrumb-title").unwrap();
+  app.press("id:ed-breadcrumb-title").unwrap();
+  app.wait_for("id:ed-breadcrumb-title-input").unwrap();
+  app
+    .type_text("id:ed-breadcrumb-title-input", "Alpha")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .wait_for_gone(
+      "id:ed-breadcrumb-title-input",
+      std::time::Duration::from_millis(600),
+    )
+    .unwrap();
+
+  // Open `知识库` overview in List mode so row vertical order is crisp and deterministic.
+  app.press("id:ed-breadcrumb-folder-0").unwrap();
+  app.wait_for("id:overview-pane").unwrap();
+  app.press("id:overview-mode-list").unwrap();
+  app.wait_for("id:overview-list-header").unwrap();
+
+  let row_y = |app: &Headless, title: &str| -> f32 {
+    let screen = app.screen();
+    let table = screen
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some("overview-list-table"))
+      .expect("overview-list-table missing");
+    screen
+      .layout_nodes()
+      .into_iter()
+      .filter(|n| {
+        n.bounds.origin.x.0 >= table.bounds.origin.x.0
+          && n.bounds.origin.y.0 >= table.bounds.origin.y.0
+      })
+      .find(|n| n.text.as_ref().is_some_and(|t| t.text.text == title))
+      .unwrap_or_else(|| panic!("row `{title}` not found in overview list"))
+      .bounds
+      .origin
+      .y
+      .0
+  };
+
+  // Initial manual order: `Zeta` was created before `Alpha`.
+  assert!(
+    row_y(&app, "Zeta") < row_y(&app, "Alpha"),
+    "initial manual order must have Zeta before Alpha"
+  );
+
+  // Switch to Title sort via overview sort menu (`排序 -> 标题`).
+  app.press("id:overview-sort-btn").unwrap();
+  app.wait_for("id:sort-menu-popover").unwrap();
+  app.press("id:sort-opt-title").unwrap();
+  app
+    .wait_for_gone(
+      "id:sort-menu-popover",
+      std::time::Duration::from_millis(600),
+    )
+    .unwrap();
+  app.settle();
+  assert!(
+    row_y(&app, "Alpha") < row_y(&app, "Zeta"),
+    "Title ascending sort must place Alpha before Zeta"
+  );
+
+  // Cycle through Created, Updated, Visited, and Kind via sidebar sort button.
+  for opt in [
+    "id:sort-opt-created",
+    "id:sort-opt-updated",
+    "id:sort-opt-visited",
+    "id:sort-opt-kind",
+  ] {
+    app.press("id:sidebar-sort-btn").unwrap();
+    app.wait_for("id:sort-menu-popover").unwrap();
+    app.press(opt).unwrap();
+    app
+      .wait_for_gone(
+        "id:sort-menu-popover",
+        std::time::Duration::from_millis(600),
+      )
+      .unwrap();
+  }
+
+  // Return to `手动排序` -> original manual order (`Zeta` before `Alpha`) MUST be restored!
+  app.press("id:sidebar-sort-btn").unwrap();
+  app.wait_for("id:sort-menu-popover").unwrap();
+  app.press("id:sort-opt-manual").unwrap();
+  app
+    .wait_for_gone(
+      "id:sort-menu-popover",
+      std::time::Duration::from_millis(600),
+    )
+    .unwrap();
+  app.settle();
+  assert!(
+    row_y(&app, "Zeta") < row_y(&app, "Alpha"),
+    "returning to 手动排序 must restore exact original manual order (Zeta before Alpha)"
+  );
+}

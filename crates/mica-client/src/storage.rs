@@ -54,6 +54,9 @@ const PREF_SIDEBAR_WIDTH: &str = "sidebarWidth";
 const PREF_KNOWN_SERVERS: &str = "knownServers";
 const PREF_SERVER_CREDENTIALS: &str = "serverCredentials";
 const PREF_ACTIVE_ORIGIN: &str = "activeOrigin";
+const PREF_TREE_SORT_ORDER: &str = "treeSortOrder";
+const PREF_LAST_VISITED_MS: &str = "viewLastVisitedMs";
+const MAX_LAST_VISITED_ENTRIES: usize = 1000;
 
 const DEFAULT_PAGE_WIDTH: f32 = 800.0;
 const DEFAULT_SIDEBAR_WIDTH: f32 = 280.0;
@@ -645,6 +648,62 @@ impl VaultStore {
     self.set_pref(key, if val { "true" } else { "false" })
   }
 
+  /// Persisted page-tree & overview sort order (defaults to `Manual`).
+  pub fn tree_sort_order(&self) -> crate::TreeSortOrder {
+    self
+      .get_pref(PREF_TREE_SORT_ORDER)
+      .map(|raw| crate::TreeSortOrder::decode(&raw))
+      .unwrap_or_default()
+  }
+
+  /// Persist page-tree & overview sort order (never alters persisted manual
+  /// `views.position` order).
+  pub fn set_tree_sort_order(&self, order: crate::TreeSortOrder) -> Result<(), String> {
+    self.set_pref(PREF_TREE_SORT_ORDER, &order.encode())
+  }
+
+  /// Persisted map of `view_id -> last_visited_timestamp_ms`.
+  pub fn last_visited_map(&self) -> HashMap<Uuid, i64> {
+    let Some(raw) = self.get_pref(PREF_LAST_VISITED_MS) else {
+      return HashMap::new();
+    };
+    let Ok(entries) = serde_json::from_str::<BTreeMap<String, i64>>(&raw) else {
+      return HashMap::new();
+    };
+    let mut out = HashMap::with_capacity(entries.len());
+    for (id_str, ts_ms) in entries {
+      if let Ok(id) = Uuid::parse_str(id_str.trim())
+        && ts_ms > 0
+      {
+        out.insert(id, ts_ms);
+      }
+    }
+    out
+  }
+
+  /// Record a visit timestamp (epoch milliseconds) for `view_id`, pruning the
+  /// oldest entries if the map exceeds `MAX_LAST_VISITED_ENTRIES`.
+  pub fn record_last_visited(&self, view_id: Uuid, ts_ms: i64) -> Result<(), String> {
+    if ts_ms <= 0 {
+      return Ok(());
+    }
+    let mut map = self.last_visited_map();
+    map.insert(view_id, ts_ms);
+    if map.len() > MAX_LAST_VISITED_ENTRIES {
+      let mut by_age: Vec<(Uuid, i64)> = map.into_iter().collect();
+      by_age.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+      by_age.truncate(MAX_LAST_VISITED_ENTRIES);
+      map = by_age.into_iter().collect();
+    }
+    let encoded_map: BTreeMap<String, i64> = map
+      .into_iter()
+      .map(|(id, ts)| (id.to_string(), ts))
+      .collect();
+    let encoded = serde_json::to_string(&encoded_map)
+      .map_err(|e| format!("failed to encode last visited map: {e}"))?;
+    self.set_pref(PREF_LAST_VISITED_MS, &encoded)
+  }
+
   // ── Sync Storage Factories ──────────────────────────────────────────────
 
   /// Build a desktop SQLite [`SqliteSyncStorage`] sharing this vault's
@@ -678,10 +737,21 @@ impl VaultStore {
         return Vec::new();
       };
       store
-        .list_views(origin)
+        .list_dated_views(origin)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(local_view_to_api_view)
+        .filter_map(|row| {
+          let mut v = local_view_to_api_view(row.view)?;
+          v.created_at = row
+            .created_us
+            .and_then(DateTime::from_timestamp_micros)
+            .unwrap_or(DateTime::UNIX_EPOCH);
+          v.updated_at = row
+            .updated_us
+            .and_then(DateTime::from_timestamp_micros)
+            .unwrap_or(DateTime::UNIX_EPOCH);
+          Some(v)
+        })
         .collect()
     };
     #[cfg(target_arch = "wasm32")]
@@ -3267,5 +3337,67 @@ mod tests {
     assert!(engine.all_blocks_json().contains("offline edit"));
 
     let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn sort_order_and_last_visited_persist_without_touching_manual_positions() {
+    let vault = VaultStore::in_memory();
+    let ws = Uuid::new_v4();
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    let c = Uuid::new_v4();
+
+    vault
+      .save_view(
+        DEFAULT_ORIGIN,
+        &make_view(ws, c, "Gamma", "document", None, "0000000010"),
+      )
+      .unwrap();
+    vault
+      .save_view(
+        DEFAULT_ORIGIN,
+        &make_view(ws, a, "Alpha", "document", None, "0000000020"),
+      )
+      .unwrap();
+    vault
+      .save_view(
+        DEFAULT_ORIGIN,
+        &make_view(ws, b, "Beta", "document", None, "0000000030"),
+      )
+      .unwrap();
+
+    // Default sort order is Manual.
+    assert_eq!(vault.tree_sort_order(), crate::TreeSortOrder::manual());
+
+    // Switch persisted sort order to Title asc, then Updated desc, then back to Manual.
+    let title_asc = crate::TreeSortOrder::default_for(crate::TreeSortMode::Title);
+    vault.set_tree_sort_order(title_asc).unwrap();
+    assert_eq!(vault.tree_sort_order(), title_asc);
+
+    // Record visit timestamps.
+    vault.record_last_visited(b, 1_700_000_002_000).unwrap();
+    vault.record_last_visited(a, 1_700_000_001_000).unwrap();
+    let visited = vault.last_visited_map();
+    assert_eq!(visited.get(&b), Some(&1_700_000_002_000));
+    assert_eq!(visited.get(&a), Some(&1_700_000_001_000));
+
+    // Persisted SQLite manual positions and real dates are intact!
+    let listed = vault.list_workspace_views(DEFAULT_ORIGIN, ws);
+    let names_by_pos: Vec<(&str, &str)> = listed
+      .iter()
+      .map(|v| (v.name.as_str(), v.position.as_str()))
+      .collect();
+    assert_eq!(
+      names_by_pos,
+      vec![
+        ("Gamma", "0000000010"),
+        ("Alpha", "0000000020"),
+        ("Beta", "0000000030"),
+      ]
+    );
+    assert!(
+      listed.iter().all(|v| v.created_at != DateTime::UNIX_EPOCH),
+      "list_views should populate real SQLite creation timestamps"
+    );
   }
 }

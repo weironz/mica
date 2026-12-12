@@ -98,6 +98,9 @@ pub struct SidebarCallbacks {
   pub on_transfer_copy: Rc<dyn Fn(Vec<Uuid>)>,
   pub on_batch_trash: Rc<dyn Fn(Vec<Uuid>)>,
   pub on_reorder_views: Rc<dyn Fn(Option<Uuid>, Vec<Uuid>)>,
+  /// Optional shared sort-order signal & setter for the page tree and overview.
+  pub sort_order: Option<Signal<mica_client::TreeSortOrder>>,
+  pub on_change_sort: Rc<dyn Fn(mica_client::TreeSortOrder)>,
   /// Optional sidebar collapse button mounted in the workspace header on Web
   /// (where the 34px desktop tab bar is omitted to avoid double browser tabs).
   pub on_toggle_sidebar: Option<Rc<dyn Fn()>>,
@@ -141,6 +144,8 @@ impl Default for SidebarCallbacks {
       on_transfer_copy: noop_v(),
       on_batch_trash: noop_v(),
       on_reorder_views: Rc::new(|_, _| {}),
+      sort_order: None,
+      on_change_sort: Rc::new(|_| {}),
       on_toggle_sidebar: None,
     }
   }
@@ -336,6 +341,11 @@ pub fn sidebar_view(
   cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
   let (show_favorites, show_pages, sidebar_hovered) = (signal(true), signal(true), signal(false));
+  let sort_menu_open = signal(false);
+  let sort_order_sig = cb
+    .sort_order
+    .unwrap_or_else(|| signal(mica_client::TreeSortOrder::manual()));
+  let on_change_sort = cb.on_change_sort.clone();
   let selection: Signal<TreeSelection> = signal(TreeSelection::new());
   let context_menu: Signal<Option<ContextMenuState>> = signal(None);
   let page_to_local: Signal<(f32, f32)> = signal((0.0_f32, 36.0_f32));
@@ -693,7 +703,13 @@ pub fn sidebar_view(
       page_to_local,
       cb.clone(),
     ))
-    .child(pages_section_header(show_pages, dark_mode, cb.clone()))
+    .child(pages_section_header(
+      show_pages,
+      sort_order_sig,
+      sort_menu_open,
+      dark_mode,
+      cb.clone(),
+    ))
     .child(
       view()
         .flex_1()
@@ -709,6 +725,15 @@ pub fn sidebar_view(
     .child(account_footer(account_name, dark_mode, cb))
     .child(sidebar_resize_handle(sidebar_width, dark_mode))
     .child(context_menu_overlay(ctx_menu_overlay))
+    .child(crate::overview_controls::sort_menu_popover(
+      sort_menu_open,
+      sort_order_sig,
+      dark_mode,
+      Some(10.0),
+      None,
+      128.0,
+      on_change_sort,
+    ))
     .child(drag_ghost_overlay(drag_state, drag_pointer, dark_mode))
     .child(rename_dialog_modal(
       rename_modal_open,
@@ -1094,6 +1119,8 @@ fn section_toggle_header(
 
 fn pages_section_header(
   show_pages: Signal<bool>,
+  sort_order: Signal<mica_client::TreeSortOrder>,
+  sort_menu_open: Signal<bool>,
   dark_mode: Signal<bool>,
   cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
@@ -1137,6 +1164,12 @@ fn pages_section_header(
         .flex_row()
         .items_center()
         .gap_1()
+        .child(crate::overview_controls::sort_trigger_button(
+          "sidebar-sort-btn",
+          sort_order,
+          sort_menu_open,
+          dark_mode,
+        ))
         .child(crate::tooltip::with_tooltip(
           button()
             .test_id("new-page-btn")
@@ -2130,7 +2163,10 @@ fn update_drag_target_for_row(
   let Some(active) = st.active.as_mut() else {
     return;
   };
-  let visible = ctx.tree.borrow().visible_rows();
+  let (visible, is_manual) = {
+    let t = ctx.tree.borrow();
+    (t.visible_rows(), t.sort_order().is_manual())
+  };
   let Some(cur_idx) = visible.iter().position(|r| r.view_id == target_view_id) else {
     return;
   };
@@ -2139,7 +2175,7 @@ fn update_drag_target_for_row(
   let (level, allowed) = match mode {
     DropMode::Before => (
       row.depth,
-      TreeDropPlanner::can_drop(&active.dragged_ids, row, DropMode::Before, &visible),
+      is_manual && TreeDropPlanner::can_drop(&active.dragged_ids, row, DropMode::Before, &visible),
     ),
     DropMode::Into => (
       row.depth + 1,
@@ -2155,7 +2191,13 @@ fn update_drag_target_for_row(
         .unwrap_or(row);
       (
         lvl,
-        TreeDropPlanner::can_drop(&active.dragged_ids, resolved_row, DropMode::After, &visible),
+        is_manual
+          && TreeDropPlanner::can_drop(
+            &active.dragged_ids,
+            resolved_row,
+            DropMode::After,
+            &visible,
+          ),
       )
     }
   };
@@ -2311,11 +2353,28 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
   if active.dragged_ids.is_empty() {
     return;
   }
-  let visible = ctx.tree.borrow().visible_rows();
+  let (visible, all_manual, is_manual) = {
+    let t = ctx.tree.borrow();
+    (
+      t.visible_rows(),
+      t.all_live_rows(),
+      t.sort_order().is_manual(),
+    )
+  };
 
   match target {
     DragTarget::Root => {
-      let roots: Vec<Uuid> = visible
+      if !is_manual {
+        let any_nested = active.dragged_ids.iter().any(|id| {
+          all_manual
+            .iter()
+            .any(|r| r.view_id == *id && r.parent_view_id.is_some())
+        });
+        if !any_nested {
+          return;
+        }
+      }
+      let roots: Vec<Uuid> = all_manual
         .iter()
         .filter(|r| r.parent_view_id.is_none())
         .map(|r| r.view_id)
@@ -2338,8 +2397,7 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
       match mode {
         DropMode::Into => {
           ctx.tree.borrow_mut().set_expanded(target_view_id, true);
-          let expanded = ctx.tree.borrow().visible_rows();
-          let children: Vec<Uuid> = expanded
+          let children: Vec<Uuid> = all_manual
             .iter()
             .filter(|r| r.parent_view_id == Some(target_view_id))
             .map(|r| r.view_id)
@@ -2349,6 +2407,9 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
           (ctx.cb.on_reorder_views)(Some(target_view_id), ordered);
         }
         DropMode::Before => {
+          if !is_manual {
+            return;
+          }
           let Some(row) = visible.iter().find(|r| r.view_id == target_view_id) else {
             return;
           };
@@ -2367,6 +2428,9 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
           (ctx.cb.on_reorder_views)(pid, ordered);
         }
         DropMode::After => {
+          if !is_manual {
+            return;
+          }
           let idx = visible
             .iter()
             .position(|r| r.view_id == target_view_id)

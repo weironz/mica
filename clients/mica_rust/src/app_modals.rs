@@ -164,11 +164,11 @@ pub(crate) fn compute_backlinks_for(
   out
 }
 
-pub(crate) fn resolve_parent_folder_name(tree: &PageTreeModel, doc_id: Uuid) -> Option<String> {
+pub(crate) fn resolve_ancestor_folders(tree: &PageTreeModel, doc_id: Uuid) -> Vec<(Uuid, String)> {
   let rows = tree.all_live_rows();
-  let page = rows
-    .iter()
-    .find(|r| !r.is_folder && r.object_id == doc_id)?;
+  let Some(page) = rows.iter().find(|r| !r.is_folder && r.object_id == doc_id) else {
+    return Vec::new();
+  };
   let mut ancestors = Vec::new();
   let mut cursor = page.parent_view_id;
   let mut seen = std::collections::HashSet::new();
@@ -179,16 +179,32 @@ pub(crate) fn resolve_parent_folder_name(tree: &PageTreeModel, doc_id: Uuid) -> 
     let Some(folder) = tree.get(pid) else {
       break;
     };
-    if !folder.name.trim().is_empty() {
-      ancestors.push(folder.name.trim().to_string());
+    if !folder.is_deleted && folder.object_type == "folder" {
+      let label = if folder.name.trim().is_empty() {
+        "未命名文件夹".to_string()
+      } else {
+        folder.name.trim().to_string()
+      };
+      ancestors.push((folder.id, label));
     }
     cursor = folder.parent_view_id;
   }
+  ancestors.reverse();
+  ancestors
+}
+
+pub(crate) fn resolve_parent_folder_name(tree: &PageTreeModel, doc_id: Uuid) -> Option<String> {
+  let ancestors = resolve_ancestor_folders(tree, doc_id);
   if ancestors.is_empty() {
     None
   } else {
-    ancestors.reverse();
-    Some(ancestors.join(" > "))
+    Some(
+      ancestors
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect::<Vec<_>>()
+        .join(" > "),
+    )
   }
 }
 

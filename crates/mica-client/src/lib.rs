@@ -47,4 +47,4 @@ pub use search::{
   search_cached_documents,
 };
 pub use storage::VaultSearchHit;
-pub use tree::{PageTreeModel, TreeRow};
+pub use tree::{PageTreeModel, TreeRow, TreeSortMode, TreeSortOrder};

@@ -484,6 +484,18 @@ pub fn circle_arrow_up(color: &str) -> Svg {
   )
 }
 
+pub fn sort_arrows(color: &str) -> Svg {
+  stroked(
+    15.0,
+    color,
+    r##"<path d="M6.8 15.2V4.8M4.3 7.3L6.8 4.8L9.3 7.3M13.2 4.8V15.2M10.7 12.7L13.2 15.2L15.7 12.7"/>"##,
+  )
+}
+
+pub fn check_sm(color: &str) -> Svg {
+  stroked(14.0, color, r##"<path d="M4.5 10.2L8.2 13.8L15.5 6.2"/>"##)
+}
+
 #[cfg(test)]
 mod tests {
   /// The browser tab icon has to exist before the wasm app does, so it is a

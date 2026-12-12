@@ -80,4 +80,30 @@ impl LocalStore {
         .collect::<rusqlite::Result<Vec<_>>>()?,
     )
   }
+
+  /// List all views (live and trashed) for `origin` joined with device-local
+  /// or cloud-mirrored timestamps, ordered by `position, name`.
+  pub fn list_dated_views(&self, origin: &str) -> Result<Vec<DatedView>, StoreError> {
+    let mut stmt = self.conn.prepare(
+      "SELECT v.id,v.workspace_id,v.parent_id,v.object_id,v.name,v.position,v.trashed,v.origin,v.object_type,d.created_us,
+        CASE WHEN s.updated_at IS NULL THEN d.updated_us
+             WHEN d.updated_us IS NULL THEN s.updated_at*1000
+             ELSE max(d.updated_us,s.updated_at*1000) END
+       FROM local_view v LEFT JOIN local_view_dates d ON d.id=v.id AND d.origin=v.origin
+       LEFT JOIN doc_snapshot s ON v.origin='local' AND s.origin=v.origin AND s.doc_id=v.object_id
+       WHERE v.origin=?1
+       ORDER BY v.position, v.name",
+    )?;
+    Ok(
+      stmt
+        .query_map(params![origin], |r| {
+          Ok(DatedView {
+            view: crate::view_ops::view_from_row(r)?,
+            created_us: r.get(9)?,
+            updated_us: r.get(10)?,
+          })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?,
+    )
+  }
 }

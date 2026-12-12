@@ -26,7 +26,7 @@ use std::{
 };
 
 use nsh_core::{
-  AccessibilityRole, MouseButton, MouseEvent, PointerEvents, PressEvent,
+  AccessibilityRole, ContextMenuEvent, MouseButton, MouseEvent, PointerEvents, PressEvent,
   canvas::CanvasGradient,
   color::Rgba,
   element::{CanvasArg, KeyOptions, on_key_with, set_timeout},
@@ -756,6 +756,11 @@ pub struct OverviewGridCallbacks {
   pub on_open_item: Rc<dyn Fn(Uuid, bool)>,
   pub on_reorder_current: Rc<dyn Fn(Vec<Uuid>)>,
   pub on_move_into_folder: Rc<dyn Fn(Uuid, Uuid)>,
+  pub on_open_item_menu: Rc<dyn Fn(OverviewItem, f32, f32)>,
+  /// True only when `TreeSortMode::Manual` is active; when false, sibling
+  /// reorder slots are disabled so persisted manual order is never overwritten,
+  /// while dropping cards into folders remains enabled.
+  pub manual_sort_enabled: Memo<bool>,
 }
 
 /// Interactive portrait card grid with skeuomorphic folder cards & 2D spring drag-and-drop.
@@ -818,6 +823,7 @@ pub fn overview_card_grid_view(
     drag_layout.set(next);
   });
 
+  let manual_enabled_move = cb.manual_sort_enabled;
   let update_target_at_local = move |gx: f32, gy: f32| {
     let mut st = drag_state.get_untracked();
     let Some(active) = st.active.as_mut() else {
@@ -831,9 +837,16 @@ pub fn overview_card_grid_view(
       .get_untracked()
       .map(|l| l.open_slot)
       .unwrap_or_else(|| fallback_slot.get_untracked());
+    let allow_reorder = manual_enabled_move.get_untracked();
     let next_target = match hit_test_grid(gx, gy, &list, active.view_id, cur_open, m) {
       OverviewDragHit::InOpenSlot(_) => return,
-      OverviewDragHit::ReorderSlot(s) => Some(OverviewDragTarget::ReorderSlot(s)),
+      OverviewDragHit::ReorderSlot(s) => {
+        if allow_reorder {
+          Some(OverviewDragTarget::ReorderSlot(s))
+        } else {
+          None
+        }
+      }
       OverviewDragHit::IntoFolder(fid) => Some(OverviewDragTarget::IntoFolder(fid)),
     };
     if active.target != next_target {
@@ -889,7 +902,11 @@ pub fn overview_card_grid_view(
                 icon: it.icon.clone(),
                 is_folder: it.is_folder,
                 child_count: it.child_count,
-                target: Some(OverviewDragTarget::ReorderSlot(idx)),
+                target: if manual_enabled_move.get_untracked() {
+                  Some(OverviewDragTarget::ReorderSlot(idx))
+                } else {
+                  None
+                },
               }),
             });
             update_target_at_local(gx, gy);
@@ -914,7 +931,9 @@ pub fn overview_card_grid_view(
             recent_arrival.set(Some((folder_id, next_seq)));
             (cb_up.on_move_into_folder)(active.view_id, folder_id);
           }
-          Some(OverviewDragTarget::ReorderSlot(slot)) => {
+          Some(OverviewDragTarget::ReorderSlot(slot))
+            if cb_up.manual_sort_enabled.get_untracked() =>
+          {
             if let Some(ordered) = plan_reorder_ids(&list, active.view_id, slot) {
               (cb_up.on_reorder_current)(ordered);
             }
@@ -970,12 +989,21 @@ pub fn overview_card_grid_view(
         });
 
         let open_cb = cb.on_open_item.clone();
+        let menu_cb = cb.on_open_item_menu.clone();
+        let menu_cb_btn = cb.on_open_item_menu.clone();
         let target_id = if item.is_folder {
           item.view_id
         } else {
           item.object_id
         };
         let is_folder = item.is_folder;
+        let card_hovered = signal(false);
+        let item_for_btn = item.clone();
+        let menu_top = if is_folder {
+          (FOLDER_TAB_RATIO * m.card_h + 6.0).round()
+        } else {
+          (FOLDER_TAB_RATIO * m.card_h * 0.45 + 10.0).round()
+        };
 
         let card_el: AnyElement = if item.is_folder {
           render_folder_card(
@@ -984,11 +1012,13 @@ pub fn overview_card_grid_view(
             m.card_w,
             m.card_h,
             dark_mode,
+            card_hovered,
             is_drag_over,
             recent_arrival,
             drag_state,
             just_dragged,
             Rc::new(move || open_cb(target_id, is_folder)),
+            menu_cb,
           )
           .into_element()
         } else {
@@ -998,9 +1028,11 @@ pub fn overview_card_grid_view(
             m.card_w,
             m.card_h,
             dark_mode,
+            card_hovered,
             drag_state,
             just_dragged,
             Rc::new(move || open_cb(target_id, is_folder)),
+            menu_cb,
           )
           .into_element()
         };
@@ -1018,7 +1050,17 @@ pub fn overview_card_grid_view(
             .transition_transform()
             .ease_spring(grid_spring())
             .opacity(move || if is_lifted.get() { 0.0_f32 } else { 1.0_f32 })
-            .child(card_el),
+            .child(card_el)
+            .child(card_more_button(
+              idx,
+              card_hovered,
+              drag_state,
+              dark_mode,
+              menu_top,
+              8.0,
+              item_for_btn,
+              menu_cb_btn,
+            )),
         );
       }
       container
@@ -1038,14 +1080,17 @@ fn render_folder_card(
   w: f32,
   h: f32,
   dark_mode: Signal<bool>,
+  hovered: Signal<bool>,
   is_drag_over: Memo<bool>,
   recent_arrival: Signal<Option<(Uuid, u64)>>,
   drag_state: Signal<CardDragState>,
   just_dragged: Signal<bool>,
   on_open: Rc<dyn Fn()>,
+  on_open_item_menu: Rc<dyn Fn(OverviewItem, f32, f32)>,
 ) -> impl IntoElement {
   let vid = item.view_id;
-  let hovered = signal(false);
+  let item_for_ctx = item.clone();
+  let menu_cb_ctx = on_open_item_menu;
   let open_anim = animated_value(0.0);
   let mouth_anim = animated_value(0.0);
   let dip_anim = animated_value(0.0);
@@ -1133,6 +1178,13 @@ fn render_folder_card(
         return;
       }
       on_open();
+    })
+    .on_context_menu(move |e: &ContextMenuEvent| {
+      menu_cb_ctx(
+        item_for_ctx.clone(),
+        e.page_position.x.0,
+        e.page_position.y.0,
+      );
     })
     // Layer 1: Folder backplate + up to 3 stacked rotated paper sheets.
     .child(
@@ -1298,12 +1350,15 @@ fn render_doc_card(
   w: f32,
   h: f32,
   dark_mode: Signal<bool>,
+  hovered: Signal<bool>,
   drag_state: Signal<CardDragState>,
   just_dragged: Signal<bool>,
   on_open: Rc<dyn Fn()>,
+  on_open_item_menu: Rc<dyn Fn(OverviewItem, f32, f32)>,
 ) -> impl IntoElement {
   let vid = item.view_id;
-  let hovered = signal(false);
+  let item_for_ctx = item.clone();
+  let menu_cb_ctx = on_open_item_menu;
   let name_label = if item.name.trim().is_empty() {
     "新页面".to_string()
   } else {
@@ -1342,8 +1397,16 @@ fn render_doc_card(
       }
       on_open();
     })
+    .on_context_menu(move |e: &ContextMenuEvent| {
+      menu_cb_ctx(
+        item_for_ctx.clone(),
+        e.page_position.x.0,
+        e.page_position.y.0,
+      );
+    })
     .child(
       view()
+        .relative()
         .w_full()
         .flex_1()
         .px(px(15.0))
@@ -1420,6 +1483,68 @@ fn render_doc_card(
             .truncate(),
         ),
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn card_more_button(
+  idx: usize,
+  hovered: Signal<bool>,
+  drag_state: Signal<CardDragState>,
+  dark_mode: Signal<bool>,
+  top_px: f32,
+  right_px: f32,
+  item: OverviewItem,
+  on_open_item_menu: Rc<dyn Fn(OverviewItem, f32, f32)>,
+) -> impl IntoElement {
+  let btn_hovered = signal(false);
+  view()
+    .test_id(&format!("overview-card-menu-{idx}"))
+    .role(AccessibilityRole::Button)
+    .label("更多操作")
+    .absolute()
+    .top(px(top_px))
+    .right(px(right_px))
+    .w(px(26.0))
+    .h(px(24.0))
+    .items_center()
+    .justify_center()
+    .rounded(px(6.0))
+    .border_1()
+    .border_color(move || palette(dark_mode.get()).border_subtle)
+    .bg(move || {
+      let p = palette(dark_mode.get());
+      if btn_hovered.get() {
+        p.surface_hover
+      } else {
+        p.surface_overlay
+      }
+    })
+    .shadow_sm()
+    .cursor_pointer()
+    .opacity(move || {
+      if (hovered.get() || btn_hovered.get()) && drag_state.get().active.is_none() {
+        1.0_f32
+      } else {
+        0.0_f32
+      }
+    })
+    .on_mouse_enter(move |_: &MouseEvent| {
+      btn_hovered.set(true);
+      hovered.set(true);
+    })
+    .on_mouse_leave(move |_: &MouseEvent| {
+      btn_hovered.set(false);
+    })
+    .on_press(move |e: &PressEvent| {
+      on_open_item_menu(
+        item.clone(),
+        e.page_position.x.0 - 170.0,
+        e.page_position.y.0 + 14.0,
+      );
+    })
+    .child(dynamic(move || {
+      mica_icons::more_dots(palette(dark_mode.get()).text_muted_hex)
+    }))
 }
 
 fn doc_card_skeleton_lines(seed: u64, inner_w: f32, dark_mode: Signal<bool>) -> impl IntoElement {
@@ -1712,6 +1837,9 @@ mod tests {
       is_folder,
       child_count: if is_folder { 3 } else { 0 },
       updated_label: "刚刚".to_string(),
+      created_label: "今天 10:00".to_string(),
+      modified_col_label: "今天 10:00".to_string(),
+      visited_label: "—".to_string(),
       preview_children: Vec::new(),
       preview: None,
     }

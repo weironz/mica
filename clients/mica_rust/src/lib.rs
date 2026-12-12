@@ -61,6 +61,7 @@ pub mod graph_dialog;
 pub mod image_blocks;
 pub mod mica_icons;
 pub mod mica_theme;
+pub mod overview_controls;
 mod page_title_selection;
 pub mod page_width;
 mod peer_cursors;
@@ -115,7 +116,7 @@ use uuid::Uuid;
 use crate::app_modals::record_startup_probe_once;
 pub(crate) use crate::app_modals::{
   STARTER_MARKDOWN, collect_all_views, compute_backlinks_for, configure_hidden_title_bar,
-  format_version_entries, make_view, resolve_parent_folder_name,
+  format_version_entries, make_view, resolve_ancestor_folders, resolve_parent_folder_name,
 };
 use crate::{
   ai_dialog::InlineAiPhase,
@@ -345,8 +346,15 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   }
   let docs_store = Rc::new(RefCell::new(docs_map));
 
-  // Start every workspace with all sidebar folders collapsed by default.
-  let tree_model = PageTreeModel::new(views);
+  // Start every workspace with all sidebar folders collapsed by default,
+  // restoring persisted sort preference & visit history without touching manual positions.
+  let init_sort_order = vault.tree_sort_order();
+  let mut tree_model = PageTreeModel::new(views);
+  tree_model.set_sort_order(init_sort_order);
+  tree_model.set_last_visited_map(vault.last_visited_map());
+  let initial_ancestor_folders = initial_doc_id
+    .map(|did| resolve_ancestor_folders(&tree_model, did))
+    .unwrap_or_default();
   let (init_live, init_trashed) = collect_all_views(&tree_model);
   let tree = Rc::new(RefCell::new(tree_model));
 
@@ -404,6 +412,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let init_show_page_title = vault.bool_pref("showPageTitle", true);
 
   let tree_rev = signal(0u64);
+  let tree_sort_order = signal(init_sort_order);
   let active_doc: Signal<Option<Uuid>> = signal(initial_doc_id);
   let initial_focused_nav_id = initial_doc_id.and_then(|did| {
     tree
@@ -418,6 +427,28 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let page_link_view_id = signal(initial_focused_nav_id);
   let active_title = signal(initial_title.clone());
   let active_folder_name = signal(initial_folder_name);
+  let active_ancestor_folders = signal(initial_ancestor_folders);
+  {
+    let tree_bc = tree.clone();
+    effect(move || {
+      tree_rev.get();
+      let doc = active_doc.get();
+      let ancestors = doc
+        .map(|did| resolve_ancestor_folders(&tree_bc.borrow(), did))
+        .unwrap_or_default();
+      let joined = ancestors
+        .iter()
+        .map(|(_, n)| n.as_str())
+        .collect::<Vec<_>>()
+        .join(" > ");
+      if active_ancestor_folders.get_untracked() != ancestors {
+        active_ancestor_folders.set(ancestors);
+      }
+      if active_folder_name.get_untracked() != joined {
+        active_folder_name.set(joined);
+      }
+    });
+  }
   let workspace_name = signal(initial_ws_name);
   let account_name = signal(
     if allow_local {
@@ -1306,6 +1337,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         root_focused.set(false);
         if let Some(vid) = nav_vid {
           focused_nav_id.set(Some(vid));
+          let now_ms = Utc::now().timestamp_millis();
+          tree_ref.borrow_mut().record_visited(vid, now_ms);
+          let _ = v.record_last_visited(vid, now_ms);
         }
         page_link_view_id.set(nav_vid);
         active_title.set(title.clone());
@@ -2571,6 +2605,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       if active_mode.get() != MODE_FOLDER {
         return;
       }
+      if let Some(fid) = folder {
+        let now_ms = Utc::now().timestamp_millis();
+        tree_o.borrow_mut().record_visited(fid, now_ms);
+        let _ = vault_o.record_last_visited(fid, now_ms);
+      }
       let mut cache = cache_o.borrow_mut();
       if let Some(cur_doc) = active_doc.get_untracked() {
         cache.invalidate(&orig, cur_doc);
@@ -2942,6 +2981,17 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       })
     },
     on_reorder_views: on_reorder_views.clone(),
+    sort_order: Some(tree_sort_order),
+    on_change_sort: {
+      let tree_s = tree.clone();
+      let vault_s = vault.clone();
+      Rc::new(move |next: mica_client::TreeSortOrder| {
+        tree_s.borrow_mut().set_sort_order(next);
+        tree_sort_order.set(next);
+        let _ = vault_s.set_tree_sort_order(next);
+        tree_rev.set(tree_rev.get_untracked() + 1);
+      })
+    },
     on_toggle_sidebar: (!allow_local)
       .then(|| Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())) as Rc<dyn Fn()>),
   });
@@ -3025,6 +3075,11 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     ),
     workspace_name,
     folder_name: active_folder_name,
+    ancestor_folders: active_ancestor_folders,
+    on_open_folder: Rc::new(move |fid: Option<Uuid>| {
+      overview_folder.set(fid);
+      active_mode.set(MODE_FOLDER);
+    }),
     page_title: active_title,
     page_link_view_id,
     is_favorite: active_is_favorite,
@@ -4076,23 +4131,27 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                   },
                 ))
                 .child(when(move || active_mode.get() == MODE_FOLDER, {
-                  let (sel, np, reorder) = (
+                  let (sel, np, reorder, ov_sidebar_cb) = (
                     on_select_doc.clone(),
                     on_new_page.clone(),
                     on_reorder_views.clone(),
+                    sidebar_cb.clone(),
                   );
                   let tree_f = tree.clone();
                   move || {
-                    let (sel, tree_f, reorder_cur, reorder_into) = (
+                    let (sel, tree_f, reorder_cur, reorder_into, scb) = (
                       sel.clone(),
                       tree_f.clone(),
                       reorder.clone(),
                       reorder.clone(),
+                      ov_sidebar_cb.clone(),
                     );
                     let tree_into = tree_f.clone();
+                    let on_sort = scb.on_change_sort.clone();
                     workspace_views::overview_pane_view(
                       overview_crumbs,
                       overview_items,
+                      tree_sort_order,
                       dark_mode,
                       Rc::new(move |id: Uuid, is_folder: bool| {
                         if is_folder {
@@ -4135,6 +4194,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                           tree_dnd::TreeDropPlanner::root_drop_order(&existing, &[dragged_id]);
                         reorder_into(Some(folder_id), ordered);
                       }),
+                      on_sort,
+                      scb,
                     )
                   }
                 })),

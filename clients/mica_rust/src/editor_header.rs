@@ -32,6 +32,12 @@ use nsh_core::{
 pub struct EditorHeaderProps {
   pub workspace_name: Signal<String>,
   pub folder_name: Signal<String>,
+  /// Ordered ancestor folders `(folder_view_id, folder_name)` from root to
+  /// immediate parent so each breadcrumb segment is clickable.
+  pub ancestor_folders: Signal<Vec<(uuid::Uuid, String)>>,
+  /// Navigate to workspace root (`None`) or an ancestor folder (`Some(fid)`)
+  /// when clicking a breadcrumb segment.
+  pub on_open_folder: Rc<dyn Fn(Option<uuid::Uuid>)>,
   pub page_title: Signal<String>,
   pub page_link_view_id: Signal<Option<uuid::Uuid>>,
   pub is_favorite: Signal<bool>,
@@ -542,6 +548,7 @@ pub(crate) fn editor_header_view(
                   let hb = header.clone();
                   move || {
                     let hb1 = hb.clone();
+                    let hb_root_cb = hb.on_open_folder.clone();
                     let hb2 = hb.clone();
                     view()
                       .selectable(true)
@@ -552,54 +559,119 @@ pub(crate) fn editor_header_view(
                       .items_center()
                       .gap_1()
                       .child(
-                        text(move || hb1.workspace_name.get())
+                        button()
+                          .test_id("ed-breadcrumb-root")
                           .flex_shrink(1.0)
                           .min_w(px(24.0))
                           .max_w(px(140.0))
-                          .text_size(move || {
-                            px((13.5 * crate::mica_theme::ui_scale_factor()).round())
+                          .px(px(5.0))
+                          .py(px(2.0))
+                          .rounded(px(5.0))
+                          .bg(nsh_core::Color::TRANSPARENT)
+                          .hover(|s| {
+                            s.bg(if dark_mode.get() {
+                              nsh_core::Color::rgba(255, 255, 255, 18)
+                            } else {
+                              nsh_core::Color::rgba(0, 0, 0, 12)
+                            })
                           })
-                          .text_color(move || palette(dark_mode.get()).text_muted)
-                          .truncate(),
+                          .cursor_pointer()
+                          .on_press(move || {
+                            crate::tooltip::hide_tooltip();
+                            hb_root_cb(None);
+                          })
+                          .child(
+                            text(move || hb1.workspace_name.get())
+                              .text_size(move || {
+                                px((13.5 * crate::mica_theme::ui_scale_factor()).round())
+                              })
+                              .text_color(move || palette(dark_mode.get()).text_muted)
+                              .truncate(),
+                          ),
                       )
-                      .child(when(
-                        {
-                          let hb_chk = hb2.clone();
-                          move || !hb_chk.folder_name.get().trim().is_empty()
-                        },
-                        {
-                          let hb_f = hb2.clone();
-                          move || {
-                            let hb_f2 = hb_f.clone();
-                            view()
-                              .flex_shrink(1.0)
-                              .min_w(px(0.0))
-                              .overflow_hidden()
-                              .flex_row()
-                              .items_center()
-                              .gap_1()
-                              .child(
-                                text(">")
-                                  .flex_shrink_0()
-                                  .text_size(move || {
-                                    px((12.5 * crate::mica_theme::ui_scale_factor()).round())
-                                  })
-                                  .text_color(move || palette(dark_mode.get()).text_ghost),
-                              )
-                              .child(
-                                text(move || hb_f2.folder_name.get())
-                                  .flex_shrink(1.0)
-                                  .min_w(px(24.0))
-                                  .max_w(px(160.0))
-                                  .text_size(move || {
-                                    px((13.5 * crate::mica_theme::ui_scale_factor()).round())
-                                  })
-                                  .text_color(move || palette(dark_mode.get()).text_muted)
-                                  .truncate(),
-                              )
+                      .child(dynamic({
+                        let hb_anc = hb2.clone();
+                        move || {
+                          let folders = hb_anc.ancestor_folders.get();
+                          let mut row = view()
+                            .flex_shrink(1.0)
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .flex_row()
+                            .items_center()
+                            .gap_1();
+                          if !folders.is_empty() {
+                            for (idx, (fid, fname)) in folders.into_iter().enumerate() {
+                              let cb = hb_anc.on_open_folder.clone();
+                              row = row
+                                .child(
+                                  text(">")
+                                    .flex_shrink_0()
+                                    .text_size(move || {
+                                      px((12.5 * crate::mica_theme::ui_scale_factor()).round())
+                                    })
+                                    .text_color(move || palette(dark_mode.get()).text_ghost),
+                                )
+                                .child(
+                                  button()
+                                    .test_id(&format!("ed-breadcrumb-folder-{idx}"))
+                                    .flex_shrink(1.0)
+                                    .min_w(px(24.0))
+                                    .max_w(px(160.0))
+                                    .px(px(5.0))
+                                    .py(px(2.0))
+                                    .rounded(px(5.0))
+                                    .bg(nsh_core::Color::TRANSPARENT)
+                                    .hover(|s| {
+                                      s.bg(if dark_mode.get() {
+                                        nsh_core::Color::rgba(255, 255, 255, 18)
+                                      } else {
+                                        nsh_core::Color::rgba(0, 0, 0, 12)
+                                      })
+                                    })
+                                    .cursor_pointer()
+                                    .on_press(move || {
+                                      crate::tooltip::hide_tooltip();
+                                      cb(Some(fid));
+                                    })
+                                    .child(
+                                      text(fname)
+                                        .text_size(move || {
+                                          px((13.5 * crate::mica_theme::ui_scale_factor()).round())
+                                        })
+                                        .text_color(move || palette(dark_mode.get()).text_muted)
+                                        .truncate(),
+                                    ),
+                                );
+                            }
+                          } else {
+                            let fallback = hb_anc.folder_name.get();
+                            if !fallback.trim().is_empty() {
+                              row = row
+                                .child(
+                                  text(">")
+                                    .flex_shrink_0()
+                                    .text_size(move || {
+                                      px((12.5 * crate::mica_theme::ui_scale_factor()).round())
+                                    })
+                                    .text_color(move || palette(dark_mode.get()).text_ghost),
+                                )
+                                .child(
+                                  text(fallback)
+                                    .flex_shrink(1.0)
+                                    .min_w(px(24.0))
+                                    .max_w(px(160.0))
+                                    .text_size(move || {
+                                      px((13.5 * crate::mica_theme::ui_scale_factor()).round())
+                                    })
+                                    .text_color(move || palette(dark_mode.get()).text_muted)
+                                    .truncate(),
+                                );
+                            }
                           }
-                        },
-                      ))
+                          row
+                        }
+                      }))
                       .child(
                         text(">")
                           .flex_shrink_0()
