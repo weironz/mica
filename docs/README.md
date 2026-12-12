@@ -94,6 +94,7 @@
 | [usage-statistics.md](features/usage-statistics.md) | 使用统计与 Prometheus 可观测性设计（Issue #191），附交互原型 [usage-statistics-demo.html](features/usage-statistics-demo.html) |
 | [world-switcher-demo.html](features/world-switcher-demo.html) | 桌面端居中多主机环境切换弹窗、左下角快速切换菜单与 Web 居中单卡片登录页交互原型（对应 `CAP-14-01` / `CAP-14-02`） |
 | [inline-highlight-and-color-policy.md](features/inline-highlight-and-color-policy.md) | 行内高亮（`==高亮==` / `<mark>`）与颜色策略调研（为什么不做 Notion 式任意字体/背景色调色盘及三层实现） |
+| [e2ee-workspace-v1.md](features/e2ee-workspace-v1.md) | **可选端到端加密工作区（E2EE Workspace v1）协议设计文档**：纯 Rust 密钥层次、X25519+ML-KEM-768 设备配对、DB Schema 与隔离触发器、WS 密文帧协议、客户端 CAS 压实状态机与 Blob GC 改造方案 |
 | [design-adoption.md](features/design-adoption.md) | 设计稿(`design/` 01–19)采纳记录 |
 
 ## plans — 规划与路线图
