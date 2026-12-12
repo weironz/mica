@@ -521,7 +521,7 @@ pub(crate) struct WsSwitcherCtx {
   pub(crate) workspace_menu_open: Signal<bool>,
   pub(crate) is_cloud_signed_in: Signal<bool>,
   pub(crate) on_switch_workspace: Rc<dyn Fn(WorkspaceEntry)>,
-  pub(crate) on_open_create_e2ee: Rc<dyn Fn()>,
+  pub(crate) on_open_create_e2ee: Rc<dyn Fn(String)>,
   pub(crate) export_workspace_zip: Rc<dyn Fn(Option<Uuid>, ArchiveExportFormat)>,
   pub(crate) on_import_files_picker: Rc<dyn Fn(Option<Uuid>)>,
   pub(crate) on_import_folder_picker: Rc<dyn Fn(Option<Uuid>)>,

@@ -149,7 +149,11 @@ impl E2eeAppState {
   }
 
   pub fn open_create_wizard(&self) {
-    self.create_name.set(String::new());
+    self.open_create_wizard_with_name(String::new());
+  }
+
+  pub fn open_create_wizard_with_name(&self, initial_name: String) {
+    self.create_name.set(initial_name);
     self.create_allow_web_unlock.set(true);
     self.create_step.set(0);
     self.create_recovery_code.set(String::new());

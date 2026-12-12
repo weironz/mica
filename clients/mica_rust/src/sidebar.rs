@@ -169,7 +169,7 @@ pub struct WorkspaceSwitcherItem {
 pub struct WorkspaceSwitcherCallbacks {
   pub on_select: Rc<dyn Fn(Uuid)>,
   pub on_create: Rc<dyn Fn(String)>,
-  pub on_open_create_e2ee: Rc<dyn Fn()>,
+  pub on_open_create_e2ee: Rc<dyn Fn(String)>,
   pub on_rename: Rc<dyn Fn(Uuid, String)>,
   pub on_export_backup: Rc<dyn Fn(Uuid)>,
   pub on_export_markdown: Rc<dyn Fn(Uuid)>,
@@ -188,7 +188,7 @@ impl Default for WorkspaceSwitcherCallbacks {
     Self {
       on_select: noop_u(),
       on_create: Rc::new(|_| {}),
-      on_open_create_e2ee: noop0(),
+      on_open_create_e2ee: Rc::new(|_| {}),
       on_rename: Rc::new(|_, _| {}),
       on_export_backup: noop_u(),
       on_export_markdown: noop_u(),
@@ -3312,6 +3312,7 @@ pub fn workspace_switcher_popover(
   let expanded_ws_menu: Signal<Option<(Uuid, String, ElementRef)>> = signal(None);
   let creating_new = signal(false);
   let new_ws_name = signal(String::new());
+  let create_e2ee = signal(false);
   let import_expanded = signal(false);
   let rename_ws_open = signal(false);
   let rename_ws_id: Signal<Option<Uuid>> = signal(None);
@@ -3325,6 +3326,7 @@ pub fn workspace_switcher_popover(
     expanded_ws_menu.set(None);
     creating_new.set(false);
     new_ws_name.set(String::new());
+    create_e2ee.set(false);
     import_expanded.set(false);
   });
 
@@ -3340,7 +3342,6 @@ pub fn workspace_switcher_popover(
       let cb_list = cb_outer.clone();
       let cb_create_submit = cb_outer.clone();
       let cb_create_btn = cb_outer.clone();
-      let cb_create_e2ee = cb_outer.clone();
       let cb_imp_zip = cb_outer.clone();
       let cb_imp_notion = cb_outer.clone();
       let cb_row_outer = cb_outer.clone();
@@ -3359,7 +3360,6 @@ pub fn workspace_switcher_popover(
             let cb_list = cb_list.clone();
             let cb_create_submit = cb_create_submit.clone();
             let cb_create_btn = cb_create_btn.clone();
-            let cb_create_e2ee = cb_create_e2ee.clone();
             let cb_imp_zip = cb_imp_zip.clone();
             let cb_imp_notion = cb_imp_notion.clone();
             let cb_row_inner = cb_row_outer.clone();
@@ -3693,61 +3693,35 @@ pub fn workspace_switcher_popover(
                     }
                   }))
                   .child(menu_divider(dark_mode))
-                  .child(when(move || !creating_new.get(), {
-                    let cb_e2ee = cb_create_e2ee.clone();
+                  .child(when(
+                    move || !creating_new.get(),
                     move || {
-                      let cb_e = cb_e2ee.clone();
-                      view()
+                      button()
+                        .test_id("ws-create-trigger")
+                        .accessibility_label("新建工作区")
                         .w_full()
+                        .h(px(36.0))
+                        .px_3()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                        .on_press(move || {
+                          new_ws_name.set(String::new());
+                          create_e2ee.set(false);
+                          creating_new.set(true);
+                        })
+                        .child(dynamic(move || {
+                          mica_icons::plus(palette(dark_mode.get()).text_primary_hex)
+                        }))
                         .child(
-                          button()
-                            .test_id("ws-create-trigger")
-                            .accessibility_label("新建工作区")
-                            .w_full()
-                            .h(px(36.0))
-                            .px_3()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                            .on_press(move || {
-                              new_ws_name.set(String::new());
-                              creating_new.set(true);
-                            })
-                            .child(dynamic(move || {
-                              mica_icons::plus(palette(dark_mode.get()).text_primary_hex)
-                            }))
-                            .child(
-                              text("新建工作区")
-                                .text_size(px(14.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || palette(dark_mode.get()).text_primary),
-                            ),
+                          text("新建工作区")
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || palette(dark_mode.get()).text_primary),
                         )
-                        .child(
-                          button()
-                            .test_id("ws-create-e2ee-trigger")
-                            .accessibility_label("新建端到端加密工作区")
-                            .w_full()
-                            .h(px(34.0))
-                            .px_3()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                            .on_press(move || {
-                              (cb_e.on_close)();
-                              (cb_e.on_open_create_e2ee)();
-                            })
-                            .child(
-                              text("🔒 新建端到端加密工作区…")
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || palette(dark_mode.get()).accent),
-                            ),
-                        )
-                    }
-                  }))
+                    },
+                  ))
                   .child(when(move || creating_new.get(), {
                     let cb_sub = cb_create_submit.clone();
                     let cb_btn = cb_create_btn.clone();
@@ -3755,62 +3729,148 @@ pub fn workspace_switcher_popover(
                       let cb_s = cb_sub.clone();
                       let cb_b = cb_btn.clone();
                       view()
+                        .w_full()
                         .px_3()
                         .py_1()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
+                        .gap(px(6.0))
                         .child(
-                          input()
-                            .test_id("ws-create-input")
-                            .auto_focus(true)
-                            .submit_behavior(SubmitBehavior::Submit)
-                            .placeholder("新工作区名称…")
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h(px(30.0))
-                            .px_2()
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(move || palette(dark_mode.get()).accent)
-                            .bg(move || palette(dark_mode.get()).surface_base)
-                            .text_size(px(13.0))
-                            .text_color(move || palette(dark_mode.get()).text_primary)
-                            .value(move || new_ws_name.get())
-                            .on_change(move |v: &str| new_ws_name.set(v.to_owned()))
-                            .on_submit(move |v: &str| {
-                              let name = v.trim();
-                              if !name.is_empty() {
-                                (cb_s.on_create)(name.to_string());
-                                creating_new.set(false);
-                                (cb_s.on_close)();
-                              }
-                            }),
+                          view()
+                            .w_full()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                              input()
+                                .test_id("ws-create-input")
+                                .auto_focus(true)
+                                .submit_behavior(SubmitBehavior::Submit)
+                                .placeholder("新工作区名称…")
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .h(px(30.0))
+                                .px_2()
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(move || palette(dark_mode.get()).accent)
+                                .bg(move || palette(dark_mode.get()).surface_base)
+                                .text_size(px(13.0))
+                                .text_color(move || palette(dark_mode.get()).text_primary)
+                                .value(move || new_ws_name.get())
+                                .on_change(move |v: &str| new_ws_name.set(v.to_owned()))
+                                .on_submit(move |v: &str| {
+                                  let name = v.trim();
+                                  if create_e2ee.get_untracked() {
+                                    creating_new.set(false);
+                                    (cb_s.on_close)();
+                                    (cb_s.on_open_create_e2ee)(name.to_string());
+                                  } else if !name.is_empty() {
+                                    (cb_s.on_create)(name.to_string());
+                                    creating_new.set(false);
+                                    (cb_s.on_close)();
+                                  }
+                                }),
+                            )
+                            .child(
+                              button()
+                                .test_id("ws-create-confirm")
+                                .accessibility_label("确认新建工作区")
+                                .px_2()
+                                .h(px(30.0))
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.0))
+                                .bg(move || palette(dark_mode.get()).accent)
+                                .on_press(move || {
+                                  let raw = new_ws_name.get_untracked();
+                                  let name = raw.trim();
+                                  if create_e2ee.get_untracked() {
+                                    creating_new.set(false);
+                                    (cb_b.on_close)();
+                                    (cb_b.on_open_create_e2ee)(name.to_string());
+                                  } else if !name.is_empty() {
+                                    (cb_b.on_create)(name.to_string());
+                                    creating_new.set(false);
+                                    (cb_b.on_close)();
+                                  }
+                                })
+                                .child(
+                                  text(move || {
+                                    if create_e2ee.get() {
+                                      "下一步"
+                                    } else {
+                                      "创建"
+                                    }
+                                  })
+                                  .text_size(px(12.0))
+                                  .font_weight(FontWeight::MEDIUM)
+                                  .text_color(move || palette(dark_mode.get()).on_primary),
+                                ),
+                            ),
                         )
                         .child(
                           button()
-                            .test_id("ws-create-confirm")
-                            .accessibility_label("确认新建工作区")
-                            .px_2()
-                            .h(px(30.0))
+                            .test_id("ws-create-e2ee-toggle")
+                            .accessibility_label("启用端到端加密")
+                            .w_full()
+                            .py(px(4.0))
+                            .px(px(2.0))
+                            .flex_row()
                             .items_center()
-                            .justify_center()
-                            .rounded(px(6.0))
-                            .bg(move || palette(dark_mode.get()).accent)
-                            .on_press(move || {
-                              let raw = new_ws_name.get_untracked();
-                              let name = raw.trim();
-                              if !name.is_empty() {
-                                (cb_b.on_create)(name.to_string());
-                                creating_new.set(false);
-                                (cb_b.on_close)();
-                              }
-                            })
+                            .justify_between()
+                            .rounded(px(5.0))
+                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                            .on_press(move || create_e2ee.set(!create_e2ee.get_untracked()))
                             .child(
-                              text("创建")
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || palette(dark_mode.get()).on_primary),
+                              view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                  view()
+                                    .w(px(14.0))
+                                    .h(px(14.0))
+                                    .rounded(px(3.5))
+                                    .border_1()
+                                    .border_color(move || {
+                                      let p = palette(dark_mode.get());
+                                      if create_e2ee.get() {
+                                        p.accent
+                                      } else {
+                                        p.border_strong
+                                      }
+                                    })
+                                    .bg(move || {
+                                      let p = palette(dark_mode.get());
+                                      if create_e2ee.get() {
+                                        p.accent
+                                      } else {
+                                        p.surface_base
+                                      }
+                                    })
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                      text(move || if create_e2ee.get() { "✓" } else { "" })
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(move || palette(dark_mode.get()).on_primary),
+                                    ),
+                                )
+                                .child(text("启用端到端加密").text_size(px(12.5)).text_color(
+                                  move || {
+                                    let p = palette(dark_mode.get());
+                                    if create_e2ee.get() {
+                                      p.accent
+                                    } else {
+                                      p.text_muted
+                                    }
+                                  },
+                                )),
+                            )
+                            .child(
+                              text("零知识密钥")
+                                .text_size(px(11.0))
+                                .text_color(move || palette(dark_mode.get()).text_faint),
                             ),
                         )
                     }

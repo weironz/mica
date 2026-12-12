@@ -3909,7 +3909,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_switch_workspace: on_switch_workspace.clone(),
     on_open_create_e2ee: {
       let e2 = e2ee_state_for_open_wizard.clone();
-      Rc::new(move || e2.open_create_wizard())
+      Rc::new(move |name: String| e2.open_create_wizard_with_name(name))
     },
     export_workspace_zip: export_workspace_zip.clone(),
     on_import_files_picker: on_import_files_picker.clone(),

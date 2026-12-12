@@ -22,16 +22,33 @@ fn e2ee_create_workspace_wizard_settings_lock_and_pairing_sas_flow() {
 
   app.wait_for("欢迎使用 Mica").unwrap();
 
-  // 1. Open workspace switcher and launch the Create Encrypted Workspace wizard.
+  // 1. Open workspace switcher: no standalone encrypted menu row; instead open
+  //    "新建工作区", type name, check "启用端到端加密", and advance into the wizard.
   app.press("id:workspace-switcher-btn").unwrap();
-  app.wait_for("id:ws-create-e2ee-trigger").unwrap();
-  app.press("id:ws-create-e2ee-trigger").unwrap();
+  app.wait_for("id:ws-create-trigger").unwrap();
+  assert!(
+    !app.shows("id:ws-create-e2ee-trigger"),
+    "standalone encrypted workspace menu row must be unified into ws-create flow"
+  );
+  app.press("id:ws-create-trigger").unwrap();
+  app.wait_for("id:ws-create-input").unwrap();
+  app.type_text("id:ws-create-input", "隐私保险库").unwrap();
+  app.wait_for("id:ws-create-e2ee-toggle").unwrap();
+  app.press("id:ws-create-e2ee-toggle").unwrap();
+  app.wait_for("下一步").unwrap();
+  app.press("id:ws-create-confirm").unwrap();
   app.wait_for("id:e2ee-create-modal").unwrap();
 
-  // 2. Step 0: fill name, advance to Step 1 (generates 256-bit recovery code).
-  app
-    .type_text("id:e2ee-create-name-input", "隐私保险库")
-    .unwrap();
+  // 2. Step 0: workspace name is pre-filled from the switcher input; advance to Step 1
+  //    (generates 256-bit recovery code).
+  assert_eq!(
+    app
+      .screen()
+      .input_text("id:e2ee-create-name-input")
+      .unwrap(),
+    Some("隐私保险库"),
+    "wizard must prefill workspace name entered in ws-create-input"
+  );
   app.press("id:e2ee-create-next").unwrap();
   app.wait_for("id:e2ee-recovery-code-display").unwrap();
 
