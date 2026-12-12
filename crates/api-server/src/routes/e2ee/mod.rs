@@ -4,6 +4,8 @@
 //! envelopes, and ONLY validates ciphertext framing (`MCE1` header, size bounds,
 //! epoch consistency, and public key lengths).
 
+#[cfg(test)]
+mod pg_tests;
 pub mod ws_e2ee;
 
 use axum::{

@@ -242,6 +242,14 @@ async fn referenced_file_ids_e2ee(db: &PgPool, workspace_id: Uuid) -> Option<Has
   Some(refs)
 }
 
+#[cfg(test)]
+pub(crate) async fn referenced_file_ids_for_test(
+  db: &PgPool,
+  workspace_id: Uuid,
+) -> Option<HashSet<String>> {
+  referenced_file_ids(db, workspace_id).await
+}
+
 async fn referenced_file_ids(db: &PgPool, workspace_id: Uuid) -> Option<HashSet<String>> {
   let mode: Option<String> =
     sqlx::query_scalar("SELECT encryption_mode FROM workspaces WHERE id = $1")
