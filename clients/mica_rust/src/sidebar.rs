@@ -24,10 +24,13 @@ use std::{
 use mica_client::{PageTreeModel, TreeRow};
 use nsh_base::{HandleEdge, ResizeHandleState, button, input, resize_handle};
 use nsh_core::{
-  AccessibilityRole, ContextMenuEvent, MouseButton, MouseEvent, PointerEvents, PressEvent,
-  SubmitBehavior,
+  AccessibilityRole, ContextMenuEvent, MouseButton, MouseEvent, PointerEvents, PointerType,
+  PressEvent, SubmitBehavior, TouchEvent, TouchPhase,
   color::Rgba,
-  element::{Align, ElementRef, Placement, element_ref, overlay, set_interval},
+  element::{
+    Align, ClaimRequest, ElementRef, Placement, ResponderEvent, TouchClaim, element_ref, overlay,
+    set_interval,
+  },
   geometry::{Axis, Bounds, Point, Points, point},
   keymap::When,
   prelude::*,
@@ -280,6 +283,9 @@ struct TreeRowContext {
   tree_viewport_h: Signal<f32>,
   tree_page_origin: Signal<(f32, f32)>,
   just_dragged: Signal<bool>,
+  last_pointer_is_touch: Signal<bool>,
+  touch_down: Signal<bool>,
+  touch_drag_active: Signal<bool>,
   rename_modal_open: Signal<bool>,
   rename_modal_view: Signal<Option<Uuid>>,
   rename_modal_initial: Signal<String>,
@@ -357,11 +363,15 @@ pub fn sidebar_view(
   let drag_page_pointer: Signal<(f32, f32)> = signal((0.0_f32, 0.0_f32));
   let drag_autoscroll_speed: Signal<f32> = signal(0.0_f32);
   let tree_list_ref = element_ref();
+  let sidebar_ref = element_ref();
   let tree_scroll_y: Signal<f32> = signal(0.0_f32);
   let tree_content_h: Signal<f32> = signal(0.0_f32);
   let tree_viewport_h: Signal<f32> = signal(0.0_f32);
   let tree_page_origin: Signal<(f32, f32)> = signal((0.0_f32, 0.0_f32));
   let just_dragged = signal(false);
+  let last_pointer_is_touch = signal(cfg!(any(target_os = "android", target_os = "ios")));
+  let touch_down = signal(false);
+  let touch_drag_active = signal(false);
   let (rename_modal_open, rename_modal_view, rename_modal_initial) =
     (signal(false), signal(None::<Uuid>), signal(String::new()));
   let (emoji_modal_open, emoji_modal_view, emoji_modal_current) =
@@ -464,6 +474,9 @@ pub fn sidebar_view(
     tree_viewport_h,
     tree_page_origin,
     just_dragged,
+    last_pointer_is_touch,
+    touch_down,
+    touch_drag_active,
     rename_modal_open,
     rename_modal_view,
     rename_modal_initial,
@@ -618,10 +631,17 @@ pub fn sidebar_view(
   }
 
   let (ctx_move, ctx_up, ctx_menu_overlay) = (tree_ctx.clone(), tree_ctx.clone(), tree_ctx.clone());
+  let (ctx_resp_move, ctx_resp_rel, ctx_resp_term, ctx_touch) = (
+    tree_ctx.clone(),
+    tree_ctx.clone(),
+    tree_ctx.clone(),
+    tree_ctx.clone(),
+  );
   let (cb_rename_submit, cb_emoji_pick) = (cb.clone(), cb.clone());
 
   view()
     .test_id("mica-sidebar")
+    .element_ref(&sidebar_ref)
     .relative()
     .w(move || {
       px(
@@ -640,11 +660,88 @@ pub fn sidebar_view(
       sidebar_hovered.set(false);
       drag_autoscroll_speed.set(0.0);
     })
+    .claim_touches(
+      TouchClaim::on_move()
+        .block_native(true)
+        .ask(move |req: &ClaimRequest| {
+          if touch_drag_active.get_untracked() {
+            req.claim();
+          }
+        }),
+    )
+    .keep_touches(true)
+    .on_responder_move(move |e: &ResponderEvent| {
+      if !ctx_resp_move.touch_drag_active.get_untracked() {
+        return;
+      }
+      let (ox, oy) = ctx_resp_move.page_to_local.get_untracked();
+      ctx_resp_move
+        .drag_pointer
+        .set((e.page.x.0 - ox, e.page.y.0 - oy));
+      update_drag_autoscroll(&ctx_resp_move, e.page.x.0, e.page.y.0);
+      update_drag_target_from_pointer(&ctx_resp_move, e.page.x.0, e.page.y.0);
+    })
+    .on_responder_release(move |_: &ResponderEvent| {
+      finish_sidebar_drag(&ctx_resp_rel, true);
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+      finish_sidebar_drag(&ctx_resp_term, false);
+    })
+    .on_touch(move |e: &TouchEvent| {
+      let Some(pt) = e
+        .points
+        .iter()
+        .find(|p| p.changed)
+        .or_else(|| e.points.first())
+      else {
+        return;
+      };
+      let is_touch = matches!(pt.pointer_type, PointerType::Touch | PointerType::Pen);
+      match e.phase {
+        TouchPhase::Start => {
+          ctx_touch.last_pointer_is_touch.set(is_touch);
+          ctx_touch.touch_down.set(is_touch);
+          let sref = sidebar_ref;
+          let p2l = ctx_touch.page_to_local;
+          spawn(async move {
+            if let Some(pm) = sref.measure().await {
+              p2l.set((pm.page.x.0, pm.page.y.0));
+            }
+          });
+        }
+        TouchPhase::Move if is_touch => {
+          if ctx_touch.touch_drag_active.get_untracked() {
+            let (ox, oy) = ctx_touch.page_to_local.get_untracked();
+            ctx_touch
+              .drag_pointer
+              .set((pt.page.x.0 - ox, pt.page.y.0 - oy));
+            update_drag_autoscroll(&ctx_touch, pt.page.x.0, pt.page.y.0);
+            update_drag_target_from_pointer(&ctx_touch, pt.page.x.0, pt.page.y.0);
+          }
+        }
+        TouchPhase::End if is_touch => {
+          ctx_touch.touch_down.set(false);
+          if ctx_touch.touch_drag_active.get_untracked() {
+            finish_sidebar_drag(&ctx_touch, true);
+          }
+        }
+        TouchPhase::Cancel if is_touch => {
+          ctx_touch.touch_down.set(false);
+          if ctx_touch.touch_drag_active.get_untracked() {
+            finish_sidebar_drag(&ctx_touch, false);
+          }
+        }
+        TouchPhase::Move | TouchPhase::End | TouchPhase::Cancel => {}
+      }
+    })
     .on_mouse_move(move |e: &MouseEvent| {
       ctx_move.page_to_local.set((
         e.page_position.x.0 - e.position.x.0,
         e.page_position.y.0 - e.position.y.0,
       ));
+      if ctx_move.touch_drag_active.get_untracked() || ctx_move.touch_down.get_untracked() {
+        return;
+      }
       let st = ctx_move.drag_state.get_untracked();
       if st.active.is_none() && st.pending.is_none() {
         return;
@@ -676,18 +773,7 @@ pub fn sidebar_view(
       }
     })
     .on_mouse_up(move |_: &MouseEvent| {
-      ctx_up.drag_autoscroll_speed.set(0.0);
-      let mut st = ctx_up.drag_state.get_untracked();
-      if st.active.is_none() && st.pending.is_none() {
-        return;
-      }
-      if let Some(active) = st.active.take() {
-        ctx_up.drag_state.set(DragState::default());
-        ctx_up.just_dragged.set(true);
-        commit_tree_drop(&ctx_up, active);
-      } else {
-        ctx_up.drag_state.set(DragState::default());
-      }
+      finish_sidebar_drag(&ctx_up, true);
     })
     .child(workspace_header(workspace_name, dark_mode, cb.clone()))
     .child(search_pill(dark_mode, cb.clone()))
@@ -1542,6 +1628,7 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
   let ctx_press = ctx.clone();
   let ctx_down = ctx.clone();
   let ctx_row_down = ctx.clone();
+  let ctx_touch_row = ctx.clone();
   let ctx_move = ctx.clone();
   let ctx_context = ctx.clone();
   let ctx_chevron = ctx.clone();
@@ -1566,9 +1653,23 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
     })
     .on_mouse_enter(move |_: &MouseEvent| row_hovered.set(true))
     .on_mouse_leave(move |_: &MouseEvent| row_hovered.set(false))
+    .on_long_press(move |e: &PressEvent| {
+      if is_inline_renaming.get_untracked() || !ctx_touch_row.last_pointer_is_touch.get_untracked()
+      {
+        return;
+      }
+      let Some(row) = row_info.get_untracked() else {
+        return;
+      };
+      let (px0, py0) = (e.page_position.x.0, e.page_position.y.0);
+      let (ox, oy) = ctx_touch_row.page_to_local.get_untracked();
+      ctx_touch_row.just_dragged.set(true);
+      ctx_touch_row.touch_drag_active.set(true);
+      start_active_drag(&ctx_touch_row, row.view_id, px0 - ox, py0 - oy, px0, py0);
+    })
     .on_press_down(move |e: &PressEvent| {
       ctx_down.just_dragged.set(false);
-      if is_inline_renaming.get_untracked() {
+      if is_inline_renaming.get_untracked() || ctx_down.touch_down.get_untracked() {
         return;
       }
       ctx_down.inline_rename.request_commit();
@@ -2344,6 +2445,25 @@ fn start_active_drag(
     }),
   });
   update_drag_autoscroll(ctx, page_x, page_y);
+}
+
+fn finish_sidebar_drag(ctx: &TreeRowContext, commit: bool) {
+  ctx.touch_down.set(false);
+  ctx.touch_drag_active.set(false);
+  ctx.drag_autoscroll_speed.set(0.0);
+  let mut st = ctx.drag_state.get_untracked();
+  if st.active.is_none() && st.pending.is_none() {
+    return;
+  }
+  if let Some(active) = st.active.take() {
+    ctx.drag_state.set(DragState::default());
+    if commit {
+      ctx.just_dragged.set(true);
+      commit_tree_drop(ctx, active);
+    }
+  } else {
+    ctx.drag_state.set(DragState::default());
+  }
 }
 
 fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {

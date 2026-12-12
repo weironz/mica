@@ -26,10 +26,14 @@ use std::{
 };
 
 use nsh_core::{
-  AccessibilityRole, ContextMenuEvent, MouseButton, MouseEvent, PointerEvents, PressEvent,
+  AccessibilityRole, ContextMenuEvent, MouseButton, MouseEvent, PointerEvents, PointerType,
+  PressEvent, TouchEvent, TouchPhase,
   canvas::CanvasGradient,
   color::Rgba,
-  element::{CanvasArg, KeyOptions, on_key_with, set_timeout},
+  element::{
+    CanvasArg, ClaimRequest, KeyOptions, ResponderEvent, TouchClaim, element_ref, on_key_with,
+    set_timeout,
+  },
   geometry::{Bounds, Percentage, point, px, size},
   keymap::When,
   prelude::*,
@@ -207,7 +211,12 @@ pub fn hit_test_grid(
     return OverviewDragHit::IntoFolder(target.view_id);
   }
 
-  if lx < metrics.card_w * 0.5 {
+  let place_before = if metrics.columns == 1 {
+    ly < metrics.card_h * 0.5
+  } else {
+    lx < metrics.card_w * 0.5
+  };
+  if place_before {
     OverviewDragHit::ReorderSlot(kept_idx)
   } else {
     OverviewDragHit::ReorderSlot(kept_idx + 1)
@@ -774,12 +783,19 @@ pub fn overview_card_grid_view(
   let drag_layout: Signal<Option<GridDragLayout>> = signal(None);
   let fallback_slot: Signal<usize> = signal(0usize);
   let drag_pointer: Signal<(f32, f32)> = signal((0.0_f32, 0.0_f32));
+  let grid_ref = element_ref();
+  let grid_page_origin: Signal<(f32, f32)> = signal((0.0_f32, 0.0_f32));
   let just_dragged = signal(false);
+  let last_pointer_is_touch = signal(cfg!(any(target_os = "android", target_os = "ios")));
+  let touch_down = signal(false);
+  let touch_drag_active = signal(false);
   // `(folder_view_id, seq)` bumped when a card lands inside a folder to trigger dip-bounce.
   let recent_arrival: Signal<Option<(Uuid, u64)>> = signal(None);
   let arrival_seq: Signal<u64> = signal(0u64);
 
   let metrics_memo = computed(move || GridMetrics::compute(content_width.get()));
+  let always_show_card_menu =
+    computed(move || last_pointer_is_touch.get() || content_width.get() < 640.0);
 
   // Escape cancels an active card drag cleanly.
   effect(move || {
@@ -856,9 +872,88 @@ pub fn overview_card_grid_view(
   };
 
   let cb_up = cb.clone();
+  let commit_active_drag = Rc::new(move || {
+    touch_down.set(false);
+    touch_drag_active.set(false);
+    let mut st = drag_state.get_untracked();
+    if st.active.is_none() && st.pending.is_none() {
+      return;
+    }
+    if let Some(active) = st.active.take() {
+      drag_state.set(CardDragState::default());
+      drag_layout.set(None);
+      just_dragged.set(true);
+      let list = items.get_untracked();
+      match active.target {
+        Some(OverviewDragTarget::IntoFolder(folder_id)) if folder_id != active.view_id => {
+          let next_seq = arrival_seq.get_untracked().wrapping_add(1);
+          arrival_seq.set(next_seq);
+          recent_arrival.set(Some((folder_id, next_seq)));
+          (cb_up.on_move_into_folder)(active.view_id, folder_id);
+        }
+        Some(OverviewDragTarget::ReorderSlot(slot))
+          if cb_up.manual_sort_enabled.get_untracked() =>
+        {
+          if let Some(ordered) = plan_reorder_ids(&list, active.view_id, slot) {
+            (cb_up.on_reorder_current)(ordered);
+          }
+        }
+        _ => {}
+      }
+    } else {
+      drag_state.set(CardDragState::default());
+    }
+  });
+  let cancel_active_drag = Rc::new(move || {
+    touch_down.set(false);
+    touch_drag_active.set(false);
+    drag_state.set(CardDragState::default());
+    drag_layout.set(None);
+  });
+
+  let activate_touch_drag: Rc<dyn Fn(Uuid, f32, f32)> = {
+    let manual_en = cb.manual_sort_enabled;
+    Rc::new(move |vid: Uuid, page_x: f32, page_y: f32| {
+      if !last_pointer_is_touch.get_untracked() {
+        return;
+      }
+      let list = items.get_untracked();
+      if let Some((idx, it)) = list.iter().enumerate().find(|(_, x)| x.view_id == vid) {
+        let (ox, oy) = grid_page_origin.get_untracked();
+        let (gx, gy) = (page_x - ox, page_y - oy);
+        fallback_slot.set(idx);
+        drag_pointer.set((gx, gy));
+        just_dragged.set(true);
+        touch_drag_active.set(true);
+        drag_state.set(CardDragState {
+          pending: None,
+          active: Some(ActiveCardDrag {
+            view_id: it.view_id,
+            name: it.name.clone(),
+            icon: it.icon.clone(),
+            is_folder: it.is_folder,
+            child_count: it.child_count,
+            target: if manual_en.get_untracked() {
+              Some(OverviewDragTarget::ReorderSlot(idx))
+            } else {
+              None
+            },
+          }),
+        });
+        update_target_at_local(gx, gy);
+      }
+    })
+  };
+
+  let commit_mouse_up = commit_active_drag.clone();
+  let commit_resp_rel = commit_active_drag.clone();
+  let commit_touch_end = commit_active_drag;
+  let cancel_resp_term = cancel_active_drag.clone();
+  let cancel_touch = cancel_active_drag;
 
   view()
     .test_id("overview-card-grid")
+    .element_ref(&grid_ref)
     .relative()
     .w_full()
     .min_h(move || {
@@ -869,7 +964,79 @@ pub fn overview_card_grid_view(
           .max(180.0),
       )
     })
+    .claim_touches(
+      TouchClaim::on_move()
+        .block_native(true)
+        .ask(move |req: &ClaimRequest| {
+          if touch_drag_active.get_untracked() {
+            req.claim();
+          }
+        }),
+    )
+    .keep_touches(true)
+    .on_responder_move(move |e: &ResponderEvent| {
+      if !touch_drag_active.get_untracked() {
+        return;
+      }
+      let (ox, oy) = grid_page_origin.get_untracked();
+      update_target_at_local(e.page.x.0 - ox, e.page.y.0 - oy);
+    })
+    .on_responder_release(move |_: &ResponderEvent| {
+      commit_resp_rel();
+    })
+    .on_responder_terminate(move |_: &ResponderEvent| {
+      cancel_resp_term();
+    })
+    .on_touch(move |e: &TouchEvent| {
+      let Some(pt) = e
+        .points
+        .iter()
+        .find(|p| p.changed)
+        .or_else(|| e.points.first())
+      else {
+        return;
+      };
+      let is_touch = matches!(pt.pointer_type, PointerType::Touch | PointerType::Pen);
+      match e.phase {
+        TouchPhase::Start => {
+          last_pointer_is_touch.set(is_touch);
+          touch_down.set(is_touch);
+          let gref = grid_ref;
+          spawn(async move {
+            if let Some(pm) = gref.measure().await {
+              grid_page_origin.set((pm.page.x.0, pm.page.y.0));
+            }
+          });
+        }
+        TouchPhase::Move if is_touch => {
+          if touch_drag_active.get_untracked() {
+            let (ox, oy) = grid_page_origin.get_untracked();
+            update_target_at_local(pt.page.x.0 - ox, pt.page.y.0 - oy);
+          }
+        }
+        TouchPhase::End if is_touch => {
+          touch_down.set(false);
+          if touch_drag_active.get_untracked() {
+            commit_touch_end();
+          }
+        }
+        TouchPhase::Cancel if is_touch => {
+          touch_down.set(false);
+          if touch_drag_active.get_untracked() {
+            cancel_touch();
+          }
+        }
+        TouchPhase::Move | TouchPhase::End | TouchPhase::Cancel => {}
+      }
+    })
     .on_mouse_move(move |e: &MouseEvent| {
+      grid_page_origin.set((
+        e.page_position.x.0 - e.position.x.0,
+        e.page_position.y.0 - e.position.y.0,
+      ));
+      if touch_drag_active.get_untracked() || touch_down.get_untracked() {
+        return;
+      }
       let st = drag_state.get_untracked();
       if st.active.is_none() && st.pending.is_none() {
         return;
@@ -915,34 +1082,7 @@ pub fn overview_card_grid_view(
       }
     })
     .on_mouse_up(move |_: &MouseEvent| {
-      let mut st = drag_state.get_untracked();
-      if st.active.is_none() && st.pending.is_none() {
-        return;
-      }
-      if let Some(active) = st.active.take() {
-        drag_state.set(CardDragState::default());
-        drag_layout.set(None);
-        just_dragged.set(true);
-        let list = items.get_untracked();
-        match active.target {
-          Some(OverviewDragTarget::IntoFolder(folder_id)) if folder_id != active.view_id => {
-            let next_seq = arrival_seq.get_untracked().wrapping_add(1);
-            arrival_seq.set(next_seq);
-            recent_arrival.set(Some((folder_id, next_seq)));
-            (cb_up.on_move_into_folder)(active.view_id, folder_id);
-          }
-          Some(OverviewDragTarget::ReorderSlot(slot))
-            if cb_up.manual_sort_enabled.get_untracked() =>
-          {
-            if let Some(ordered) = plan_reorder_ids(&list, active.view_id, slot) {
-              (cb_up.on_reorder_current)(ordered);
-            }
-          }
-          _ => {}
-        }
-      } else {
-        drag_state.set(CardDragState::default());
-      }
+      commit_mouse_up();
     })
     // Rounded recessed gray placeholder slot gliding in 2D during drag.
     .child(overview_drag_slot_overlay(
@@ -1019,6 +1159,8 @@ pub fn overview_card_grid_view(
             just_dragged,
             Rc::new(move || open_cb(target_id, is_folder)),
             menu_cb,
+            activate_touch_drag.clone(),
+            touch_down,
           )
           .into_element()
         } else {
@@ -1033,6 +1175,8 @@ pub fn overview_card_grid_view(
             just_dragged,
             Rc::new(move || open_cb(target_id, is_folder)),
             menu_cb,
+            activate_touch_drag.clone(),
+            touch_down,
           )
           .into_element()
         };
@@ -1054,6 +1198,7 @@ pub fn overview_card_grid_view(
             .child(card_more_button(
               idx,
               card_hovered,
+              always_show_card_menu,
               drag_state,
               dark_mode,
               menu_top,
@@ -1087,6 +1232,8 @@ fn render_folder_card(
   just_dragged: Signal<bool>,
   on_open: Rc<dyn Fn()>,
   on_open_item_menu: Rc<dyn Fn(OverviewItem, f32, f32)>,
+  on_touch_long_press: Rc<dyn Fn(Uuid, f32, f32)>,
+  last_pointer_is_touch: Signal<bool>,
 ) -> impl IntoElement {
   let vid = item.view_id;
   let item_for_ctx = item.clone();
@@ -1155,6 +1302,9 @@ fn render_folder_card(
     .cursor_pointer()
     .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
     .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+    .on_long_press(move |e: &PressEvent| {
+      on_touch_long_press(vid, e.page_position.x.0, e.page_position.y.0);
+    })
     .on_press_down(move |e: &PressEvent| {
       just_dragged.set(false);
       // Tactile press dip that springs back immediately.
@@ -1163,14 +1313,16 @@ fn render_folder_card(
       drop(set_timeout(Duration::from_millis(85), move || {
         dip_release.spring(0.0, folder_fx_spring());
       }));
-      drag_state.set(CardDragState {
-        pending: Some(PendingCardDrag {
-          view_id: vid,
-          start_page_x: e.page_position.x.0,
-          start_page_y: e.page_position.y.0,
-        }),
-        active: None,
-      });
+      if !last_pointer_is_touch.get_untracked() {
+        drag_state.set(CardDragState {
+          pending: Some(PendingCardDrag {
+            view_id: vid,
+            start_page_x: e.page_position.x.0,
+            start_page_y: e.page_position.y.0,
+          }),
+          active: None,
+        });
+      }
     })
     .on_press(move |_: &PressEvent| {
       if just_dragged.get_untracked() {
@@ -1355,6 +1507,8 @@ fn render_doc_card(
   just_dragged: Signal<bool>,
   on_open: Rc<dyn Fn()>,
   on_open_item_menu: Rc<dyn Fn(OverviewItem, f32, f32)>,
+  on_touch_long_press: Rc<dyn Fn(Uuid, f32, f32)>,
+  last_pointer_is_touch: Signal<bool>,
 ) -> impl IntoElement {
   let vid = item.view_id;
   let item_for_ctx = item.clone();
@@ -1379,16 +1533,21 @@ fn render_doc_card(
     .cursor_pointer()
     .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
     .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+    .on_long_press(move |e: &PressEvent| {
+      on_touch_long_press(vid, e.page_position.x.0, e.page_position.y.0);
+    })
     .on_press_down(move |e: &PressEvent| {
       just_dragged.set(false);
-      drag_state.set(CardDragState {
-        pending: Some(PendingCardDrag {
-          view_id: vid,
-          start_page_x: e.page_position.x.0,
-          start_page_y: e.page_position.y.0,
-        }),
-        active: None,
-      });
+      if !last_pointer_is_touch.get_untracked() {
+        drag_state.set(CardDragState {
+          pending: Some(PendingCardDrag {
+            view_id: vid,
+            start_page_x: e.page_position.x.0,
+            start_page_y: e.page_position.y.0,
+          }),
+          active: None,
+        });
+      }
     })
     .on_press(move |_: &PressEvent| {
       if just_dragged.get_untracked() {
@@ -1489,6 +1648,7 @@ fn render_doc_card(
 fn card_more_button(
   idx: usize,
   hovered: Signal<bool>,
+  always_visible: Memo<bool>,
   drag_state: Signal<CardDragState>,
   dark_mode: Signal<bool>,
   top_px: f32,
@@ -1522,8 +1682,12 @@ fn card_more_button(
     .shadow_sm()
     .cursor_pointer()
     .opacity(move || {
-      if (hovered.get() || btn_hovered.get()) && drag_state.get().active.is_none() {
+      if drag_state.get().active.is_some() {
+        0.0_f32
+      } else if hovered.get() || btn_hovered.get() {
         1.0_f32
+      } else if always_visible.get() {
+        0.92_f32
       } else {
         0.0_f32
       }
@@ -2018,5 +2182,34 @@ mod tests {
       can_move_into_folder(f1, f3, &rows),
       "folder can drop into sibling folder"
     );
+  }
+
+  #[test]
+  fn single_column_hit_test_splits_vertically_for_mobile_drag() {
+    let items = vec![make_item(1, false), make_item(2, false)];
+    let m = GridMetrics::compute(340.0);
+    assert_eq!(m.columns, 1);
+
+    // Dragging card 2 straight up over the top half of card 1 (even at center X) -> slot 0.
+    let top_hit = hit_test_grid(
+      m.card_w * 0.5,
+      m.card_h * 0.25,
+      &items,
+      items[1].view_id,
+      1,
+      m,
+    );
+    assert_eq!(top_hit, OverviewDragHit::ReorderSlot(0));
+
+    // Bottom half of card 1 -> slot 1.
+    let bottom_hit = hit_test_grid(
+      m.card_w * 0.5,
+      m.card_h * 0.75,
+      &items,
+      items[1].view_id,
+      1,
+      m,
+    );
+    assert_eq!(bottom_hit, OverviewDragHit::ReorderSlot(1));
   }
 }

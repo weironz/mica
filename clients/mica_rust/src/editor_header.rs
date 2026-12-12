@@ -544,6 +544,82 @@ pub(crate) fn editor_header_view(
                   crate::tooltip::hide_tooltip();
                   copy_path_menu_open.set(true);
                 })
+                .child(when(move || header_compact.get() || right_open.get(), {
+                  let hb = header.clone();
+                  move || {
+                    let hb_back = hb.clone();
+                    let on_open_f = hb.on_open_folder.clone();
+                    view()
+                      .flex_shrink(1.0)
+                      .min_w(px(0.0))
+                      .overflow_hidden()
+                      .flex_row()
+                      .items_center()
+                      .gap(px(2.0))
+                      .child(
+                        button()
+                          .test_id("ed-breadcrumb-mobile-back")
+                          .accessibility_label("返回上级文件夹")
+                          .flex_shrink(1.0)
+                          .min_w(px(26.0))
+                          .max_w(px(96.0))
+                          .px(px(4.0))
+                          .py(px(2.0))
+                          .flex_row()
+                          .items_center()
+                          .gap(px(2.0))
+                          .rounded(px(5.0))
+                          .bg(nsh_core::Color::TRANSPARENT)
+                          .hover(|s| {
+                            s.bg(if dark_mode.get() {
+                              nsh_core::Color::rgba(255, 255, 255, 18)
+                            } else {
+                              nsh_core::Color::rgba(0, 0, 0, 12)
+                            })
+                          })
+                          .cursor_pointer()
+                          .on_press(move || {
+                            crate::tooltip::hide_tooltip();
+                            let target = hb_back
+                              .ancestor_folders
+                              .get_untracked()
+                              .last()
+                              .map(|(fid, _)| *fid);
+                            on_open_f(target);
+                          })
+                          .child(dynamic(move || {
+                            mica_icons::chevron_left(palette(dark_mode.get()).text_muted_hex)
+                          }))
+                          .child(
+                            text({
+                              let hb_lbl = hb.clone();
+                              move || {
+                                if let Some((_, fname)) = hb_lbl.ancestor_folders.get().last() {
+                                  fname.clone()
+                                } else {
+                                  hb_lbl.workspace_name.get()
+                                }
+                              }
+                            })
+                            .flex_shrink(1.0)
+                            .min_w(px(0.0))
+                            .text_size(move || {
+                              px((12.5 * crate::mica_theme::ui_scale_factor()).round())
+                            })
+                            .text_color(move || palette(dark_mode.get()).text_muted)
+                            .truncate(),
+                          ),
+                      )
+                      .child(
+                        text("/")
+                          .flex_shrink_0()
+                          .text_size(move || {
+                            px((12.0 * crate::mica_theme::ui_scale_factor()).round())
+                          })
+                          .text_color(move || palette(dark_mode.get()).text_ghost),
+                      )
+                  }
+                }))
                 .child(when(move || !header_compact.get() && !right_open.get(), {
                   let hb = header.clone();
                   move || {

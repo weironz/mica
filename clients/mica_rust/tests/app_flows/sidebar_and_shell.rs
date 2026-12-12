@@ -2258,3 +2258,117 @@ fn regression_multi_dimension_sort_preserves_lossless_manual_order() {
     "returning to 手动排序 must restore exact original manual order (Zeta before Alpha)"
   );
 }
+
+#[test]
+fn regression_mobile_compact_breadcrumb_back_card_menu_and_long_press_touch_drag() {
+  use nsh_core::geometry::point;
+  use nsh_testing::DragOptions;
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(390.0), px(844.0));
+  config.environment.os = nsh_core::platform::Os::Ios;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // 1. On 390px mobile viewport, compact back button `ed-breadcrumb-mobile-back` is shown
+  //    without overflowing `ed-more` past 390px, and tapping it navigates to `知识库` overview.
+  app.wait_for("id:ed-breadcrumb-mobile-back").unwrap();
+  app.wait_for("id:ed-more").unwrap();
+  let more_node = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("ed-more"))
+    .expect("ed-more missing");
+  assert!(
+    more_node.bounds.origin.x.0 + more_node.bounds.size.width.0 <= 390.0,
+    "ed-more overflowed 390px with mobile back button: {:?}",
+    more_node.bounds
+  );
+
+  app.press("id:ed-breadcrumb-mobile-back").unwrap();
+  app.wait_for("id:overview-pane").unwrap();
+  app.wait_for("id:overview-card-0").unwrap();
+  app.wait_for("id:overview-card-menu-0").unwrap();
+
+  // 2. Without any mouse hover, tapping the always-visible card `⋯` menu on narrow mobile works
+  //    and duplicates the starter page so we have 2 cards to test touch drag-reorder.
+  app.press("id:overview-card-menu-0").unwrap();
+  app.wait_for("id:overview-item-menu").unwrap();
+  app.press("id:ov-ctx-duplicate").unwrap();
+  app
+    .wait_for_gone("id:overview-item-menu", Duration::from_millis(600))
+    .unwrap();
+  app.wait_for("id:overview-card-1").unwrap();
+
+  let find_node = |app: &Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("missing test_id={tid}"))
+  };
+  let card_y = |app: &Headless, title: &str| -> f32 {
+    let screen = app.screen();
+    let grid = screen
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some("overview-card-grid"))
+      .expect("overview-card-grid missing");
+    screen
+      .layout_nodes()
+      .into_iter()
+      .filter(|n| {
+        n.bounds.origin.x.0 >= grid.bounds.origin.x.0
+          && n.bounds.origin.y.0 >= grid.bounds.origin.y.0
+      })
+      .find(|n| n.text.as_ref().is_some_and(|t| t.text.text == title))
+      .unwrap_or_else(|| panic!("card `{title}` not found in mobile grid"))
+      .bounds
+      .origin
+      .y
+      .0
+  };
+
+  let orig_title = "欢迎使用 Mica";
+  let copy_title = "欢迎使用 Mica (副本)";
+  assert!(
+    card_y(&app, orig_title) < card_y(&app, copy_title),
+    "initially original card must sit above duplicated card"
+  );
+
+  // 3. Fast touch swipe (no long-press hold) must NOT hijack scrolling or reorder cards.
+  let c0 = find_node(&app, "overview-card-0");
+  let c1 = find_node(&app, "overview-card-1");
+  let dy_to_top = (c0.bounds.origin.y.0 + c0.bounds.size.height.0 * 0.2)
+    - (c1.bounds.origin.y.0 + c1.bounds.size.height.0 * 0.5);
+  app
+    .drag(
+      "id:overview-card-1",
+      point(px(0.0), px(dy_to_top)),
+      DragOptions::default(),
+    )
+    .unwrap();
+  app.settle();
+  assert!(
+    card_y(&app, orig_title) < card_y(&app, copy_title),
+    "fast touch swipe without long-press must not reorder cards"
+  );
+
+  // 4. Holding touch for >500ms triggers NSH long-press lift, and dragging onto card 0 reorders!
+  app
+    .drag(
+      "id:overview-card-1",
+      point(px(0.0), px(dy_to_top)),
+      DragOptions::default().hold(Duration::from_millis(600)),
+    )
+    .unwrap();
+  app.settle();
+  assert!(
+    card_y(&app, copy_title) < card_y(&app, orig_title),
+    "touch long-press drag must reorder card 1 above card 0 on mobile"
+  );
+}

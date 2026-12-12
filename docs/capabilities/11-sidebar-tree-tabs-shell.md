@@ -68,6 +68,7 @@
 
 ## 演进记录
 
+- **2026-12-12（移动端触屏与窄屏适配 `CAP-11-05` / `CAP-11-12`）**：① 触屏设备（`PointerType::Touch`/`Pen`）与 `<640px` 窄屏下，概览卡片右上角 `⋯` 按钮（`overview-card-menu-{i}`）常驻可见（无需 hover）；② 概览卡片网格与侧边栏目录树接入 NSH 原生 `.on_long_press` + `TouchClaim::on_move().block_native(true)` + `ElementRef::measure()`，移动端长按提卡后平滑跟手拖拽重排或拖入文件夹，普通滑动不触发拖拽、完全保留原生滚动；③ 修复 `hit_test_grid` 单列（`columns == 1`）移动端纵向布局插前/插后判定（按上下半区 `ly < card_h * 0.5` 而非左右半区）。补充无头移动端回归测试 `regression_mobile_compact_breadcrumb_back_card_menu_and_long_press_touch_drag`。
 - **2026-12-12（概览页卡片右上角菜单、多列列表属性与多维度排序无损手动顺序 `CAP-11-05` / `CAP-11-12`）**：
   - L1/L2：`crates/mica-core/src/view_dates.rs` 新增 `LocalStore::list_dated_views` 使 `VaultStore::list_views` 返回 SQLite 真实 `created_at`/`updated_at` 时间戳；`crates/mica-client/src/tree.rs` 新增 `TreeSortMode`（`Manual` / `Title` / `Created` / `Updated` / `Visited` / `Kind`）与 `TreeSortOrder`，`PageTreeModel::visible_rows()` 与 `all_live_rows_sorted()` 以纯视图层投影排序（缺失日期/未访问项始终排在有时间戳项之后，并以持久化手动 `position` 作为确定性 tie-breaker），`all_live_rows()` 永远维持持久化手动 `position` 顺序；`VaultStore` 持久化 `treeSortOrder` 与最多 1,000 条 `viewLastVisitedMs` 访问记录。
   - L3：新增 `overview_controls.rs` 提供 Quiet.md 风格排序弹窗（`sidebar-sort-btn` / `overview-sort-btn` -> `sort-menu-popover`）、卡片右上角悬浮 `⋯` 按钮（`overview-card-menu-{i}`）与右键悬浮操作菜单（`overview-item-menu`，复用 `SidebarCallbacks` 覆盖新标签页打开、新建子页/子文件夹、创建副本、重命名、设置图标、导出、跨工作区移动/复制与删除）及多列列表视图（`overview-list-header`：`标题` / `修改时间` / `创建时间` / `最近访问` / `⋯`，窄宽自动隐藏次要列，表头可点击切换排序方向）；非手动排序模式下禁用同级拖拽改序（保留拖入文件夹且基于 `all_live_rows()` 追加），切回「手动排序」100% 恢复原有持久化顺序不丢不乱。
