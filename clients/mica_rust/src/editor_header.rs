@@ -238,6 +238,7 @@ pub(crate) fn editor_header_view(
       let b_slash_btn = br.clone();
       let h_img = h_img.clone();
       view()
+        .focusable(false)
         .flex_shrink_0()
         .flex_row()
         .items_center()

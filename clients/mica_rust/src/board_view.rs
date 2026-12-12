@@ -285,6 +285,7 @@ pub fn board_view_with_rev_and_close(
             )
           })
           .test_id("board-canvas")
+          .focusable(false)
           .on_layout(move |b: &Bounds<Points>| {
             if !c_layout.owner.is_live() {
               return;

@@ -1740,3 +1740,78 @@ fn regression_page_width_presets_custom_clamp_hint_and_page_menu_full_width() {
   app.press("id:settings-font-px-reset").unwrap();
   app.wait_for("16 px · 标准").unwrap();
 }
+
+#[test]
+fn regression_editor_surfaces_keep_ime_sink_focus_across_presses() {
+  use std::collections::HashMap;
+  use std::sync::{Arc, Mutex};
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  let focusable_by_id: Arc<Mutex<HashMap<nsh_core::NodeId, Option<bool>>>> =
+    Arc::new(Mutex::new(HashMap::new()));
+  let focusable_sink = focusable_by_id.clone();
+  app.observe(move |_label, batch| {
+    let mut map = focusable_sink.lock().unwrap();
+    for item in &batch.items {
+      if let nsh_core::MountItem::ViewProps { id, props } = item {
+        map.insert(*id, props.focusable);
+      }
+    }
+  });
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Create a fresh page, submit title with Enter, and click block-text-0 + format bar.
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:page-title-input").unwrap();
+  app
+    .type_text("id:page-title-input", "FocusGuardPage")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.settle();
+
+  // NSH #3846 blurs active `.nsh-field` on primary mousedown (after `pointerdown`'s
+  // `on_press_down` has already focused `mica-editor-ime-sink`) unless the clicked
+  // editor surface or an ancestor explicitly sets `focusable(false)`.
+  let block_text_id = app.screen().id("id:block-text-0").unwrap();
+  assert_eq!(
+    focusable_by_id.lock().unwrap().get(&block_text_id).copied(),
+    Some(Some(false)),
+    "block-text-0 must set focusable(false) so Web mousedown does not blur mica-editor-ime-sink"
+  );
+  let append_zone_id = app.screen().id("id:editor-bottom-append-zone").unwrap();
+  assert_eq!(
+    focusable_by_id
+      .lock()
+      .unwrap()
+      .get(&append_zone_id)
+      .copied(),
+    Some(Some(false)),
+    "editor-bottom-append-zone must set focusable(false)"
+  );
+
+  // Clicking `block-text-0` then typing into the IME sink and pressing a format
+  // toolbar button (`ed-bold`) must NOT blur `mica-editor-ime-sink` — subsequent
+  // Backspace still deletes the last character!
+  app.press("id:block-text-0").unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "FocusOKZ")
+    .unwrap();
+  app.wait_for("FocusOKZ").unwrap();
+  app.press("id:ed-bold").unwrap();
+  app.press_key("backspace").unwrap();
+  app.settle();
+  assert!(
+    app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("FocusOK") && !t.contains("FocusOKZ")),
+    "pressing format toolbar button must keep mica-editor-ime-sink focused for subsequent Backspace; texts={:?}",
+    app.screen().texts()
+  );
+}

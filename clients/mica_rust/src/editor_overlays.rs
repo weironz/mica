@@ -38,6 +38,7 @@ pub(crate) fn caret_slash_menu_view(
 
   view()
     .test_id("slash-menu")
+    .focusable(false)
     .absolute()
     .left(move || px(slash.anchor.get().0))
     .top(move || px(slash.anchor.get().1))
@@ -726,6 +727,7 @@ pub(crate) fn bubble_menu_view(
 
       view()
         .test_id("editor-bubble-menu")
+        .focusable(false)
         .flex_row()
         .items_center()
         .gap(px(2.0))
@@ -1369,6 +1371,7 @@ pub(crate) fn editor_context_menu_overlay(
 
       let mut card = view()
         .test_id("editor-context-menu")
+        .focusable(false)
         .w(px(196.0))
         .p_1()
         .gap(px(2.0))

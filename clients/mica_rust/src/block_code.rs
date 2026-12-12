@@ -1047,6 +1047,7 @@ pub(crate) fn render_code_block_view(
     })
     .child(
       view()
+        .focusable(false)
         .relative()
         .w_full()
         .rounded(px(6.0))

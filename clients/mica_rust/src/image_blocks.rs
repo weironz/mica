@@ -1433,6 +1433,7 @@ pub fn render_image_block_view(
   let bid_leave = block_id.clone();
   let mut outer = view()
     .test_id("node-view-image")
+    .focusable(false)
     .w_full()
     .my_2()
     .cursor(Cursor::Text)

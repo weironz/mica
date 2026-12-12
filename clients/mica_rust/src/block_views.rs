@@ -903,6 +903,10 @@ fn render_prose_block_view(
     view()
       .element_ref(&text_ref)
       .test_id(&format!("block-text-{init_idx}"))
+      // Keep the hidden IME proxy input focused across Web's trailing
+      // `mousedown` (NSH #3846 blurs active `.nsh-field` on primary mousedown
+      // unless an ancestor sets `focusable(false)`).
+      .focusable(false)
       .flex_1()
       .min_w(px(0.0))
       .min_h(px(line_h))
@@ -2008,6 +2012,7 @@ pub(crate) fn render_divider_block_view(env: &BlockRenderEnv, at: Position) -> i
 
   view()
     .test_id("node-view-divider")
+    .focusable(false)
     .relative()
     .w_full()
     .py(px(7.0))

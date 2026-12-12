@@ -2167,6 +2167,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
 
   let mut cell_box = view()
     .test_id(&format!("table-cell-{init_idx}-{r}-{c}"))
+    .focusable(false)
     .w(move || px(live_col_pxs.get().get(c).copied().unwrap_or(80.0)))
     .flex_shrink_0()
     .min_w(px(0.0))

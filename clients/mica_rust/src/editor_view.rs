@@ -2087,6 +2087,7 @@ pub fn editor_view(
                   .child(
                     view()
                       .test_id("editor-bottom-append-zone")
+                      .focusable(false)
                       .w_full()
                       .h(px(180.0))
                       .cursor(Cursor::Text)
