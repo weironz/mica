@@ -597,6 +597,8 @@ mod parent_guard_pg {
       mime_type: "image/png".into(),
       byte_size: 3,
       created_at: Utc::now(),
+      is_encrypted: false,
+      chunk_size: None,
     };
     let payload = store::current_payload(&db, doc).await.unwrap().unwrap();
     let payloads = std::collections::HashMap::from([(doc.to_string(), payload)]);

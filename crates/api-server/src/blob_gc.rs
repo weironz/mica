@@ -153,7 +153,105 @@ fn pending_upload_verdict(
 ///
 /// Returns None if any document could not be read: a partial set would condemn
 /// live blobs, so the caller must skip the whole workspace instead.
+/// Pure fail-closed watermark completeness check for a single `e2ee_v1` document
+/// (RFC §6.3):
+/// - If any `e2ee_document_updates` row has `rid > COALESCE(declared_up_to_rid, 0)`,
+///   fail closed so GC never deletes an attachment referenced by an undeclared update.
+/// - If a compacted snapshot exists without a watermark row, fail closed.
+pub(crate) fn e2ee_watermark_is_complete(
+  max_update_rid: i64,
+  has_snapshot: bool,
+  watermark_declared_rid: Option<i64>,
+) -> bool {
+  if has_snapshot && watermark_declared_rid.is_none() {
+    return false;
+  }
+  max_update_rid <= watermark_declared_rid.unwrap_or(0)
+}
+
+/// Reachable `file_id` set for an `e2ee_v1` workspace from declared file-ref
+/// tables and named encrypted versions (RFC §6.3). Returns `None` (fail closed)
+/// if any live/trashed document has an incomplete watermark or query failure.
+async fn referenced_file_ids_e2ee(db: &PgPool, workspace_id: Uuid) -> Option<HashSet<String>> {
+  let doc_checks = sqlx::query(
+    r#"
+      SELECT DISTINCT
+        v.object_id AS document_id,
+        COALESCE((SELECT max(u.rid) FROM e2ee_document_updates u WHERE u.document_id = v.object_id), 0) AS max_update_rid,
+        EXISTS(SELECT 1 FROM e2ee_document_snapshots s WHERE s.document_id = v.object_id) AS has_snapshot,
+        w.declared_up_to_rid
+      FROM views v
+      LEFT JOIN e2ee_document_ref_watermarks w ON w.document_id = v.object_id
+      WHERE v.workspace_id = $1 AND v.object_type = 'document'
+    "#,
+  )
+  .bind(workspace_id)
+  .fetch_all(db)
+  .await
+  .ok()?;
+
+  for row in doc_checks {
+    let document_id: Uuid = row.try_get("document_id").ok()?;
+    let max_update_rid: i64 = row.try_get("max_update_rid").ok()?;
+    let has_snapshot: bool = row.try_get("has_snapshot").ok()?;
+    let declared_up_to_rid: Option<i64> = row.try_get("declared_up_to_rid").ok()?;
+    if !e2ee_watermark_is_complete(max_update_rid, has_snapshot, declared_up_to_rid) {
+      tracing::warn!(
+        %workspace_id,
+        %document_id,
+        max_update_rid,
+        has_snapshot,
+        ?declared_up_to_rid,
+        "blob gc: e2ee watermark incomplete, skipping workspace (fail-closed)"
+      );
+      crate::metrics::METRICS.blob_gc_failed();
+      return None;
+    }
+  }
+
+  let live_ref_ids: Vec<Uuid> = sqlx::query_scalar(
+    r#"
+      SELECT DISTINCT r.file_id
+      FROM e2ee_document_file_refs r
+      JOIN views v ON v.object_id = r.document_id
+      WHERE v.workspace_id = $1 AND v.object_type = 'document'
+    "#,
+  )
+  .bind(workspace_id)
+  .fetch_all(db)
+  .await
+  .ok()?;
+
+  let version_ref_ids: Vec<Uuid> = sqlx::query_scalar(
+    r#"
+      SELECT DISTINCT unnest(ver.referenced_file_ids)
+      FROM e2ee_document_versions ver
+      JOIN views v ON v.object_id = ver.document_id
+      WHERE v.workspace_id = $1 AND v.object_type = 'document' AND ver.is_named = true
+    "#,
+  )
+  .bind(workspace_id)
+  .fetch_all(db)
+  .await
+  .ok()?;
+
+  let mut refs = HashSet::with_capacity(live_ref_ids.len() + version_ref_ids.len());
+  for id in live_ref_ids.into_iter().chain(version_ref_ids) {
+    refs.insert(id.to_string());
+  }
+  Some(refs)
+}
+
 async fn referenced_file_ids(db: &PgPool, workspace_id: Uuid) -> Option<HashSet<String>> {
+  let mode: Option<String> =
+    sqlx::query_scalar("SELECT encryption_mode FROM workspaces WHERE id = $1")
+      .bind(workspace_id)
+      .fetch_optional(db)
+      .await
+      .ok()?;
+  if mode.as_deref() == Some(mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1) {
+    return referenced_file_ids_e2ee(db, workspace_id).await;
+  }
   // The derived `file_ids` column (migration 0030) answers without decoding
   // anything; only a document whose column is still NULL (not yet derived)
   // falls back to materialising its content — once, until the backfill or
@@ -1393,5 +1491,20 @@ mod tests {
       .execute(&db)
       .await
       .unwrap();
+  }
+
+  #[test]
+  fn e2ee_watermark_fails_closed_on_undeclared_updates_or_missing_snapshot_watermark() {
+    // Fresh empty E2EE document (no updates, no snapshot): safe to scan.
+    assert!(e2ee_watermark_is_complete(0, false, None));
+    assert!(e2ee_watermark_is_complete(0, false, Some(0)));
+    // Declared up to latest update rid: safe.
+    assert!(e2ee_watermark_is_complete(42, true, Some(42)));
+    assert!(e2ee_watermark_is_complete(42, true, Some(50)));
+    // Undeclared update rid > watermark: MUST fail closed.
+    assert!(!e2ee_watermark_is_complete(43, true, Some(42)));
+    assert!(!e2ee_watermark_is_complete(1, false, None));
+    // Compacted snapshot present but watermark row missing: MUST fail closed.
+    assert!(!e2ee_watermark_is_complete(0, true, None));
   }
 }

@@ -28,6 +28,12 @@ pub struct PresignRequest {
   /// Lowercase hex sha256 of the file bytes (client-computed). Used as the
   /// content-addressed object key so identical uploads dedup.
   content_hash: String,
+  /// True when uploading an `MCEF` encrypted blob into an `e2ee_v1` workspace.
+  #[serde(default)]
+  is_encrypted: bool,
+  /// Chunk size in bytes for encrypted blobs (default 64 KiB).
+  #[serde(default)]
+  chunk_size: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +43,49 @@ pub struct CompleteRequest {
   file_name: String,
   mime_type: String,
   byte_size: i64,
+  #[serde(default)]
+  is_encrypted: bool,
+  #[serde(default)]
+  chunk_size: Option<i32>,
+}
+
+/// Validates and normalizes file metadata against the workspace encryption mode.
+/// For `e2ee_v1` workspaces, refuses unencrypted uploads and scrubs filename/MIME
+/// to `"blob.mcef"` / `"application/octet-stream"` so zero metadata leaks.
+fn normalize_file_encryption_params(
+  is_e2ee_workspace: bool,
+  is_encrypted: bool,
+  chunk_size: Option<i32>,
+  file_name: &str,
+  mime_type: &str,
+) -> ApiResult<(String, String, bool, Option<i32>)> {
+  if is_e2ee_workspace {
+    if !is_encrypted {
+      return Err(ApiError::BadRequestCode(
+        "e2ee_file_must_be_encrypted",
+        "files uploaded to an e2ee_v1 workspace must be client-encrypted (is_encrypted=true)".into(),
+      ));
+    }
+    let cs = chunk_size.unwrap_or(mica_crypto::DEFAULT_FILE_CHUNK_SIZE as i32);
+    if !(4096..=4 * 1024 * 1024).contains(&cs) {
+      return Err(ApiError::BadRequest(
+        "encrypted chunk_size must be between 4096 and 4194304 bytes".into(),
+      ));
+    }
+    return Ok((
+      "blob.mcef".to_string(),
+      "application/octet-stream".to_string(),
+      true,
+      Some(cs),
+    ));
+  }
+  if is_encrypted {
+    return Err(ApiError::BadRequest(
+      "is_encrypted is only valid in an e2ee_v1 workspace".into(),
+    ));
+  }
+  validate_mime(mime_type)?;
+  Ok((file_name.to_string(), mime_type.to_string(), false, None))
 }
 
 /// The upload a client should perform, or the row that means none is needed.
@@ -116,10 +165,20 @@ pub async fn presign(
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
   let storage = storage(&state)?;
 
-  validate_mime(&payload.mime_type)?;
+  let is_e2ee_ws = crate::routes::workspaces::workspace_encryption_mode(&state.db, workspace_id)
+    .await?
+    .as_deref()
+    == Some(mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1);
+  let (eff_file_name, eff_mime, _is_enc, _chunk_sz) = normalize_file_encryption_params(
+    is_e2ee_ws,
+    payload.is_encrypted,
+    payload.chunk_size,
+    &payload.file_name,
+    &payload.mime_type,
+  )?;
   validate_byte_size(payload.byte_size, storage.max_upload_bytes)?;
 
-  let object_key = build_object_key(workspace_id, &payload.content_hash, &payload.file_name)?;
+  let object_key = build_object_key(workspace_id, &payload.content_hash, &eff_file_name)?;
   let checksum_sha256 = sha256_checksum_base64(&payload.content_hash)?;
 
   // Serialize with orphan GC and completion for this exact key. A URL is only
@@ -146,7 +205,7 @@ pub async fn presign(
   )
   .await?;
 
-  let content_type = mica_infra::stored_content_type(&payload.mime_type);
+  let content_type = mica_infra::stored_content_type(&eff_mime);
   let upload = storage.presign_put_if_absent(
     &object_key,
     &checksum_sha256,
@@ -213,7 +272,17 @@ pub async fn complete(
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
   let storage = storage(&state)?;
 
-  validate_mime(&payload.mime_type)?;
+  let is_e2ee_ws = crate::routes::workspaces::workspace_encryption_mode(&state.db, workspace_id)
+    .await?
+    .as_deref()
+    == Some(mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1);
+  let (eff_file_name, eff_mime, is_encrypted, chunk_size) = normalize_file_encryption_params(
+    is_e2ee_ws,
+    payload.is_encrypted,
+    payload.chunk_size,
+    &payload.file_name,
+    &payload.mime_type,
+  )?;
   validate_byte_size(payload.byte_size, storage.max_upload_bytes)?;
   ensure_key_in_workspace(workspace_id, &payload.object_key)?;
   let expected_checksum = checksum_for_object_key(workspace_id, &payload.object_key)?;
@@ -295,14 +364,16 @@ pub async fn complete(
   }
   uploaded_checksum_verdict(stored_checksum, &expected_checksum)?;
 
-  let file = store::register_put_file(
+  let file = store::register_put_file_with_encryption(
     &state.db,
     workspace_id,
     user_id,
     &payload.object_key,
-    &safe_file_name(&payload.file_name),
-    &payload.mime_type,
+    &safe_file_name(&eff_file_name),
+    &eff_mime,
     byte_size,
+    is_encrypted,
+    chunk_size,
   )
   .await?;
   let download_url = storage.download_url(&file.object_key);
@@ -494,6 +565,7 @@ pub async fn import_url(
 ) -> ApiResult<Json<FileResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
   let file = fetch_and_store_image_url(&state, workspace_id, user_id, payload.url.trim()).await?;
   let download_url = storage(&state)?.download_url(&file.object_key);
   Ok(Json(FileResponse { file, download_url }))
@@ -720,6 +792,9 @@ async fn blob_inner(state: AppState, workspace_id: Uuid, file_id: Uuid) -> Respo
     return StatusCode::NOT_FOUND.into_response();
   };
   match store::fetch_file(&state.db, workspace_id, file_id).await {
+    // Encrypted blobs must be fetched via authenticated `get_file`/`resolve`
+    // rather than an unauthenticated public capability link.
+    Ok(Some(file)) if file.is_encrypted => StatusCode::FORBIDDEN.into_response(),
     Ok(Some(file)) => Redirect::temporary(&storage.download_url(&file.object_key)).into_response(),
     _ => StatusCode::NOT_FOUND.into_response(),
   }
@@ -1604,6 +1679,28 @@ mod tests {
   /// lookup entirely (always issuing a URL) would still pass this. The lookup
   /// itself is covered end-to-end by the dedup test in `quota_pg`.
   #[test]
+  fn e2ee_file_upload_requires_encryption_and_scrubs_metadata() {
+    // Plaintext upload into E2EE workspace must fail closed.
+    assert!(normalize_file_encryption_params(true, false, None, "secret.png", "image/png").is_err());
+    // Encrypted upload into E2EE workspace scrubs filename & MIME to opaque values.
+    let (name, mime, enc, chunk) =
+      normalize_file_encryption_params(true, true, None, "secret.png", "image/png").unwrap();
+    assert_eq!(name, "blob.mcef");
+    assert_eq!(mime, "application/octet-stream");
+    assert!(enc);
+    assert_eq!(chunk, Some(mica_crypto::DEFAULT_FILE_CHUNK_SIZE as i32));
+    // Encrypted flag in plaintext workspace is rejected.
+    assert!(normalize_file_encryption_params(false, true, None, "a.png", "image/png").is_err());
+    // Normal plaintext workspace passes unchanged.
+    let (name, mime, enc, chunk) =
+      normalize_file_encryption_params(false, false, None, "a.png", "image/png").unwrap();
+    assert_eq!(name, "a.png");
+    assert_eq!(mime, "image/png");
+    assert!(!enc);
+    assert_eq!(chunk, None);
+  }
+
+  #[test]
   fn an_existing_object_yields_no_upload_url() {
     let key = format!("workspaces/{}/{}", Uuid::new_v4(), "a".repeat(64));
     let record = store::FileRecord {
@@ -1615,9 +1712,15 @@ mod tests {
       mime_type: "image/png".to_string(),
       byte_size: 1234,
       created_at: chrono::Utc::now(),
+      is_encrypted: false,
+      chunk_size: None,
     };
 
     let response = existing_object_response(key.clone(), record.clone(), "https://cdn/x".into());
+    // Ensure plaintext FileRecord JSON omits `is_encrypted` and `chunk_size`.
+    let json_val = serde_json::to_value(&record).unwrap();
+    assert!(json_val.get("is_encrypted").is_none());
+    assert!(json_val.get("chunk_size").is_none());
 
     assert!(
       response.upload.is_none(),

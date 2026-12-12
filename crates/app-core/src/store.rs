@@ -37,6 +37,10 @@ pub struct YrsVersionMeta {
 }
 
 /// Metadata for an uploaded file/object.
+fn is_false(v: &bool) -> bool {
+  !*v
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct FileRecord {
   pub id: Uuid,
@@ -47,6 +51,12 @@ pub struct FileRecord {
   pub mime_type: String,
   pub byte_size: i64,
   pub created_at: DateTime<Utc>,
+  #[serde(default, skip_serializing_if = "is_false")]
+  #[sqlx(default)]
+  pub is_encrypted: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[sqlx(default)]
+  pub chunk_size: Option<i32>,
 }
 
 /// Result of accepting and persisting a batch of document operations.
@@ -922,9 +932,35 @@ pub async fn register_put_file(
   mime_type: &str,
   byte_size: i64,
 ) -> ApiResult<FileRecord> {
+  register_put_file_with_encryption(
+    db,
+    workspace_id,
+    uploaded_by,
+    object_key,
+    original_name,
+    mime_type,
+    byte_size,
+    false,
+    None,
+  )
+  .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn register_put_file_with_encryption(
+  db: &PgPool,
+  workspace_id: Uuid,
+  uploaded_by: Uuid,
+  object_key: &str,
+  original_name: &str,
+  mime_type: &str,
+  byte_size: i64,
+  is_encrypted: bool,
+  chunk_size: Option<i32>,
+) -> ApiResult<FileRecord> {
   let mut tx = db.begin().await?;
   lock_file_object_key(&mut tx, object_key).await?;
-  let file = insert_file_tx(
+  let file = insert_file_with_encryption_tx(
     &mut tx,
     workspace_id,
     uploaded_by,
@@ -932,6 +968,8 @@ pub async fn register_put_file(
     original_name,
     mime_type,
     byte_size,
+    is_encrypted,
+    chunk_size,
   )
   .await?;
   tx.commit().await?;
@@ -965,16 +1003,42 @@ pub async fn insert_file_tx(
   mime_type: &str,
   byte_size: i64,
 ) -> ApiResult<FileRecord> {
-  // Object keys are content-addressed (sha256), so re-uploading identical bytes
-  // hits the UNIQUE(object_key) constraint. Treat that as dedup: return the
-  // existing row rather than failing. The SET also clears the GC mark — see
-  // [reclaim_file_tx] for why handing out an existing row must.
+  insert_file_with_encryption_tx(
+    tx,
+    workspace_id,
+    uploaded_by,
+    object_key,
+    original_name,
+    mime_type,
+    byte_size,
+    false,
+    None,
+  )
+  .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn insert_file_with_encryption_tx(
+  tx: &mut Transaction<'_, Postgres>,
+  workspace_id: Uuid,
+  uploaded_by: Uuid,
+  object_key: &str,
+  original_name: &str,
+  mime_type: &str,
+  byte_size: i64,
+  is_encrypted: bool,
+  chunk_size: Option<i32>,
+) -> ApiResult<FileRecord> {
   sqlx::query_as::<_, FileRecord>(
     r#"
-      INSERT INTO files (workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size)
-      VALUES ($1, $2, $3, $4, $5, $6)
+      INSERT INTO files (
+        workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size,
+        is_encrypted, chunk_size
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (object_key) DO UPDATE SET unreferenced_since = NULL
-      RETURNING id, workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size, created_at
+      RETURNING id, workspace_id, uploaded_by, object_key, original_name, mime_type,
+                byte_size, created_at, is_encrypted, chunk_size
     "#,
   )
   .bind(workspace_id)
@@ -983,6 +1047,8 @@ pub async fn insert_file_tx(
   .bind(original_name)
   .bind(mime_type)
   .bind(byte_size)
+  .bind(is_encrypted)
+  .bind(chunk_size)
   .fetch_one(&mut **tx)
   .await
   .map_err(map_insert_file_error)
@@ -995,7 +1061,8 @@ pub async fn fetch_file(
 ) -> ApiResult<Option<FileRecord>> {
   sqlx::query_as::<_, FileRecord>(
     r#"
-      SELECT id, workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size, created_at
+      SELECT id, workspace_id, uploaded_by, object_key, original_name, mime_type,
+             byte_size, created_at, is_encrypted, chunk_size
       FROM files
       WHERE id = $1 AND workspace_id = $2
     "#,
@@ -1033,7 +1100,8 @@ pub async fn fetch_file_by_key_tx(
 ) -> ApiResult<Option<FileRecord>> {
   sqlx::query_as::<_, FileRecord>(
     r#"
-      SELECT id, workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size, created_at
+      SELECT id, workspace_id, uploaded_by, object_key, original_name, mime_type,
+             byte_size, created_at, is_encrypted, chunk_size
       FROM files
       WHERE workspace_id = $1 AND object_key = $2
     "#,
@@ -1054,7 +1122,8 @@ pub async fn fetch_files(
 ) -> ApiResult<Vec<FileRecord>> {
   sqlx::query_as::<_, FileRecord>(
     r#"
-      SELECT id, workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size, created_at
+      SELECT id, workspace_id, uploaded_by, object_key, original_name, mime_type,
+             byte_size, created_at, is_encrypted, chunk_size
       FROM files
       WHERE workspace_id = $1 AND id = ANY($2)
     "#,

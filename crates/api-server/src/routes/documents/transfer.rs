@@ -1786,6 +1786,8 @@ mod tests {
       mime_type: "image/png".to_string(),
       byte_size: 7,
       created_at: chrono::Utc::now(),
+      is_encrypted: false,
+      chunk_size: None,
     }
   }
 
