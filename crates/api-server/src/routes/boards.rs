@@ -87,6 +87,7 @@ async fn board_state(
   user: Uuid,
   input: Option<WorkspaceBoardUpdate>,
 ) -> ApiResult<WorkspaceBoardState> {
+  super::workspaces::ensure_plaintext_workspace(db, workspace).await?;
   let mut tx = db.begin().await?;
   let role: String = sqlx::query_scalar(
     "SELECT role::text FROM workspace_members WHERE workspace_id=$1 AND user_id=$2 FOR SHARE",

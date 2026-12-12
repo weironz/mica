@@ -23,19 +23,85 @@ pub async fn create_document(
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
 
-  let name = normalize_view_name(&payload.name)?;
-
   if let Some(parent_view_id) = payload.parent_view_id {
     ensure_parent_accepts_children(&state.db, workspace_id, parent_view_id).await?;
   }
 
+  let is_e2ee = crate::routes::workspaces::workspace_encryption_mode(&state.db, workspace_id)
+    .await?
+    .as_deref()
+    == Some(mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1);
+
+  if is_e2ee {
+    let raw_meta = payload.encrypted_meta.as_deref().ok_or_else(|| {
+      ApiError::BadRequest("e2ee workspace document requires encrypted_meta".to_string())
+    })?;
+    let meta_bytes = crate::routes::e2ee::decode_mce1_b64("encrypted_meta", raw_meta, 16 * 1024)?;
+    let root_block_id = new_root_block_id();
+    let mut tx = state.db.begin().await?;
+    let document = sqlx::query_as::<_, DocumentRecord>(
+      r#"
+        INSERT INTO documents (workspace_id, root_block_id, created_by)
+        VALUES ($1, $2, $3)
+        RETURNING id, workspace_id, root_block_id, current_seq, created_by, created_at, updated_at
+      "#,
+    )
+    .bind(workspace_id)
+    .bind(&root_block_id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+      r#"
+        INSERT INTO e2ee_document_ref_watermarks (document_id, workspace_id, declared_up_to_rid, full_reconciled_rid)
+        VALUES ($1, $2, 0, 0)
+      "#,
+    )
+    .bind(document.id)
+    .bind(workspace_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let view = sqlx::query_as::<_, View>(concat!(
+      r#"
+        INSERT INTO views (
+          id, workspace_id, parent_view_id, object_id, object_type, name, position, created_by, encrypted_meta
+        )
+        VALUES ($1, $2, $3, $4, 'document', '', $5, $6, $7)
+        RETURNING
+          "#,
+      view_columns!(),
+      "\n    ",
+    ))
+    .bind(payload.view_id.unwrap_or_else(Uuid::new_v4))
+    .bind(workspace_id)
+    .bind(payload.parent_view_id)
+    .bind(document.id)
+    .bind(Uuid::now_v7().to_string())
+    .bind(user_id)
+    .bind(&meta_bytes)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    return Ok(Json(DocumentCreateResponse { document, view }));
+  }
+
+  if payload.encrypted_meta.is_some() {
+    return Err(ApiError::BadRequest(
+      "encrypted_meta is only valid in an e2ee_v1 workspace".to_string(),
+    ));
+  }
+
+  let name = normalize_view_name(&payload.name)?;
   let root_block_id = new_root_block_id();
   let (document, view) = insert_page(
     &state.db,
     workspace_id,
     user_id,
     InsertPage {
-      view_id: None,
+      view_id: payload.view_id,
       parent_view_id: payload.parent_view_id,
       name: &name,
       icon: None,
@@ -64,39 +130,62 @@ pub async fn create_folder(
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
 
-  let name = normalize_view_name(&payload.name)?;
-
   if let Some(parent_view_id) = payload.parent_view_id {
     ensure_parent_accepts_children(&state.db, workspace_id, parent_view_id).await?;
   }
 
+  let is_e2ee = crate::routes::workspaces::workspace_encryption_mode(&state.db, workspace_id)
+    .await?
+    .as_deref()
+    == Some(mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1);
+
+  let (name, meta_bytes) = if is_e2ee {
+    let raw_meta = payload.encrypted_meta.as_deref().ok_or_else(|| {
+      ApiError::BadRequest("e2ee workspace folder requires encrypted_meta".to_string())
+    })?;
+    let bytes = crate::routes::e2ee::decode_mce1_b64("encrypted_meta", raw_meta, 16 * 1024)?;
+    (String::new(), Some(bytes))
+  } else {
+    if payload.encrypted_meta.is_some() {
+      return Err(ApiError::BadRequest(
+        "encrypted_meta is only valid in an e2ee_v1 workspace".to_string(),
+      ));
+    }
+    (normalize_view_name(&payload.name)?, None)
+  };
+
   // No document / snapshot — a folder has no content. `object_id` is a fresh
   // uuid purely to satisfy the NOT NULL column; nothing references it.
+  let view_id = payload.view_id.unwrap_or_else(Uuid::new_v4);
   let object_id = Uuid::new_v4();
   let position = Uuid::now_v7().to_string();
   let view = sqlx::query_as::<_, View>(concat!(
     r#"
       INSERT INTO views (
+        id,
         workspace_id,
         parent_view_id,
         object_id,
         object_type,
         name,
         position,
-        created_by
+        created_by,
+        encrypted_meta
       )
-      VALUES ($1, $2, $3, 'folder', $4, $5, $6)
+      VALUES ($1, $2, $3, $4, 'folder', $5, $6, $7, $8)
       RETURNING
         "#,
     view_columns!(),
     "\n    ",
   ))
+  .bind(view_id)
   .bind(workspace_id)
   .bind(payload.parent_view_id)
   .bind(object_id)
   .bind(name)
   .bind(position)
   .bind(user_id)
+  .bind(meta_bytes)
   .fetch_one(&state.db)
   .await?;
 
@@ -115,6 +204,7 @@ pub async fn import_document_markdown(
 ) -> ApiResult<Json<DocumentBootstrapResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
 
   let name = normalize_view_name(&payload.name)?;
   reject_mangled_latex(&payload.markdown)?;
@@ -162,6 +252,45 @@ pub async fn update_view(
 ) -> ApiResult<Json<ViewResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+
+  let is_e2ee = crate::routes::workspaces::workspace_encryption_mode(&state.db, workspace_id)
+    .await?
+    .as_deref()
+    == Some(mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1);
+
+  if is_e2ee {
+    let raw_meta = payload.encrypted_meta.as_deref().ok_or_else(|| {
+      ApiError::BadRequest("e2ee workspace view update requires encrypted_meta".to_string())
+    })?;
+    let meta_bytes = crate::routes::e2ee::decode_mce1_b64("encrypted_meta", raw_meta, 16 * 1024)?;
+    let view = sqlx::query_as::<_, View>(concat!(
+      r#"
+        UPDATE views
+        SET encrypted_meta = $1,
+            name = '',
+            icon = NULL,
+            updated_at = now()
+        WHERE id = $2 AND workspace_id = $3 AND is_deleted = false
+        RETURNING
+          "#,
+      view_columns!(),
+      "\n    ",
+    ))
+    .bind(&meta_bytes)
+    .bind(view_id)
+    .bind(workspace_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+
+    return Ok(Json(ViewResponse { view }));
+  }
+
+  if payload.encrypted_meta.is_some() {
+    return Err(ApiError::BadRequest(
+      "encrypted_meta is only valid in an e2ee_v1 workspace".to_string(),
+    ));
+  }
 
   let name = normalize_view_name(&payload.name)?;
   // An emoji is one grapheme; anything longer is either a mistake or someone
@@ -274,6 +403,7 @@ pub async fn bootstrap_document(
 ) -> ApiResult<Json<DocumentBootstrapResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
 
   let document = store::fetch_document(&state.db, workspace_id, document_id)
     .await?
@@ -313,6 +443,7 @@ pub async fn apply_document_update(
 ) -> ApiResult<Json<DocumentUpdateResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
 
   if payload.operations.is_empty() {
     return Err(ApiError::BadRequest(

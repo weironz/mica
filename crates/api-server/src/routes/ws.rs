@@ -89,6 +89,12 @@ pub struct ConnectQuery {
   token: Option<String>,
   /// Client's protocol version (`v` in the query string). Absent = 0.
   v: Option<u32>,
+  /// Set to `1` by clients speaking the `e2ee.*` ciphertext sync channel.
+  #[serde(default)]
+  e2ee: Option<u8>,
+  /// Optional client kind (`web` | `desktop` | `mobile`) for E2EE policy checks.
+  #[serde(default)]
+  client: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -155,6 +161,46 @@ pub async fn document_socket(
   store::fetch_document(&state.db, workspace_id, document_id)
     .await?
     .ok_or(ApiError::NotFound)?;
+
+  // Route `e2ee_v1` workspaces onto the isolated `e2ee.*` ciphertext loop and
+  // refuse legacy clients that did not opt into `e2ee=1` with 426 Upgrade Required.
+  let ws_e2ee: (String, i32, bool) = sqlx::query_as(
+    "SELECT encryption_mode, e2ee_key_epoch, e2ee_allow_web_unlock FROM workspaces WHERE id = $1",
+  )
+  .bind(workspace_id)
+  .fetch_one(&state.db)
+  .await?;
+  if ws_e2ee.0 == mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1 {
+    if query.e2ee != Some(1) {
+      return Err(ApiError::UpgradeRequired(
+        "E2EE_CLIENT_REQUIRED",
+        "this workspace is end-to-end encrypted; upgrade your client to open it".into(),
+      ));
+    }
+    let is_web = query
+      .client
+      .as_deref()
+      .is_some_and(|c| c.eq_ignore_ascii_case("web"))
+      || crate::routes::e2ee::is_web_client_request(&headers);
+    if is_web && !ws_e2ee.2 {
+      return Err(ApiError::ForbiddenCode(
+        "E2EE_WEB_UNLOCK_DISABLED",
+        "browser unlocking is disabled for this encrypted workspace".into(),
+      ));
+    }
+    let key_epoch = ws_e2ee.1;
+    return Ok(capped_socket(upgrade).on_upgrade(move |socket| {
+      crate::routes::e2ee::ws_e2ee::run_e2ee_connection(
+        socket,
+        state,
+        workspace_id,
+        document_id,
+        user_id,
+        key_epoch,
+        token_exp,
+      )
+    }));
+  }
 
   Ok(capped_socket(upgrade).on_upgrade(move |socket| {
     run_connection(
@@ -1046,6 +1092,8 @@ fn error_code(error: &ApiError) -> &'static str {
     ApiError::BadRequestCode(code, _) => code,
     ApiError::Unauthorized => "unauthorized",
     ApiError::Forbidden => "permission_denied",
+    ApiError::ForbiddenCode(code, _) => code,
+    ApiError::UpgradeRequired(code, _) => code,
     ApiError::NotFound => "not_found",
     ApiError::Conflict(_) => "conflict",
     ApiError::Unavailable(_) => "service_unavailable",
@@ -1340,6 +1388,8 @@ mod tests {
     let query = ConnectQuery {
       token: None,
       v: None,
+      e2ee: None,
+      client: None,
     };
     assert_eq!(
       token_from_request(&headers, query.token.as_deref()),
@@ -1361,6 +1411,8 @@ mod tests {
     let query = ConnectQuery {
       token: None,
       v: None,
+      e2ee: None,
+      client: None,
     };
     assert_eq!(
       token_from_request(&headers, query.token.as_deref()),
@@ -1380,6 +1432,8 @@ mod tests {
     let query = ConnectQuery {
       token: Some("query-token".to_string()),
       v: None,
+      e2ee: None,
+      client: None,
     };
     assert_eq!(
       token_from_request(&headers, query.token.as_deref()),
@@ -1397,6 +1451,8 @@ mod tests {
     let query = ConnectQuery {
       token: None,
       v: None,
+      e2ee: None,
+      client: None,
     };
     assert_eq!(token_from_request(&headers, query.token.as_deref()), None);
   }
@@ -1408,6 +1464,8 @@ mod tests {
     let query = ConnectQuery {
       token: Some("query-token".to_string()),
       v: None,
+      e2ee: None,
+      client: None,
     };
     assert_eq!(
       token_from_request(&headers, query.token.as_deref()),
@@ -1421,6 +1479,8 @@ mod tests {
     let query = ConnectQuery {
       token: Some("query-token".to_string()),
       v: None,
+      e2ee: None,
+      client: None,
     };
     assert_eq!(
       token_from_request(&headers, query.token.as_deref()),
@@ -1434,6 +1494,8 @@ mod tests {
     let query = ConnectQuery {
       token: None,
       v: None,
+      e2ee: None,
+      client: None,
     };
     assert_eq!(token_from_request(&headers, query.token.as_deref()), None);
   }

@@ -38,6 +38,7 @@ fn make_view(
     created_at: now,
     updated_at: now,
     state_bytes: None,
+    encrypted_meta: None,
   }
 }
 
@@ -891,6 +892,7 @@ fn usage_stats_vault_and_cloud_connector_endpoints() {
     created_at: Utc::now(),
     updated_at: Utc::now(),
     state_bytes: None,
+    encrypted_meta: None,
   };
   vault.save_view(DEFAULT_ORIGIN, &view).unwrap();
   vault

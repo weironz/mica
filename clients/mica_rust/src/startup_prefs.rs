@@ -371,6 +371,7 @@ mod tests {
       created_at: Utc::now(),
       updated_at: Utc::now(),
       state_bytes: None,
+      encrypted_meta: None,
     }
   }
 

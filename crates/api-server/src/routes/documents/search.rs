@@ -113,6 +113,10 @@ pub(super) fn views_etag(views: &[View], query: &ListViewsQuery) -> String {
       )
       .as_bytes(),
     );
+    if let Some(meta) = &v.encrypted_meta {
+      hasher.update(b"\x01e2ee:");
+      hasher.update(meta.as_bytes());
+    }
   }
   format!("\"{:x}\"", hasher.finalize())
 }
@@ -196,6 +200,7 @@ pub async fn search_workspace(
 ) -> ApiResult<Json<SearchResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
 
   let needle = query.q.trim();
   if needle.is_empty() {
@@ -523,6 +528,7 @@ pub async fn backlinks(
 ) -> ApiResult<Json<BacklinksResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
   // A backlink query for a page that doesn't live here is a 404, not an empty
   // list — matches transfer/move's `ensure_view_in_workspace` contract.
   ensure_view_in_workspace(&state.db, workspace_id, view_id).await?;
@@ -575,6 +581,7 @@ pub async fn graph(
 ) -> ApiResult<Json<GraphResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
   Ok(Json(workspace_graph(&state.db, workspace_id).await?))
 }
 
@@ -716,6 +723,7 @@ mod tests {
       created_at: stamp,
       updated_at: stamp,
       state_bytes: None,
+      encrypted_meta: None,
     }
   }
 

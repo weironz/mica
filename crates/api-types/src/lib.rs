@@ -24,6 +24,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+pub mod e2ee;
 pub mod page_creation;
 pub mod page_summaries;
 
@@ -101,6 +102,28 @@ pub struct Workspace {
   #[serde(default)]
   #[cfg_attr(feature = "sqlx", sqlx(default))]
   pub page_count: i64,
+  /// `"e2ee_v1"` for end-to-end encrypted workspaces; omitted (`None`) for
+  /// plaintext workspaces to keep wire JSON identical to existing contracts.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "sqlx", sqlx(default))]
+  pub encryption_mode: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "sqlx", sqlx(default))]
+  pub e2ee_key_epoch: Option<i32>,
+  /// Base64 `MCE1` envelope of the workspace name for `e2ee_v1` workspaces.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "sqlx", sqlx(default))]
+  pub encrypted_name: Option<String>,
+  /// Whether browsers (`wasm32`) are allowed to unlock this encrypted workspace.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "sqlx", sqlx(default))]
+  pub e2ee_allow_web_unlock: Option<bool>,
+}
+
+impl Workspace {
+  pub fn is_encrypted(&self) -> bool {
+    self.encryption_mode.as_deref() == Some(e2ee::ENCRYPTION_MODE_E2EE_V1)
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -164,6 +187,11 @@ pub struct View {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   #[cfg_attr(feature = "sqlx", sqlx(default))]
   pub state_bytes: Option<i64>,
+  /// Base64 `MCE1` envelope of `{name, icon}` for `e2ee_v1` workspaces; omitted
+  /// (`None`) for plaintext workspaces so existing gold JSON stays byte-identical.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[cfg_attr(feature = "sqlx", sqlx(default))]
+  pub encrypted_meta: Option<String>,
 }
 
 impl View {

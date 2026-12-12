@@ -12,6 +12,8 @@ mica-board = { path = "../mica-board", features = ["crdt"] }
 # yrs bases the P4-3 sv-reconciliation tests build. Already in the build via
 # app-core; no store feature, so no SQLite.
 mica-core = { path = "../mica-core" }
+# Header & length validation only for e2ee_v1 ciphertext frames; server never holds keys.
+mica-crypto = { path = "../mica-crypto" }
 anyhow.workspace = true
 argon2.workspace = true
 async-trait.workspace = true

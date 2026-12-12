@@ -977,6 +977,7 @@ mod tests {
       created_at: now,
       updated_at: now,
       state_bytes: None,
+      encrypted_meta: None,
     }
   }
 
@@ -1208,6 +1209,7 @@ mod tests {
         created_at: now,
         updated_at: now,
         state_bytes: None,
+        encrypted_meta: None,
       },
       View {
         id: Uuid::new_v4(),
@@ -1223,6 +1225,7 @@ mod tests {
         created_at: now,
         updated_at: now,
         state_bytes: None,
+        encrypted_meta: None,
       },
     ];
     let mut docs = HashMap::new();
@@ -1341,6 +1344,7 @@ mod tests {
       created_at: chrono::Utc::now(),
       updated_at: chrono::Utc::now(),
       state_bytes: None,
+      encrypted_meta: None,
     };
     let mut docs = HashMap::new();
     docs.insert(doc_id, "# Cloud Body".to_string());

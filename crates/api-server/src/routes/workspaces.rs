@@ -168,7 +168,13 @@ pub(crate) const LIST_WORKSPACES_SQL: &str = r#"
           WHERE v.workspace_id = w.id
             AND v.is_deleted = false
             AND v.object_type::text = 'document'
-        )::bigint AS page_count
+        )::bigint AS page_count,
+        NULLIF(w.encryption_mode, 'none') AS encryption_mode,
+        CASE WHEN w.encryption_mode = 'e2ee_v1' THEN w.e2ee_key_epoch END AS e2ee_key_epoch,
+        CASE WHEN w.encryption_mode = 'e2ee_v1' AND w.encrypted_name IS NOT NULL
+          THEN replace(encode(w.encrypted_name, 'base64'), E'\n', '')
+        END AS encrypted_name,
+        CASE WHEN w.encryption_mode = 'e2ee_v1' THEN w.e2ee_allow_web_unlock END AS e2ee_allow_web_unlock
       FROM workspaces w
       INNER JOIN workspace_members wm ON wm.workspace_id = w.id
       WHERE wm.user_id = $1
@@ -269,6 +275,7 @@ pub async fn update(
   if !can_update_workspace(&role) {
     return Err(ApiError::Forbidden);
   }
+  ensure_plaintext_workspace(&state.db, workspace_id).await?;
 
   sqlx::query(
     r#"
@@ -548,7 +555,13 @@ pub(crate) async fn fetch_workspace_for_user<'e>(
         w.owner_id,
         wm.role::text AS role,
         w.created_at,
-        w.updated_at
+        w.updated_at,
+        NULLIF(w.encryption_mode, 'none') AS encryption_mode,
+        CASE WHEN w.encryption_mode = 'e2ee_v1' THEN w.e2ee_key_epoch END AS e2ee_key_epoch,
+        CASE WHEN w.encryption_mode = 'e2ee_v1' AND w.encrypted_name IS NOT NULL
+          THEN replace(encode(w.encrypted_name, 'base64'), E'\n', '')
+        END AS encrypted_name,
+        CASE WHEN w.encryption_mode = 'e2ee_v1' THEN w.e2ee_allow_web_unlock END AS e2ee_allow_web_unlock
       FROM workspaces w
       INNER JOIN workspace_members wm ON wm.workspace_id = w.id
       WHERE w.id = $1 AND wm.user_id = $2
@@ -640,6 +653,31 @@ pub(crate) async fn ensure_workspace_member(
     .await?
     .ok_or(ApiError::NotFound)?;
 
+  Ok(())
+}
+
+/// Returns `"none"` or `"e2ee_v1"` (or `None` if workspace does not exist).
+pub(crate) async fn workspace_encryption_mode(
+  db: &PgPool,
+  workspace_id: Uuid,
+) -> ApiResult<Option<String>> {
+  sqlx::query_scalar::<_, String>("SELECT encryption_mode FROM workspaces WHERE id = $1")
+    .bind(workspace_id)
+    .fetch_optional(db)
+    .await
+    .map_err(ApiError::from)
+}
+
+/// Rejects plaintext-only operations on an `e2ee_v1` workspace with a clear 403 code.
+pub(crate) async fn ensure_plaintext_workspace(db: &PgPool, workspace_id: Uuid) -> ApiResult<()> {
+  if workspace_encryption_mode(db, workspace_id).await?.as_deref()
+    == Some(mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1)
+  {
+    return Err(ApiError::ForbiddenCode(
+      "e2ee_feature_disabled",
+      "this operation is not available on an end-to-end encrypted workspace".to_string(),
+    ));
+  }
   Ok(())
 }
 

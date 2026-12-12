@@ -27,6 +27,12 @@ pub enum ApiError {
   #[error("forbidden")]
   Forbidden,
 
+  #[error("forbidden: {1}")]
+  ForbiddenCode(&'static str, String),
+
+  #[error("upgrade required: {1}")]
+  UpgradeRequired(&'static str, String),
+
   #[error("not found")]
   NotFound,
 
@@ -108,6 +114,8 @@ impl IntoResponse for ApiError {
       Self::BadRequestCode(code, _) => (StatusCode::BAD_REQUEST, *code),
       Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
       Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+      Self::ForbiddenCode(code, _) => (StatusCode::FORBIDDEN, *code),
+      Self::UpgradeRequired(code, _) => (StatusCode::UPGRADE_REQUIRED, *code),
       Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
       Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable"),

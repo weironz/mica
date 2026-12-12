@@ -55,6 +55,7 @@ fn view(id: Uuid, object_id: Uuid, object_type: &str, name: &str) -> View {
     created_at: at(1),
     updated_at: at(2),
     state_bytes: None,
+    encrypted_meta: None,
   }
 }
 

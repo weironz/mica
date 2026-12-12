@@ -54,6 +54,7 @@ pub async fn create_share(
 ) -> ApiResult<Json<ShareResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
   let share = store::create_or_get_share(&state.db, workspace_id, document_id, user_id).await?;
   Ok(Json(ShareResponse {
@@ -70,6 +71,7 @@ pub async fn delete_share(
 ) -> ApiResult<Json<ShareResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
   store::revoke_share(&state.db, workspace_id, document_id).await?;
   Ok(Json(ShareResponse {

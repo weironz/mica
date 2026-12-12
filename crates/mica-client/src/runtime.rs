@@ -182,6 +182,7 @@ mod tests {
       created_at: now,
       updated_at: now,
       state_bytes: None,
+      encrypted_meta: None,
     }
   }
 

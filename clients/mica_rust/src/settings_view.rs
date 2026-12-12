@@ -4862,6 +4862,7 @@ mod tests {
       created_at: updated_at,
       updated_at,
       state_bytes: None,
+      encrypted_meta: None,
     }
   }
 

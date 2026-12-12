@@ -1336,6 +1336,7 @@ impl VaultStore {
         created_at: now,
         updated_at: now,
         state_bytes: None,
+        encrypted_meta: orig.encrypted_meta.clone(),
       };
       self.save_view(origin, &cloned_view)?;
       if is_root {
@@ -2524,6 +2525,7 @@ fn local_view_to_api_view(lv: LocalView) -> Option<View> {
     created_at: DateTime::UNIX_EPOCH,
     updated_at: DateTime::UNIX_EPOCH,
     state_bytes: None,
+    encrypted_meta: None,
   })
 }
 
@@ -2630,6 +2632,7 @@ mod tests {
       created_at: now,
       updated_at: now,
       state_bytes: None,
+      encrypted_meta: None,
     }
   }
 

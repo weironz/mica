@@ -13,6 +13,7 @@ mod boards;
 mod comments;
 mod csp_report;
 mod documents;
+pub mod e2ee;
 mod email_verify;
 mod files;
 mod health;
@@ -237,7 +238,50 @@ pub fn api_router() -> Router<AppState> {
       "/workspaces",
       get(workspaces::list).post(workspaces::create),
     )
+    .route("/workspaces/e2ee", post(e2ee::create_workspace))
     .route("/workspaces/reorder", post(workspaces::reorder))
+    .route(
+      "/workspaces/{workspace_id}/e2ee",
+      patch(e2ee::update_workspace),
+    )
+    .route(
+      "/workspaces/{workspace_id}/e2ee/key-info",
+      get(e2ee::get_key_info),
+    )
+    .route(
+      "/workspaces/{workspace_id}/e2ee/board",
+      get(e2ee::get_board)
+        .put(e2ee::put_board)
+        .layer(axum::extract::DefaultBodyLimit::max(
+          e2ee::MAX_E2EE_SNAPSHOT_BYTES * 4 / 3 + 64 * 1024,
+        )),
+    )
+    .route(
+      "/workspaces/{workspace_id}/documents/{document_id}/e2ee/compact",
+      post(e2ee::compact_document).layer(axum::extract::DefaultBodyLimit::max(
+        e2ee::MAX_E2EE_SNAPSHOT_BYTES * 4 / 3 + 64 * 1024,
+      )),
+    )
+    .route(
+      "/workspaces/{workspace_id}/documents/{document_id}/e2ee/versions",
+      get(e2ee::list_versions)
+        .post(e2ee::create_version)
+        .layer(axum::extract::DefaultBodyLimit::max(
+          e2ee::MAX_E2EE_SNAPSHOT_BYTES * 4 / 3 + 64 * 1024,
+        )),
+    )
+    .route(
+      "/e2ee/pairings",
+      get(e2ee::list_pairings).post(e2ee::start_pairing),
+    )
+    .route(
+      "/e2ee/pairings/{pairing_id}",
+      get(e2ee::get_pairing).delete(e2ee::consume_pairing),
+    )
+    .route(
+      "/e2ee/pairings/{pairing_id}/approve",
+      post(e2ee::approve_pairing),
+    )
     .route(
       "/workspaces/{workspace_id}/board",
       get(boards::get)

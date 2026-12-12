@@ -1688,6 +1688,10 @@ mod tests {
       created_at: Default::default(),
       updated_at: Default::default(),
       page_count: 0,
+      encryption_mode: None,
+      e2ee_key_epoch: None,
+      encrypted_name: None,
+      e2ee_allow_web_unlock: None,
     }
   }
 

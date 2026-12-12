@@ -30,6 +30,10 @@ fn gold_workspace_list() {
         // single-workspace routes leave it out entirely — the gold pins the
         // LIST shape, where it is present.
         page_count: 12,
+        encryption_mode: None,
+        e2ee_key_epoch: None,
+        encrypted_name: None,
+        e2ee_allow_web_unlock: None,
       }],
     }),
   );

@@ -11,18 +11,31 @@ use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateDocumentRequest {
+  #[serde(default)]
   name: String,
   parent_view_id: Option<Uuid>,
+  /// Client-chosen view ID (required when encrypting `encrypted_meta` whose AAD binds `view_id`).
+  #[serde(default)]
+  view_id: Option<Uuid>,
+  /// Base64 `MCE1` envelope of `{name, icon}` for `e2ee_v1` workspaces.
+  #[serde(default)]
+  encrypted_meta: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct CreateFolderRequest {
+  #[serde(default)]
   name: String,
   parent_view_id: Option<Uuid>,
+  #[serde(default)]
+  view_id: Option<Uuid>,
+  #[serde(default)]
+  encrypted_meta: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateViewRequest {
+  #[serde(default)]
   name: String,
   /// The page/folder emoji. Three-way on purpose, because a rename must never be
   /// able to wipe an icon by omission:
@@ -31,6 +44,9 @@ pub struct UpdateViewRequest {
   /// - `"📗"`          → set it
   #[serde(default)]
   icon: Option<String>,
+  /// Base64 `MCE1` envelope of `{name, icon}` for `e2ee_v1` workspaces.
+  #[serde(default)]
+  encrypted_meta: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,7 +158,8 @@ macro_rules! view_columns {
   () => {
     concat!(
       "id, workspace_id, parent_view_id, object_id, object_type::text AS object_type, ",
-      "name, icon, position, is_deleted, created_by, created_at, updated_at",
+      "name, icon, position, is_deleted, created_by, created_at, updated_at, ",
+      "CASE WHEN encrypted_meta IS NOT NULL THEN replace(encode(encrypted_meta, 'base64'), E'\\n', '') END AS encrypted_meta",
     )
   };
 }
@@ -154,7 +171,8 @@ macro_rules! prefixed_view_columns {
     concat!(
       "v.id, v.workspace_id, v.parent_view_id, v.object_id, ",
       "v.object_type::text AS object_type, v.name, v.icon, v.position, v.is_deleted, ",
-      "v.created_by, v.created_at, greatest(v.updated_at, d.updated_at) AS updated_at",
+      "v.created_by, v.created_at, greatest(v.updated_at, d.updated_at) AS updated_at, ",
+      "CASE WHEN v.encrypted_meta IS NOT NULL THEN replace(encode(v.encrypted_meta, 'base64'), E'\\n', '') END AS encrypted_meta",
     )
   };
 }

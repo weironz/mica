@@ -92,6 +92,7 @@ pub(crate) async fn create_invitation(
   role: &str,
 ) -> ApiResult<Invitation> {
   ensure_can_manage_members(db, workspace_id, actor_id).await?;
+  super::workspaces::ensure_plaintext_workspace(db, workspace_id).await?;
   let email = normalize_email(email)?;
   let role = normalize_member_role(role)?;
 
@@ -138,6 +139,7 @@ pub(crate) async fn list_workspace_invitations(
   actor_id: Uuid,
 ) -> ApiResult<Vec<Invitation>> {
   ensure_can_manage_members(db, workspace_id, actor_id).await?;
+  super::workspaces::ensure_plaintext_workspace(db, workspace_id).await?;
   let rows = sqlx::query_as::<_, Invitation>(
     "SELECT id, workspace_id, email, role::text AS role, invited_by, created_at
      FROM workspace_invitations WHERE workspace_id = $1 ORDER BY created_at, email",
@@ -155,6 +157,7 @@ pub(crate) async fn revoke_invitation(
   invitation_id: Uuid,
 ) -> ApiResult<()> {
   ensure_can_manage_members(db, workspace_id, actor_id).await?;
+  super::workspaces::ensure_plaintext_workspace(db, workspace_id).await?;
   let deleted =
     sqlx::query("DELETE FROM workspace_invitations WHERE id = $1 AND workspace_id = $2")
       .bind(invitation_id)
