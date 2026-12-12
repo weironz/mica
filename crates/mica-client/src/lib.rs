@@ -15,6 +15,8 @@ pub mod cache_origin;
 pub mod claim;
 pub mod doc_preview;
 pub mod e2ee;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod e2ee_keychain;
 pub mod e2ee_net;
 pub mod extension_packages;
 pub mod net;

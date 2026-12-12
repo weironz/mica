@@ -2762,7 +2762,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     active_doc,
     cloud_connector.clone(),
     rehost_images_sig,
-  );
+  )
+  .with_e2ee_state(e2ee_state.clone(), active_origin);
 
   let doc_info_label = signal(String::new());
   {

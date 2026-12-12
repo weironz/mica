@@ -64,6 +64,10 @@ pub struct StoredKeyEntry {
 
 /// Pluggable persistence backend for unlocked workspace master keys.
 pub trait KeyPersistence: Send + Sync {
+  /// Human-readable label for Settings UI (e.g. `"Windows 凭据管理器"`, `"仅内存"`).
+  fn backend_label(&self) -> &'static str {
+    "仅内存"
+  }
   fn load_all(&self) -> Vec<StoredKeyEntry>;
   fn save_entry(&self, entry: &StoredKeyEntry) -> Result<(), String>;
   fn remove_entry(&self, origin: &str, workspace_id: Uuid) -> Result<(), String>;
@@ -98,6 +102,8 @@ pub struct DesktopFileKeyPersistence {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl DesktopFileKeyPersistence {
+  pub const BACKEND_LABEL: &'static str = "本地受限文件 (0600)";
+
   pub fn new(path: std::path::PathBuf) -> Self {
     Self {
       path,
@@ -133,6 +139,10 @@ impl DesktopFileKeyPersistence {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl KeyPersistence for DesktopFileKeyPersistence {
+  fn backend_label(&self) -> &'static str {
+    Self::BACKEND_LABEL
+  }
+
   fn load_all(&self) -> Vec<StoredKeyEntry> {
     let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
     self.read_entries_unlocked()
@@ -185,13 +195,14 @@ impl E2eeKeyManager {
     Self::with_persistence(Arc::new(MemoryKeyPersistence))
   }
 
-  /// Desktop default: loads persisted keys from the user-private keystore file.
+  /// Desktop default: uses the native OS keychain (Windows Credential Manager,
+  /// macOS Keychain, or Linux Secret Service with `0600` fallback) and migrates
+  /// any legacy plaintext `e2ee_keystore.json` file automatically.
   #[cfg(not(target_arch = "wasm32"))]
   pub fn desktop_default() -> Self {
-    match DesktopFileKeyPersistence::default_app_path() {
-      Some(path) => Self::with_persistence(Arc::new(DesktopFileKeyPersistence::new(path))),
-      None => Self::in_memory(),
-    }
+    Self::with_persistence(Arc::new(
+      crate::e2ee_keychain::OsKeychainPersistence::default_for_platform(),
+    ))
   }
 
   /// Web default: strictly memory-only (never persists WMK to `localStorage`).
@@ -226,6 +237,78 @@ impl E2eeKeyManager {
   pub fn is_unlocked(&self, origin: &str, workspace_id: Uuid) -> bool {
     let guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
     guard.contains_key(&(origin.to_string(), workspace_id))
+  }
+
+  /// Human-readable label of the active key persistence backend.
+  pub fn persistence_backend_label(&self) -> &'static str {
+    self.persistence.backend_label()
+  }
+
+  /// True when an entry for `(origin, workspace_id)` is currently persisted in
+  /// the OS keychain / desktop keystore. Always `false` on memory-only Web.
+  pub fn has_persisted_key(&self, origin: &str, workspace_id: Uuid) -> bool {
+    self
+      .persistence
+      .load_all()
+      .into_iter()
+      .any(|e| e.origin == origin && e.workspace_id == workspace_id)
+  }
+
+  /// Save or remove an already-unlocked workspace's WMK in the OS keychain
+  /// without locking the in-memory session.
+  pub fn set_key_persisted(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    persist: bool,
+  ) -> Result<(), E2eeClientError> {
+    if cfg!(target_arch = "wasm32") || !persist {
+      self
+        .persistence
+        .remove_entry(origin, workspace_id)
+        .map_err(E2eeClientError::Storage)?;
+      return Ok(());
+    }
+    let (key_epoch, wmk) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let entry = StoredKeyEntry {
+      origin: origin.to_string(),
+      workspace_id,
+      key_epoch,
+      wmk_b64: STANDARD.encode(wmk.as_bytes()),
+    };
+    self
+      .persistence
+      .save_entry(&entry)
+      .map_err(E2eeClientError::Storage)
+  }
+
+  /// Verify a user-entered recovery code against `key_info` locally without
+  /// modifying in-memory keys or locking the workspace.
+  pub fn verify_recovery_code(
+    key_info: &E2eeWorkspaceKeyInfo,
+    recovery_code_input: &str,
+  ) -> Result<(), E2eeClientError> {
+    let code = RecoveryCode::parse(recovery_code_input)?;
+    let kdf: RecoveryKdfParams = serde_json::from_value(key_info.recovery_kdf.clone())
+      .map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
+    let wrap_bytes = STANDARD
+      .decode(key_info.recovery_wrap_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("recovery_wrap_b64"))?;
+    let kcv_bytes = STANDARD
+      .decode(key_info.kcv_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("kcv_b64"))?;
+    let epoch = key_info.key_epoch.max(1) as u32;
+    let _wmk = unwrap_wmk_with_recovery(
+      &wrap_bytes,
+      key_info.workspace_id,
+      epoch,
+      &kcv_bytes,
+      &code,
+      &kdf,
+    )?;
+    Ok(())
   }
 
   pub fn get_key(&self, origin: &str, workspace_id: Uuid) -> Option<(u32, WorkspaceMasterKey)> {
@@ -1067,5 +1150,50 @@ mod tests {
     let last = mcef.len() - 1;
     mcef[last] ^= 0x01;
     assert!(E2eeKeyManager::decrypt_downloaded_file(ws, fid, &mcef, &meta).is_err());
+  }
+
+  #[test]
+  fn verify_recovery_code_and_toggle_key_persistence() {
+    let tmp = std::env::temp_dir().join(format!("mica-e2ee-persist-{}.json", Uuid::new_v4()));
+    let persist = Arc::new(DesktopFileKeyPersistence::new(tmp.clone()));
+    let km = E2eeKeyManager::with_persistence(persist.clone());
+    assert_eq!(km.persistence_backend_label(), "本地受限文件 (0600)");
+
+    let kdf = RecoveryKdfParams::fast_for_test();
+    let (req, code, wmk) =
+      E2eeKeyManager::prepare_create_workspace("钥匙串测试", true, &kdf).unwrap();
+    let ws_id = req.workspace_id;
+    let ki = E2eeWorkspaceKeyInfo {
+      workspace_id: ws_id,
+      encryption_mode: "e2ee_v1".into(),
+      key_epoch: 1,
+      kcv_b64: req.kcv_b64,
+      recovery_wrap_b64: req.recovery_wrap_b64,
+      recovery_kdf: req.recovery_kdf,
+      encrypted_name_b64: req.encrypted_name_b64,
+      allow_web_unlock: true,
+    };
+
+    // Offline recovery verification succeeds for real code, fails for wrong code.
+    assert!(E2eeKeyManager::verify_recovery_code(&ki, &code.to_formatted_string()).is_ok());
+    assert!(E2eeKeyManager::verify_recovery_code(&ki, "AAAA-BBBB-CCCC-DDDD").is_err());
+
+    // Start memory-only, then enable persistence -> survives fresh manager reload.
+    km.install_key("local", ws_id, 1, wmk, false).unwrap();
+    assert!(!km.has_persisted_key("local", ws_id));
+    km.set_key_persisted("local", ws_id, true).unwrap();
+    assert!(km.has_persisted_key("local", ws_id));
+
+    let km_reloaded = E2eeKeyManager::with_persistence(persist.clone());
+    assert!(km_reloaded.is_unlocked("local", ws_id));
+
+    // Disable persistence -> still unlocked in memory, gone from persisted store.
+    km.set_key_persisted("local", ws_id, false).unwrap();
+    assert!(km.is_unlocked("local", ws_id));
+    assert!(!km.has_persisted_key("local", ws_id));
+
+    let km_reloaded2 = E2eeKeyManager::with_persistence(persist);
+    assert!(!km_reloaded2.is_unlocked("local", ws_id));
+    let _ = std::fs::remove_file(tmp);
   }
 }

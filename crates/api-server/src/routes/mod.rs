@@ -541,6 +541,10 @@ pub fn api_router() -> Router<AppState> {
     )
     // The blob capability link GETs live in `public_api_router` above.
     .route(
+      "/workspaces/{workspace_id}/files/{file_id}/encrypted-blob",
+      get(files::encrypted_blob),
+    )
+    .route(
       "/workspaces/{workspace_id}/files/{file_id}",
       get(files::get_file).delete(files::delete_file),
     )

@@ -69,15 +69,32 @@ fn e2ee_create_workspace_wizard_settings_lock_and_pairing_sas_flow() {
   app.wait_for("id:e2ee-workspace-settings-section").unwrap();
   app.wait_for("id:e2ee-members-disabled-notice").unwrap();
 
-  // 6. Toggle browser unlock policy & rotate recovery code without re-encrypting docs.
+  // 6. Toggle browser unlock policy, desktop keychain persistence, rotate recovery code,
+  //    verify rotated code offline (without locking), and check .txt download button.
   app.press("id:e2ee-settings-web-unlock-toggle").unwrap();
   app.wait_for("已禁止在浏览器中解锁此工作区").unwrap();
+  app.wait_for("id:e2ee-settings-keychain-toggle").unwrap();
+  app.press("id:e2ee-settings-keychain-toggle").unwrap();
   app.press("id:e2ee-settings-rotate-btn").unwrap();
   app.wait_for("id:e2ee-rotated-recovery-display").unwrap();
+  app.wait_for("id:e2ee-download-rotated-btn").unwrap();
+  let rotated_code = app
+    .screen()
+    .texts()
+    .into_iter()
+    .find(|t| t.split('-').count() >= 8 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    .expect("rotated recovery code must be rendered on screen")
+    .to_string();
+  app
+    .type_text("id:e2ee-verify-recovery-input", &rotated_code)
+    .unwrap();
+  app.press("id:e2ee-verify-recovery-btn").unwrap();
+  app.wait_for("✓ 恢复码校验通过，备份有效").unwrap();
 
-  // 7. Lock workspace immediately -> locked gate pane must appear over main area.
+  // 7. Lock workspace immediately -> locked gate pane & desktop keychain checkbox must appear.
   app.press("id:e2ee-settings-lock-btn").unwrap();
   app.wait_for("id:e2ee-locked-pane").unwrap();
+  app.wait_for("id:e2ee-remember-keychain-toggle").unwrap();
 
   // 8. Wrong recovery code must be rejected and stay locked.
   app
@@ -189,12 +206,143 @@ fn e2ee_web_unlock_disabled_blocks_browser_and_enabling_allows_recovery_unlock()
   app.wait_for("id:e2ee-web-unlock-blocked").unwrap();
   assert!(app.press("id:e2ee-unlock-submit").is_err());
 
-  // Enable Web unlock -> recovery form appears and unlocks with valid recovery code.
+  // Enable Web unlock -> recovery form appears (WITHOUT desktop keychain checkbox!) and unlocks.
   app.press("id:test-allow-web-unlock").unwrap();
   app.wait_for("id:e2ee-unlock-submit").unwrap();
+  assert!(
+    !app.shows("id:e2ee-remember-keychain-toggle"),
+    "Web clients must never show the desktop OS keychain remember toggle"
+  );
   app.press("id:test-fill-valid-code").unwrap();
   app.press("id:e2ee-unlock-submit").unwrap();
   app.wait_for("id:test-unlocked-ok").unwrap();
+}
+
+#[test]
+fn e2ee_mcef_image_block_pipeline_stores_only_ciphertext_in_cas_and_purges_on_lock() {
+  struct McefImageHarness;
+  impl Component for McefImageHarness {
+    type Props = ();
+    type Event = NoEvent;
+    fn view(_props: Self::Props, _scope: Scope<Self::Event>) -> impl IntoElement {
+      let origin = signal("local".to_string());
+      let kdf = RecoveryKdfParams::fast_for_test();
+      let (req, _code, wmk) =
+        E2eeKeyManager::prepare_create_workspace("加密图片测试", true, &kdf).unwrap();
+      let ws_id = req.workspace_id;
+      let e2ee = E2eeAppState::new(E2eeKeyManager::in_memory());
+      e2ee
+        .key_manager
+        .install_key("local", ws_id, 1, wmk, false)
+        .unwrap();
+      e2ee.register_encrypted_workspace(E2eeWorkspaceUiMeta {
+        workspace_id: ws_id,
+        key_epoch: 1,
+        allow_web_unlock: true,
+        encrypted_name_b64: req.encrypted_name_b64,
+        key_info: None,
+      });
+
+      let bridge = mica_rust::editor_bridge::MicaDocumentBridge::from_markdown("hello");
+      let img_ctx = mica_rust::image_blocks::ImageContext::new(
+        signal(false),
+        signal(String::new()),
+        signal(ws_id),
+        signal(Some(Uuid::new_v4())),
+        Rc::new(std::cell::RefCell::new(
+          mica_rust::net::CloudConnector::new(Default::default()),
+        )),
+        signal(true),
+      )
+      .with_e2ee_state(e2ee.clone(), origin);
+
+      let png_payload = b"\x89PNG\r\n\x1a\nmcef-secret-image-body".repeat(64);
+      let status = signal("idle".to_string());
+
+      let br_run = bridge.clone();
+      let ctx_run = img_ctx.clone();
+      let e2_run = e2ee.clone();
+      let png_run = png_payload.clone();
+      let ctx_check = img_ctx.clone();
+      view()
+        .size_full()
+        .child(
+          nsh_base::button()
+            .test_id("run-mcef-image-test")
+            .w(px(180.0))
+            .h(px(36.0))
+            .on_press(move || {
+              mica_rust::image_blocks::insert_image_from_bytes(
+                br_run.clone(),
+                ctx_run.clone(),
+                png_run.clone(),
+                "secret.png".into(),
+                "image/png".into(),
+                "机密架构图".into(),
+              );
+              let img_blk = (0..br_run.block_len())
+                .filter_map(|i| br_run.block_at(i))
+                .find(|b| b.kind == "image")
+                .expect("encrypted image block must be inserted");
+              let resolved = mica_rust::image_blocks::resolve_image_block(&img_blk, &ctx_run);
+              let fid = resolved.file_id.clone().expect("file_id present");
+              let meta = resolved
+                .e2ee_file
+                .clone()
+                .expect("e2ee_file metadata present");
+              assert_eq!(meta.name, "secret.png");
+              assert!(resolved.display_uri.starts_with("data:image/png;base64,"));
+
+              // Verify Desktop CAS on disk contains ONLY MCEF ciphertext, NEVER raw PNG!
+              let cas_bytes = mica_rust::image_blocks::cas_read_blob(&fid)
+                .expect("MCEF ciphertext mirrored in Desktop CAS");
+              assert_eq!(&cas_bytes[..4], b"MCEF");
+              assert_ne!(&cas_bytes[..4], b"\x89PNG");
+
+              // Drop memory cache -> decrypt synchronously from CAS MCEF ciphertext.
+              ctx_run.clear_decrypted_e2ee_cache();
+              assert!(
+                mica_rust::image_blocks::resolve_image_block(&img_blk, &ctx_run)
+                  .display_uri
+                  .is_empty()
+              );
+              mica_rust::image_blocks::ensure_e2ee_image_decrypted(
+                ctx_run.clone(),
+                ws_id,
+                fid.clone(),
+                meta,
+              );
+              let restored = mica_rust::image_blocks::resolve_image_block(&img_blk, &ctx_run);
+              let (_mime, plain) =
+                mica_rust::clipboard_platform::decode_data_uri(&restored.display_uri)
+                  .expect("restored data URI decodes cleanly");
+              assert_eq!(plain, png_run);
+
+              // Locking the workspace must immediately purge in-memory decrypted images.
+              e2_run.lock_workspace("local", ws_id);
+              status.set("mcef-ok".to_string());
+            })
+            .child(text(move || status.get())),
+        )
+        .child(text(move || {
+          let _ = ctx_check.decrypted_e2ee_rev.get();
+          if status.get() == "mcef-ok" && ctx_check.decrypted_e2ee_images.borrow().is_empty() {
+            "cache-purged".to_string()
+          } else {
+            "cache-active".to_string()
+          }
+        }))
+    }
+  }
+
+  let mut config = EngineConfig::new(windowed_root::<McefImageHarness>());
+  config.viewport = size(px(640.0), px(400.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:run-mcef-image-test").unwrap();
+  app.press("id:run-mcef-image-test").unwrap();
+  app.wait_for("mcef-ok").unwrap();
+  app.wait_for("cache-purged").unwrap();
 }
 
 #[test]

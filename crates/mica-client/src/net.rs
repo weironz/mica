@@ -2313,6 +2313,57 @@ impl CloudConnector {
       .map_err(|e| format!("GET {path} failed: {e}"))
   }
 
+  pub(crate) async fn authed_get_bytes(
+    &self,
+    path: &str,
+    timeout_secs: u64,
+  ) -> Result<Vec<u8>, String> {
+    let (base, token) = self.require_auth()?;
+    let url = format!("{base}{path}");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let token_owned = token.map(str::to_string);
+      let path_owned = path.to_string();
+      run_blocking(move || {
+        let agent = shared_http_agent();
+        let timeout = Some(Duration::from_secs(timeout_secs));
+        let mut req = agent
+          .get(&url)
+          .config()
+          .timeout_global(timeout)
+          .http_status_as_error(false)
+          .build();
+        if let Some(tok) = token_owned.as_deref()
+          && !tok.trim().is_empty()
+        {
+          req = req.header("Authorization", &format!("Bearer {tok}"));
+        }
+        let mut resp = req
+          .call()
+          .map_err(|e| format!("GET {path_owned} failed: {e}"))?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+          return Err(format!("GET {path_owned} failed: HTTP {status}"));
+        }
+        resp
+          .body_mut()
+          .with_config()
+          .limit(50 * 1024 * 1024)
+          .read_to_vec()
+          .map_err(|e| format!("GET {path_owned} read failed: {e}"))
+      })
+      .await
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      let _ = token;
+      crate::web_runtime::fetch_bytes(&url, timeout_secs)
+        .await
+        .map(|(bytes, _ct)| bytes)
+        .map_err(|e| format!("GET {path} failed: {e}"))
+    }
+  }
+
   pub(crate) async fn authed_post_json(
     &self,
     path: &str,

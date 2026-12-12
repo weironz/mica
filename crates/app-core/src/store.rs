@@ -942,6 +942,7 @@ pub async fn register_put_file(
     byte_size,
     false,
     None,
+    None,
   )
   .await
 }
@@ -957,6 +958,7 @@ pub async fn register_put_file_with_encryption(
   byte_size: i64,
   is_encrypted: bool,
   chunk_size: Option<i32>,
+  file_id: Option<Uuid>,
 ) -> ApiResult<FileRecord> {
   let mut tx = db.begin().await?;
   lock_file_object_key(&mut tx, object_key).await?;
@@ -970,6 +972,7 @@ pub async fn register_put_file_with_encryption(
     byte_size,
     is_encrypted,
     chunk_size,
+    file_id,
   )
   .await?;
   tx.commit().await?;
@@ -1013,6 +1016,7 @@ pub async fn insert_file_tx(
     byte_size,
     false,
     None,
+    None,
   )
   .await
 }
@@ -1028,14 +1032,15 @@ pub async fn insert_file_with_encryption_tx(
   byte_size: i64,
   is_encrypted: bool,
   chunk_size: Option<i32>,
+  file_id: Option<Uuid>,
 ) -> ApiResult<FileRecord> {
   sqlx::query_as::<_, FileRecord>(
     r#"
       INSERT INTO files (
-        workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size,
+        id, workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size,
         is_encrypted, chunk_size
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      VALUES (COALESCE($9, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (object_key) DO UPDATE SET unreferenced_since = NULL
       RETURNING id, workspace_id, uploaded_by, object_key, original_name, mime_type,
                 byte_size, created_at, is_encrypted, chunk_size
@@ -1049,6 +1054,7 @@ pub async fn insert_file_with_encryption_tx(
   .bind(byte_size)
   .bind(is_encrypted)
   .bind(chunk_size)
+  .bind(file_id)
   .fetch_one(&mut **tx)
   .await
   .map_err(map_insert_file_error)

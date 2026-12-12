@@ -40,7 +40,8 @@ use uuid::Uuid;
 use crate::{
   block_views::{BlockRenderEnv, LightboxContent},
   clipboard_platform::{
-    copy_image_bytes_to_clipboard, decode_data_uri, mime_for_image, probe_local_image_dimensions,
+    copy_image_bytes_to_clipboard, decode_data_uri, encode_base64, mime_for_image,
+    probe_local_image_dimensions,
   },
   cloud_sync::{canonicalize_cloud_url, with_auto_refresh},
   editor_bridge::MicaDocumentBridge,
@@ -78,6 +79,17 @@ pub struct ImageContext {
   /// Tracks `(workspace_id, doc_id, block_id)` pairs whose local-only images
   /// have already been queued for silent cloud auto-backfill on Desktop.
   pub auto_uploaded_blocks: Rc<RefCell<HashSet<(Uuid, Uuid, String)>>>,
+  /// Optional E2EE workspace state for client-side `MCEF` image encryption/decryption.
+  pub e2ee_state: Option<crate::e2ee_views::E2eeAppState>,
+  /// In-memory-only decrypted `data:<mime>;base64,...` cache keyed by encrypted
+  /// `file_id`. Cleared whenever the active encrypted workspace locks; plaintext
+  /// bytes for E2EE attachments are NEVER written to Desktop CAS.
+  pub decrypted_e2ee_images: Rc<RefCell<HashMap<String, String>>>,
+  /// In-flight encrypted blob downloads deduplicated by `file_id`.
+  pub decrypted_e2ee_inflight: Rc<RefCell<HashSet<String>>>,
+  /// Reactive revision bumped whenever an encrypted image finishes decrypting
+  /// or the in-memory cache is cleared.
+  pub decrypted_e2ee_rev: Signal<u64>,
 }
 
 impl ImageContext {
@@ -103,7 +115,51 @@ impl ImageContext {
       toast_host: use_context::<crate::toast::ToastHost>(),
       hovered_block: signal(None),
       auto_uploaded_blocks: Rc::new(RefCell::new(HashSet::new())),
+      e2ee_state: None,
+      decrypted_e2ee_images: Rc::new(RefCell::new(HashMap::new())),
+      decrypted_e2ee_inflight: Rc::new(RefCell::new(HashSet::new())),
+      decrypted_e2ee_rev: signal(0),
     }
+  }
+
+  /// Attach the root [`E2eeAppState`] so image uploads/downloads automatically
+  /// use `MCEF` end-to-end encryption inside `e2ee_v1` workspaces, and clear
+  /// the in-memory decrypted image cache whenever the active workspace locks.
+  pub fn with_e2ee_state(
+    mut self,
+    e2ee: crate::e2ee_views::E2eeAppState,
+    active_origin: Signal<String>,
+  ) -> Self {
+    let img_ctx_lock = self.clone();
+    let e2_lock = e2ee.clone();
+    let ws_sig = self.active_workspace_id;
+    effect(move || {
+      let _ = e2_lock.unlock_rev.get();
+      let orig = active_origin.get();
+      let ws = ws_sig.get();
+      if e2_lock.is_workspace_locked(&orig, ws) {
+        img_ctx_lock.clear_decrypted_e2ee_cache();
+      }
+    });
+    self.e2ee_state = Some(e2ee);
+    self
+  }
+
+  /// True when the active workspace is an `e2ee_v1` encrypted workspace.
+  pub fn is_active_workspace_e2ee(&self) -> bool {
+    let ws_id = self.active_workspace_id.get_untracked();
+    !ws_id.is_nil()
+      && self
+        .e2ee_state
+        .as_ref()
+        .is_some_and(|e2| e2.is_workspace_encrypted(ws_id))
+  }
+
+  /// Purge all in-memory decrypted E2EE image data URIs (called on lock / logout).
+  pub fn clear_decrypted_e2ee_cache(&self) {
+    self.decrypted_e2ee_images.borrow_mut().clear();
+    self.decrypted_e2ee_inflight.borrow_mut().clear();
+    self.decrypted_e2ee_rev.update(|n| *n = n.wrapping_add(1));
   }
 
   /// Spawn an async image action under the app-root `owner` so closing a
@@ -182,11 +238,17 @@ pub struct ResolvedImage {
   pub caption: String,
   /// True when backed by Mica cloud storage (as opposed to local-only CAS or external URL).
   pub is_cloud_stored: bool,
+  /// Present when this image is an `MCEF` end-to-end encrypted attachment.
+  pub e2ee_file: Option<mica_api_types::e2ee::E2eeFileBlockMeta>,
 }
 
 impl ResolvedImage {
   pub fn is_external(&self) -> bool {
     self.file_id.is_none() && self.external_url.is_some()
+  }
+
+  pub fn is_e2ee(&self) -> bool {
+    self.e2ee_file.is_some()
   }
 
   pub fn external_host(&self) -> String {
@@ -264,9 +326,32 @@ pub fn resolve_image_block(block: &EditorBlock, ctx: &ImageContext) -> ResolvedI
     .clone()
     .or_else(|| raw_url.as_deref().and_then(infer_filename_from_url))
     .unwrap_or_else(|| "image.png".to_string());
+  let e2ee_file = block.data.get("e2ee_file").and_then(|v| {
+    serde_json::from_value::<mica_api_types::e2ee::E2eeFileBlockMeta>(v.clone()).ok()
+  });
 
   if let Some(fid) = file_id {
     let ws_id = ctx.active_workspace_id.get_untracked();
+    if let Some(meta) = e2ee_file {
+      let cached_uri = ctx.decrypted_e2ee_images.borrow().get(&fid).cloned();
+      let is_cloud = ctx.is_cloud_signed_in.get_untracked() && Uuid::parse_str(&fid).is_ok();
+      let display_name = if !meta.name.trim().is_empty() {
+        meta.name.clone()
+      } else {
+        file_name
+      };
+      return ResolvedImage {
+        display_uri: cached_uri.unwrap_or_default(),
+        link_url: None,
+        file_id: Some(fid),
+        external_url: None,
+        file_name: display_name,
+        caption,
+        is_cloud_stored: is_cloud,
+        e2ee_file: Some(meta),
+      };
+    }
+
     let origin = ctx.effective_cloud_origin();
     let is_uuid = Uuid::parse_str(&fid).is_ok();
     let cloud_blob_url = if !ws_id.is_nil() && is_uuid {
@@ -294,6 +379,7 @@ pub fn resolve_image_block(block: &EditorBlock, ctx: &ImageContext) -> ResolvedI
       file_name,
       caption,
       is_cloud_stored,
+      e2ee_file: None,
     };
   }
 
@@ -321,6 +407,7 @@ pub fn resolve_image_block(block: &EditorBlock, ctx: &ImageContext) -> ResolvedI
             file_name: parsed_name.unwrap_or(file_name),
             caption,
             is_cloud_stored: true,
+            e2ee_file: None,
           };
         }
         if u.starts_with("/api/") {
@@ -332,6 +419,7 @@ pub fn resolve_image_block(block: &EditorBlock, ctx: &ImageContext) -> ResolvedI
             file_name,
             caption,
             is_cloud_stored: true,
+            e2ee_file: None,
           };
         }
       }
@@ -350,6 +438,7 @@ pub fn resolve_image_block(block: &EditorBlock, ctx: &ImageContext) -> ResolvedI
       file_name,
       caption,
       is_cloud_stored: false,
+      e2ee_file: None,
     };
   }
 
@@ -361,6 +450,7 @@ pub fn resolve_image_block(block: &EditorBlock, ctx: &ImageContext) -> ResolvedI
     file_name,
     caption,
     is_cloud_stored: false,
+    e2ee_file: None,
   }
 }
 
@@ -597,7 +687,11 @@ fn maybe_auto_upload_local_image(
   block_id: String,
   resolved: ResolvedImage,
 ) {
-  if resolved.is_cloud_stored || resolved.is_external() {
+  if resolved.is_cloud_stored
+    || resolved.is_external()
+    || resolved.is_e2ee()
+    || ctx.is_active_workspace_e2ee()
+  {
     return;
   }
   if !ctx.is_cloud_signed_in.get_untracked() {
@@ -700,8 +794,100 @@ fn maybe_auto_upload_local_image(
 
 // ── Async Upload, Insert, Replace, Re-host, Copy & Download ──────────────────
 
+/// Ensure an `MCEF` encrypted image block is decrypted into `ctx.decrypted_e2ee_images`
+/// (in-memory only; Desktop CAS holds strictly `MCEF` ciphertext).
+pub fn ensure_e2ee_image_decrypted(
+  ctx: ImageContext,
+  ws_id: Uuid,
+  file_id: String,
+  meta: mica_api_types::e2ee::E2eeFileBlockMeta,
+) {
+  if ws_id.is_nil() || file_id.trim().is_empty() {
+    return;
+  }
+  if ctx.decrypted_e2ee_images.borrow().contains_key(&file_id) {
+    return;
+  }
+  let Ok(fid_uuid) = Uuid::parse_str(&file_id) else {
+    return;
+  };
+  if !ctx
+    .decrypted_e2ee_inflight
+    .borrow_mut()
+    .insert(file_id.clone())
+  {
+    return;
+  }
+
+  // Fast path: Desktop CAS holds the raw MCEF ciphertext locally -> decrypt synchronously.
+  if let Some(mcef_bytes) = cas_read_blob(&file_id)
+    && !mcef_bytes.is_empty()
+    && let Ok(plain) =
+      crate::e2ee_views::decrypt_image_from_e2ee_block(ws_id, fid_uuid, &mcef_bytes, &meta)
+  {
+    let mime = if meta.mime.starts_with("image/") {
+      meta.mime.as_str()
+    } else {
+      mime_for_image(&plain, &meta.name)
+    };
+    let data_uri = format!("data:{mime};base64,{}", encode_base64(&plain));
+    ctx
+      .decrypted_e2ee_images
+      .borrow_mut()
+      .insert(file_id.clone(), data_uri);
+    ctx.decrypted_e2ee_inflight.borrow_mut().remove(&file_id);
+    ctx.decrypted_e2ee_rev.update(|n| *n = n.wrapping_add(1));
+    return;
+  }
+
+  // Cloud path: fetch authenticated MCEF ciphertext via `/files/{fid}/encrypted-blob`.
+  if !ctx.is_cloud_signed_in.get_untracked() {
+    ctx.decrypted_e2ee_inflight.borrow_mut().remove(&file_id);
+    return;
+  }
+  let ctx_task = ctx.clone();
+  let fid_task = file_id.clone();
+  ctx.spawn(async move {
+    let conn_rc = ctx_task.cloud_connector.clone();
+    let mut conn = conn_rc.borrow().clone();
+    let res = with_auto_refresh(&mut conn, |c| async move {
+      c.download_encrypted_blob(ws_id, fid_uuid).await
+    })
+    .await;
+    if let Ok((mcef_bytes, _)) = res
+      && !mcef_bytes.is_empty()
+    {
+      // Mirror ONLY ciphertext in Desktop CAS (never plaintext!).
+      cas_put_blob_as(&fid_task, &mcef_bytes);
+      if let Ok(plain) =
+        crate::e2ee_views::decrypt_image_from_e2ee_block(ws_id, fid_uuid, &mcef_bytes, &meta)
+        && ctx_task.active_workspace_id.get_untracked() == ws_id
+      {
+        let mime = if meta.mime.starts_with("image/") {
+          meta.mime.as_str()
+        } else {
+          mime_for_image(&plain, &meta.name)
+        };
+        let data_uri = format!("data:{mime};base64,{}", encode_base64(&plain));
+        ctx_task
+          .decrypted_e2ee_images
+          .borrow_mut()
+          .insert(fid_task.clone(), data_uri);
+        ctx_task
+          .decrypted_e2ee_rev
+          .update(|n| *n = n.wrapping_add(1));
+      }
+    }
+    ctx_task
+      .decrypted_e2ee_inflight
+      .borrow_mut()
+      .remove(&fid_task);
+  });
+}
+
 /// Upload (in Cloud mode) or CAS-store (in Local mode) raw image bytes and insert
-/// a new `image` block into `bridge`.
+/// a new `image` block into `bridge`. In `e2ee_v1` workspaces, encrypts bytes
+/// client-side with `MCEF` so neither the server nor Desktop CAS sees plaintext.
 pub fn insert_image_from_bytes(
   bridge: Rc<MicaDocumentBridge>,
   ctx: ImageContext,
@@ -723,6 +909,70 @@ pub fn insert_image_from_bytes(
   let is_cloud = ctx.is_cloud_signed_in.get_untracked();
   let ws_id = ctx.active_workspace_id.get_untracked();
   let doc_id = ctx.active_doc.get_untracked();
+
+  if ctx.is_active_workspace_e2ee() && !ws_id.is_nil() {
+    let file_id = Uuid::new_v4();
+    let fid_str = file_id.to_string();
+    let (mcef_bytes, e2ee_meta) = match crate::e2ee_views::encrypt_image_for_e2ee_block(
+      ws_id,
+      file_id,
+      &bytes,
+      &clean_name,
+      &mime,
+    ) {
+      Ok(pair) => pair,
+      Err(err) => {
+        ctx.show_toast(format!("图片本地加密失败：{err}"));
+        return;
+      }
+    };
+    // Desktop CAS mirrors ONLY MCEF ciphertext; plaintext stays strictly in memory.
+    cas_put_blob_as(&fid_str, &mcef_bytes);
+    let data_uri = format!("data:{mime};base64,{}", encode_base64(&bytes));
+    ctx
+      .decrypted_e2ee_images
+      .borrow_mut()
+      .insert(fid_str.clone(), data_uri);
+    ctx.decrypted_e2ee_rev.update(|n| *n = n.wrapping_add(1));
+
+    if is_cloud {
+      let conn_rc = ctx.cloud_connector.clone();
+      let ctx_task = ctx.clone();
+      let chunk_size = e2ee_meta.chunk_size;
+      ctx.spawn(async move {
+        let mut conn = conn_rc.borrow().clone();
+        let res = with_auto_refresh(&mut conn, |c| {
+          let ct = mcef_bytes.clone();
+          async move {
+            c.upload_encrypted_blob(ws_id, file_id, &ct, chunk_size)
+              .await
+          }
+        })
+        .await;
+        match res {
+          Ok((uploaded, _)) => {
+            if ctx_task.active_doc.get_untracked() == doc_id
+              && ctx_task.active_workspace_id.get_untracked() == ws_id
+            {
+              bridge.insert_encrypted_image_block(uploaded.file_id, clean_name, &alt, &e2ee_meta);
+            }
+          }
+          Err(err) => {
+            // Offline Desktop fallback keeps ONLY the MCEF ciphertext in CAS.
+            if ctx_task.active_doc.get_untracked() == doc_id
+              && ctx_task.active_workspace_id.get_untracked() == ws_id
+            {
+              bridge.insert_encrypted_image_block(fid_str, clean_name, &alt, &e2ee_meta);
+            }
+            ctx_task.show_toast(format!("加密图片云端上传失败，已密文暂存本地：{err}"));
+          }
+        }
+      });
+    } else {
+      bridge.insert_encrypted_image_block(fid_str, clean_name, &alt, &e2ee_meta);
+    }
+    return;
+  }
 
   if is_cloud && !ws_id.is_nil() {
     let conn_rc = ctx.cloud_connector.clone();
@@ -822,6 +1072,65 @@ pub async fn replace_image_from_bytes(
   let ws_id = ctx.active_workspace_id.get_untracked();
   let doc_id = ctx.active_doc.get_untracked();
 
+  if ctx.is_active_workspace_e2ee() && !ws_id.is_nil() {
+    let file_id = Uuid::new_v4();
+    let fid_str = file_id.to_string();
+    let (mcef_bytes, e2ee_meta) = match crate::e2ee_views::encrypt_image_for_e2ee_block(
+      ws_id,
+      file_id,
+      &bytes,
+      &clean_name,
+      &mime,
+    ) {
+      Ok(pair) => pair,
+      Err(err) => {
+        ctx.show_toast(format!("替换图片加密失败：{err}"));
+        return;
+      }
+    };
+    cas_put_blob_as(&fid_str, &mcef_bytes);
+    let data_uri = format!("data:{mime};base64,{}", encode_base64(&bytes));
+    ctx
+      .decrypted_e2ee_images
+      .borrow_mut()
+      .insert(fid_str.clone(), data_uri);
+    ctx.decrypted_e2ee_rev.update(|n| *n = n.wrapping_add(1));
+
+    if is_cloud {
+      let conn_rc = ctx.cloud_connector.clone();
+      let mut conn = conn_rc.borrow().clone();
+      let chunk_size = e2ee_meta.chunk_size;
+      let res = with_auto_refresh(&mut conn, |c| {
+        let ct = mcef_bytes.clone();
+        async move {
+          c.upload_encrypted_blob(ws_id, file_id, &ct, chunk_size)
+            .await
+        }
+      })
+      .await;
+      match res {
+        Ok((uploaded, _)) => {
+          if ctx.active_doc.get_untracked() == doc_id
+            && ctx.active_workspace_id.get_untracked() == ws_id
+          {
+            bridge.set_encrypted_image_source_by_id(
+              &block_id,
+              uploaded.file_id,
+              clean_name,
+              &e2ee_meta,
+            );
+            ctx.show_toast("🔒 已端到端加密替换图片");
+          }
+        }
+        Err(err) => ctx.show_toast(format!("替换加密图片上传失败：{err}")),
+      }
+    } else if ctx.active_doc.get_untracked() == doc_id {
+      bridge.set_encrypted_image_source_by_id(&block_id, fid_str, clean_name, &e2ee_meta);
+      ctx.show_toast("🔒 已端到端加密替换图片");
+    }
+    return;
+  }
+
   if is_cloud && !ws_id.is_nil() {
     let conn_rc = ctx.cloud_connector.clone();
     let mut conn = conn_rc.borrow().clone();
@@ -878,7 +1187,9 @@ pub fn rehost_external_image_block(
 
   let ctx_task = ctx.clone();
   ctx.spawn(async move {
-    if is_cloud && !ws_id.is_nil() {
+    // In E2EE workspaces, never send external URLs to the server (`import-url` is forbidden);
+    // always fetch from the local device and upload as an `MCEF` encrypted blob.
+    if is_cloud && !ws_id.is_nil() && !ctx_task.is_active_workspace_e2ee() {
       let conn_rc = ctx_task.cloud_connector.clone();
       let mut conn = conn_rc.borrow().clone();
       // 1. Server-side import-url (SSRF-guarded, reuses own workspace blob link).
@@ -949,6 +1260,14 @@ pub fn rehost_external_image_block(
 pub async fn load_resolved_image_bytes(
   resolved: &ResolvedImage,
 ) -> Result<(Vec<u8>, String), String> {
+  // E2EE attachments: NEVER treat raw CAS ciphertext as a plaintext image.
+  if resolved.e2ee_file.is_some() {
+    if let Some((mime, bytes)) = decode_data_uri(resolved.display_uri.trim()) {
+      return Ok((bytes, mime));
+    }
+    return Err("加密图片尚未在内存中完成解密，请稍后重试".to_string());
+  }
+
   if let Some(fid) = resolved.file_id.as_deref()
     && let Some(bytes) = cas_read_blob(fid)
     && !bytes.is_empty()
@@ -1355,7 +1674,14 @@ pub fn render_image_block_view(
   let hovered_sig = img_ctx.hovered_block;
   let bid_is_hov = block_id.clone();
   let is_hovered = move || hovered_sig.get().as_deref() == Some(bid_is_hov.as_str());
-  let resolved = resolve_image_block(&block, &img_ctx);
+  let mut resolved = resolve_image_block(&block, &img_ctx);
+  if resolved.display_uri.is_empty()
+    && let (Some(fid), Some(meta)) = (resolved.file_id.clone(), resolved.e2ee_file.clone())
+  {
+    let ws_id = img_ctx.active_workspace_id.get_untracked();
+    ensure_e2ee_image_decrypted(img_ctx.clone(), ws_id, fid, meta);
+    resolved = resolve_image_block(&block, &img_ctx);
+  }
   maybe_auto_upload_local_image(
     bridge.clone(),
     img_ctx.clone(),
@@ -1477,6 +1803,7 @@ pub fn render_image_block_view(
   };
 
   let is_external = resolved.is_external();
+  let is_e2ee = resolved.is_e2ee();
   let external_host = resolved.external_host();
   let display_uri = resolved.display_uri.clone();
   let caption_text = resolved.caption.clone();
@@ -1490,7 +1817,123 @@ pub fn render_image_block_view(
   let br_ctx = bridge.clone();
   let br_resize = bridge.clone();
 
-  let body: AnyElement = if display_uri.is_empty() {
+  let body: AnyElement = if display_uri.is_empty() && is_e2ee {
+    let e2ee_fid = resolved.file_id.clone().unwrap_or_default();
+    let img_ctx_dec = img_ctx.clone();
+    let alt_zoom_dec = caption_text.clone();
+    let bid_zoom_dec = block_id.clone();
+    let res_zoom_base = resolved.clone();
+    let br_click_dec = bridge.clone();
+    let sizes_cache_dec = img_ctx.natural_sizes.clone();
+    dynamic(move || {
+      let _ = img_ctx_dec.decrypted_e2ee_rev.get();
+      let uri_opt = img_ctx_dec
+        .decrypted_e2ee_images
+        .borrow()
+        .get(&e2ee_fid)
+        .cloned();
+      let Some(uri_ready) = uri_opt else {
+        return view()
+          .test_id("e2ee-image-decrypting")
+          .w(px(360.0))
+          .h(px(120.0))
+          .items_center()
+          .justify_center()
+          .child(
+            text("🔒 正在本地解密图片…")
+              .text_size(px(13.0))
+              .text_color(move || palette(dark_mode.get()).text_muted),
+          )
+          .into_element();
+      };
+      let uri_zoom = uri_ready.clone();
+      let uri_cache = uri_ready.clone();
+      let alt_z = alt_zoom_dec.clone();
+      let bid_z = bid_zoom_dec.clone();
+      let mut res_z = res_zoom_base.clone();
+      res_z.display_uri = uri_ready.clone();
+      let br_c = br_click_dec.clone();
+      let sc = sizes_cache_dec.clone();
+      button()
+        .test_id("image-preview-btn")
+        .accessibility_label("单击选中加密图片，双击放大查看")
+        .relative()
+        .cursor(Cursor::Pointer)
+        .on_press(move || {
+          marquee_selected.set(None);
+          let is_touch = last_ptr_touch.get_untracked();
+          editor_focused.set(!is_touch);
+          let idx = live_idx();
+          br_c.set_selection(DocSelection::caret(idx, 0));
+          if !is_touch {
+            br_c.request_focus();
+          }
+          let now_ms = crate::touch_selection::now_ms();
+          let (prev_idx, _prev_off, prev_t, prev_clicks) = last_click.get_untracked();
+          let next_clicks = if prev_idx == idx && (now_ms - prev_t).abs() < 420.0 {
+            prev_clicks.saturating_add(1)
+          } else {
+            1
+          };
+          last_click.set((idx, 0, now_ms, next_clicks));
+          if next_clicks >= 2 {
+            last_click.set((idx, 0, 0.0, 0));
+            lightbox.set(Some(LightboxContent::Image {
+              url: uri_zoom.clone(),
+              alt: alt_z.clone(),
+              natural_size: natural_size.get_untracked(),
+              block_id: Some(bid_z.clone()),
+              resolved: Some(Box::new(res_z.clone())),
+            }));
+          }
+        })
+        .child(
+          image(ImageSrc::from(uri_ready))
+            .w(move || {
+              let max_w = (page_width.get() - 48.0).clamp(240.0, 920.0);
+              let w_opt = resize_preview_w.get().or(stored_width);
+              let (w, _) = compute_display_dimensions(natural_size.get(), w_opt, max_w);
+              px(w)
+            })
+            .h(move || {
+              let max_w = (page_width.get() - 48.0).clamp(240.0, 920.0);
+              let w_opt = resize_preview_w.get().or(stored_width);
+              let (_, h) = compute_display_dimensions(natural_size.get(), w_opt, max_w);
+              px(h)
+            })
+            .on_load(move |sz: &Size<DevicePixels>| {
+              let w = sz.width.0 as f32;
+              let h = sz.height.0 as f32;
+              if w > 1.0 && h > 1.0 {
+                load_failed.set(false);
+                sc.borrow_mut().insert(uri_cache.clone(), (w, h));
+                if natural_size.get_untracked() != Some((w, h)) {
+                  natural_size.set(Some((w, h)));
+                }
+              }
+            }),
+        )
+        .child(
+          view()
+            .test_id("e2ee-image-badge")
+            .absolute()
+            .top(px(8.0))
+            .left(px(8.0))
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(4.0))
+            .bg(move || palette(dark_mode.get()).backdrop)
+            .pointer_events(PointerEvents::None)
+            .child(
+              text("🔒 端到端加密")
+                .text_size(px(10.5))
+                .text_color(nsh_core::color::white()),
+            ),
+        )
+        .into_element()
+    })
+    .into_element()
+  } else if display_uri.is_empty() {
     view()
       .w(px(360.0))
       .h(px(120.0))
@@ -1604,11 +2047,16 @@ pub fn render_image_block_view(
             )
         }
       }))
-      // External-link top-left badge (exact parity with v0.14.11).
+      // External-link / E2EE top-left badge.
       .child(when(
-        move || is_external,
+        move || is_external || is_e2ee,
         move || {
           view()
+            .test_id(if is_e2ee {
+              "e2ee-image-badge"
+            } else {
+              "external-image-badge"
+            })
             .absolute()
             .top(px(8.0))
             .left(px(8.0))
@@ -1618,9 +2066,13 @@ pub fn render_image_block_view(
             .bg(move || palette(dark_mode.get()).backdrop)
             .pointer_events(PointerEvents::None)
             .child(
-              text("外链")
-                .text_size(px(11.0))
-                .text_color(nsh_core::color::white()),
+              text(if is_e2ee {
+                "🔒 端到端加密"
+              } else {
+                "外链"
+              })
+              .text_size(px(11.0))
+              .text_color(nsh_core::color::white()),
             )
         },
       ))

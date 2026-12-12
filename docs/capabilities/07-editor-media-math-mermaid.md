@@ -66,3 +66,4 @@
 
 - **2026-12-02**（`CAP-07-04/07`）宽图和长公式按手机或桌面正文栏宽等比排版。公式增加独立放大入口，两个灯箱共用缩放、平移和恢复适配。
 - **2026-12-12（图片放大灯箱底部快捷工具栏 `CAP-07-03`）**：`LightboxContent::Image` 携带 `block_id` 与 `ResolvedImage`，图片无框放大灯箱底部悬浮工具栏（`lightbox-bottom-bar`）在缩放/重置控制右侧新增**下载图片**（`lightbox-download-btn`，直连桌面另存为/Web 下载）、**复制图片**（`lightbox-copy-btn`，直连位图剪贴板并闪烁绿色对勾确认）与**删除图片**（`lightbox-delete-btn`，删除对应图片块并自动关闭灯箱；阅读模式下自动隐藏删除按钮以坚守只读契约），由 `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` 回归验证。
+- **2026-12-13（端到端加密工作区 `MCEF` 密文图片上传与内存解密渲染 `CAP-07-01/03`）**：在 `e2ee_v1` 工作区中插入、替换或转存图片时，客户端生成随机 `file_id` 与 `FileDek` 本地执行 `MCEF` 分块加密后经 `/files/presign` → PUT → `/files/complete(file_id, is_encrypted=true)` 上传密文（服务端零明文与零文件名/MIME 泄露，桌面 CAS 仅落 `MCEF` 密文）；展示与灯箱/复制/下载通过鉴权接口 `/files/{file_id}/encrypted-blob` 或 CAS 密文在内存中即时解密渲染并显示 `🔒 端到端加密` 徽标，工作区锁定时自动清空内存图片缓存（由 `e2ee_flows::e2ee_mcef_image_block_pipeline_stores_only_ciphertext_in_cas_and_purges_on_lock` 回归验证）。

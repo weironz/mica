@@ -315,10 +315,12 @@ impl CloudConnector {
     Ok(())
   }
 
-  /// Upload an already-encrypted `MCEF` blob to an `e2ee_v1` workspace.
+  /// Upload an already-encrypted `MCEF` blob to an `e2ee_v1` workspace using
+  /// the client-chosen `file_id` already bound into the `MCEF` header AAD.
   pub async fn upload_encrypted_blob(
     &self,
     workspace_id: Uuid,
+    file_id: Uuid,
     mcef_bytes: &[u8],
     chunk_size: u32,
   ) -> Result<UploadedFile, String> {
@@ -394,6 +396,7 @@ impl CloudConnector {
           "byte_size": mcef_bytes.len() as i64,
           "is_encrypted": true,
           "chunk_size": chunk_size as i32,
+          "file_id": file_id,
         }),
         E2EE_API_TIMEOUT_SECS,
       )
@@ -401,5 +404,22 @@ impl CloudConnector {
     let complete_val: Value =
       serde_json::from_str(&complete_raw).map_err(|e| format!("invalid complete response: {e}"))?;
     parse_uploaded_file_value(&complete_val, "blob.mcef")
+  }
+
+  /// `GET /api/workspaces/{ws}/files/{file_id}/encrypted-blob`
+  ///
+  /// Downloads raw `MCEF` ciphertext bytes via the authenticated same-origin
+  /// endpoint so Desktop and Web can decrypt attachments strictly in memory.
+  pub async fn download_encrypted_blob(
+    &self,
+    workspace_id: Uuid,
+    file_id: Uuid,
+  ) -> Result<Vec<u8>, String> {
+    self
+      .authed_get_bytes(
+        &format!("/api/workspaces/{workspace_id}/files/{file_id}/encrypted-blob"),
+        30,
+      )
+      .await
   }
 }

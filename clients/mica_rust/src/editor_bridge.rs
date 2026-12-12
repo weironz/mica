@@ -1289,6 +1289,89 @@ impl MicaDocumentBridge {
     });
   }
 
+  /// Insert a new `MCEF` end-to-end encrypted image block carrying `file_id`,
+  /// decrypted display `name` (inside the encrypted CRDT), and `data.e2ee_file`.
+  pub fn insert_encrypted_image_block(
+    &self,
+    file_id: String,
+    name: String,
+    alt: &str,
+    e2ee_meta: &mica_api_types::e2ee::E2eeFileBlockMeta,
+  ) {
+    let before: std::collections::HashSet<String> = (0..self.block_len())
+      .filter_map(|i| self.block_at(i).map(|b| b.id))
+      .collect();
+    self.insert_image_block(Some(file_id.clone()), None, Some(name.clone()), alt);
+    let inserted_id = (0..self.block_len())
+      .filter_map(|i| self.block_at(i))
+      .find(|b| b.kind == "image" && !before.contains(&b.id))
+      .map(|b| b.id);
+    if let Some(bid) = inserted_id {
+      self.set_encrypted_image_source_by_id(&bid, file_id, name, e2ee_meta);
+    }
+  }
+
+  /// Replaces an existing image block with an `MCEF` encrypted attachment,
+  /// storing `data.e2ee_file` alongside `file_id` and `name`.
+  pub fn set_encrypted_image_source_by_id(
+    &self,
+    block_id: &str,
+    file_id: String,
+    name: String,
+    e2ee_meta: &mica_api_types::e2ee::E2eeFileBlockMeta,
+  ) -> bool {
+    let idx = {
+      let sess = self.session.borrow();
+      sess
+        .blocks()
+        .iter()
+        .position(|b| b.id == block_id && b.kind == "image")
+    };
+    let Some(block_index) = idx else {
+      return false;
+    };
+    let Some(block) = self.block_at(block_index) else {
+      return false;
+    };
+    let mut map = match block.data {
+      Value::Object(m) => m,
+      _ => Map::new(),
+    };
+    map.insert("file_id".to_owned(), Value::String(file_id));
+    map.insert("name".to_owned(), Value::String(name));
+    map.remove("url");
+    map.remove("src");
+    if let Ok(meta_val) = serde_json::to_value(e2ee_meta) {
+      map.insert("e2ee_file".to_owned(), meta_val);
+    }
+    let prev_sel = self.selection();
+    let _ = self.dispatch_inner(
+      EditorCommand::SetSelection {
+        selection: Some(DocSelection::caret(block_index, 0)),
+      },
+      false,
+      None,
+    );
+    self.dispatch_inner(
+      EditorCommand::TransformBlock {
+        kind: "image".to_owned(),
+        data: Some(Value::Object(map)),
+      },
+      true,
+      None,
+    );
+    if let Some(sel) = prev_sel {
+      let _ = self.dispatch_inner(
+        EditorCommand::SetSelection {
+          selection: Some(sel),
+        },
+        false,
+        None,
+      );
+    }
+    true
+  }
+
   /// Replaces an existing image block's source (`file_id` / `url` / `name`) by
   /// its stable block `id`, preserving `width`, `align`, and `caption` — used
   /// after async upload, replace-from-file, or external-URL re-hosting.
@@ -1321,9 +1404,11 @@ impl MicaDocumentBridge {
         map.insert("file_id".to_owned(), Value::String(fid));
         map.remove("url");
         map.remove("src");
+        map.remove("e2ee_file");
       }
       _ => {
         map.remove("file_id");
+        map.remove("e2ee_file");
       }
     }
     if let Some(u) = url.filter(|s| !s.trim().is_empty()) {

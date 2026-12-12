@@ -47,6 +47,25 @@ pub struct CompleteRequest {
   is_encrypted: bool,
   #[serde(default)]
   chunk_size: Option<i32>,
+  /// Optional client-chosen `file_id` for `MCEF` encrypted blobs whose AAD
+  /// cryptographically binds `(workspace_id, file_id)` prior to upload.
+  #[serde(default)]
+  file_id: Option<Uuid>,
+}
+
+fn validate_complete_file_id(is_encrypted: bool, file_id: Option<Uuid>) -> ApiResult<Option<Uuid>> {
+  let Some(id) = file_id else {
+    return Ok(None);
+  };
+  if !is_encrypted {
+    return Err(ApiError::BadRequest(
+      "client-chosen file_id is only allowed for encrypted uploads".into(),
+    ));
+  }
+  if id.is_nil() {
+    return Err(ApiError::BadRequest("file_id must not be nil".into()));
+  }
+  Ok(Some(id))
 }
 
 /// Validates and normalizes file metadata against the workspace encryption mode.
@@ -284,6 +303,7 @@ pub async fn complete(
     &payload.file_name,
     &payload.mime_type,
   )?;
+  let chosen_file_id = validate_complete_file_id(is_encrypted, payload.file_id)?;
   validate_byte_size(payload.byte_size, storage.max_upload_bytes)?;
   ensure_key_in_workspace(workspace_id, &payload.object_key)?;
   let expected_checksum = checksum_for_object_key(workspace_id, &payload.object_key)?;
@@ -375,6 +395,7 @@ pub async fn complete(
     byte_size,
     is_encrypted,
     chunk_size,
+    chosen_file_id,
   )
   .await?;
   let download_url = storage.download_url(&file.object_key);
@@ -819,6 +840,62 @@ pub async fn get_file(
   let download_url = storage.download_url(&file.object_key);
 
   Ok(Json(FileResponse { file, download_url }))
+}
+
+/// `GET /api/workspaces/{workspace_id}/files/{file_id}/encrypted-blob`
+///
+/// Authenticated ciphertext-only download for `MCEF` encrypted attachments in
+/// `e2ee_v1` workspaces. Serves raw `application/octet-stream` bytes on the
+/// API's own origin so Desktop and Web (`HttpOnly` cookie, zero CORS issues)
+/// can fetch and decrypt locally in memory while keeping unauthenticated
+/// `/files/{file_id}/blob` strictly forbidden.
+pub async fn encrypted_blob(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path((workspace_id, file_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Response> {
+  let user_id = user_id_from_headers(&state, &headers).await?;
+  ensure_workspace_member(&state.db, workspace_id, user_id).await?;
+  let storage = storage(&state)?;
+
+  let file = store::fetch_file(&state.db, workspace_id, file_id)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+  if !file.is_encrypted {
+    return Err(ApiError::BadRequest(
+      "file is not an encrypted MCEF blob".into(),
+    ));
+  }
+
+  let upstream = crate::http_client::outbound_client()
+    .get(storage.download_url(&file.object_key))
+    .send()
+    .await
+    .map_err(|e| ApiError::Internal(format!("encrypted blob fetch failed: {}", e.without_url())))?;
+  if upstream.status() == reqwest::StatusCode::NOT_FOUND {
+    return Err(ApiError::NotFound);
+  }
+  if !upstream.status().is_success() {
+    return Err(ApiError::Internal(format!(
+      "encrypted blob storage returned {}",
+      upstream.status()
+    )));
+  }
+  let bytes = upstream
+    .bytes()
+    .await
+    .map_err(|e| ApiError::Internal(format!("encrypted blob read failed: {e}")))?;
+
+  let mut resp = Response::new(axum::body::Body::from(bytes));
+  resp.headers_mut().insert(
+    axum::http::header::CONTENT_TYPE,
+    axum::http::HeaderValue::from_static("application/octet-stream"),
+  );
+  resp.headers_mut().insert(
+    axum::http::header::CACHE_CONTROL,
+    axum::http::HeaderValue::from_static("private, max-age=31536000, immutable"),
+  );
+  Ok(resp)
 }
 
 /// `DELETE /api/workspaces/{workspace_id}/files/{file_id}`
@@ -1701,6 +1778,15 @@ mod tests {
     assert_eq!(mime, "image/png");
     assert!(!enc);
     assert_eq!(chunk, None);
+
+    let chosen = Uuid::new_v4();
+    assert_eq!(
+      validate_complete_file_id(true, Some(chosen)).unwrap(),
+      Some(chosen)
+    );
+    assert_eq!(validate_complete_file_id(false, None).unwrap(), None);
+    assert!(validate_complete_file_id(false, Some(chosen)).is_err());
+    assert!(validate_complete_file_id(true, Some(Uuid::nil())).is_err());
   }
 
   #[test]
