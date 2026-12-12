@@ -20,6 +20,7 @@ mica-api-types = { path = "../api-types" }
 base64 = "0.22"
 mica-board = { path = "../mica-board", features = ["crdt"] }
 mica-core = { path = "../mica-core" }
+mica-crypto = { path = "../mica-crypto" }
 mica-editor = { path = "../mica-editor" }
 mica-plugin-protocol = { path = "../mica-plugin-protocol" }
 mica-md = { path = "../md-core" }

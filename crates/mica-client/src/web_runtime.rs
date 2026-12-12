@@ -249,6 +249,7 @@ pub async fn fetch_request(
 
   let headers = Headers::new().map_err(|e| format!("failed to construct Headers: {e:?}"))?;
   let _ = headers.set("Accept", "application/json");
+  let _ = headers.set("X-Mica-Client", "web");
   if let Some(tok) = bearer_token.map(str::trim).filter(|t| !t.is_empty()) {
     let _ = headers.set("Authorization", &format!("Bearer {tok}"));
   }
@@ -527,6 +528,7 @@ pub async fn fetch_put_bytes(
 
   let headers = Headers::new().map_err(|e| format!("failed to construct Headers: {e:?}"))?;
   let _ = headers.set("Accept", "application/json");
+  let _ = headers.set("X-Mica-Client", "web");
   let _ = headers.set("Content-Type", content_type);
   if let Some(tok) = bearer_token.map(str::trim).filter(|t| !t.is_empty()) {
     let _ = headers.set("Authorization", &format!("Bearer {tok}"));

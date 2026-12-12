@@ -2306,14 +2306,14 @@ impl CloudConnector {
     Ok((base, token))
   }
 
-  async fn authed_get(&self, path: &str, timeout_secs: u64) -> Result<String, String> {
+  pub(crate) async fn authed_get(&self, path: &str, timeout_secs: u64) -> Result<String, String> {
     let (base, token) = self.require_auth()?;
     send_http("GET", &format!("{base}{path}"), token, None, timeout_secs)
       .await
       .map_err(|e| format!("GET {path} failed: {e}"))
   }
 
-  async fn authed_post_json(
+  pub(crate) async fn authed_post_json(
     &self,
     path: &str,
     payload: &Value,
@@ -2331,7 +2331,7 @@ impl CloudConnector {
     .map_err(|e| format!("POST {path} failed: {e}"))
   }
 
-  async fn authed_patch_json(
+  pub(crate) async fn authed_patch_json(
     &self,
     path: &str,
     payload: &Value,
@@ -2349,7 +2349,25 @@ impl CloudConnector {
     .map_err(|e| format!("PATCH {path} failed: {e}"))
   }
 
-  async fn authed_delete(&self, path: &str, timeout_secs: u64) -> Result<String, String> {
+  pub(crate) async fn authed_put_json(
+    &self,
+    path: &str,
+    payload: &Value,
+    timeout_secs: u64,
+  ) -> Result<String, String> {
+    let (base, token) = self.require_auth()?;
+    send_http(
+      "PUT",
+      &format!("{base}{path}"),
+      token,
+      Some(payload),
+      timeout_secs,
+    )
+    .await
+    .map_err(|e| format!("PUT {path} failed: {e}"))
+  }
+
+  pub(crate) async fn authed_delete(&self, path: &str, timeout_secs: u64) -> Result<String, String> {
     let (base, token) = self.require_auth()?;
     send_http(
       "DELETE",
@@ -2563,6 +2581,22 @@ fn send_http_blocking(
       if let Some(h) = &auth_header {
         req = req.header("Authorization", h);
       }
+      req = req.header("X-Mica-Client", "desktop");
+      match json_body {
+        Some(payload) => req.send_json(payload).map_err(http_error)?,
+        None => req.send_empty().map_err(http_error)?,
+      }
+    }
+    "PUT" => {
+      let mut req = agent
+        .put(url)
+        .config()
+        .timeout_global(Some(timeout))
+        .build();
+      if let Some(h) = &auth_header {
+        req = req.header("Authorization", h);
+      }
+      req = req.header("X-Mica-Client", "desktop");
       match json_body {
         Some(payload) => req.send_json(payload).map_err(http_error)?,
         None => req.send_empty().map_err(http_error)?,
@@ -2643,7 +2677,7 @@ async fn send_put_bytes(
   crate::web_runtime::fetch_put_bytes(url, bearer_token, content_type, body, timeout_secs).await
 }
 
-fn parse_uploaded_file_value(val: &Value, fallback_name: &str) -> Result<UploadedFile, String> {
+pub(crate) fn parse_uploaded_file_value(val: &Value, fallback_name: &str) -> Result<UploadedFile, String> {
   let file_obj = val.get("file").unwrap_or(val);
   let file_id = file_obj
     .get("id")
@@ -2710,7 +2744,7 @@ pub async fn download_url_bytes(url: &str, timeout_secs: u64) -> Result<(Vec<u8>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn put_presigned_bytes(
+pub(crate) async fn put_presigned_bytes(
   url: &str,
   headers_kv: &[(&str, &str)],
   body: &[u8],
@@ -2741,7 +2775,7 @@ async fn put_presigned_bytes(
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn put_presigned_bytes(
+pub(crate) async fn put_presigned_bytes(
   url: &str,
   headers_kv: &[(&str, &str)],
   body: &[u8],

@@ -13,6 +13,7 @@ sqlite = ["mica-core/store"]
 [dependencies]
 base64 = "0.22"
 mica-core = { path = "../mica-core" }
+mica-crypto = { path = "../mica-crypto" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

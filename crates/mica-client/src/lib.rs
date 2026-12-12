@@ -14,6 +14,8 @@
 pub mod cache_origin;
 pub mod claim;
 pub mod doc_preview;
+pub mod e2ee;
+pub mod e2ee_net;
 pub mod extension_packages;
 pub mod net;
 pub mod protocol;
@@ -34,6 +36,9 @@ pub use claim::{ClaimTracker, SessionClaim, WorldOrigin};
 pub use doc_preview::{
   DocPreviewCache, DocThumbPreview, MAX_THUMB_BLOCKS, MAX_THUMB_CHARS, ThumbBlock,
   extract_doc_thumb_preview,
+};
+pub use e2ee::{
+  E2eeClientError, E2eeKeyManager, E2eeVaultBridge, KeyPersistence, MemoryKeyPersistence,
 };
 pub use mica_plugin_protocol as plugins;
 pub use net::{

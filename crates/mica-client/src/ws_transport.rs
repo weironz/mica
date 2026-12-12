@@ -63,6 +63,21 @@ pub fn document_ws_url(base_origin: &str, workspace_id: Uuid, document_id: Uuid)
   )
 }
 
+/// Build the E2EE document sync WebSocket URL (`/ws/workspaces/{ws}/documents/{doc}?v=1&e2ee=1&client=...`).
+pub fn e2ee_document_ws_url(base_origin: &str, workspace_id: Uuid, document_id: Uuid) -> String {
+  let client = if cfg!(target_arch = "wasm32") {
+    "web"
+  } else {
+    "desktop"
+  };
+  http_to_ws_url(
+    base_origin,
+    &format!(
+      "/ws/workspaces/{workspace_id}/documents/{document_id}?v={WS_PROTOCOL_VERSION}&e2ee=1&client={client}"
+    ),
+  )
+}
+
 /// Build the sidebar views-change WebSocket URL (`/ws/workspaces/{ws}/views`).
 pub fn views_ws_url(base_origin: &str, workspace_id: Uuid) -> String {
   http_to_ws_url(base_origin, &format!("/ws/workspaces/{workspace_id}/views"))

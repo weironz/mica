@@ -1,0 +1,993 @@
+//! L2 end-to-end encrypted workspace (`e2ee_v1`) key manager, ciphertext-only
+//! local vault bridge, encrypted file helpers, and local decrypted search.
+//!
+//! Security invariants:
+//! - On Web (`wasm32`), unlocked `WorkspaceMasterKey`s live strictly in memory
+//!   (`MemoryKeyPersistence`) and are NEVER written to `localStorage`.
+//! - On Desktop, optional `FileKeyPersistence` stores key entries in a
+//!   user-private file (`0600` on Unix) under the user's local app data dir.
+//! - For `e2ee_v1` workspaces, `VaultStore` (`store.db`) persists ONLY
+//!   `MCE1` ciphertext for both view metadata (`name`, `icon`) and document
+//!   bodies; plaintext exists solely in memory while the workspace is unlocked.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use mica_api_types::{
+  View,
+  e2ee::{
+    ApprovePairingRequest, CreateE2eeWorkspaceRequest, E2eeFileBlockMeta, E2eeWorkspaceKeyInfo,
+    PairingRecord, StartPairingRequest, UpdateE2eeWorkspaceRequest,
+  },
+};
+use mica_core::MicaDoc;
+use mica_crypto::{
+  CryptoError, DEFAULT_FILE_CHUNK_SIZE, EncryptedViewMeta, FileDek, PairingApprovalPayload,
+  PairingPublicBundle, PairingSession, RecoveryCode, RecoveryKdfParams, WorkspaceMasterKey,
+  approve_pairing as crypto_approve_pairing, compute_sas_code, decrypt_file_bytes,
+  encrypt_file_bytes, unwrap_wmk_with_recovery, wrap_wmk_with_recovery,
+};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::search::extract_document_search_text;
+use crate::storage::{VaultSearchHit, VaultStore};
+
+#[derive(Debug, Error)]
+pub enum E2eeClientError {
+  #[error("encrypted workspace is locked")]
+  WorkspaceLocked,
+  #[error("browser unlocking is disabled for this workspace")]
+  WebUnlockDisabled,
+  #[error("crypto error: {0}")]
+  Crypto(#[from] CryptoError),
+  #[error("invalid base64 in {0}")]
+  InvalidBase64(&'static str),
+  #[error("invalid json: {0}")]
+  InvalidJson(String),
+  #[error("storage error: {0}")]
+  Storage(String),
+  #[error("pairing payload incomplete")]
+  PairingIncomplete,
+}
+
+/// Persisted key entry (never serialized to browser `localStorage`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredKeyEntry {
+  pub origin: String,
+  pub workspace_id: Uuid,
+  pub key_epoch: u32,
+  pub wmk_b64: String,
+}
+
+/// Pluggable persistence backend for unlocked workspace master keys.
+pub trait KeyPersistence: Send + Sync {
+  fn load_all(&self) -> Vec<StoredKeyEntry>;
+  fn save_entry(&self, entry: &StoredKeyEntry) -> Result<(), String>;
+  fn remove_entry(&self, origin: &str, workspace_id: Uuid) -> Result<(), String>;
+  fn remove_origin(&self, origin: &str) -> Result<(), String>;
+}
+
+/// Strictly memory-only persistence (used by Web `wasm32` and headless tests).
+#[derive(Default)]
+pub struct MemoryKeyPersistence;
+
+impl KeyPersistence for MemoryKeyPersistence {
+  fn load_all(&self) -> Vec<StoredKeyEntry> {
+    Vec::new()
+  }
+  fn save_entry(&self, _entry: &StoredKeyEntry) -> Result<(), String> {
+    Ok(())
+  }
+  fn remove_entry(&self, _origin: &str, _workspace_id: Uuid) -> Result<(), String> {
+    Ok(())
+  }
+  fn remove_origin(&self, _origin: &str) -> Result<(), String> {
+    Ok(())
+  }
+}
+
+/// Desktop user-private key file persistence (0600 on Unix, user AppData dir on Windows).
+#[cfg(not(target_arch = "wasm32"))]
+pub struct DesktopFileKeyPersistence {
+  path: std::path::PathBuf,
+  lock: Mutex<()>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DesktopFileKeyPersistence {
+  pub fn new(path: std::path::PathBuf) -> Self {
+    Self {
+      path,
+      lock: Mutex::new(()),
+    }
+  }
+
+  pub fn default_app_path() -> Option<std::path::PathBuf> {
+    dirs_next::data_local_dir().map(|d| d.join("mica").join("e2ee_keystore.json"))
+  }
+
+  fn read_entries_unlocked(&self) -> Vec<StoredKeyEntry> {
+    let Ok(raw) = std::fs::read_to_string(&self.path) else {
+      return Vec::new();
+    };
+    serde_json::from_str::<Vec<StoredKeyEntry>>(&raw).unwrap_or_default()
+  }
+
+  fn write_entries_unlocked(&self, entries: &[StoredKeyEntry]) -> Result<(), String> {
+    if let Some(parent) = self.path.parent() {
+      std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string(entries).map_err(|e| e.to_string())?;
+    std::fs::write(&self.path, json).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+  }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl KeyPersistence for DesktopFileKeyPersistence {
+  fn load_all(&self) -> Vec<StoredKeyEntry> {
+    let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    self.read_entries_unlocked()
+  }
+
+  fn save_entry(&self, entry: &StoredKeyEntry) -> Result<(), String> {
+    let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut entries = self.read_entries_unlocked();
+    entries.retain(|e| !(e.origin == entry.origin && e.workspace_id == entry.workspace_id));
+    entries.push(entry.clone());
+    self.write_entries_unlocked(&entries)
+  }
+
+  fn remove_entry(&self, origin: &str, workspace_id: Uuid) -> Result<(), String> {
+    let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut entries = self.read_entries_unlocked();
+    entries.retain(|e| !(e.origin == origin && e.workspace_id == workspace_id));
+    self.write_entries_unlocked(&entries)
+  }
+
+  fn remove_origin(&self, origin: &str) -> Result<(), String> {
+    let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut entries = self.read_entries_unlocked();
+    entries.retain(|e| e.origin != origin);
+    self.write_entries_unlocked(&entries)
+  }
+}
+
+struct UnlockedEntry {
+  key_epoch: u32,
+  wmk: WorkspaceMasterKey,
+}
+
+/// Thread-safe manager holding unlocked `WorkspaceMasterKey` instances in memory.
+#[derive(Clone)]
+pub struct E2eeKeyManager {
+  keys: Arc<Mutex<HashMap<(String, Uuid), UnlockedEntry>>>,
+  persistence: Arc<dyn KeyPersistence>,
+}
+
+impl Default for E2eeKeyManager {
+  fn default() -> Self {
+    Self::in_memory()
+  }
+}
+
+impl E2eeKeyManager {
+  /// Strictly memory-only manager (default for Web `wasm32` & headless tests).
+  pub fn in_memory() -> Self {
+    Self::with_persistence(Arc::new(MemoryKeyPersistence))
+  }
+
+  /// Desktop default: loads persisted keys from the user-private keystore file.
+  #[cfg(not(target_arch = "wasm32"))]
+  pub fn desktop_default() -> Self {
+    match DesktopFileKeyPersistence::default_app_path() {
+      Some(path) => Self::with_persistence(Arc::new(DesktopFileKeyPersistence::new(path))),
+      None => Self::in_memory(),
+    }
+  }
+
+  /// Web default: strictly memory-only (never persists WMK to `localStorage`).
+  #[cfg(target_arch = "wasm32")]
+  pub fn desktop_default() -> Self {
+    Self::in_memory()
+  }
+
+  pub fn with_persistence(persistence: Arc<dyn KeyPersistence>) -> Self {
+    let mut map = HashMap::new();
+    for item in persistence.load_all() {
+      if let Ok(bytes) = STANDARD.decode(item.wmk_b64.trim())
+        && bytes.len() == 32
+      {
+        let mut raw = [0u8; 32];
+        raw.copy_from_slice(&bytes);
+        map.insert(
+          (item.origin, item.workspace_id),
+          UnlockedEntry {
+            key_epoch: item.key_epoch,
+            wmk: WorkspaceMasterKey::from_bytes(raw),
+          },
+        );
+      }
+    }
+    Self {
+      keys: Arc::new(Mutex::new(map)),
+      persistence,
+    }
+  }
+
+  pub fn is_unlocked(&self, origin: &str, workspace_id: Uuid) -> bool {
+    let guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+    guard.contains_key(&(origin.to_string(), workspace_id))
+  }
+
+  pub fn get_key(&self, origin: &str, workspace_id: Uuid) -> Option<(u32, WorkspaceMasterKey)> {
+    let guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+      .get(&(origin.to_string(), workspace_id))
+      .map(|e| (e.key_epoch, WorkspaceMasterKey::from_bytes(*e.wmk.as_bytes())))
+  }
+
+  pub fn install_key(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    key_epoch: u32,
+    wmk: WorkspaceMasterKey,
+    persist: bool,
+  ) -> Result<(), E2eeClientError> {
+    if persist {
+      let entry = StoredKeyEntry {
+        origin: origin.to_string(),
+        workspace_id,
+        key_epoch,
+        wmk_b64: STANDARD.encode(wmk.as_bytes()),
+      };
+      self
+        .persistence
+        .save_entry(&entry)
+        .map_err(E2eeClientError::Storage)?;
+    }
+    let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+    guard.insert(
+      (origin.to_string(), workspace_id),
+      UnlockedEntry { key_epoch, wmk },
+    );
+    Ok(())
+  }
+
+  /// Lock a single workspace immediately, zeroizing its in-memory WMK and
+  /// optionally purging its persisted entry.
+  pub fn lock_workspace(&self, origin: &str, workspace_id: Uuid, forget_persisted: bool) {
+    {
+      let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+      guard.remove(&(origin.to_string(), workspace_id));
+    }
+    if forget_persisted {
+      let _ = self.persistence.remove_entry(origin, workspace_id);
+    }
+  }
+
+  /// Lock and clear all keys for a server origin (called on logout / account switch).
+  pub fn lock_origin(&self, origin: &str, forget_persisted: bool) {
+    {
+      let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+      guard.retain(|(o, _), _| o != origin);
+    }
+    if forget_persisted {
+      let _ = self.persistence.remove_origin(origin);
+    }
+  }
+
+  /// Prepare a `POST /api/workspaces/e2ee` request, returning the generated
+  /// `RecoveryCode` (to display ONCE to the user) and `WorkspaceMasterKey`.
+  pub fn prepare_create_workspace(
+    name: &str,
+    allow_web_unlock: bool,
+    kdf_params: &RecoveryKdfParams,
+  ) -> Result<(CreateE2eeWorkspaceRequest, RecoveryCode, WorkspaceMasterKey), E2eeClientError> {
+    let workspace_id = Uuid::new_v4();
+    let wmk = WorkspaceMasterKey::generate();
+    let recovery_code = RecoveryCode::generate();
+    let kcv = wmk.kcv(workspace_id);
+    let encrypted_name = wmk.encrypt_workspace_name(workspace_id, 1, name)?;
+    let recovery_wrap = wrap_wmk_with_recovery(&wmk, workspace_id, 1, &recovery_code, kdf_params)?;
+    let recovery_kdf = serde_json::to_value(kdf_params)
+      .map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
+
+    let req = CreateE2eeWorkspaceRequest {
+      workspace_id,
+      encrypted_name_b64: STANDARD.encode(&encrypted_name),
+      kcv_b64: STANDARD.encode(kcv),
+      recovery_wrap_b64: STANDARD.encode(&recovery_wrap),
+      recovery_kdf,
+      allow_web_unlock,
+    };
+    Ok((req, recovery_code, wmk))
+  }
+
+  /// Unlock an encrypted workspace using the user's recovery code and server
+  /// `E2eeWorkspaceKeyInfo`, verifying the 16-byte KCV locally.
+  pub fn unlock_with_recovery_code(
+    &self,
+    origin: &str,
+    key_info: &E2eeWorkspaceKeyInfo,
+    recovery_code_input: &str,
+    persist: bool,
+  ) -> Result<String, E2eeClientError> {
+    #[cfg(target_arch = "wasm32")]
+    if !key_info.allow_web_unlock {
+      return Err(E2eeClientError::WebUnlockDisabled);
+    }
+
+    let code = RecoveryCode::parse(recovery_code_input)?;
+    let kdf: RecoveryKdfParams = serde_json::from_value(key_info.recovery_kdf.clone())
+      .map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
+    let wrap_bytes = STANDARD
+      .decode(key_info.recovery_wrap_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("recovery_wrap_b64"))?;
+    let kcv_bytes = STANDARD
+      .decode(key_info.kcv_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("kcv_b64"))?;
+
+    let epoch = key_info.key_epoch.max(1) as u32;
+    let wmk = unwrap_wmk_with_recovery(
+      &wrap_bytes,
+      key_info.workspace_id,
+      epoch,
+      &kcv_bytes,
+      &code,
+      &kdf,
+    )?;
+
+    let name_bytes = STANDARD
+      .decode(key_info.encrypted_name_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("encrypted_name_b64"))?;
+    let workspace_name = wmk.decrypt_workspace_name(key_info.workspace_id, epoch, &name_bytes)?;
+
+    // On Web (`wasm32`), never persist WMK even if caller passes `persist = true`.
+    let effective_persist = if cfg!(target_arch = "wasm32") {
+      false
+    } else {
+      persist
+    };
+    self.install_key(origin, key_info.workspace_id, epoch, wmk, effective_persist)?;
+    Ok(workspace_name)
+  }
+
+  /// Start a hybrid `X25519 + ML-KEM-768` pairing session on a locked device.
+  /// Once the server returns `pairing_id`, compute the 6-digit SAS code with
+  /// [`Self::session_sas_code`].
+  pub fn start_pairing(workspace_id: Uuid) -> (PairingSession, StartPairingRequest) {
+    let (session, bundle) = PairingSession::start();
+    let req = StartPairingRequest {
+      workspace_id,
+      new_pk_x25519_b64: STANDARD.encode(&bundle.pk_x25519),
+      new_pk_mlkem_b64: STANDARD.encode(&bundle.pk_mlkem768),
+    };
+    (session, req)
+  }
+
+  /// Compute the 6-digit SAS code on the new device after receiving `pairing_id`.
+  pub fn session_sas_code(pairing_id: Uuid, session: &PairingSession) -> String {
+    compute_sas_code(pairing_id, session.public_bundle())
+  }
+
+  /// Compute the 6-digit SAS code for an incoming `PairingRecord` on a trusted device.
+  pub fn pairing_sas_code(record: &PairingRecord) -> Result<String, E2eeClientError> {
+    let pk_x = STANDARD
+      .decode(record.new_pk_x25519_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("new_pk_x25519_b64"))?;
+    let pk_ml = STANDARD
+      .decode(record.new_pk_mlkem_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("new_pk_mlkem_b64"))?;
+    let bundle = PairingPublicBundle {
+      pk_x25519: pk_x,
+      pk_mlkem768: pk_ml,
+    };
+    Ok(compute_sas_code(record.pairing_id, &bundle))
+  }
+
+  /// Approve a pending pairing on an already-unlocked trusted device.
+  pub fn approve_pairing(
+    &self,
+    origin: &str,
+    record: &PairingRecord,
+  ) -> Result<(ApprovePairingRequest, String), E2eeClientError> {
+    let (epoch, wmk) = self
+      .get_key(origin, record.workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let pk_x = STANDARD
+      .decode(record.new_pk_x25519_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("new_pk_x25519_b64"))?;
+    let pk_ml = STANDARD
+      .decode(record.new_pk_mlkem_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("new_pk_mlkem_b64"))?;
+    let bundle = PairingPublicBundle {
+      pk_x25519: pk_x,
+      pk_mlkem768: pk_ml,
+    };
+    let sas = compute_sas_code(record.pairing_id, &bundle);
+    let approval =
+      crypto_approve_pairing(record.pairing_id, record.workspace_id, epoch, &wmk, &bundle)?;
+    let req = ApprovePairingRequest {
+      old_pk_x25519_b64: STANDARD.encode(&approval.old_pk_x25519),
+      ct_kem_b64: STANDARD.encode(&approval.ct_mlkem768),
+      wrapped_wmk_b64: STANDARD.encode(&approval.wrapped_wmk),
+    };
+    Ok((req, sas))
+  }
+
+  /// Finish a pairing session on the newly-unlocked device after polling `status == "approved"`.
+  pub fn finish_pairing(
+    &self,
+    origin: &str,
+    session: PairingSession,
+    record: &PairingRecord,
+    key_info: &E2eeWorkspaceKeyInfo,
+    persist: bool,
+  ) -> Result<String, E2eeClientError> {
+    let old_pk_b64 = record
+      .old_pk_x25519_b64
+      .as_deref()
+      .ok_or(E2eeClientError::PairingIncomplete)?;
+    let ct_b64 = record
+      .ct_kem_b64
+      .as_deref()
+      .ok_or(E2eeClientError::PairingIncomplete)?;
+    let wrap_b64 = record
+      .wrapped_wmk_b64
+      .as_deref()
+      .ok_or(E2eeClientError::PairingIncomplete)?;
+
+    let old_pk_x25519 = STANDARD
+      .decode(old_pk_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("old_pk_x25519_b64"))?;
+    let ct_mlkem768 = STANDARD
+      .decode(ct_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("ct_kem_b64"))?;
+    let wrapped_wmk = STANDARD
+      .decode(wrap_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("wrapped_wmk_b64"))?;
+    let kcv = STANDARD
+      .decode(key_info.kcv_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("kcv_b64"))?;
+
+    let epoch = key_info.key_epoch.max(1) as u32;
+    let approval = PairingApprovalPayload {
+      old_pk_x25519,
+      ct_mlkem768,
+      wrapped_wmk,
+    };
+    let wmk = session.finish(record.pairing_id, key_info.workspace_id, epoch, &kcv, &approval)?;
+
+    let name_bytes = STANDARD
+      .decode(key_info.encrypted_name_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("encrypted_name_b64"))?;
+    let ws_name = wmk.decrypt_workspace_name(key_info.workspace_id, epoch, &name_bytes)?;
+
+    let effective_persist = if cfg!(target_arch = "wasm32") {
+      false
+    } else {
+      persist
+    };
+    self.install_key(origin, key_info.workspace_id, epoch, wmk, effective_persist)?;
+    Ok(ws_name)
+  }
+
+  /// Rotate the workspace recovery code (Option A) without re-encrypting any documents.
+  pub fn prepare_rotate_recovery_code(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    kdf_params: &RecoveryKdfParams,
+  ) -> Result<(UpdateE2eeWorkspaceRequest, RecoveryCode), E2eeClientError> {
+    let (epoch, wmk) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let new_code = RecoveryCode::generate();
+    let wrap = wrap_wmk_with_recovery(&wmk, workspace_id, epoch, &new_code, kdf_params)?;
+    let kdf_val = serde_json::to_value(kdf_params)
+      .map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
+    let req = UpdateE2eeWorkspaceRequest {
+      encrypted_name_b64: None,
+      allow_web_unlock: None,
+      recovery_wrap_b64: Some(STANDARD.encode(&wrap)),
+      recovery_kdf: Some(kdf_val),
+    };
+    Ok((req, new_code))
+  }
+
+  pub fn encrypt_workspace_name(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    name: &str,
+  ) -> Result<String, E2eeClientError> {
+    let (epoch, wmk) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let env = wmk.encrypt_workspace_name(workspace_id, epoch, name)?;
+    Ok(STANDARD.encode(&env))
+  }
+
+  pub fn decrypt_workspace_name(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    encrypted_name_b64: &str,
+  ) -> Result<String, E2eeClientError> {
+    let (epoch, wmk) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let bytes = STANDARD
+      .decode(encrypted_name_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("encrypted_name"))?;
+    Ok(wmk.decrypt_workspace_name(workspace_id, epoch, &bytes)?)
+  }
+
+  pub fn encrypt_view_meta(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    view_id: Uuid,
+    name: &str,
+    icon: Option<String>,
+  ) -> Result<String, E2eeClientError> {
+    let (epoch, wmk) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let meta = EncryptedViewMeta {
+      name: name.to_string(),
+      icon,
+    };
+    let env = wmk.encrypt_view_meta(workspace_id, view_id, epoch, &meta)?;
+    Ok(STANDARD.encode(&env))
+  }
+
+  pub fn decrypt_view_meta(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    view_id: Uuid,
+    encrypted_meta_b64: &str,
+  ) -> Result<EncryptedViewMeta, E2eeClientError> {
+    let (epoch, wmk) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let bytes = STANDARD
+      .decode(encrypted_meta_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("encrypted_meta"))?;
+    Ok(wmk.decrypt_view_meta(workspace_id, view_id, epoch, &bytes)?)
+  }
+
+  /// Hydrate decrypted `{name, icon}` onto views in memory; locked or corrupted
+  /// views get a clear placeholder without failing the whole tree.
+  pub fn hydrate_views_in_memory(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    views: Vec<View>,
+  ) -> Vec<View> {
+    views
+      .into_iter()
+      .map(|mut v| {
+        if let Some(meta_b64) = v.encrypted_meta.clone() {
+          match self.decrypt_view_meta(origin, workspace_id, v.id, &meta_b64) {
+            Ok(meta) => {
+              v.name = meta.name;
+              v.icon = meta.icon;
+            }
+            Err(_) => {
+              v.name = if v.object_type == "folder" {
+                "🔒 加密文件夹".to_string()
+              } else {
+                "🔒 加密页面".to_string()
+              };
+              v.icon = None;
+            }
+          }
+        }
+        v
+      })
+      .collect()
+  }
+
+  /// Encrypt a file's plaintext bytes into an `MCEF` stream + block metadata.
+  pub fn encrypt_file_for_upload(
+    workspace_id: Uuid,
+    file_id: Uuid,
+    plain_bytes: &[u8],
+    file_name: &str,
+    mime_type: &str,
+  ) -> Result<(Vec<u8>, E2eeFileBlockMeta), E2eeClientError> {
+    let dek = FileDek::generate();
+    let chunk_size = DEFAULT_FILE_CHUNK_SIZE;
+    let encrypted = encrypt_file_bytes(&dek, workspace_id, file_id, plain_bytes, chunk_size)?;
+    let meta = E2eeFileBlockMeta {
+      ver: 1,
+      dek_b64: STANDARD.encode(dek.as_bytes()),
+      chunk_size,
+      mime: mime_type.to_string(),
+      name: file_name.to_string(),
+      plain_size: plain_bytes.len() as u64,
+    };
+    Ok((encrypted, meta))
+  }
+
+  /// Decrypt a downloaded `MCEF` blob using the block's `E2eeFileBlockMeta`.
+  pub fn decrypt_downloaded_file(
+    workspace_id: Uuid,
+    file_id: Uuid,
+    mcef_bytes: &[u8],
+    meta: &E2eeFileBlockMeta,
+  ) -> Result<Vec<u8>, E2eeClientError> {
+    let dek_vec = STANDARD
+      .decode(meta.dek_b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("dek_b64"))?;
+    let dek_arr: [u8; 32] = dek_vec
+      .try_into()
+      .map_err(|_| E2eeClientError::Crypto(CryptoError::InvalidKeyLength { expected: 32, actual: 0 }))?;
+    let dek = FileDek::from_bytes(dek_arr);
+    Ok(decrypt_file_bytes(&dek, workspace_id, file_id, mcef_bytes)?)
+  }
+}
+
+// ── Ciphertext-Only Local SQLite Vault Bridge ────────────────────────────────
+
+/// Persists `e2ee_v1` workspace views and documents into local `VaultStore`
+/// (`store.db`) strictly as `MCE1` ciphertext — zero plaintext ever touches disk.
+pub struct E2eeVaultBridge;
+
+impl E2eeVaultBridge {
+  fn view_meta_key(origin: &str, view_id: Uuid) -> String {
+    format!("e2ee_vm:{origin}:{view_id}")
+  }
+
+  fn doc_ct_key(origin: &str, doc_id: Uuid) -> String {
+    format!("e2ee_doc:{origin}:{doc_id}")
+  }
+
+  /// Save an E2EE view to `store.db` with scrubbed plaintext columns (`name = ""`,
+  /// `icon = None`) and `encrypted_meta` stored separately as `MCE1` ciphertext.
+  pub fn save_view_ciphertext(
+    vault: &VaultStore,
+    origin: &str,
+    view: &View,
+  ) -> Result<(), E2eeClientError> {
+    let enc_meta = view
+      .encrypted_meta
+      .as_deref()
+      .ok_or_else(|| E2eeClientError::Storage("missing encrypted_meta for e2ee view".into()))?;
+    let mut scrubbed = view.clone();
+    scrubbed.name = String::new();
+    scrubbed.icon = None;
+    vault
+      .save_view(origin, &scrubbed)
+      .map_err(E2eeClientError::Storage)?;
+    vault
+      .set_pref(&Self::view_meta_key(origin, view.id), enc_meta)
+      .map_err(E2eeClientError::Storage)?;
+    Ok(())
+  }
+
+  /// Load views for an `e2ee_v1` workspace from `store.db` and decrypt their
+  /// `{name, icon}` in memory if `key_manager` holds the unlocked WMK.
+  pub fn load_views_decrypted(
+    vault: &VaultStore,
+    origin: &str,
+    workspace_id: Uuid,
+    key_manager: &E2eeKeyManager,
+  ) -> Vec<View> {
+    let views: Vec<View> = vault
+      .list_views(origin)
+      .into_iter()
+      .filter(|v| v.workspace_id == workspace_id)
+      .map(|mut v| {
+        if v.encrypted_meta.is_none() {
+          v.encrypted_meta = vault.get_pref(&Self::view_meta_key(origin, v.id));
+        }
+        v
+      })
+      .collect();
+    key_manager.hydrate_views_in_memory(origin, workspace_id, views)
+  }
+
+  /// Encrypt `doc` into an `MCE1` envelope and persist ONLY the ciphertext into `store.db`.
+  pub fn save_doc_ciphertext(
+    vault: &VaultStore,
+    origin: &str,
+    workspace_id: Uuid,
+    doc_id: Uuid,
+    doc: &MicaDoc,
+    key_manager: &E2eeKeyManager,
+  ) -> Result<(), E2eeClientError> {
+    let (epoch, wmk) = key_manager
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let state = doc.encode_state();
+    let env = wmk.encrypt_doc_snapshot(workspace_id, doc_id, epoch, 0, 0, &state)?;
+    vault
+      .set_pref(&Self::doc_ct_key(origin, doc_id), &STANDARD.encode(&env))
+      .map_err(E2eeClientError::Storage)?;
+    Ok(())
+  }
+
+  /// Persist an already-sealed `MCE1` document envelope directly into `store.db`.
+  pub fn save_raw_doc_envelope(
+    vault: &VaultStore,
+    origin: &str,
+    doc_id: Uuid,
+    envelope: &[u8],
+  ) -> Result<(), E2eeClientError> {
+    vault
+      .set_pref(&Self::doc_ct_key(origin, doc_id), &STANDARD.encode(envelope))
+      .map_err(E2eeClientError::Storage)
+  }
+
+  /// Load and decrypt a cached E2EE document from `store.db` into memory.
+  pub fn load_doc_decrypted(
+    vault: &VaultStore,
+    origin: &str,
+    workspace_id: Uuid,
+    doc_id: Uuid,
+    key_manager: &E2eeKeyManager,
+  ) -> Result<Option<MicaDoc>, E2eeClientError> {
+    let (epoch, wmk) = key_manager
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let Some(b64) = vault.get_pref(&Self::doc_ct_key(origin, doc_id)) else {
+      return Ok(None);
+    };
+    let bytes = STANDARD
+      .decode(b64.trim())
+      .map_err(|_| E2eeClientError::InvalidBase64("e2ee_doc_cache"))?;
+    let plain = wmk.decrypt_doc_snapshot(workspace_id, doc_id, epoch, 0, 0, &bytes)?;
+    let doc = MicaDoc::from_update(&plain)
+      .map_err(|e| E2eeClientError::Storage(format!("corrupt decrypted yrs doc: {e}")))?;
+    Ok(Some(doc))
+  }
+
+  /// Local-only in-memory decrypted full-text search for an unlocked `e2ee_v1` workspace.
+  /// Never invokes server `/search` and never writes plaintext to disk.
+  pub fn search_workspace_local(
+    vault: &VaultStore,
+    origin: &str,
+    workspace_id: Uuid,
+    query: &str,
+    key_manager: &E2eeKeyManager,
+  ) -> Vec<VaultSearchHit> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() || !key_manager.is_unlocked(origin, workspace_id) {
+      return Vec::new();
+    }
+    let views = Self::load_views_decrypted(vault, origin, workspace_id, key_manager);
+    let mut hits = Vec::new();
+    for v in views {
+      if v.is_deleted {
+        continue;
+      }
+      let title_match = v.name.to_lowercase().contains(&q);
+      let is_folder = v.object_type == "folder";
+      let mut snippet = String::new();
+      let mut body_match = false;
+      if !is_folder
+        && let Ok(Some(doc)) =
+          Self::load_doc_decrypted(vault, origin, workspace_id, v.object_id, key_manager)
+      {
+        let text = extract_document_search_text(&doc.to_blocks());
+        let lower = text.to_lowercase();
+        if let Some(pos) = lower.find(&q) {
+          body_match = true;
+          let start = text.floor_char_boundary(pos.saturating_sub(24));
+          let end = text.ceil_char_boundary((pos + q.len() + 64).min(text.len()));
+          snippet = text[start..end].trim().to_string();
+        }
+      }
+      if title_match || body_match {
+        hits.push(VaultSearchHit {
+          view_id: v.id,
+          object_id: v.object_id,
+          workspace_id: v.workspace_id,
+          name: v.name,
+          parent_view_id: v.parent_view_id,
+          is_folder,
+          title_match,
+          snippet,
+        });
+      }
+    }
+    hits.sort_by(|a, b| b.title_match.cmp(&a.title_match).then_with(|| a.name.cmp(&b.name)));
+    hits
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use chrono::Utc;
+
+  #[test]
+  fn create_unlock_rotate_and_pair_lifecycle() {
+    let origin = "https://mica.test";
+    let kdf = RecoveryKdfParams::fast_for_test();
+    let (req, code, wmk) =
+      E2eeKeyManager::prepare_create_workspace("机密知识库", true, &kdf).unwrap();
+
+    let key_info = E2eeWorkspaceKeyInfo {
+      workspace_id: req.workspace_id,
+      encryption_mode: "e2ee_v1".into(),
+      key_epoch: 1,
+      kcv_b64: req.kcv_b64.clone(),
+      recovery_wrap_b64: req.recovery_wrap_b64.clone(),
+      recovery_kdf: req.recovery_kdf.clone(),
+      encrypted_name_b64: req.encrypted_name_b64.clone(),
+      allow_web_unlock: true,
+    };
+
+    // Device 1 installs initial WMK, rotates recovery code without re-encrypting docs.
+    let dev1 = E2eeKeyManager::in_memory();
+    dev1
+      .install_key(origin, req.workspace_id, 1, wmk, false)
+      .unwrap();
+    let (rot_req, new_code) = dev1
+      .prepare_rotate_recovery_code(origin, req.workspace_id, &RecoveryKdfParams::fast_for_test())
+      .unwrap();
+
+    let rotated_info = E2eeWorkspaceKeyInfo {
+      recovery_wrap_b64: rot_req.recovery_wrap_b64.unwrap(),
+      recovery_kdf: rot_req.recovery_kdf.unwrap(),
+      ..key_info.clone()
+    };
+
+    // Device 2 unlocks with new recovery code; old recovery code is rejected!
+    let dev2 = E2eeKeyManager::in_memory();
+    assert!(
+      dev2
+        .unlock_with_recovery_code(origin, &rotated_info, &code.to_formatted_string(), false)
+        .is_err()
+    );
+    let name = dev2
+      .unlock_with_recovery_code(origin, &rotated_info, &new_code.to_formatted_string(), false)
+      .unwrap();
+    assert_eq!(name, "机密知识库");
+
+    // Device 3 pairs via X25519 + ML-KEM-768 with Device 2.
+    let dev3 = E2eeKeyManager::in_memory();
+    let (session, start_req) = E2eeKeyManager::start_pairing(req.workspace_id);
+    let pairing_id = Uuid::new_v4();
+    let sas_new = E2eeKeyManager::session_sas_code(pairing_id, &session);
+    let pending_rec = PairingRecord {
+      pairing_id,
+      workspace_id: req.workspace_id,
+      status: "pending".into(),
+      new_pk_x25519_b64: start_req.new_pk_x25519_b64,
+      new_pk_mlkem_b64: start_req.new_pk_mlkem_b64,
+      old_pk_x25519_b64: None,
+      ct_kem_b64: None,
+      wrapped_wmk_b64: None,
+      created_at: Utc::now(),
+      expires_at: Utc::now() + chrono::Duration::minutes(5),
+    };
+    let (approve_req, sas_old) = dev2.approve_pairing(origin, &pending_rec).unwrap();
+    assert_eq!(sas_new, sas_old);
+
+    let approved_rec = PairingRecord {
+      status: "approved".into(),
+      old_pk_x25519_b64: Some(approve_req.old_pk_x25519_b64),
+      ct_kem_b64: Some(approve_req.ct_kem_b64),
+      wrapped_wmk_b64: Some(approve_req.wrapped_wmk_b64),
+      ..pending_rec
+    };
+    let paired_name = dev3
+      .finish_pairing(origin, session, &approved_rec, &rotated_info, false)
+      .unwrap();
+    assert_eq!(paired_name, "机密知识库");
+    assert!(dev3.is_unlocked(origin, req.workspace_id));
+  }
+
+  #[test]
+  fn ciphertext_only_vault_stores_zero_plaintext_and_supports_local_decrypted_search() {
+    let origin = "https://mica.test";
+    let vault = VaultStore::in_memory();
+    let km = E2eeKeyManager::in_memory();
+    let ws_id = Uuid::new_v4();
+    let view_id = Uuid::new_v4();
+    let doc_id = Uuid::new_v4();
+    let wmk = WorkspaceMasterKey::generate();
+    km.install_key(origin, ws_id, 1, wmk, false).unwrap();
+
+    let enc_meta = km
+      .encrypt_view_meta(origin, ws_id, view_id, "顶级商业计划书", Some("🔐".into()))
+      .unwrap();
+    let view = View {
+      id: view_id,
+      workspace_id: ws_id,
+      parent_view_id: None,
+      object_id: doc_id,
+      object_type: "document".into(),
+      name: "顶级商业计划书".into(),
+      icon: Some("🔐".into()),
+      position: "0000000010".into(),
+      is_deleted: false,
+      created_by: Uuid::nil(),
+      created_at: Utc::now(),
+      updated_at: Utc::now(),
+      state_bytes: None,
+      encrypted_meta: Some(enc_meta),
+    };
+    E2eeVaultBridge::save_view_ciphertext(&vault, origin, &view).unwrap();
+
+    // Verify raw persisted view has ZERO plaintext name/icon on disk!
+    let raw_views = vault.list_views(origin);
+    assert_eq!(raw_views.len(), 1);
+    assert_eq!(raw_views[0].name, "");
+    assert_eq!(raw_views[0].icon, None);
+
+    // Save document as ciphertext only.
+    let blocks = vec![
+      mica_core::Block {
+        id: "root".into(),
+        kind: "page".into(),
+        text: String::new(),
+        data: serde_json::json!({}),
+        children: vec!["p1".into()],
+      },
+      mica_core::Block {
+        id: "p1".into(),
+        kind: "paragraph".into(),
+        text: "绝密核心算法参数 Alpha-99".into(),
+        data: serde_json::json!({}),
+        children: vec![],
+      },
+    ];
+    let doc = MicaDoc::from_blocks("root", &blocks);
+    E2eeVaultBridge::save_doc_ciphertext(&vault, origin, ws_id, doc_id, &doc, &km).unwrap();
+
+    // Unlocked: views & doc decrypt cleanly and local search finds body & title!
+    let decrypted_views = E2eeVaultBridge::load_views_decrypted(&vault, origin, ws_id, &km);
+    assert_eq!(decrypted_views[0].name, "顶级商业计划书");
+    assert_eq!(decrypted_views[0].icon.as_deref(), Some("🔐"));
+
+    let hits = E2eeVaultBridge::search_workspace_local(&vault, origin, ws_id, "Alpha-99", &km);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].view_id, view_id);
+    assert!(hits[0].snippet.contains("Alpha-99"));
+
+    // Locked: doc load refuses with WorkspaceLocked, views show placeholder, search returns empty!
+    km.lock_workspace(origin, ws_id, true);
+    assert!(matches!(
+      E2eeVaultBridge::load_doc_decrypted(&vault, origin, ws_id, doc_id, &km),
+      Err(E2eeClientError::WorkspaceLocked)
+    ));
+    let locked_views = E2eeVaultBridge::load_views_decrypted(&vault, origin, ws_id, &km);
+    assert_eq!(locked_views[0].name, "🔒 加密页面");
+    assert!(
+      E2eeVaultBridge::search_workspace_local(&vault, origin, ws_id, "Alpha-99", &km).is_empty()
+    );
+  }
+
+  #[test]
+  fn encrypted_file_roundtrip_and_tamper_detection() {
+    let ws = Uuid::new_v4();
+    let fid = Uuid::new_v4();
+    let payload = b"secret-png-binary-payload-1234567890".repeat(2000);
+    let (mut mcef, meta) =
+      E2eeKeyManager::encrypt_file_for_upload(ws, fid, &payload, "secret.png", "image/png")
+        .unwrap();
+    let plain = E2eeKeyManager::decrypt_downloaded_file(ws, fid, &mcef, &meta).unwrap();
+    assert_eq!(plain, payload);
+
+    // Flip 1 byte -> auth failure!
+    let last = mcef.len() - 1;
+    mcef[last] ^= 0x01;
+    assert!(E2eeKeyManager::decrypt_downloaded_file(ws, fid, &mcef, &meta).is_err());
+  }
+}
