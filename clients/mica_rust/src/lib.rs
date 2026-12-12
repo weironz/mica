@@ -24,8 +24,10 @@ mod app_chrome;
 pub mod app_menu;
 mod app_modals;
 mod app_overlays;
+mod app_shortcuts;
 mod app_state;
 mod app_transfer_io;
+mod app_ui_prefs;
 pub mod atomic_blocks;
 mod block_atomic_views;
 mod block_code;
@@ -106,9 +108,7 @@ use chrono::Utc;
 use mica_board::BoardSession;
 use mica_client::PageTreeModel;
 use nsh_core::{
-  element::{KeyOptions, on_key_with},
   geometry::{Bounds, Points, px},
-  keymap::When,
   prelude::*,
 };
 use uuid::Uuid;
@@ -122,10 +122,11 @@ pub(crate) use crate::app_modals::{
 use crate::{
   ai_dialog::InlineAiPhase,
   app_chrome::{EmbeddedBoardEdit, TopBarProps},
-  app_menu::{AccountMenuState, AppMenuCallbacks},
+  app_menu::AppMenuCallbacks,
   app_modals::{
-    AiDialogsCtx, ShareModalCtx, WsSwitcherCtx, build_ai_dialog_states, build_share_dialog_state,
-    build_ws_switcher_callbacks,
+    AiDialogsCtx, ShareModalCtx, VersionHistoryCtx, WorldAccountCtx, WsSwitcherCtx,
+    build_ai_dialog_states, build_share_dialog_state, build_version_history_state,
+    build_world_and_account_states, build_ws_switcher_callbacks,
   },
   app_overlays::AppOverlaysProps,
   app_state::{AiSignals, DocSyncSignals, ModalSignals, ShareModalSignals},
@@ -139,9 +140,8 @@ use crate::{
   sidebar::{SidebarCallbacks, WorkspaceSwitcherItem},
   storage::{DEFAULT_ORIGIN, VaultStore},
   transfer::{ArchiveExportFormat, ImportedPageSpec},
-  version_history::VersionHistoryState,
   workspace_views::WorkspaceSettingsState,
-  world_switcher::{LOCAL_ORIGIN, WorldSwitcherState},
+  world_switcher::LOCAL_ORIGIN,
 };
 
 pub(crate) const MODE_DOC: u8 = 0;
@@ -538,183 +538,46 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     sidebar_emoji_current,
   } = modals;
 
-  // Editor display & preferences signals
-  let page_width_sig = signal(init_page_width);
-  let page_width_px_sig = signal(init_page_width.round() as u32);
-  let last_non_full_page_width = Rc::new(std::cell::Cell::new(
-    if page_width::is_full_width(init_page_width) {
-      settings_view::PAGE_WIDTH_DEFAULT
-    } else {
-      (init_page_width.round() as u32).clamp(
-        page_width::PAGE_WIDTH_MIN as u32,
-        page_width::PAGE_WIDTH_CUSTOM_MAX,
-      )
-    },
-  ));
-  let editor_available_width_px = signal(0u32);
-  let show_format_bar = signal(init_show_format_bar);
-  let reading_mode = signal(vault.bool_pref("readingMode", false));
-  let show_page_title = signal(init_show_page_title);
-  let show_properties = signal(false);
-  let ai_enabled = signal(vault.bool_pref("aiEnabled", true));
-  let rehost_images_sig = signal(vault.bool_pref("rehostImages", true));
-  let startup_behavior_sig = signal(startup_prefs::load_startup_behavior(&vault));
-  let default_page_sig = signal(startup_prefs::load_default_page(&vault));
-  let dark_mode = signal(init_dark);
-  let locale_zh = signal(init_locale_zh);
-  let init_ui_scale = match vault.get_pref("uiFontScale").as_deref() {
-    Some("small") => settings_view::UiFontScale::Small,
-    Some("large") => settings_view::UiFontScale::Large,
-    _ => settings_view::UiFontScale::Standard,
-  };
-  let init_editor_font_px = vault
-    .get_pref("editorFontPx")
-    .and_then(|s| s.parse::<u32>().ok())
-    .unwrap_or(settings_view::EDITOR_FONT_PX_DEFAULT)
-    .clamp(
-      settings_view::EDITOR_FONT_PX_MIN,
-      settings_view::EDITOR_FONT_PX_MAX,
-    );
-  let init_editor_font_family = match vault.get_pref("editorFontFamily").as_deref() {
-    Some("system") => settings_view::EditorFontFamily::System,
-    Some("serif") => settings_view::EditorFontFamily::Serif,
-    Some("mono") => settings_view::EditorFontFamily::Mono,
-    _ => settings_view::EditorFontFamily::Theme,
-  };
-  let ui_font_scale_sig = signal(init_ui_scale);
-  let ui_scale_f32_sig = signal(match init_ui_scale {
-    settings_view::UiFontScale::Small => 0.90_f32,
-    settings_view::UiFontScale::Standard => 1.0_f32,
-    settings_view::UiFontScale::Large => 1.15_f32,
-  });
-  let editor_font_px_sig = signal(init_editor_font_px);
-  let editor_font_family_sig = signal(init_editor_font_family);
-  let editor_font_css_sig: Signal<&'static str> = signal(match init_editor_font_family {
-    settings_view::EditorFontFamily::Theme => "theme",
-    settings_view::EditorFontFamily::System => "",
-    settings_view::EditorFontFamily::Serif => "Georgia, serif",
-    settings_view::EditorFontFamily::Mono => "monospace",
-  });
-  let zoom_ctrl = zoom_controller::ZoomController::new(vault.clone());
-  extension_themes::mount(vault.clone(), settings_modal_open);
-  provide_context(mica_theme::UiAppearance {
-    ui_scale: ui_scale_f32_sig,
-    zoom_factor: zoom_ctrl.factor,
-    editor_font_px: editor_font_px_sig,
-    editor_font_family: editor_font_css_sig,
+  let app_ui_prefs::AppUiPrefs {
+    page_width_sig,
+    page_width_px_sig,
+    last_non_full_page_width,
+    editor_available_width_px,
+    show_format_bar,
+    reading_mode,
+    show_page_title,
+    show_doc_info,
+    show_properties,
+    ai_enabled,
+    rehost_images_sig,
+    startup_behavior_sig,
+    default_page_sig,
+    dark_mode,
     locale_zh,
+    ui_font_scale_sig,
+    editor_font_px_sig,
+    editor_font_family_sig,
+    editor_line_height_sig,
+    editor_para_spacing_sig,
+    outline_dock_sig,
+    zoom_ctrl,
+  } = app_ui_prefs::init_app_ui_prefs(app_ui_prefs::AppUiPrefsInit {
+    vault: vault.clone(),
+    init_page_width,
+    init_show_format_bar,
+    init_show_page_title,
+    init_dark,
+    init_locale_zh,
+    viewport_width,
+    is_narrow,
+    sidebar_open,
+    sidebar_width,
+    right_panel_open,
+    right_panel_width,
+    settings_modal_open,
   });
-  {
-    let v_ui = vault.clone();
-    effect(move || {
-      let sc = ui_font_scale_sig.get();
-      let (f, key) = match sc {
-        settings_view::UiFontScale::Small => (0.90_f32, "small"),
-        settings_view::UiFontScale::Standard => (1.0_f32, "standard"),
-        settings_view::UiFontScale::Large => (1.15_f32, "large"),
-      };
-      ui_scale_f32_sig.set(f);
-      let _ = v_ui.set_pref("uiFontScale", key);
-    });
-  }
-  {
-    let v_fp = vault.clone();
-    effect(move || {
-      let px_v = editor_font_px_sig.get().clamp(13, 22);
-      let _ = v_fp.set_pref("editorFontPx", &px_v.to_string());
-    });
-  }
-  {
-    let v_ff = vault.clone();
-    effect(move || {
-      let fam = editor_font_family_sig.get();
-      let (css, key) = match fam {
-        settings_view::EditorFontFamily::Theme => ("theme", "theme"),
-        settings_view::EditorFontFamily::System => ("", "system"),
-        settings_view::EditorFontFamily::Serif => ("Georgia, serif", "serif"),
-        settings_view::EditorFontFamily::Mono => ("monospace", "mono"),
-      };
-      editor_font_css_sig.set(css);
-      let _ = v_ff.set_pref("editorFontFamily", key);
-    });
-  }
   let live_views_sig = signal(init_live);
   let trashed_views_sig = signal(init_trashed);
-
-  // Sync page_width_px_sig (Settings) -> page_width_sig (Editor) + persist
-  {
-    let v_pw = vault.clone();
-    let remember_non_full = last_non_full_page_width.clone();
-    effect(move || {
-      let cur_u32 = page_width_px_sig.get();
-      let px_val = cur_u32 as f32;
-      if !page_width::is_full_width(px_val) {
-        remember_non_full.set(cur_u32.clamp(
-          page_width::PAGE_WIDTH_MIN as u32,
-          page_width::PAGE_WIDTH_CUSTOM_MAX,
-        ));
-      }
-      if (page_width_sig.get_untracked() - px_val).abs() > 0.5 {
-        page_width_sig.set(px_val);
-        let _ = v_pw.set_page_width(px_val);
-      }
-    });
-  }
-  // Keep Settings informed of the real center editor pane room so clamped widths explain themselves.
-  effect(move || {
-    let vw = viewport_width.get();
-    let left = if !is_narrow.get() && sidebar_open.get() {
-      sidebar_width.get() + 7.0
-    } else {
-      0.0
-    };
-    let right = if !is_narrow.get() && right_panel_open.get() {
-      right_panel_width.get()
-    } else {
-      0.0
-    };
-    let avail = (vw - left - right - 24.0).max(320.0).round() as u32;
-    if editor_available_width_px.get_untracked() != avail {
-      editor_available_width_px.set(avail);
-    }
-  });
-  {
-    let v_sw = vault.clone();
-    effect(move || {
-      let w = sidebar_width.get();
-      let _ = v_sw.set_sidebar_width(w);
-    });
-  }
-  // Settings switches that are read at startup must also be written, or they
-  // silently reset to their defaults on every launch.
-  for (key, sig) in [
-    ("showFormatBar", show_format_bar),
-    ("readingMode", reading_mode),
-    ("showPageTitle", show_page_title),
-    ("aiEnabled", ai_enabled),
-    ("rehostImages", rehost_images_sig),
-  ] {
-    let v = vault.clone();
-    effect(move || {
-      let on = sig.get();
-      if v.bool_pref(key, !on) != on {
-        let _ = v.set_bool_pref(key, on);
-      }
-    });
-  }
-
-  {
-    let v_sb = vault.clone();
-    effect(move || {
-      startup_prefs::save_startup_behavior(&v_sb, startup_behavior_sig.get());
-    });
-  }
-  {
-    let v_dp = vault.clone();
-    effect(move || {
-      startup_prefs::save_default_page(&v_dp, default_page_sig.get());
-    });
-  }
 
   // Root owner for long-lived async tasks (native OS file dialogs, exports, imports,
   // backups, cloud sync) so closing a context menu or popover NEVER cancels them.
@@ -1663,6 +1526,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     refresh_favorite_pages: refresh_favorite_pages.clone(),
     sync_tree_snapshots: sync_tree_snapshots.clone(),
     open_doc_internal: open_doc_internal.clone(),
+    e2ee_state: e2ee_state.clone(),
   };
   let comments_ctl = comments::CommentsController::new(cloud_session.clone());
 
@@ -2461,6 +2325,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     workspace_name,
     workspaces,
     export_preview,
+    e2ee_state: e2ee_state.clone(),
     create_page_with_content: create_page_with_content.clone(),
     import_page_specs: import_page_specs.clone(),
   });
@@ -2665,212 +2530,33 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   };
 
   // Global App-Level Keyboard Shortcuts (1:1 Flutter `_appShortcuts` + `tab_shortcuts.dart`)
-  {
-    let open_s = on_open_search.clone();
-    on_key_with(
-      "shift+mod+f",
-      KeyOptions {
-        when: When::Always,
-        ..KeyOptions::default()
-      },
-      move |_| {
-        if search_modal_open.get_untracked() {
-          search_modal_open.set(false);
-        } else {
-          open_s();
-        }
-      },
-    );
-  }
-  {
-    let open_set = on_open_settings.clone();
-    on_key_with(
-      "mod+,",
-      KeyOptions {
-        when: When::Always,
-        ..KeyOptions::default()
-      },
-      move |_| {
-        if settings_modal_open.get_untracked() {
-          settings_modal_open.set(false);
-        } else {
-          open_set();
-        }
-      },
-    );
-  }
-  {
-    let new_p = on_new_page.clone();
-    on_key_with(
-      "mod+n",
-      KeyOptions {
-        when: When::Always,
-        ..KeyOptions::default()
-      },
-      move |_| {
-        new_p();
-      },
-    );
-  }
-  {
-    let open_s = on_open_search_with.clone();
-    on_key_with(
-      "mod+t",
-      KeyOptions {
-        when: When::Always,
-        ..KeyOptions::default()
-      },
-      move |_| {
-        open_s(None, true);
-      },
-    );
-  }
-  {
-    let close_tab = on_close_tab_at.clone();
-    let plugin_tabs = use_context::<extension_views::Views>();
-    on_key_with(
-      "mod+w",
-      KeyOptions {
-        when: When::Always,
-        ..KeyOptions::default()
-      },
-      move |_| {
-        if !extension_views::close_current(plugin_tabs.as_ref()) {
-          close_tab(active_tab_idx.get_untracked());
-        }
-      },
-    );
-  }
-  {
-    let inner = open_doc_internal.clone();
-    let plugin_tabs = use_context::<extension_views::Views>();
-    on_key_with(
-      "ctrl+tab",
-      KeyOptions {
-        when: When::Always,
-        ..KeyOptions::default()
-      },
-      move |_| {
-        let tabs = open_tabs.get_untracked();
-        if let Some(next) = extension_views::cycle(
-          plugin_tabs.as_ref(),
-          tabs.len(),
-          active_tab_idx.get_untracked(),
-          false,
-        ) {
-          active_tab_idx.set(next);
-          inner(tabs[next].doc_id, tabs[next].title.clone(), false, false);
-        }
-      },
-    );
-  }
-  {
-    let inner = open_doc_internal.clone();
-    let plugin_tabs = use_context::<extension_views::Views>();
-    on_key_with(
-      "shift+ctrl+tab",
-      KeyOptions {
-        when: When::Always,
-        ..KeyOptions::default()
-      },
-      move |_| {
-        let tabs = open_tabs.get_untracked();
-        if let Some(next) = extension_views::cycle(
-          plugin_tabs.as_ref(),
-          tabs.len(),
-          active_tab_idx.get_untracked(),
-          true,
-        ) {
-          active_tab_idx.set(next);
-          inner(tabs[next].doc_id, tabs[next].title.clone(), false, false);
-        }
-      },
-    );
-  }
-  for (stroke, delta) in [
-    ("mod+=", 1),
-    ("shift+mod+=", 1),
-    ("mod+-", -1),
-    ("mod+0", 0),
-  ] {
-    let zc = zoom_ctrl.clone();
-    on_key_with(
-      stroke,
-      KeyOptions {
-        when: When::Always,
-        ..KeyOptions::default()
-      },
-      move |_| {
-        if delta == 0 {
-          zc.reset();
-        } else {
-          zc.step_by(delta);
-        }
-      },
-    );
-  }
-  {
-    let close_p = close_all_popovers.clone();
-    let any_app_overlay_open = computed(move || {
-      settings_modal_open.get()
-        || search_modal_open.get()
-        || about_modal_open.get()
-        || workspace_settings_open.get()
-        || graph_modal_open.get()
-        || version_modal_open.get()
-        || share_modal_open.get()
-        || transfer_modal_open.get()
-        || global_ai_open.get()
-        || inline_ai_open.get()
-        || world_switcher_open.get()
-        || app_menu_open.get()
-        || workspace_menu_open.get()
-        || account_menu_open.get()
-        || new_tab_menu_open.get()
-    });
-    if let Some(registry) = use_context::<extension_commands::Registry>() {
-      effect(move || registry.modal_open.set(any_app_overlay_open.get()));
-    }
-    effect(move || {
-      if !any_app_overlay_open.get() {
-        return;
-      }
-      let close_p = close_p.clone();
-      on_key_with(
-        "escape",
-        KeyOptions {
-          when: When::Always,
-          repeat: false,
-          pass_through: true,
-          ..KeyOptions::default()
-        },
-        move |_| {
-          if about_modal_open.get_untracked() {
-            about_modal_open.set(false);
-            return;
-          }
-          if app_menu_open.get_untracked()
-            || workspace_menu_open.get_untracked()
-            || account_menu_open.get_untracked()
-            || new_tab_menu_open.get_untracked()
-          {
-            close_p();
-            return;
-          }
-          search_modal_open.set(false);
-          settings_modal_open.set(false);
-          workspace_settings_open.set(false);
-          graph_modal_open.set(false);
-          version_modal_open.set(false);
-          share_modal_open.set(false);
-          transfer_modal_open.set(false);
-          global_ai_open.set(false);
-          inline_ai_open.set(false);
-          world_switcher_open.set(false);
-        },
-      );
-    });
-  }
+  app_shortcuts::register_app_shortcuts(app_shortcuts::AppShortcutsCtx {
+    search_modal_open,
+    settings_modal_open,
+    about_modal_open,
+    workspace_settings_open,
+    graph_modal_open,
+    version_modal_open,
+    share_modal_open,
+    transfer_modal_open,
+    global_ai_open,
+    inline_ai_open,
+    world_switcher_open,
+    app_menu_open,
+    workspace_menu_open,
+    account_menu_open,
+    new_tab_menu_open,
+    open_tabs,
+    active_tab_idx,
+    zoom_ctrl: zoom_ctrl.clone(),
+    on_open_search: on_open_search.clone(),
+    on_open_search_with: on_open_search_with.clone(),
+    on_open_settings: on_open_settings.clone(),
+    on_new_page: on_new_page.clone(),
+    on_close_tab_at: on_close_tab_at.clone(),
+    open_doc_internal: open_doc_internal.clone(),
+    close_all_popovers: close_all_popovers.clone(),
+  });
 
   // Sidebar callbacks (full 1:1 right-click + DnD + multi-select + Emoji + folder import/export)
   let sidebar_cb = Rc::new(SidebarCallbacks {
@@ -3078,6 +2764,37 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     rehost_images_sig,
   );
 
+  let doc_info_label = signal(String::new());
+  {
+    let tree_info = tree.clone();
+    effect(move || {
+      let _ = tree_rev.get();
+      let doc_id = active_doc.get();
+      let label = doc_id
+        .and_then(|did| {
+          let guard = tree_info.borrow();
+          let vid = guard
+            .all_live_rows()
+            .into_iter()
+            .find(|r| !r.is_folder && (r.object_id == did || r.view_id == did))
+            .map(|r| r.view_id)?;
+          guard.get(vid).cloned()
+        })
+        .map(|row| {
+          let created = row
+            .created_at
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M");
+          let updated = row
+            .updated_at
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M");
+          format!("创建于 {created} · 更新于 {updated}")
+        })
+        .unwrap_or_default();
+      doc_info_label.set(label);
+    });
+  }
   let editor_header = Rc::new(EditorHeaderProps {
     on_export_word: word_export::action(
       app_owner,
@@ -3104,7 +2821,14 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_toggle_sidebar: (!allow_local)
       .then(|| Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())) as Rc<dyn Fn()>),
     on_toggle_right_panel: (!allow_local).then(|| {
-      Rc::new(move || right_panel_open.set(!right_panel_open.get_untracked())) as Rc<dyn Fn()>
+      Rc::new(move || {
+        if outline_dock_sig.get_untracked() == settings_view::OutlineDockPosition::Off {
+          outline_dock_sig.set(settings_view::OutlineDockPosition::Right);
+          right_panel_open.set(true);
+        } else {
+          right_panel_open.set(!right_panel_open.get_untracked());
+        }
+      }) as Rc<dyn Fn()>
     }),
     is_cloud_signed_in,
     sync_phase: doc_sync_phase,
@@ -3112,6 +2836,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     presence_users: doc_presence_users,
     show_format_bar,
     show_page_title,
+    show_doc_info,
+    doc_info_label,
     show_properties,
     comments_visible: right_panel_open,
     page_width: page_width_sig,
@@ -3333,8 +3059,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     ui_font_scale: ui_font_scale_sig,
     editor_font_px: editor_font_px_sig,
     editor_font_family: editor_font_family_sig,
+    editor_line_height: editor_line_height_sig,
+    editor_paragraph_spacing: editor_para_spacing_sig,
+    outline_dock: outline_dock_sig,
     show_format_bar,
     show_page_title,
+    show_doc_info,
     ai_enabled,
     rehost_images: rehost_images_sig,
     startup_behavior: startup_behavior_sig,
@@ -3400,7 +3130,14 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     sidebar_open,
     on_toggle_sidebar: Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())),
     right_panel_open,
-    on_toggle_right_panel: Rc::new(move || right_panel_open.set(!right_panel_open.get_untracked())),
+    on_toggle_right_panel: Rc::new(move || {
+      if outline_dock_sig.get_untracked() == settings_view::OutlineDockPosition::Off {
+        outline_dock_sig.set(settings_view::OutlineDockPosition::Right);
+        right_panel_open.set(true);
+      } else {
+        right_panel_open.set(!right_panel_open.get_untracked());
+      }
+    }),
     can_go_back: signal(false),
     can_go_forward: signal(false),
     on_go_back: on_nav_back.clone(),
@@ -3422,231 +3159,53 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   }
 
   let world_start_in_auth = signal(false);
-
-  let on_enter_local_world: Rc<dyn Fn()> = {
-    let logout = do_cloud_logout.clone();
-    Rc::new(move || {
-      logout();
-      world_start_in_auth.set(false);
-      world_switcher_open.set(false);
-    })
-  };
-
-  let on_enter_signed_in_world: Rc<dyn Fn(String)> = {
-    let cs = cloud_session.clone();
-    Rc::new(move |origin: String| {
-      let cs_run = cs.clone();
-      app_owner.run(move || cs_run.enter_origin(origin, true));
-    })
-  };
-
-  let account_menu_state = AccountMenuState {
+  let (account_menu_state, world_state) = build_world_and_account_states(WorldAccountCtx {
+    app_owner,
+    vault: vault.clone(),
+    cloud_session: cloud_session.clone(),
     allow_local,
-    is_local: signal(allow_local),
-    is_signed_in: is_cloud_signed_in,
-    show_cloud_signin: signal(true),
-    display_name: account_name,
-    email: account_email,
-    avatar_url: account_avatar_url,
-    active_origin: world_active_origin,
-    signed_in_origins: signed_in_origins_sig,
-    app_version: APP_VERSION,
+    dark_mode,
+    is_cloud_signed_in,
+    account_name,
+    account_email,
+    account_avatar_url,
+    account_menu_open,
+    world_switcher_open,
+    world_can_close,
+    world_start_in_auth,
+    world_active_origin,
+    known_servers_sig,
+    signed_in_origins_sig,
+    selected_cloud_origin,
+    server_url,
+    world_health_status,
+    world_busy,
+    world_error,
+    world_info,
+    probe_gen,
+    auth_gen,
     update_status,
     on_open_settings: on_open_settings.clone(),
-    on_open_usage_stats: Some(on_open_usage_stats.clone()),
-    on_enter_local: on_enter_local_world.clone(),
-    on_enter_signed_in: on_enter_signed_in_world.clone(),
-    on_switch_world: Rc::new(move || {
-      account_menu_open.set(false);
-      world_error.set(String::new());
-      world_info.set(String::new());
-      world_start_in_auth.set(false);
-      world_switcher_open.set(true);
-    }),
-    on_check_update: {
-      let chk = run_check_update.clone();
-      Rc::new(move || chk(true))
-    },
-    on_sign_out: do_cloud_logout.clone(),
-    on_sign_in: Rc::new(move || {
-      account_menu_open.set(false);
-      world_start_in_auth.set(true);
-      world_switcher_open.set(true);
-    }),
-  };
-  {
-    let is_loc = account_menu_state.is_local;
-    effect(move || {
-      is_loc.set(allow_local && !is_cloud_signed_in.get());
-    });
-  }
-
-  let on_probe_server: Rc<dyn Fn(String)> = Rc::new(move |origin: String| {
-    let epoch = probe_gen.get_untracked().wrapping_add(1);
-    probe_gen.set(epoch);
-    world_health_status.set("checking".to_string());
-    let origin_req = origin.clone();
-    app_owner.run(move || {
-      spawn(async move {
-        let conn = CloudConnector::new(CloudConfig {
-          server_url: origin_req,
-          access_token: None,
-          email: None,
-        });
-        let ok = conn.check_health().await.is_ok();
-        if probe_gen.get_untracked() != epoch {
-          return;
-        }
-        world_health_status.set(if ok { "reachable" } else { "unreachable" }.to_string());
-      });
-    });
+    on_open_usage_stats: on_open_usage_stats.clone(),
+    run_check_update: run_check_update.clone(),
+    do_cloud_logout: do_cloud_logout.clone(),
+    do_cloud_login,
   });
-  {
-    let probe = on_probe_server.clone();
-    effect(move || {
-      if world_switcher_open.get() {
-        let sel = selected_cloud_origin.get_untracked();
-        let origin = if !sel.trim().is_empty() {
-          sel
-        } else {
-          known_servers_sig
-            .get_untracked()
-            .first()
-            .cloned()
-            .unwrap_or_default()
-        };
-        if !origin.trim().is_empty() {
-          probe(origin);
-        }
-      }
-    });
-  }
 
-  let world_state = WorldSwitcherState {
-    open: world_switcher_open,
-    can_close: world_can_close,
-    allow_local,
-    initial_auth_view: world_start_in_auth,
-    dark_mode,
-    app_version: APP_VERSION,
-    active_origin: world_active_origin,
-    servers: known_servers_sig,
-    signed_in_origins: signed_in_origins_sig,
-    selected_cloud_origin,
-    health_status: world_health_status,
-    busy: world_busy,
-    error_msg: world_error,
-    info_msg: world_info,
-    on_close: Rc::new(move || {
-      world_start_in_auth.set(false);
-      world_switcher_open.set(false);
-    }),
-    on_enter_local: on_enter_local_world,
-    on_select_server: Rc::new(move |origin: String| {
-      selected_cloud_origin.set(origin.clone());
-      server_url.set(origin);
-    }),
-    on_probe_server: on_probe_server.clone(),
-    on_add_server: {
-      let v = vault.clone();
-      Rc::new(move |url: String| {
-        let mut list = known_servers_sig.get_untracked();
-        if list.iter().any(|s| s == &url) {
-          return Err("这台服务器已经在列表里了".to_string());
-        }
-        list.push(url);
-        let _ = v.set_known_servers(&list);
-        known_servers_sig.set(list);
-        Ok(())
-      })
-    },
-    on_remove_server: {
-      let v = vault.clone();
-      Rc::new(move |url: String| {
-        let mut list = known_servers_sig.get_untracked();
-        list.retain(|s| s != &url);
-        let _ = v.set_known_servers(&list);
-        let _ = v.clear_server_credential(&url);
-        known_servers_sig.set(list);
-        let mut creds = signed_in_origins_sig.get_untracked();
-        creds.retain(|(o, _)| o != &url);
-        signed_in_origins_sig.set(creds);
-      })
-    },
-    on_enter_signed_in: on_enter_signed_in_world,
-    on_login: do_cloud_login,
-    on_register: {
-      let cs = cloud_session.clone();
-      Rc::new(
-        move |url: String, email: String, display_name: String, password: String| {
-          let cs_run = cs.clone();
-          app_owner.run(move || cs_run.register(url, email, display_name, password));
-        },
-      )
-    },
-    on_forgot_password: Rc::new(move |url: String, email: String| {
-      let epoch = auth_gen.get_untracked().wrapping_add(1);
-      auth_gen.set(epoch);
-      world_busy.set(true);
-      world_error.set(String::new());
-      world_info.set(String::new());
-      app_owner.run(move || {
-        spawn(async move {
-          let conn = CloudConnector::new(CloudConfig {
-            server_url: url,
-            access_token: None,
-            email: None,
-          });
-          let outcome = conn.forgot_password(&email).await;
-          if auth_gen.get_untracked() != epoch {
-            return;
-          }
-          match outcome {
-            Ok(()) => world_info.set("重置密码邮件已发送，请检查收件箱。".to_string()),
-            Err(e) => world_error.set(e),
-          }
-          world_busy.set(false);
-        });
-      });
-    }),
-  };
-
-  let version_history_state = VersionHistoryState {
+  let version_history_state = build_version_history_state(VersionHistoryCtx {
+    vault: vault.clone(),
+    bridge: bridge.clone(),
+    active_origin,
+    active_doc,
     open: version_modal_open,
     items: version_items_sig,
     selected_id: version_selected_id,
     current_md: version_current_md,
     prev_md: version_prev_md,
-    loading: signal(false),
-    preview_loading: signal(false),
-    error: signal(None),
     on_select: load_version_diff_preview,
-    on_create_checkpoint: {
-      let v = vault.clone();
-      let ref_snaps = refresh_snapshots.clone();
-      let br = bridge.clone();
-      Rc::new(move |name: String| {
-        br.flush_pending_persist();
-        if let Some(doc_id) = active_doc.get_untracked() {
-          let orig = active_origin.get_untracked();
-          let label = if name.trim().is_empty() {
-            "检查点"
-          } else {
-            name.trim()
-          };
-          if v
-            .create_version_snapshot(&orig, doc_id, Some(label))
-            .is_ok()
-          {
-            ref_snaps(doc_id);
-            br.set_status_flash("已保存检查点");
-          }
-        }
-      })
-    },
+    refresh_snapshots: refresh_snapshots.clone(),
     on_restore: on_restore_version_by_id,
-    on_close: Rc::new(move || version_modal_open.set(false)),
-  };
+  });
 
   let share_state = build_share_dialog_state(ShareModalCtx {
     app_owner,
@@ -4016,6 +3575,28 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             )
           }
         }))
+        .child(when(
+          move || {
+            !is_narrow.get()
+              && right_panel_open.get()
+              && outline_dock_sig.get() == settings_view::OutlineDockPosition::Left
+          },
+          {
+            let rp = right_props.clone();
+            let re = right_extras.clone();
+            move || {
+              view()
+                .test_id("outline-left-dock")
+                .h_full()
+                .border_r_1()
+                .border_color(move || palette(dark_mode.get()).border_subtle)
+                .child(right_sidebar::right_sidebar_view_with_extras(
+                  rp.clone(),
+                  re.clone(),
+                ))
+            }
+          },
+        ))
         .child(
           view()
             .flex_1()
@@ -4277,11 +3858,18 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 })),
             ),
         )
-        .child(when(move || !is_narrow.get() && right_panel_open.get(), {
-          let rp = right_props.clone();
-          let re = right_extras.clone();
-          move || right_sidebar::right_sidebar_view_with_extras(rp.clone(), re.clone())
-        })),
+        .child(when(
+          move || {
+            !is_narrow.get()
+              && right_panel_open.get()
+              && outline_dock_sig.get() == settings_view::OutlineDockPosition::Right
+          },
+          {
+            let rp = right_props.clone();
+            let re = right_extras.clone();
+            move || right_sidebar::right_sidebar_view_with_extras(rp.clone(), re.clone())
+          },
+        )),
     )
     // 2b. Narrow-viewport (< 768px) overlay drawers & compact tab dropdown
     .child(when(move || is_narrow.get() && sidebar_open.get(), {

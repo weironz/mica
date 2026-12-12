@@ -1212,6 +1212,8 @@ pub fn editor_view(
   let structure_rev = bridge.structure_rev_signal();
 
   let show_page_title = header.show_page_title;
+  let show_doc_info = header.show_doc_info;
+  let doc_info_label = header.doc_info_label;
   let show_properties = header.show_properties;
   let is_cloud = header.is_cloud_signed_in;
   let page_width = header.page_width;
@@ -2024,6 +2026,21 @@ pub fn editor_view(
                           selected_title,
                           dark_mode,
                         ))
+                    },
+                  ))
+                  .child(when(
+                    move || show_doc_info.get() && !doc_info_label.get().is_empty(),
+                    move || {
+                      view()
+                        .test_id("editor-doc-info-bar")
+                        .w_full()
+                        .pt(px(2.0))
+                        .pb(px(6.0))
+                        .child(
+                          text(move || doc_info_label.get())
+                            .text_size(px(12.0))
+                            .text_color(move || palette(dark_mode.get()).text_faint),
+                        )
                     },
                   ))
                   .child(when(move || show_properties.get(), {

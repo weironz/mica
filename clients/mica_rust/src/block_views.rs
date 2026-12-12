@@ -43,8 +43,8 @@ use crate::{
   mica_icons,
   mica_theme::palette,
   text_geometry::{
-    VisibleLayoutCache, block_typography, caret_rect_for_offset, offset_at_point,
-    resolve_lines_for_block, selection_rects_for_range,
+    VisibleLayoutCache, block_typography, block_typography_with_line_height, caret_rect_for_offset,
+    offset_at_point, resolve_lines_for_block, selection_rects_for_range,
   },
 };
 
@@ -692,14 +692,17 @@ fn render_prose_block_view(
     .and_then(Value::as_bool)
     .unwrap_or(false);
 
-  let (base_px, font_family) = use_context::<crate::mica_theme::UiAppearance>()
-    .map(|a| {
-      (
-        a.editor_font_px.get() as f32 * a.editor_zoom_factor(),
-        a.editor_font_family.get(),
-      )
-    })
-    .unwrap_or((16.0, ""));
+  let (base_px, font_family, body_lh, para_spacing) =
+    use_context::<crate::mica_theme::UiAppearance>()
+      .map(|a| {
+        (
+          a.editor_font_px.get() as f32 * a.editor_zoom_factor(),
+          a.editor_font_family.get(),
+          a.editor_line_height.get(),
+          a.editor_paragraph_spacing.get(),
+        )
+      })
+      .unwrap_or((16.0, "", 1.65, 1.0));
   let theme_fonts;
   let font_family = if font_family == "theme" {
     theme_fonts = crate::extension_themes::font_stack(kind == "heading");
@@ -710,14 +713,15 @@ fn render_prose_block_view(
     font_family
   };
   let (font_px, line_h, weight_num, css_font) =
-    block_typography(&kind, heading_level, base_px, font_family);
+    block_typography_with_line_height(&kind, heading_level, base_px, font_family, body_lh);
   let font_weight = match weight_num {
     600..=900 => FontWeight::SEMIBOLD,
     500..=599 => FontWeight::MEDIUM,
     _ => FontWeight::NORMAL,
   };
 
-  let (raw_mt, mb) = match kind.as_str() {
+  let spacing = para_spacing.clamp(0.5, 2.0);
+  let (base_mt, base_mb) = match kind.as_str() {
     "heading" => match heading_level {
       1 => (18.0, 6.0),
       2 => (14.0, 4.0),
@@ -728,6 +732,7 @@ fn render_prose_block_view(
     "bulleted_list" | "numbered_list" | "todo" => (2.0, 2.0),
     _ => (3.0, 4.0),
   };
+  let (raw_mt, mb) = ((base_mt * spacing).round(), (base_mb * spacing).round());
 
   let marks = block_marks(&block);
   let text_str = block.text.clone();

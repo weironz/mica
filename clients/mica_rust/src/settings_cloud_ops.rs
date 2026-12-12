@@ -16,7 +16,8 @@ use crate::{
   cloud_sync::{self, CloudSessionHandles},
   net::{AiProviderConfig, CloudConfig, CloudConnector},
   settings_view::{
-    self, AiProviderEntry, ApiTokenItem, EditorFontFamily, SettingsCallbacks, SettingsModelsCb,
+    self, AiProviderEntry, ApiTokenItem, EditorFontFamily, EditorLineHeight,
+    EditorParagraphSpacing, OutlineDockPosition, SettingsCallbacks, SettingsModelsCb,
     SettingsResultCb, SettingsStringCb, SettingsViewProps, UiFontScale,
   },
   startup_prefs::{DefaultPageChoice, StartupBehavior},
@@ -38,8 +39,12 @@ pub struct SettingsCloudOpsCtx {
   pub ui_font_scale: Signal<UiFontScale>,
   pub editor_font_px: Signal<u32>,
   pub editor_font_family: Signal<EditorFontFamily>,
+  pub editor_line_height: Signal<EditorLineHeight>,
+  pub editor_paragraph_spacing: Signal<EditorParagraphSpacing>,
+  pub outline_dock: Signal<OutlineDockPosition>,
   pub show_format_bar: Signal<bool>,
   pub show_page_title: Signal<bool>,
+  pub show_doc_info: Signal<bool>,
   pub ai_enabled: Signal<bool>,
   pub rehost_images: Signal<bool>,
   pub startup_behavior: Signal<StartupBehavior>,
@@ -252,8 +257,12 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
   props.ui_font_scale = ctx.ui_font_scale;
   props.editor_font_px = ctx.editor_font_px;
   props.editor_font_family = ctx.editor_font_family;
+  props.editor_line_height = ctx.editor_line_height;
+  props.editor_paragraph_spacing = ctx.editor_paragraph_spacing;
+  props.outline_dock = ctx.outline_dock;
   props.show_format_bar = ctx.show_format_bar;
   props.show_page_title = ctx.show_page_title;
+  props.show_doc_info = ctx.show_doc_info;
   props.account_name = account_name;
   props.avatar_url = ctx.account_avatar_url;
   let avatar_busy = signal(false);

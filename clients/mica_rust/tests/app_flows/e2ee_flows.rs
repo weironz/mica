@@ -56,7 +56,8 @@ fn e2ee_create_workspace_wizard_settings_lock_and_pairing_sas_flow() {
   app.press("id:e2ee-create-confirm").unwrap();
   app.wait_for("id:e2ee-recovery-code-display").unwrap();
 
-  // 4. Copy recovery code, check confirmation checkbox, and create encrypted workspace.
+  // 4. Copy recovery code (download .txt button also visible), check confirmation checkbox, and create encrypted workspace.
+  app.wait_for("id:e2ee-download-recovery-btn").unwrap();
   app.press("id:e2ee-copy-recovery-btn").unwrap();
   app.wait_for("已复制恢复码 ✓").unwrap();
   app.press("id:e2ee-recovery-saved-checkbox").unwrap();

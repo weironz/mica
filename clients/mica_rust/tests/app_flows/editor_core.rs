@@ -1871,3 +1871,40 @@ fn regression_keycap_and_vs16_emoji_receive_color_emoji_font_span() {
     "VS16 BMP emoji span must explicitly use EMOJI_FONT_FAMILY"
   );
 }
+
+#[test]
+fn regression_document_typography_line_height_spacing_doc_info_and_outline_dock() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  // Document info bar is hidden by default.
+  assert!(!app.shows("id:editor-doc-info-bar"));
+  assert!(!app.shows("id:outline-left-dock"));
+
+  // Open Settings -> Appearance tab and toggle line height, paragraph spacing, doc info, and left outline dock.
+  app.press("id:open-settings-btn").unwrap();
+  app.wait_for("id:settings-tab-appearance").unwrap();
+  app.press("id:settings-tab-appearance").unwrap();
+  app.wait_for("id:settings-line-height-relaxed").unwrap();
+  app.press("id:settings-line-height-relaxed").unwrap();
+  app.press("id:settings-para-spacing-relaxed").unwrap();
+  app.press("id:settings-switch-doc-info").unwrap();
+  app.press("id:settings-outline-dock-left").unwrap();
+  app.press_key("escape").unwrap();
+  app.settle();
+
+  // Document info bar renders created/updated metadata below title, and outline docks on the left!
+  app.wait_for("id:editor-doc-info-bar").unwrap();
+  app.wait_for("id:outline-left-dock").unwrap();
+
+  // Setting outline dock to Off closes the docked outline cleanly.
+  app.press("id:open-settings-btn").unwrap();
+  app.press("id:settings-tab-appearance").unwrap();
+  app.press("id:settings-outline-dock-off").unwrap();
+  app.press_key("escape").unwrap();
+  app.settle();
+  assert!(!app.shows("id:outline-left-dock"));
+}

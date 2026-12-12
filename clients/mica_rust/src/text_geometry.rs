@@ -309,8 +309,21 @@ pub fn block_typography(
   base_px: f32,
   font_family: &str,
 ) -> (f32, f32, u16, String) {
+  block_typography_with_line_height(kind, level, base_px, font_family, 1.65)
+}
+
+/// Same as [`block_typography`] with a configurable body/quote line-height multiplier
+/// (`1.45` compact / `1.65` standard / `1.85` relaxed).
+pub fn block_typography_with_line_height(
+  kind: &str,
+  level: u64,
+  base_px: f32,
+  font_family: &str,
+  body_line_height: f32,
+) -> (f32, f32, u16, String) {
   let base = base_px.clamp(13.0, 22.0);
   let scale = base / 16.0;
+  let body_lh = body_line_height.clamp(1.25, 2.20);
   let (size, lh_mult, weight): (f32, f32, u16) = match kind {
     "heading" => match level.clamp(1, 6) {
       1 => ((30.0 * scale).round(), 1.30, 600),
@@ -320,8 +333,8 @@ pub fn block_typography(
       5 => ((16.0 * scale).round(), 1.50, 600),
       _ => ((14.0 * scale).round(), 1.50, 500),
     },
-    "quote" => (base, 1.65, 400),
-    _ => (base, 1.65, 400),
+    "quote" => (base, body_lh, 400),
+    _ => (base, body_lh, 400),
   };
   let line_height = (size * lh_mult).round();
   let family = if font_family.trim().is_empty() {

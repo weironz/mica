@@ -26,6 +26,10 @@ pub struct UiAppearance {
   pub editor_font_px: Signal<u32>,
   /// Editor font family (`""` System, `"Georgia, serif"` Serif, `"monospace"` Mono).
   pub editor_font_family: Signal<&'static str>,
+  /// Editor body line-height multiplier (`1.45` compact / `1.65` standard / `1.85` relaxed).
+  pub editor_line_height: Signal<f32>,
+  /// Editor paragraph vertical spacing scale (`0.65` compact / `1.0` standard / `1.45` relaxed).
+  pub editor_paragraph_spacing: Signal<f32>,
   /// `true` = 简体中文, `false` = English.
   pub locale_zh: Signal<bool>,
 }

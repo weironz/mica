@@ -63,6 +63,10 @@ pub struct EditorHeaderProps {
   pub presence_users: Signal<Vec<mica_sync::PresenceUser>>,
   pub show_format_bar: Signal<bool>,
   pub show_page_title: Signal<bool>,
+  pub show_doc_info: Signal<bool>,
+  /// Subtle metadata line rendered beneath the page title when `show_doc_info` is enabled
+  /// (e.g. `创建于 2026-12-12 10:00 · 更新于 2026-12-12 14:30`).
+  pub doc_info_label: Signal<String>,
   pub show_properties: Signal<bool>,
   pub comments_visible: Signal<bool>,
   pub page_width: Signal<f32>,

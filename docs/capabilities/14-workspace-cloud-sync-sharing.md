@@ -57,7 +57,7 @@
 | `CAP-14-05` 工作区设置与成员邀请 | P1 | 桌面/Web | 🟡 | UI 与 `net::tests` 本地 mock 已通；`e2e/web_e2e.mjs` `[10/10]` 已补工作区设置弹窗黑盒检查（待下次 CI 实跑转绿） |
 | `CAP-14-06` / `07` 公开分享与 API 令牌 | P1 | 桌面/Web | 🟡 | `share_dialog::tests` + `net::tests` 已通；`e2e/web_e2e.mjs` `[10/10]` 已补 `/s/{token}` 开关→200→关闭→404 黑盒测试（待下次 CI 实跑转绿） |
 | `CAP-14-08` 账号头像与云端账户治理 | P1 | 桌面/Web | ✅ | `user_avatar::tests` + `wave2_settings_tests::regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions` |
-| `CAP-14-09` 可选端到端加密工作区（`e2ee_v1` 一期） | P1 | 桌面/Web | ✅ | `mica-crypto` + `mica-sync::e2ee` + `mica-client::e2ee` + `api-server::routes::e2ee` + `blob_gc` + `app_flows::e2ee_flows` |
+| `CAP-14-09` 可选端到端加密工作区（`e2ee_v1` 一期） | P1 | 桌面/Web | ✅ | `mica-crypto` + `mica-sync::e2ee` + `mica-client::e2ee` + `api-server::routes::e2ee` + `blob_gc` + `app_flows::e2ee_flows` + `e2e/e2ee_workspace.mjs` (`[12]`) |
 
 ---
 
@@ -79,3 +79,4 @@
 - **2026-11-30**：文档和侧栏的 WebSocket 收到服务端关闭码 `4401`（令牌过期）后，与握手 HTTP 401 走同一单飞刷新流程。移除工作区成员的关闭码 `4403`、网络断开、URL 中的数字，以及 AI 提供商在错误正文中报告的 401，均保留当前账号会话。
 - **2026-12-03**　修复桌面从缓存恢复时，实时连接抢在凭据就绪前启动、旧请求的 401 使新会话退出的问题。令牌轮换统一在成功时写回，图片、分享、转移和设置请求完成时只更新各自的业务结果。
 - **2026-12-12（一期「可选端到端加密工作区 `e2ee_v1`」M1–M5 全栈落地）**：新增纯 Rust `crates/mica-crypto` 密码学内核（`XChaCha20-Poly1305` + `Argon2id` + `HKDF-SHA256` + `X25519 + ML-KEM-768` 混合配对 + `MCEF` 分块文件加密）、DB 迁移 `0043_e2ee_workspaces.sql`（含 `encryption_mode` 不可变与明文/分享/邀请拦截触发器）、服务端 `/api/workspaces/e2ee` / `/api/e2ee/pairings` / WS `e2ee.*` 密文通道与 CAS 压实、fail-closed E2EE Blob GC 与加密附件元数据抹除、L2 `E2eeSyncEngine` / `E2eeKeyManager` / `E2eeVaultBridge` 本地纯密文缓存与内存解密搜索，以及 L3 创建向导（强制恢复码确认）、锁定门禁（恢复码 + 6 位 SAS 配对 + Web 禁解锁拦截）、设备授权弹窗与工作区设置安全区。
+- **2026-12-13（E2EE 解密导出、恢复码 `.txt` 下载、云端重载修复与 Web E2E `[12]`）**：① `E2eeVaultBridge::export_workspace_decrypted` 与 `app_transfer_io` 支持对已解锁加密工作区在内存中解密后导出 Markdown/JSON/ZIP（带明文提示），未解锁时 fail-closed 拦截并提示先解锁；② 创建向导第一步新增「下载恢复码 (.txt)」一键本地备份；③ 修复云端创建加密工作区竞态（先完成 `POST /api/workspaces/e2ee` 再切换）、重载后 `cloud_sync::apply_bootstrap` 自动注册服务端 `e2ee_v1` 工作区元数据，以及恢复码解锁后同步解密工作区真名与 `allow_web_unlock` 策略；④ 新增 `e2e/e2ee_workspace.mjs` 并接入 `e2e/web_e2e.mjs` 场景 `[12]` 覆盖端到端加密工作区创建→刷新锁定→恢复码解锁→禁 Web 解锁拦截完整浏览器生命周期。

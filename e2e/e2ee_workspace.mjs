@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { expect } from '@playwright/test';
+
+async function fillNshInput(page, testId, value) {
+  const host = page.locator(`[data-testid="${testId}"]`);
+  await host.waitFor({ state: 'visible', timeout: 15000 });
+  const field = host.locator('input, textarea').first();
+  if ((await field.count()) > 0) {
+    await field.click();
+    await field.fill(value);
+  } else {
+    await host.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type(value);
+  }
+}
+
+/**
+ * End-to-end black-box Playwright verification of Phase 1 Optional E2EE
+ * Workspaces (`e2ee_v1`) running in real Chromium WebAssembly against live
+ * Postgres + mica-api-server:
+ *   1. Unified "+ 新建工作区" -> "启用端到端加密" checkbox hands name into wizard.
+ *   2. Real Argon2id + XChaCha20-Poly1305 recovery code generation in WASM &
+ *      server persistence (`POST /api/workspaces/e2ee`, zero plaintext workspace
+ *      name on server, zero key/recovery-code leakage to `localStorage`).
+ *   3. Workspace Settings shows E2EE panel (members/sharing disabled) & manual lock.
+ *   4. Full browser reload clears memory-only WMK -> shows `e2ee-locked-pane`;
+ *      wrong recovery code rejected; valid recovery code unlocks via
+ *      `GET /api/workspaces/{ws}/e2ee/key-info` and decrypts workspace name.
+ *   5. Disabling "允许在浏览器（Web）中解锁" persists to server (`PATCH .../e2ee`)
+ *      and blocks browser unlock once locked.
+ */
+export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signInOnPage) {
+  const stamp = Date.now();
+  const wsName = `E2EE-Vault-${stamp}`;
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 820 },
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
+  const page = await ctx.newPage();
+
+  try {
+    await signInOnPage(page, opts.base, opts.email, opts.password);
+
+    // 1. Unified entry under "+ 新建工作区" (no standalone encrypted menu row).
+    await page.getByTestId('workspace-switcher-btn').click();
+    await expect(page.getByTestId('ws-create-trigger')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('ws-create-e2ee-trigger')).toHaveCount(0);
+
+    await page.getByTestId('ws-create-trigger').click();
+    await fillNshInput(page, 'ws-create-input', wsName);
+    await page.getByTestId('ws-create-e2ee-toggle').click();
+    await expect(page.getByTestId('ws-create-confirm')).toContainText('下一步');
+    await page.getByTestId('ws-create-confirm').click();
+
+    // 2. E2EE wizard pre-fills workspace name; generate 256-bit recovery code in WASM.
+    await expect(page.getByTestId('e2ee-create-modal')).toBeVisible({ timeout: 10000 });
+    const nameField = page.getByTestId('e2ee-create-name-input').locator('input').first();
+    if ((await nameField.count()) > 0) {
+      await expect(nameField).toHaveValue(wsName);
+    }
+    await page.getByTestId('e2ee-create-next').click();
+    const codeDisplay = page.getByTestId('e2ee-recovery-code-display');
+    await expect(codeDisplay).toBeVisible({ timeout: 30000 });
+    await expect(page.getByTestId('e2ee-download-recovery-btn')).toBeVisible();
+    const recoveryCode = (await codeDisplay.innerText()).trim();
+    assert(
+      recoveryCode.length >= 24 && recoveryCode.includes('-'),
+      `expected formatted 256-bit recovery code, got: ${JSON.stringify(recoveryCode)}`,
+    );
+
+    // Mandatory backup confirmation checkbox + server creation (`POST /api/workspaces/e2ee`).
+    await page.getByTestId('e2ee-recovery-saved-checkbox').click();
+    const [createResp] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          new URL(r.url()).pathname === '/api/workspaces/e2ee',
+        { timeout: 20000 },
+      ),
+      page.getByTestId('e2ee-create-confirm').click(),
+    ]);
+    assert(
+      createResp.status() === 200 || createResp.status() === 201,
+      `expected POST /api/workspaces/e2ee -> 200/201, got ${createResp.status()}`,
+    );
+    await expect(page.getByTestId('e2ee-create-modal')).toHaveCount(0, { timeout: 15000 });
+
+    // Verify server stores encrypted metadata ONLY (never plaintext workspace name).
+    const listResp = await fetch(`${opts.base}/api/workspaces`, { headers });
+    assert(listResp.ok, `GET /api/workspaces failed: HTTP ${listResp.status}`);
+    const { workspaces } = await listResp.json();
+    const encWs = workspaces.find((w) => w.encryption_mode === 'e2ee_v1');
+    assert(encWs, 'expected newly created e2ee_v1 workspace in GET /api/workspaces');
+    assert(
+      !String(encWs.name || '').includes(wsName),
+      `server must not store plaintext E2EE workspace name, got: ${encWs.name}`,
+    );
+    assert(
+      typeof encWs.encrypted_name === 'string' && encWs.encrypted_name.length > 16,
+      'expected encrypted_name ciphertext envelope on server workspace record',
+    );
+
+    // Verify zero recovery code / key material persisted to localStorage.
+    const leaked = await page.evaluate((code) => {
+      const hits = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i) || '';
+        const v = localStorage.getItem(k) || '';
+        if (v.includes(code) || k.toLowerCase().includes('wmk')) {
+          hits.push(k);
+        }
+      }
+      return hits;
+    }, recoveryCode);
+    assert.equal(leaked.length, 0, `E2EE secret leaked to localStorage: ${JSON.stringify(leaked)}`);
+
+    // 3. Workspace Settings shows E2EE panel (members disabled) & locks immediately.
+    await page.getByTestId('open-ws-settings-btn').click();
+    await expect(page.getByTestId('e2ee-workspace-settings-section')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('e2ee-members-disabled-notice')).toBeVisible();
+    await page.getByTestId('e2ee-settings-lock-btn').click();
+    await expect(page.getByTestId('e2ee-locked-pane')).toBeVisible({ timeout: 10000 });
+
+    // 4. Reload browser: memory-only WMK is gone; locked gate appears on encrypted workspace.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('workspace-switcher-btn')).toBeVisible({ timeout: 25000 });
+    if (!(await page.getByTestId('e2ee-locked-pane').isVisible().catch(() => false))) {
+      await page.getByTestId('workspace-switcher-btn').click();
+      await page
+        .getByTestId(/^workspace-item-\d+$/)
+        .filter({ hasText: '🔒' })
+        .first()
+        .click();
+    }
+    await expect(page.getByTestId('e2ee-locked-pane')).toBeVisible({ timeout: 15000 });
+
+    // Wrong recovery code must be rejected and stay locked.
+    await fillNshInput(page, 'e2ee-unlock-code-input', 'AAAA-BBBB-CCCC-DDDD');
+    await page.getByTestId('e2ee-unlock-submit').click();
+    await expect(page.getByTestId('e2ee-unlock-error')).toBeVisible({ timeout: 20000 });
+    await expect(page.getByTestId('e2ee-locked-pane')).toBeVisible();
+
+    // Correct recovery code fetches key-info, unwraps WMK in WASM, unlocks & restores name.
+    await fillNshInput(page, 'e2ee-unlock-code-input', recoveryCode);
+    await page.getByTestId('e2ee-unlock-submit').click();
+    await expect(page.getByTestId('e2ee-locked-pane')).toHaveCount(0, { timeout: 30000 });
+    await expect(page.getByTestId('workspace-switcher-btn')).toContainText(wsName, {
+      timeout: 15000,
+    });
+
+    // 5. Disable browser unlock policy -> persists via PATCH .../e2ee & blocks Web unlock.
+    await page.getByTestId('open-ws-settings-btn').click();
+    await expect(page.getByTestId('e2ee-settings-web-unlock-toggle')).toBeVisible({
+      timeout: 10000,
+    });
+    const [patchResp] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.request().method() === 'PATCH' &&
+          new URL(r.url()).pathname === `/api/workspaces/${encWs.id}/e2ee`,
+        { timeout: 15000 },
+      ),
+      page.getByTestId('e2ee-settings-web-unlock-toggle').click(),
+    ]);
+    assert(patchResp.ok(), `expected PATCH .../e2ee -> 200, got ${patchResp.status()}`);
+    await page.getByTestId('e2ee-settings-lock-btn').click();
+    await expect(page.getByTestId('e2ee-locked-pane')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('e2ee-web-unlock-disabled-notice')).toBeVisible();
+    await expect(page.getByTestId('e2ee-unlock-code-input')).toHaveCount(0);
+
+    const kiResp = await fetch(`${opts.base}/api/workspaces/${encWs.id}/e2ee/key-info`, {
+      headers,
+    });
+    assert(kiResp.ok, `GET key-info failed: HTTP ${kiResp.status}`);
+    const ki = await kiResp.json();
+    assert.equal(ki.allow_web_unlock, false, 'server key-info must persist allow_web_unlock=false');
+
+    console.log('    E2EE workspace creation, reload lock, recovery unlock, and Web policy guard passed!');
+  } finally {
+    await ctx.close();
+  }
+}

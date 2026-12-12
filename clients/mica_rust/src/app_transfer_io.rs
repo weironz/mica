@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::{
   WorkspaceEntry, cloud_sync, collect_all_views,
+  e2ee_views::E2eeAppState,
   editor_bridge::MicaDocumentBridge,
   net::CloudConnector,
   storage::{DEFAULT_ORIGIN, VaultStore},
@@ -25,6 +26,9 @@ use crate::{
     TransferDialogState, TransferLoadTreeFn, TransferPreviewFn, TransferPreviewReport,
   },
 };
+
+const LOCKED_E2EE_EXPORT_MSG: &str =
+  "🔒 加密工作区已锁定，请先输入恢复码或完成设备配对解锁后再导出明文备份";
 
 pub(crate) struct AppTransferContext {
   pub(crate) app_owner: Owner,
@@ -39,6 +43,7 @@ pub(crate) struct AppTransferContext {
   pub(crate) workspace_name: Signal<String>,
   pub(crate) workspaces: Signal<Vec<WorkspaceEntry>>,
   pub(crate) export_preview: Signal<String>,
+  pub(crate) e2ee_state: E2eeAppState,
   pub(crate) create_page_with_content: Rc<dyn Fn(String, String)>,
   pub(crate) import_page_specs: Rc<dyn Fn(Option<Uuid>, Vec<ImportedPageSpec>) -> usize>,
 }
@@ -75,6 +80,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     workspace_name,
     workspaces,
     export_preview,
+    e2ee_state,
     create_page_with_content,
     import_page_specs,
   } = ctx;
@@ -111,10 +117,18 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     let docs = docs_store.clone();
     let tree_ref = tree.clone();
     let v = vault.clone();
+    let e2 = e2ee_state.clone();
     Rc::new(move |doc_id: Uuid| {
+      let orig = active_origin.get_untracked();
+      let cur_ws = active_workspace_id.get_untracked();
+      if e2.is_workspace_locked(&orig, cur_ws) {
+        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
+        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        return;
+      }
       br.flush_pending_persist();
       let is_active = active_doc.get_untracked() == Some(doc_id);
-      let orig = active_origin.get_untracked();
+      let is_e2ee = e2.is_workspace_encrypted(cur_ws);
       let md = if is_active {
         br.export_markdown()
       } else {
@@ -122,7 +136,24 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
           .borrow()
           .get(&doc_id)
           .cloned()
-          .or_else(|| v.load_markdown(&orig, doc_id))
+          .or_else(|| {
+            if is_e2ee {
+              mica_client::E2eeVaultBridge::load_doc_decrypted(
+                &v,
+                &orig,
+                cur_ws,
+                doc_id,
+                &e2.key_manager,
+              )
+              .ok()
+              .flatten()
+              .map(|doc| {
+                mica_md::serialize_body(&doc.to_blocks(), &mica_md::SerializeOptions::default())
+              })
+            } else {
+              v.load_markdown(&orig, doc_id)
+            }
+          })
           .unwrap_or_default()
       };
       let title = if is_active {
@@ -153,10 +184,18 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     let docs = docs_store.clone();
     let tree_ref = tree.clone();
     let v = vault.clone();
+    let e2 = e2ee_state.clone();
     Rc::new(move |doc_id: Uuid| {
+      let orig = active_origin.get_untracked();
+      let cur_ws = active_workspace_id.get_untracked();
+      if e2.is_workspace_locked(&orig, cur_ws) {
+        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
+        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        return;
+      }
       br.flush_pending_persist();
       let is_active = active_doc.get_untracked() == Some(doc_id);
-      let orig = active_origin.get_untracked();
+      let is_e2ee = e2.is_workspace_encrypted(cur_ws);
       let title = if is_active {
         active_title.get_untracked()
       } else {
@@ -175,7 +214,24 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
           .borrow()
           .get(&doc_id)
           .cloned()
-          .or_else(|| v.load_markdown(&orig, doc_id))
+          .or_else(|| {
+            if is_e2ee {
+              mica_client::E2eeVaultBridge::load_doc_decrypted(
+                &v,
+                &orig,
+                cur_ws,
+                doc_id,
+                &e2.key_manager,
+              )
+              .ok()
+              .flatten()
+              .map(|doc| {
+                mica_md::serialize_body(&doc.to_blocks(), &mica_md::SerializeOptions::default())
+              })
+            } else {
+              v.load_markdown(&orig, doc_id)
+            }
+          })
           .unwrap_or_default();
         let blocks = mica_md::parse_body(&md, mica_md::ParseMode::Document);
         mica_md::render_html_body(&blocks, &mica_md::HtmlOptions::default())
@@ -241,15 +297,37 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
   let on_export_bundle: Rc<dyn Fn()> = {
     let tree_ref = tree.clone();
     let docs = docs_store.clone();
+    let v = vault.clone();
     let br = bridge.clone();
+    let e2 = e2ee_state.clone();
     Rc::new(move || {
+      let cur_orig = active_origin.get_untracked();
+      let cur_ws = active_workspace_id.get_untracked();
+      if e2.is_workspace_locked(&cur_orig, cur_ws) {
+        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
+        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        return;
+      }
       br.flush_pending_persist();
       if let Some(aid) = active_doc.get_untracked() {
         docs.borrow_mut().insert(aid, br.export_markdown());
       }
       let ws_name = workspace_name.get_untracked();
       let (live, _) = collect_all_views(&tree_ref.borrow());
-      let docs_snap = docs.borrow().clone();
+      let mut docs_snap = docs.borrow().clone();
+      let is_e2ee = e2.is_workspace_encrypted(cur_ws);
+      if is_e2ee
+        && let Ok((_, dec_docs)) = mica_client::E2eeVaultBridge::export_workspace_decrypted(
+          &v,
+          &cur_orig,
+          cur_ws,
+          &e2.key_manager,
+        )
+      {
+        for (doc_id, md) in dec_docs {
+          docs_snap.entry(doc_id).or_insert(md);
+        }
+      }
       let pages: Vec<(String, String)> = live
         .into_iter()
         .filter(cloud_sync::is_page_view)
@@ -266,12 +344,17 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
             "{}.mica.json",
             transfer::sanitize_filename(&ws_name, "mica-workspace")
           );
+          let label = if is_e2ee {
+            "加密工作区明文备份（请妥善保管）"
+          } else {
+            "工作区备份"
+          };
           spawn_save_dialog(
             suggested,
             "Mica Backup JSON",
             &["json"],
             json.into_bytes(),
-            "工作区备份",
+            label,
             br.clone(),
           );
         }
@@ -288,33 +371,78 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     let docs = docs_store.clone();
     let v = vault.clone();
     let br = bridge.clone();
+    let e2 = e2ee_state.clone();
     Rc::new(move |target_ws: Option<Uuid>, fmt: ArchiveExportFormat| {
+      let cur_ws = active_workspace_id.get_untracked();
+      let want_ws = target_ws.unwrap_or(cur_ws);
+      let ws_info = workspaces
+        .get_untracked()
+        .into_iter()
+        .find(|w| w.id == want_ws);
+      let want_orig = if want_ws == cur_ws {
+        active_origin.get_untracked()
+      } else {
+        ws_info
+          .as_ref()
+          .map(|w| w.origin.clone())
+          .unwrap_or_else(|| DEFAULT_ORIGIN.to_string())
+      };
+      if e2.is_workspace_locked(&want_orig, want_ws) {
+        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
+        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        return;
+      }
       br.flush_pending_persist();
       if let Some(aid) = active_doc.get_untracked() {
         docs.borrow_mut().insert(aid, br.export_markdown());
       }
-      let cur_ws = active_workspace_id.get_untracked();
-      let want_ws = target_ws.unwrap_or(cur_ws);
+      let is_e2ee = e2.is_workspace_encrypted(want_ws);
       let (ws_name, live, docs_map) = if want_ws == cur_ws {
         let (live, _) = collect_all_views(&tree_ref.borrow());
-        (workspace_name.get_untracked(), live, docs.borrow().clone())
+        let mut map = docs.borrow().clone();
+        if is_e2ee
+          && let Ok((_, dec_docs)) = mica_client::E2eeVaultBridge::export_workspace_decrypted(
+            &v,
+            &want_orig,
+            want_ws,
+            &e2.key_manager,
+          )
+        {
+          for (doc_id, md) in dec_docs {
+            map.entry(doc_id).or_insert(md);
+          }
+        }
+        (workspace_name.get_untracked(), live, map)
+      } else if is_e2ee {
+        let name = ws_info
+          .map(|w| w.name)
+          .unwrap_or_else(|| "encrypted-workspace".to_string());
+        match mica_client::E2eeVaultBridge::export_workspace_decrypted(
+          &v,
+          &want_orig,
+          want_ws,
+          &e2.key_manager,
+        ) {
+          Ok((live, map)) => (name, live, map),
+          Err(err) => {
+            export_preview.set(format!("解密导出失败：{err}"));
+            br.set_status_flash(format!("解密导出失败：{err}"));
+            return;
+          }
+        }
       } else {
-        let ws_info = workspaces
-          .get_untracked()
-          .into_iter()
-          .find(|w| w.id == want_ws);
-        let (name, orig) = ws_info
-          .map(|w| (w.name, w.origin))
-          .unwrap_or_else(|| ("workspace".to_string(), DEFAULT_ORIGIN.to_string()));
+        let name = ws_info
+          .map(|w| w.name)
+          .unwrap_or_else(|| "workspace".to_string());
         let live: Vec<mica_api_types::View> = v
-          .list_views(&orig)
+          .list_views(&want_orig)
           .into_iter()
           .filter(|row| !row.is_deleted && row.workspace_id == want_ws)
           .collect();
         let mut map = HashMap::new();
         for row in &live {
           if cloud_sync::is_page_view(row)
-            && let Some(md) = v.load_markdown(&orig, row.object_id)
+            && let Some(md) = v.load_markdown(&want_orig, row.object_id)
           {
             map.insert(row.object_id, md);
           }
@@ -332,7 +460,12 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
             "{}.{ext}",
             transfer::sanitize_filename(&ws_name, "workspace")
           );
-          spawn_save_dialog(suggested, "ZIP Archive", &["zip"], bytes, "ZIP", br.clone());
+          let label = if is_e2ee {
+            "加密工作区明文 ZIP（请妥善保管）"
+          } else {
+            "ZIP"
+          };
+          spawn_save_dialog(suggested, "ZIP Archive", &["zip"], bytes, label, br.clone());
         }
         Err(e) => {
           export_preview.set(format!("打包 ZIP 失败：{e}"));
@@ -345,8 +478,17 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
   let export_folder_zip: Rc<dyn Fn(Uuid, ArchiveExportFormat)> = {
     let tree_ref = tree.clone();
     let docs = docs_store.clone();
+    let v = vault.clone();
     let br = bridge.clone();
+    let e2 = e2ee_state.clone();
     Rc::new(move |root_id: Uuid, fmt: ArchiveExportFormat| {
+      let cur_orig = active_origin.get_untracked();
+      let cur_ws = active_workspace_id.get_untracked();
+      if e2.is_workspace_locked(&cur_orig, cur_ws) {
+        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
+        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        return;
+      }
       br.flush_pending_persist();
       if let Some(aid) = active_doc.get_untracked() {
         docs.borrow_mut().insert(aid, br.export_markdown());
@@ -357,7 +499,20 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
         .find(|v| v.id == root_id || v.object_id == root_id)
         .map(|v| v.name.clone())
         .unwrap_or_else(|| "export".to_string());
-      let docs_map = docs.borrow().clone();
+      let mut docs_map = docs.borrow().clone();
+      let is_e2ee = e2.is_workspace_encrypted(cur_ws);
+      if is_e2ee
+        && let Ok((_, dec_docs)) = mica_client::E2eeVaultBridge::export_workspace_decrypted(
+          &v,
+          &cur_orig,
+          cur_ws,
+          &e2.key_manager,
+        )
+      {
+        for (doc_id, md) in dec_docs {
+          docs_map.entry(doc_id).or_insert(md);
+        }
+      }
       match transfer::build_subtree_zip_bytes(root_id, &live, &docs_map, fmt) {
         Ok(bytes) => {
           let ext = if fmt == ArchiveExportFormat::BackupMicaZip {
@@ -369,7 +524,12 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
             "{}.{ext}",
             transfer::sanitize_filename(&folder_name, "export")
           );
-          spawn_save_dialog(suggested, "ZIP Archive", &["zip"], bytes, "ZIP", br.clone());
+          let label = if is_e2ee {
+            "加密目录明文 ZIP（请妥善保管）"
+          } else {
+            "ZIP"
+          };
+          spawn_save_dialog(suggested, "ZIP Archive", &["zip"], bytes, label, br.clone());
         }
         Err(e) => {
           export_preview.set(format!("打包失败：{e}"));

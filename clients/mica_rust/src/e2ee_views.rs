@@ -515,6 +515,27 @@ fn render_create_step_zero(
   )
 }
 
+/// Format a human-readable offline recovery key backup file (`.txt`) for Step 1
+/// of the Create Encrypted Workspace wizard.
+pub fn format_recovery_code_backup_txt(workspace_name: &str, recovery_code: &str) -> String {
+  let ws = if workspace_name.trim().is_empty() {
+    "Mica 加密工作区"
+  } else {
+    workspace_name.trim()
+  };
+  format!(
+    "Mica 端到端加密工作区恢复码（e2ee_v1）\n\
+     ========================================\n\
+     工作区名称：{ws}\n\
+     256-bit 恢复码：{recovery_code}\n\
+     \n\
+     重要安全提示：\n\
+     1. 请将此文件离线保存至加密盘、纸质备份或密码管理器，并及时删除临时下载副本。\n\
+     2. Mica 服务器不持有任何明文密钥；若丢失所有已授权设备且遗失恢复码，数据将无法恢复。\n\
+     3. 您可随时在「工作区设置 → 端到端加密」中轮换新的恢复码（旧恢复码立即失效）。\n"
+  )
+}
+
 fn render_create_step_one(
   st: E2eeAppState,
   _dark_mode: Signal<bool>,
@@ -522,9 +543,11 @@ fn render_create_step_one(
   p: crate::mica_theme::MicaPalette,
 ) -> View {
   let code = st.create_recovery_code.get();
+  let ws_name_snap = st.create_name.get();
   let copied = st.create_recovery_copied.get();
   let confirmed = st.create_saved_confirmed.get();
   let code_copy = code.clone();
+  let code_dl = code.clone();
   let st_copy = st.clone();
   let st_check = st.clone();
   let st_back = st.clone();
@@ -562,31 +585,70 @@ fn render_create_step_one(
             .text_color(p.text_primary),
         )
         .child(
-          button()
-            .test_id("e2ee-copy-recovery-btn")
-            .px_3()
-            .h(px(28.0))
+          view()
+            .flex_row()
             .items_center()
-            .justify_center()
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(p.border_normal)
-            .bg(p.surface_base)
-            .on_press(move || {
-              let txt = code_copy.clone();
-              spawn(async move {
-                let _ = set_clipboard_text(&txt).await;
-              });
-              st_copy.create_recovery_copied.set(true);
-            })
+            .gap_2()
             .child(
-              text(if copied {
-                "已复制恢复码 ✓"
-              } else {
-                "复制恢复码"
-              })
-              .text_size(px(12.0))
-              .text_color(p.text_primary),
+              button()
+                .test_id("e2ee-copy-recovery-btn")
+                .px_3()
+                .h(px(28.0))
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(p.border_normal)
+                .bg(p.surface_base)
+                .on_press(move || {
+                  let txt = code_copy.clone();
+                  spawn(async move {
+                    let _ = set_clipboard_text(&txt).await;
+                  });
+                  st_copy.create_recovery_copied.set(true);
+                })
+                .child(
+                  text(if copied {
+                    "已复制恢复码 ✓"
+                  } else {
+                    "复制恢复码"
+                  })
+                  .text_size(px(12.0))
+                  .text_color(p.text_primary),
+                ),
+            )
+            .child(
+              button()
+                .test_id("e2ee-download-recovery-btn")
+                .accessibility_label("下载恢复码文本文件")
+                .px_3()
+                .h(px(28.0))
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(p.border_normal)
+                .bg(p.surface_base)
+                .on_press(move || {
+                  let ws_clean =
+                    crate::transfer::sanitize_filename(&ws_name_snap, "mica-e2ee-workspace");
+                  let suggested = format!("mica-recovery-{ws_clean}.txt");
+                  let bytes = format_recovery_code_backup_txt(&ws_name_snap, &code_dl).into_bytes();
+                  spawn(async move {
+                    let _ = crate::transfer::save_bytes_with_dialog(
+                      &suggested,
+                      "Text File",
+                      &["txt"],
+                      &bytes,
+                    )
+                    .await;
+                  });
+                })
+                .child(
+                  text("下载恢复码 (.txt)")
+                    .text_size(px(12.0))
+                    .text_color(p.text_primary),
+                ),
             ),
         ),
     )
@@ -1303,6 +1365,59 @@ pub(crate) fn build_e2ee_app_callbacks(
         allow_web_unlock: req.allow_web_unlock,
       };
       let persist = !e2.is_web_client.get_untracked();
+      if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
+        let req_cloud = req.clone();
+        let e2_a = e2.clone();
+        let v_a = v.clone();
+        let sw_a = sw.clone();
+        let th_a = th;
+        let orig_a = orig.clone();
+        let name_a = name.clone();
+        let mut conn = cs.cloud_connector.borrow().clone();
+        app_owner.run(move || {
+          spawn(async move {
+            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
+              let r = req_cloud.clone();
+              async move { c.create_e2ee_workspace(&r).await }
+            })
+            .await;
+            match res {
+              Ok(_) => {
+                let _ = e2_a
+                  .key_manager
+                  .install_key(&orig_a, ws_id, 1, wmk, persist);
+                e2_a.register_encrypted_workspace(E2eeWorkspaceUiMeta {
+                  workspace_id: ws_id,
+                  key_epoch: 1,
+                  allow_web_unlock: req.allow_web_unlock,
+                  encrypted_name_b64: req.encrypted_name_b64.clone(),
+                  key_info: Some(key_info),
+                });
+                let _ = v_a.save_workspace_name(&orig_a, ws_id, &name_a);
+                let entry = crate::WorkspaceEntry {
+                  id: ws_id,
+                  name: name_a.clone(),
+                  origin: orig_a,
+                  page_count: Some(0),
+                  can_write_documents: true,
+                };
+                let mut all = workspaces.get_untracked();
+                if !all.iter().any(|w| w.id == ws_id) {
+                  all.push(entry.clone());
+                  workspaces.set(all);
+                }
+                sw_a(entry);
+                th_a.show(format!("🔒 已创建端到端加密工作区「{name_a}」"));
+              }
+              Err(err) => {
+                th_a.show(format!("创建云端加密工作区失败：{err}"));
+              }
+            }
+          });
+        });
+        return;
+      }
+
       let _ = e2.key_manager.install_key(&orig, ws_id, 1, wmk, persist);
       e2.register_encrypted_workspace(E2eeWorkspaceUiMeta {
         workspace_id: ws_id,
@@ -1327,14 +1442,6 @@ pub(crate) fn build_e2ee_app_callbacks(
       }
       sw(entry);
       th.show(format!("🔒 已创建端到端加密工作区「{name}」"));
-
-      if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
-        let req_cloud = req.clone();
-        cs.spawn_cloud_op("创建云端加密工作区", move |c| {
-          let req_cloud = req_cloud.clone();
-          async move { c.create_e2ee_workspace(&req_cloud).await.map(|_| ()) }
-        });
-      }
     })
   };
 
@@ -1375,6 +1482,7 @@ pub(crate) fn build_e2ee_app_callbacks(
         let mut conn = cs.cloud_connector.borrow().clone();
         let e2_a = e2.clone();
         let th_a = th;
+        let ws_name_sig = cs.workspace_name;
         app_owner.run(move || {
           spawn(async move {
             let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
@@ -1383,6 +1491,19 @@ pub(crate) fn build_e2ee_app_callbacks(
             .await;
             match res {
               Ok((ki, _)) => {
+                e2_a.register_encrypted_workspace(E2eeWorkspaceUiMeta {
+                  workspace_id: ws_id,
+                  key_epoch: ki.key_epoch,
+                  allow_web_unlock: ki.allow_web_unlock,
+                  encrypted_name_b64: ki.encrypted_name_b64.clone(),
+                  key_info: Some(ki.clone()),
+                });
+                if e2_a.is_web_client.get_untracked() && !ki.allow_web_unlock {
+                  e2_a
+                    .unlock_error
+                    .set("此加密工作区已禁止在浏览器中解锁".to_string());
+                  return;
+                }
                 match e2_a
                   .key_manager
                   .unlock_with_recovery_code(&orig, &ki, &code_input, persist)
@@ -1390,6 +1511,16 @@ pub(crate) fn build_e2ee_app_callbacks(
                   Ok(ws_name) => {
                     e2_a.unlock_code_input.set(String::new());
                     e2_a.unlock_error.set(String::new());
+                    let mut all = workspaces.get_untracked();
+                    for w in &mut all {
+                      if w.id == ws_id {
+                        w.name = ws_name.clone();
+                      }
+                    }
+                    workspaces.set(all);
+                    if active_workspace_id.get_untracked() == ws_id {
+                      ws_name_sig.set(ws_name.clone());
+                    }
                     e2_a.bump_rev();
                     th_a.show(format!("🔓 已解锁工作区「{ws_name}」"));
                   }

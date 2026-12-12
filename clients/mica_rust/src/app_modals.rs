@@ -16,20 +16,22 @@ use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 use uuid::Uuid;
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::APP_VERSION;
 use crate::{
-  WorkspaceEntry,
+  APP_VERSION, WorkspaceEntry,
   ai_dialog::{self, AiTarget, GlobalAiState, InlineAiPhase, InlineAiState},
+  app_menu::AccountMenuState,
   cloud_sync::{self, CloudSessionHandles},
   editor_bridge::MicaDocumentBridge,
-  net::CloudConnector,
+  net::{CloudConfig, CloudConnector},
   right_sidebar::{BacklinkEntry, SnapshotEntry},
   share_dialog::ShareDialogState,
   sidebar::WorkspaceSwitcherCallbacks,
   storage::{DEFAULT_ORIGIN, VaultStore},
   transfer::ArchiveExportFormat,
-  version_history::{VersionGroup, VersionHistoryItem, format_version_stamp_now},
+  version_history::{
+    VersionGroup, VersionHistoryItem, VersionHistoryState, format_version_stamp_now,
+  },
+  world_switcher::WorldSwitcherState,
 };
 
 pub(crate) fn configure_hidden_title_bar() {
@@ -646,6 +648,326 @@ pub(crate) fn build_ws_switcher_callbacks(ctx: WsSwitcherCtx) -> Rc<WorkspaceSwi
     on_import_workspace_notion: Rc::new(move || on_import_zip_picker(None, true)),
     on_close: Rc::new(move || workspace_menu_open.set(false)),
   })
+}
+
+pub(crate) struct WorldAccountCtx {
+  pub(crate) app_owner: Owner,
+  pub(crate) vault: Rc<VaultStore>,
+  pub(crate) cloud_session: CloudSessionHandles,
+  pub(crate) allow_local: bool,
+  pub(crate) dark_mode: Signal<bool>,
+  pub(crate) is_cloud_signed_in: Signal<bool>,
+  pub(crate) account_name: Signal<String>,
+  pub(crate) account_email: Signal<String>,
+  pub(crate) account_avatar_url: Signal<Option<String>>,
+  pub(crate) account_menu_open: Signal<bool>,
+  pub(crate) world_switcher_open: Signal<bool>,
+  pub(crate) world_can_close: Signal<bool>,
+  pub(crate) world_start_in_auth: Signal<bool>,
+  pub(crate) world_active_origin: Signal<String>,
+  pub(crate) known_servers_sig: Signal<Vec<String>>,
+  pub(crate) signed_in_origins_sig: Signal<Vec<(String, String)>>,
+  pub(crate) selected_cloud_origin: Signal<String>,
+  pub(crate) server_url: Signal<String>,
+  pub(crate) world_health_status: Signal<String>,
+  pub(crate) world_busy: Signal<bool>,
+  pub(crate) world_error: Signal<String>,
+  pub(crate) world_info: Signal<String>,
+  pub(crate) probe_gen: Signal<u64>,
+  pub(crate) auth_gen: Signal<u64>,
+  pub(crate) update_status: Signal<String>,
+  pub(crate) on_open_settings: Rc<dyn Fn()>,
+  pub(crate) on_open_usage_stats: Rc<dyn Fn()>,
+  pub(crate) run_check_update: Rc<dyn Fn(bool)>,
+  pub(crate) do_cloud_logout: Rc<dyn Fn()>,
+  pub(crate) do_cloud_login: Rc<dyn Fn(String, String, String)>,
+}
+
+pub(crate) fn build_world_and_account_states(
+  ctx: WorldAccountCtx,
+) -> (AccountMenuState, WorldSwitcherState) {
+  let WorldAccountCtx {
+    app_owner,
+    vault,
+    cloud_session,
+    allow_local,
+    dark_mode,
+    is_cloud_signed_in,
+    account_name,
+    account_email,
+    account_avatar_url,
+    account_menu_open,
+    world_switcher_open,
+    world_can_close,
+    world_start_in_auth,
+    world_active_origin,
+    known_servers_sig,
+    signed_in_origins_sig,
+    selected_cloud_origin,
+    server_url,
+    world_health_status,
+    world_busy,
+    world_error,
+    world_info,
+    probe_gen,
+    auth_gen,
+    update_status,
+    on_open_settings,
+    on_open_usage_stats,
+    run_check_update,
+    do_cloud_logout,
+    do_cloud_login,
+  } = ctx;
+
+  let on_enter_local_world: Rc<dyn Fn()> = {
+    let logout = do_cloud_logout.clone();
+    Rc::new(move || {
+      logout();
+      world_start_in_auth.set(false);
+      world_switcher_open.set(false);
+    })
+  };
+
+  let on_enter_signed_in_world: Rc<dyn Fn(String)> = {
+    let cs = cloud_session.clone();
+    Rc::new(move |origin: String| {
+      let cs_run = cs.clone();
+      app_owner.run(move || cs_run.enter_origin(origin, true));
+    })
+  };
+
+  let account_menu_state = AccountMenuState {
+    allow_local,
+    is_local: signal(allow_local),
+    is_signed_in: is_cloud_signed_in,
+    show_cloud_signin: signal(true),
+    display_name: account_name,
+    email: account_email,
+    avatar_url: account_avatar_url,
+    active_origin: world_active_origin,
+    signed_in_origins: signed_in_origins_sig,
+    app_version: APP_VERSION,
+    update_status,
+    on_open_settings,
+    on_open_usage_stats: Some(on_open_usage_stats),
+    on_enter_local: on_enter_local_world.clone(),
+    on_enter_signed_in: on_enter_signed_in_world.clone(),
+    on_switch_world: Rc::new(move || {
+      account_menu_open.set(false);
+      world_error.set(String::new());
+      world_info.set(String::new());
+      world_start_in_auth.set(false);
+      world_switcher_open.set(true);
+    }),
+    on_check_update: Rc::new(move || run_check_update(true)),
+    on_sign_out: do_cloud_logout,
+    on_sign_in: Rc::new(move || {
+      account_menu_open.set(false);
+      world_start_in_auth.set(true);
+      world_switcher_open.set(true);
+    }),
+  };
+  {
+    let is_loc = account_menu_state.is_local;
+    effect(move || {
+      is_loc.set(allow_local && !is_cloud_signed_in.get());
+    });
+  }
+
+  let on_probe_server: Rc<dyn Fn(String)> = Rc::new(move |origin: String| {
+    let epoch = probe_gen.get_untracked().wrapping_add(1);
+    probe_gen.set(epoch);
+    world_health_status.set("checking".to_string());
+    let origin_req = origin.clone();
+    app_owner.run(move || {
+      spawn(async move {
+        let conn = CloudConnector::new(CloudConfig {
+          server_url: origin_req,
+          access_token: None,
+          email: None,
+        });
+        let ok = conn.check_health().await.is_ok();
+        if probe_gen.get_untracked() != epoch {
+          return;
+        }
+        world_health_status.set(if ok { "reachable" } else { "unreachable" }.to_string());
+      });
+    });
+  });
+  {
+    let probe = on_probe_server.clone();
+    effect(move || {
+      if world_switcher_open.get() {
+        let sel = selected_cloud_origin.get_untracked();
+        let origin = if !sel.trim().is_empty() {
+          sel
+        } else {
+          known_servers_sig
+            .get_untracked()
+            .first()
+            .cloned()
+            .unwrap_or_default()
+        };
+        if !origin.trim().is_empty() {
+          probe(origin);
+        }
+      }
+    });
+  }
+
+  let world_state = WorldSwitcherState {
+    open: world_switcher_open,
+    can_close: world_can_close,
+    allow_local,
+    initial_auth_view: world_start_in_auth,
+    dark_mode,
+    app_version: APP_VERSION,
+    active_origin: world_active_origin,
+    servers: known_servers_sig,
+    signed_in_origins: signed_in_origins_sig,
+    selected_cloud_origin,
+    health_status: world_health_status,
+    busy: world_busy,
+    error_msg: world_error,
+    info_msg: world_info,
+    on_close: Rc::new(move || {
+      world_start_in_auth.set(false);
+      world_switcher_open.set(false);
+    }),
+    on_enter_local: on_enter_local_world,
+    on_select_server: Rc::new(move |origin: String| {
+      selected_cloud_origin.set(origin.clone());
+      server_url.set(origin);
+    }),
+    on_probe_server,
+    on_add_server: {
+      let v = vault.clone();
+      Rc::new(move |url: String| {
+        let mut list = known_servers_sig.get_untracked();
+        if list.iter().any(|s| s == &url) {
+          return Err("这台服务器已经在列表里了".to_string());
+        }
+        list.push(url);
+        let _ = v.set_known_servers(&list);
+        known_servers_sig.set(list);
+        Ok(())
+      })
+    },
+    on_remove_server: {
+      let v = vault;
+      Rc::new(move |url: String| {
+        let mut list = known_servers_sig.get_untracked();
+        list.retain(|s| s != &url);
+        let _ = v.set_known_servers(&list);
+        let _ = v.clear_server_credential(&url);
+        known_servers_sig.set(list);
+        let mut creds = signed_in_origins_sig.get_untracked();
+        creds.retain(|(o, _)| o != &url);
+        signed_in_origins_sig.set(creds);
+      })
+    },
+    on_enter_signed_in: on_enter_signed_in_world,
+    on_login: do_cloud_login,
+    on_register: {
+      let cs = cloud_session;
+      Rc::new(
+        move |url: String, email: String, display_name: String, password: String| {
+          let cs_run = cs.clone();
+          app_owner.run(move || cs_run.register(url, email, display_name, password));
+        },
+      )
+    },
+    on_forgot_password: Rc::new(move |url: String, email: String| {
+      let epoch = auth_gen.get_untracked().wrapping_add(1);
+      auth_gen.set(epoch);
+      world_busy.set(true);
+      world_error.set(String::new());
+      world_info.set(String::new());
+      app_owner.run(move || {
+        spawn(async move {
+          let conn = CloudConnector::new(CloudConfig {
+            server_url: url,
+            access_token: None,
+            email: None,
+          });
+          let outcome = conn.forgot_password(&email).await;
+          if auth_gen.get_untracked() != epoch {
+            return;
+          }
+          match outcome {
+            Ok(()) => world_info.set("重置密码邮件已发送，请检查收件箱。".to_string()),
+            Err(e) => world_error.set(e),
+          }
+          world_busy.set(false);
+        });
+      });
+    }),
+  };
+
+  (account_menu_state, world_state)
+}
+
+pub(crate) struct VersionHistoryCtx {
+  pub(crate) vault: Rc<VaultStore>,
+  pub(crate) bridge: Rc<MicaDocumentBridge>,
+  pub(crate) active_origin: Signal<String>,
+  pub(crate) active_doc: Signal<Option<Uuid>>,
+  pub(crate) open: Signal<bool>,
+  pub(crate) items: Signal<Vec<VersionHistoryItem>>,
+  pub(crate) selected_id: Signal<Option<String>>,
+  pub(crate) current_md: Signal<String>,
+  pub(crate) prev_md: Signal<Option<String>>,
+  pub(crate) on_select: Rc<dyn Fn(String)>,
+  pub(crate) refresh_snapshots: Rc<dyn Fn(Uuid)>,
+  pub(crate) on_restore: Rc<dyn Fn(String)>,
+}
+
+pub(crate) fn build_version_history_state(ctx: VersionHistoryCtx) -> VersionHistoryState {
+  let VersionHistoryCtx {
+    vault,
+    bridge,
+    active_origin,
+    active_doc,
+    open,
+    items,
+    selected_id,
+    current_md,
+    prev_md,
+    on_select,
+    refresh_snapshots,
+    on_restore,
+  } = ctx;
+  VersionHistoryState {
+    open,
+    items,
+    selected_id,
+    current_md,
+    prev_md,
+    loading: signal(false),
+    preview_loading: signal(false),
+    error: signal(None),
+    on_select,
+    on_create_checkpoint: Rc::new(move |name: String| {
+      bridge.flush_pending_persist();
+      if let Some(doc_id) = active_doc.get_untracked() {
+        let orig = active_origin.get_untracked();
+        let label = if name.trim().is_empty() {
+          "检查点"
+        } else {
+          name.trim()
+        };
+        if vault
+          .create_version_snapshot(&orig, doc_id, Some(label))
+          .is_ok()
+        {
+          refresh_snapshots(doc_id);
+          bridge.set_status_flash("已保存检查点");
+        }
+      }
+    }),
+    on_restore,
+    on_close: Rc::new(move || open.set(false)),
+  }
 }
 
 pub(crate) const STARTER_MARKDOWN: &str = "\

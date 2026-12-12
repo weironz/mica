@@ -770,6 +770,41 @@ impl E2eeVaultBridge {
     Ok(Some(doc))
   }
 
+  /// Export an unlocked `e2ee_v1` workspace's live views (with decrypted titles)
+  /// and cached documents (decrypted in memory and serialized to Markdown).
+  ///
+  /// Fails closed with [`E2eeClientError::WorkspaceLocked`] if the workspace key
+  /// is not currently unlocked in memory.
+  pub fn export_workspace_decrypted(
+    vault: &VaultStore,
+    origin: &str,
+    workspace_id: Uuid,
+    key_manager: &E2eeKeyManager,
+  ) -> Result<(Vec<mica_api_types::View>, HashMap<Uuid, String>), E2eeClientError> {
+    if !key_manager.is_unlocked(origin, workspace_id) {
+      return Err(E2eeClientError::WorkspaceLocked);
+    }
+    let views: Vec<mica_api_types::View> =
+      Self::load_views_decrypted(vault, origin, workspace_id, key_manager)
+        .into_iter()
+        .filter(|v| !v.is_deleted)
+        .collect();
+    let mut docs = HashMap::new();
+    for v in &views {
+      if v.object_type == "folder" {
+        continue;
+      }
+      if let Some(doc) =
+        Self::load_doc_decrypted(vault, origin, workspace_id, v.object_id, key_manager)?
+      {
+        let blocks = doc.to_blocks();
+        let md = mica_md::serialize_body(&blocks, &mica_md::SerializeOptions::default());
+        docs.insert(v.object_id, md);
+      }
+    }
+    Ok((views, docs))
+  }
+
   /// Local-only in-memory decrypted full-text search for an unlocked `e2ee_v1` workspace.
   /// Never invokes server `/search` and never writes plaintext to disk.
   pub fn search_workspace_local(
@@ -989,10 +1024,25 @@ mod tests {
     assert_eq!(hits[0].view_id, view_id);
     assert!(hits[0].snippet.contains("Alpha-99"));
 
-    // Locked: doc load refuses with WorkspaceLocked, views show placeholder, search returns empty!
+    // Unlocked: export_workspace_decrypted returns decrypted view titles & Markdown body.
+    let (exp_views, exp_docs) =
+      E2eeVaultBridge::export_workspace_decrypted(&vault, origin, ws_id, &km).unwrap();
+    assert_eq!(exp_views.len(), 1);
+    assert_eq!(exp_views[0].name, "顶级商业计划书");
+    assert!(
+      exp_docs
+        .get(&doc_id)
+        .is_some_and(|md| md.contains("Alpha-99"))
+    );
+
+    // Locked: doc load & decrypted export refuse with WorkspaceLocked, views show placeholder!
     km.lock_workspace(origin, ws_id, true);
     assert!(matches!(
       E2eeVaultBridge::load_doc_decrypted(&vault, origin, ws_id, doc_id, &km),
+      Err(E2eeClientError::WorkspaceLocked)
+    ));
+    assert!(matches!(
+      E2eeVaultBridge::export_workspace_decrypted(&vault, origin, ws_id, &km),
       Err(E2eeClientError::WorkspaceLocked)
     ));
     let locked_views = E2eeVaultBridge::load_views_decrypted(&vault, origin, ws_id, &km);

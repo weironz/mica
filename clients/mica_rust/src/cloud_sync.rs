@@ -846,6 +846,7 @@ pub(crate) struct CloudSessionHandles {
   pub refresh_favorite_pages: Rc<dyn Fn()>,
   pub sync_tree_snapshots: Rc<dyn Fn()>,
   pub open_doc_internal: Rc<dyn Fn(Uuid, String, bool, bool)>,
+  pub e2ee_state: crate::e2ee_views::E2eeAppState,
 }
 
 pub(crate) fn dedup_view_ids(ids: Vec<Uuid>) -> Vec<Uuid> {
@@ -1796,17 +1797,40 @@ impl CloudSessionHandles {
       .vault
       .replace_origin_workspaces(&cache_origin, &ws_pairs);
 
-    let ws_entries: Vec<WorkspaceEntry> = payload
-      .workspaces
-      .iter()
-      .map(|w| WorkspaceEntry {
+    let mut ws_entries: Vec<WorkspaceEntry> = Vec::with_capacity(payload.workspaces.len());
+    for w in &payload.workspaces {
+      let mut display_name = w.name.clone();
+      if w.is_encrypted() {
+        let epoch = w.e2ee_key_epoch.unwrap_or(1);
+        let allow_web = w.e2ee_allow_web_unlock.unwrap_or(true);
+        let enc_name = w.encrypted_name.clone().unwrap_or_default();
+        self
+          .e2ee_state
+          .register_encrypted_workspace(crate::e2ee_views::E2eeWorkspaceUiMeta {
+            workspace_id: w.id,
+            key_epoch: epoch,
+            allow_web_unlock: allow_web,
+            encrypted_name_b64: enc_name.clone(),
+            key_info: None,
+          });
+        if !enc_name.is_empty()
+          && let Ok(dec) =
+            self
+              .e2ee_state
+              .key_manager
+              .decrypt_workspace_name(&cache_origin, w.id, &enc_name)
+        {
+          display_name = dec;
+        }
+      }
+      ws_entries.push(WorkspaceEntry {
         id: w.id,
-        name: w.name.clone(),
+        name: display_name,
         origin: cache_origin.clone(),
         page_count: Some(w.page_count.max(0) as usize),
         can_write_documents: mica_api_types::role_can_write_documents(&w.role),
-      })
-      .collect();
+      });
+    }
     cache_workspace_writers(&self.vault, &cache_origin, &ws_entries);
     let ws_count = ws_entries.len();
     self.workspaces.set(ws_entries.clone());
