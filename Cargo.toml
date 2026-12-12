@@ -15,6 +15,7 @@ members = [
   "crates/mica-board",
   "crates/mica-client",
   "crates/mica-core",
+  "crates/mica-crypto",
   "crates/mica-docx",
   "crates/mica-editor",
   "crates/mica-plugin-protocol",

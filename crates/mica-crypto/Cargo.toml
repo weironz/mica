@@ -1,0 +1,28 @@
+[package]
+name = "mica-crypto"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Mica L1 pure-Rust cross-platform E2EE cryptography core (XChaCha20-Poly1305, HKDF, Argon2id, X25519 + ML-KEM-768 hybrid pairing, chunked encrypted blobs)"
+
+[dependencies]
+argon2 = { workspace = true }
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+hmac = { workspace = true }
+ml-kem = "0.2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+zeroize = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+uuid = { version = "1.11", features = ["serde", "v4", "js"] }

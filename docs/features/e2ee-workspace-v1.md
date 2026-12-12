@@ -1,6 +1,6 @@
 # 可选端到端加密工作区（E2EE Workspace v1）协议设计文档
 
-> **状态**：Phase 1 立项设计稿（待评审）  
+> **状态**：Phase 1 已立项（设计结论已拍板，按 M1–M5 推进）  
 > **适用范围**：`crates/mica-crypto`（新增）、`crates/mica-core`、`crates/mica-sync`、`crates/mica-client`、`crates/api-server`、`clients/mica_rust`（桌面端 / Web / 移动端）  
 > **前置基线**：Migration `0042_plugin_page_creations.sql`、`WS_PROTOCOL_VERSION = 1`、`blob_gc.rs`
 
@@ -171,6 +171,7 @@ ALTER TABLE workspaces
   ADD COLUMN e2ee_recovery_wrap bytea,
   ADD COLUMN e2ee_recovery_kdf jsonb,
   ADD COLUMN encrypted_name bytea,
+  ADD COLUMN e2ee_allow_web_unlock boolean NOT NULL DEFAULT true,
   ADD CONSTRAINT workspaces_e2ee_fields_consistent CHECK (
     (encryption_mode = 'none'
       AND e2ee_key_epoch = 0
@@ -676,10 +677,8 @@ sequenceDiagram
 
 ---
 
-## 9. 评审待确认问题（立项拍板项）
+## 9. 已拍板产品决策（2026-12-12 确认）
 
-开始 M1 编码前，建议确认以下 3 项产品取舍（均已有推荐默认值）：
-
-1. **Web 端解锁策略**：推荐「默认允许解锁（优先内存会话 / 可选 WebCrypto non-extractable 记住），工作区设置中提供『禁止在浏览器解锁』开关」，兼顾便捷与高敏场景。
-2. **恢复码托管方式**：推荐「服务端保存经 Argon2id 加密包裹的 `e2ee_recovery_wrap`」，用户仅凭恢复码即可在新设备恢复，无需同时备份额外文件；若更偏好极致零上传，也可仅本地校验（但丢设备后必须靠恢复码直接还原 `WMK`，效果等价且更短——用 256-bit 恢复码直接经 HKDF 映射或直接编码 `WMK`，连 `e2ee_recovery_wrap` 都省去！**建议评审确认：直接把 256-bit `WMK` 编码为带校验和的 24 词/分段恢复码，既无需 Argon2id 慢派生又彻底消除服务端爆破面**）。
-3. **本地 SQLite 是否落明文**：推荐「加密工作区在本地 SQLite 同样仅落密文，解锁后仅存内存」，避免本机备份/同步盘扫出明文。
+1. **恢复码形态（已确认：方案 A）**：服务端保存经 Argon2id 加密包裹的 `e2ee_recovery_wrap` 与 `e2ee_recovery_kdf`，支持后续在不重加密全部文档的前提下轮换恢复码，且客户端解锁后本地校验 `e2ee_kcv`。
+2. **Web 端解锁开关（已拍板）**：`workspaces.e2ee_allow_web_unlock` 默认为 `true`（默认内存会话解锁，严禁明文写入 `localStorage`）；工作区设置中提供「允许在浏览器中解锁」开关，关闭后由服务端与 Web 壳双向硬拒绝浏览器解锁。
+3. **本地 SQLite 缓存落盘策略（已确认）**：桌面端本地 `store.db` 对加密工作区仅落密文镜像，解锁后仅在内存中解密使用，防止本机备份或云盘扫出明文。

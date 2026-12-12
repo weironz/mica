@@ -1,0 +1,68 @@
+//! Pure-Rust cross-platform E2EE cryptography core for Mica (`e2ee_v1`).
+//!
+//! Shared identically across Desktop (Windows/macOS/Linux), Web (`wasm32`),
+//! Android, iOS, CLI, and MCP — zero C/OpenSSL dependencies.
+//!
+//! Key guarantees:
+//! - Authenticated encryption via `XChaCha20-Poly1305` (192-bit CSPRNG nonces).
+//! - Mandatory structured AAD binding every ciphertext to its exact domain,
+//!   workspace, entity ID, key epoch, and ordering metadata.
+//! - Domain-separated HKDF-SHA256 subkeys per document / metadata / board.
+//! - Argon2id recovery code wrapping (Option A) enabling future recovery-code
+//!   rotation without re-encrypting workspace documents.
+//! - Hybrid post-quantum device pairing (`X25519 + ML-KEM-768`) with 6-digit
+//!   human-verifiable SAS confirmation code.
+//! - Chunked streaming AEAD for encrypted blobs (`MCEF`) with per-chunk index
+//!   and `is_final` AAD binding preventing reordering or truncation.
+
+pub mod envelope;
+pub mod file_stream;
+pub mod keys;
+pub mod pairing;
+pub mod recovery;
+
+pub use envelope::{
+  ENVELOPE_MAGIC, ENVELOPE_VERSION, MIN_ENVELOPE_BYTES, is_valid_envelope_header,
+  peek_envelope_epoch,
+};
+pub use file_stream::{
+  DEFAULT_FILE_CHUNK_SIZE, FILE_MAGIC, FILE_VERSION, FileDek, decrypt_file_bytes,
+  encrypt_file_bytes,
+};
+pub use keys::{DerivedKey, EncryptedViewMeta, KCV_LEN, WorkspaceMasterKey};
+pub use pairing::{
+  MLKEM768_CT_LEN, MLKEM768_PK_LEN, PairingApprovalPayload, PairingPublicBundle, PairingSession,
+  X25519_PK_LEN, approve_pairing, compute_sas_code,
+};
+pub use recovery::{
+  RecoveryCode, RecoveryKdfParams, unwrap_wmk_with_recovery, wrap_wmk_with_recovery,
+};
+
+use thiserror::Error;
+
+/// Unified cryptography error type for `mica-crypto`.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum CryptoError {
+  #[error("invalid ciphertext envelope format: {0}")]
+  InvalidFormat(&'static str),
+  #[error("unsupported protocol version: {0}")]
+  UnsupportedVersion(u8),
+  #[error("key epoch mismatch: expected {expected}, found {found}")]
+  KeyEpochMismatch { expected: u32, found: u32 },
+  #[error("authentication failed (wrong key, tampered ciphertext, or AAD mismatch)")]
+  AuthenticationFailed,
+  #[error("key check value mismatch (wrong workspace key or recovery code)")]
+  KeyCheckFailed,
+  #[error("invalid recovery code format or checksum")]
+  InvalidRecoveryCode,
+  #[error("invalid KDF parameters: {0}")]
+  InvalidKdfParams(String),
+  #[error("invalid key material length: expected {expected}, got {actual}")]
+  InvalidKeyLength { expected: usize, actual: usize },
+  #[error("invalid UTF-8 or JSON payload after decryption")]
+  InvalidPayload,
+  #[error("invalid chunk size: {0}")]
+  InvalidChunkSize(u32),
+  #[error("hybrid KEM pairing error: {0}")]
+  PairingFailed(&'static str),
+}
