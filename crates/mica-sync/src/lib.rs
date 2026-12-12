@@ -19,8 +19,8 @@ pub mod sqlite;
 pub mod storage;
 
 pub use e2ee::{
-  E2eeCompactionConfig, E2eeCompactionState, E2eeSyncEffect, E2eeSyncEngine,
-  extract_doc_file_ids, frame_e2ee_compact, frame_e2ee_pull, frame_e2ee_push,
+  E2eeCompactionConfig, E2eeCompactionState, E2eeSyncEffect, E2eeSyncEngine, extract_doc_file_ids,
+  frame_e2ee_compact, frame_e2ee_pull, frame_e2ee_push,
 };
 pub use engine::{SyncConfig, SyncEffect, SyncEngine, SyncEvent};
 pub use memory::{IdbHydrateSnapshot, MemoryMirrorStorage};

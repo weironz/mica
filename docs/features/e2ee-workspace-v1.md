@@ -1,6 +1,6 @@
 # 可选端到端加密工作区（E2EE Workspace v1）协议设计文档
 
-> **状态**：Phase 1 已立项（设计结论已拍板，按 M1–M5 推进）  
+> **状态**：Phase 1（M1–M5）已实现并验收（待 Postgres 真库环境补充运行 `0043` 实库回归）  
 > **适用范围**：`crates/mica-crypto`（新增）、`crates/mica-core`、`crates/mica-sync`、`crates/mica-client`、`crates/api-server`、`clients/mica_rust`（桌面端 / Web / 移动端）  
 > **前置基线**：Migration `0042_plugin_page_creations.sql`、`WS_PROTOCOL_VERSION = 1`、`blob_gc.rs`
 

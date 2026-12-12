@@ -230,9 +230,12 @@ impl E2eeKeyManager {
 
   pub fn get_key(&self, origin: &str, workspace_id: Uuid) -> Option<(u32, WorkspaceMasterKey)> {
     let guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-      .get(&(origin.to_string(), workspace_id))
-      .map(|e| (e.key_epoch, WorkspaceMasterKey::from_bytes(*e.wmk.as_bytes())))
+    guard.get(&(origin.to_string(), workspace_id)).map(|e| {
+      (
+        e.key_epoch,
+        WorkspaceMasterKey::from_bytes(*e.wmk.as_bytes()),
+      )
+    })
   }
 
   pub fn install_key(
@@ -299,8 +302,8 @@ impl E2eeKeyManager {
     let kcv = wmk.kcv(workspace_id);
     let encrypted_name = wmk.encrypt_workspace_name(workspace_id, 1, name)?;
     let recovery_wrap = wrap_wmk_with_recovery(&wmk, workspace_id, 1, &recovery_code, kdf_params)?;
-    let recovery_kdf = serde_json::to_value(kdf_params)
-      .map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
+    let recovery_kdf =
+      serde_json::to_value(kdf_params).map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
 
     let req = CreateE2eeWorkspaceRequest {
       workspace_id,
@@ -466,7 +469,13 @@ impl E2eeKeyManager {
       ct_mlkem768,
       wrapped_wmk,
     };
-    let wmk = session.finish(record.pairing_id, key_info.workspace_id, epoch, &kcv, &approval)?;
+    let wmk = session.finish(
+      record.pairing_id,
+      key_info.workspace_id,
+      epoch,
+      &kcv,
+      &approval,
+    )?;
 
     let name_bytes = STANDARD
       .decode(key_info.encrypted_name_b64.trim())
@@ -494,8 +503,8 @@ impl E2eeKeyManager {
       .ok_or(E2eeClientError::WorkspaceLocked)?;
     let new_code = RecoveryCode::generate();
     let wrap = wrap_wmk_with_recovery(&wmk, workspace_id, epoch, &new_code, kdf_params)?;
-    let kdf_val = serde_json::to_value(kdf_params)
-      .map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
+    let kdf_val =
+      serde_json::to_value(kdf_params).map_err(|e| E2eeClientError::InvalidJson(e.to_string()))?;
     let req = UpdateE2eeWorkspaceRequest {
       encrypted_name_b64: None,
       allow_web_unlock: None,
@@ -632,9 +641,12 @@ impl E2eeKeyManager {
     let dek_vec = STANDARD
       .decode(meta.dek_b64.trim())
       .map_err(|_| E2eeClientError::InvalidBase64("dek_b64"))?;
-    let dek_arr: [u8; 32] = dek_vec
-      .try_into()
-      .map_err(|_| E2eeClientError::Crypto(CryptoError::InvalidKeyLength { expected: 32, actual: 0 }))?;
+    let dek_arr: [u8; 32] = dek_vec.try_into().map_err(|_| {
+      E2eeClientError::Crypto(CryptoError::InvalidKeyLength {
+        expected: 32,
+        actual: 0,
+      })
+    })?;
     let dek = FileDek::from_bytes(dek_arr);
     Ok(decrypt_file_bytes(&dek, workspace_id, file_id, mcef_bytes)?)
   }
@@ -728,7 +740,10 @@ impl E2eeVaultBridge {
     envelope: &[u8],
   ) -> Result<(), E2eeClientError> {
     vault
-      .set_pref(&Self::doc_ct_key(origin, doc_id), &STANDARD.encode(envelope))
+      .set_pref(
+        &Self::doc_ct_key(origin, doc_id),
+        &STANDARD.encode(envelope),
+      )
       .map_err(E2eeClientError::Storage)
   }
 
@@ -804,7 +819,11 @@ impl E2eeVaultBridge {
         });
       }
     }
-    hits.sort_by(|a, b| b.title_match.cmp(&a.title_match).then_with(|| a.name.cmp(&b.name)));
+    hits.sort_by(|a, b| {
+      b.title_match
+        .cmp(&a.title_match)
+        .then_with(|| a.name.cmp(&b.name))
+    });
     hits
   }
 }
@@ -838,7 +857,11 @@ mod tests {
       .install_key(origin, req.workspace_id, 1, wmk, false)
       .unwrap();
     let (rot_req, new_code) = dev1
-      .prepare_rotate_recovery_code(origin, req.workspace_id, &RecoveryKdfParams::fast_for_test())
+      .prepare_rotate_recovery_code(
+        origin,
+        req.workspace_id,
+        &RecoveryKdfParams::fast_for_test(),
+      )
       .unwrap();
 
     let rotated_info = E2eeWorkspaceKeyInfo {
@@ -855,7 +878,12 @@ mod tests {
         .is_err()
     );
     let name = dev2
-      .unlock_with_recovery_code(origin, &rotated_info, &new_code.to_formatted_string(), false)
+      .unlock_with_recovery_code(
+        origin,
+        &rotated_info,
+        &new_code.to_formatted_string(),
+        false,
+      )
       .unwrap();
     assert_eq!(name, "机密知识库");
 

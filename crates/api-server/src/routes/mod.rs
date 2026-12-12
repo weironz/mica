@@ -264,11 +264,9 @@ pub fn api_router() -> Router<AppState> {
     )
     .route(
       "/workspaces/{workspace_id}/documents/{document_id}/e2ee/versions",
-      get(e2ee::list_versions)
-        .post(e2ee::create_version)
-        .layer(axum::extract::DefaultBodyLimit::max(
-          e2ee::MAX_E2EE_SNAPSHOT_BYTES * 4 / 3 + 64 * 1024,
-        )),
+      get(e2ee::list_versions).post(e2ee::create_version).layer(
+        axum::extract::DefaultBodyLimit::max(e2ee::MAX_E2EE_SNAPSHOT_BYTES * 4 / 3 + 64 * 1024),
+      ),
     )
     .route(
       "/e2ee/pairings",

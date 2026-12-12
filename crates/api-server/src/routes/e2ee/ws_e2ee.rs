@@ -21,9 +21,7 @@ use sqlx::FromRow;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use super::{
-  CompactOutcome, MAX_E2EE_UPDATE_BYTES, decode_mce1_b64, execute_e2ee_compaction,
-};
+use super::{CompactOutcome, MAX_E2EE_UPDATE_BYTES, decode_mce1_b64, execute_e2ee_compaction};
 use crate::routes::documents::workspace_role;
 use crate::routes::ws::WS_CLOSE_NOT_A_MEMBER;
 
@@ -292,7 +290,16 @@ async fn handle_client_text(
           .await;
         }
       };
-      handle_compact(socket, state, workspace_id, document_id, key_epoch, frame.id, req).await
+      handle_compact(
+        socket,
+        state,
+        workspace_id,
+        document_id,
+        key_epoch,
+        frame.id,
+        req,
+      )
+      .await
     }
     other => {
       send_json(
@@ -633,7 +640,14 @@ async fn handle_compact(
     referenced_file_ids: req.referenced_file_ids,
   };
 
-  match execute_e2ee_compaction(&state.db, workspace_id, document_id, key_epoch, &compact_req).await
+  match execute_e2ee_compaction(
+    &state.db,
+    workspace_id,
+    document_id,
+    key_epoch,
+    &compact_req,
+  )
+  .await
   {
     Ok(CompactOutcome::Ok {
       snapshot_gen,

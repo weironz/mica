@@ -213,10 +213,7 @@ impl CloudConnector {
   }
 
   /// `GET /api/workspaces/{ws}/e2ee/board`
-  pub async fn get_e2ee_board(
-    &self,
-    workspace_id: Uuid,
-  ) -> Result<Option<(i32, String)>, String> {
+  pub async fn get_e2ee_board(&self, workspace_id: Uuid) -> Result<Option<(i32, String)>, String> {
     let raw = self
       .authed_get(
         &format!("/api/workspaces/{workspace_id}/e2ee/board"),

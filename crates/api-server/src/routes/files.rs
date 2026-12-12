@@ -63,7 +63,8 @@ fn normalize_file_encryption_params(
     if !is_encrypted {
       return Err(ApiError::BadRequestCode(
         "e2ee_file_must_be_encrypted",
-        "files uploaded to an e2ee_v1 workspace must be client-encrypted (is_encrypted=true)".into(),
+        "files uploaded to an e2ee_v1 workspace must be client-encrypted (is_encrypted=true)"
+          .into(),
       ));
     }
     let cs = chunk_size.unwrap_or(mica_crypto::DEFAULT_FILE_CHUNK_SIZE as i32);
@@ -1681,7 +1682,9 @@ mod tests {
   #[test]
   fn e2ee_file_upload_requires_encryption_and_scrubs_metadata() {
     // Plaintext upload into E2EE workspace must fail closed.
-    assert!(normalize_file_encryption_params(true, false, None, "secret.png", "image/png").is_err());
+    assert!(
+      normalize_file_encryption_params(true, false, None, "secret.png", "image/png").is_err()
+    );
     // Encrypted upload into E2EE workspace scrubs filename & MIME to opaque values.
     let (name, mime, enc, chunk) =
       normalize_file_encryption_params(true, true, None, "secret.png", "image/png").unwrap();

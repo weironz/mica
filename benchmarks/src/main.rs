@@ -749,6 +749,7 @@ fn run_suite_knowledge_base(cfg: &Config) {
       created_at: now,
       updated_at: now,
       state_bytes: None,
+      encrypted_meta: None,
     });
   }
 
@@ -806,6 +807,7 @@ fn run_suite_knowledge_base(cfg: &Config) {
         created_at: now,
         updated_at: now,
         state_bytes: None,
+        encrypted_meta: None,
       };
       vault
         .save_view(DEFAULT_ORIGIN, &page_view)

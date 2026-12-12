@@ -39,15 +39,21 @@ impl Default for E2eeCompactionConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum E2eeCompactionState {
   Idle,
-  Scheduled { run_at_ms: u64 },
+  Scheduled {
+    run_at_ms: u64,
+  },
   InFlight {
     expected_snapshot_gen: i64,
     compacted_up_to_rid: i64,
   },
-  Cooldown { until_ms: u64 },
+  Cooldown {
+    until_ms: u64,
+  },
   /// Safety halt: any decryption error permanently disables compaction for this
   /// session so a partial view can NEVER overwrite the server snapshot.
-  Halted { reason: String },
+  Halted {
+    reason: String,
+  },
 }
 
 #[derive(Debug, Clone)]
@@ -276,7 +282,10 @@ impl E2eeSyncEngine {
     apply_locally: bool,
   ) -> Result<Vec<E2eeSyncEffect>, String> {
     if apply_locally && !yrs_update.is_empty() {
-      self.doc.apply_update(&yrs_update).map_err(|e| e.to_string())?;
+      self
+        .doc
+        .apply_update(&yrs_update)
+        .map_err(|e| e.to_string())?;
     }
     let op = PendingE2eeOp {
       client_op_id: Uuid::new_v4(),
@@ -393,14 +402,10 @@ impl E2eeSyncEngine {
         let ct = STANDARD
           .decode(ct_b64)
           .map_err(|e| format!("bad snapshot base64: {e}"))?;
-        match self.wmk.decrypt_doc_snapshot(
-          self.ws_id,
-          self.doc_id,
-          epoch,
-          base_rid,
-          snap_gen,
-          &ct,
-        ) {
+        match self
+          .wmk
+          .decrypt_doc_snapshot(self.ws_id, self.doc_id, epoch, base_rid, snap_gen, &ct)
+        {
           Ok(plain) => {
             if !plain.is_empty() {
               self.doc.apply_update(&plain).map_err(|e| e.to_string())?;
@@ -810,7 +815,12 @@ mod tests {
     }
   }
 
-  fn mk_doc_with_para(root: &str, bid: &str, text: &str, file_id: Option<Uuid>) -> (MicaDoc, Vec<u8>) {
+  fn mk_doc_with_para(
+    root: &str,
+    bid: &str,
+    text: &str,
+    file_id: Option<Uuid>,
+  ) -> (MicaDoc, Vec<u8>) {
     let mut data = serde_json::Map::new();
     if let Some(fid) = file_id {
       data.insert("file_id".into(), Value::String(fid.to_string()));
@@ -1005,9 +1015,11 @@ mod tests {
     })
     .to_string();
     let effs = eng.on_server_frame(&bad_frame, 1000).unwrap();
-    assert!(effs
-      .iter()
-      .any(|e| matches!(e, E2eeSyncEffect::CompactionHalted { .. })));
+    assert!(
+      effs
+        .iter()
+        .any(|e| matches!(e, E2eeSyncEffect::CompactionHalted { .. }))
+    );
     assert!(matches!(
       eng.compaction_state(),
       E2eeCompactionState::Halted { .. }

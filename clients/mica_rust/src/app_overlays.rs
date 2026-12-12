@@ -236,6 +236,16 @@ pub(crate) struct AppOverlaysProps {
   pub on_switch_workspace: Rc<dyn Fn(WorkspaceEntry)>,
   pub on_rename_view: Rc<dyn Fn(Uuid, String)>,
   pub on_set_icon: Rc<dyn Fn(Uuid, Option<String>)>,
+  pub e2ee_state: crate::e2ee_views::E2eeAppState,
+  pub e2ee_fast_kdf: bool,
+  pub on_commit_create_e2ee: Rc<
+    dyn Fn(
+      mica_api_types::e2ee::CreateE2eeWorkspaceRequest,
+      mica_crypto::WorkspaceMasterKey,
+      String,
+    ),
+  >,
+  pub on_approve_e2ee_pairing: Rc<dyn Fn(mica_api_types::e2ee::PairingRecord)>,
 }
 
 /// Attach all root popovers, modals, and floating feedback layers directly to
@@ -319,6 +329,17 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
     .child(workspace_views::workspace_settings_modal(
       p.ws_settings_state,
       dark_mode,
+    ))
+    .child(crate::e2ee_views::create_e2ee_workspace_modal(
+      p.e2ee_state.clone(),
+      dark_mode,
+      p.e2ee_fast_kdf,
+      p.on_commit_create_e2ee,
+    ))
+    .child(crate::e2ee_views::e2ee_pairing_approval_modal(
+      p.e2ee_state,
+      dark_mode,
+      p.on_approve_e2ee_pairing,
     ))
     .child(graph_dialog::graph_dialog_modal(
       graph_modal_open,

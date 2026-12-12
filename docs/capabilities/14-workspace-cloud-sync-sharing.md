@@ -32,6 +32,11 @@
 - **`CAP-14-06` 公开分享（Publish-to-Web）**：云端页面提供「共享」按钮与弹窗，支持开启/关闭公开访问、生成并一键复制 `/s/{token}` 公开只读链接（绿勾反馈）。
 - **`CAP-14-07` API 令牌管理**：在设置页「账户 → API 令牌」支持创建、展示一次性令牌与吊销，供 CLI (`mica-cli`) 与 MCP Server (`mica-mcp`) 访问。
 - **`CAP-14-08` 账号头像与云端账户治理**：支持云端用户上传/更换/移除头像（图片上传走 MIME 校验并自动追加 `?v=` 防浏览器缓存），且在左侧栏底栏、账号菜单卡片、设置账户页、工作区成员列表 4 处统一展示（无头像时自动退回姓名/邮箱首字母）；设置页个人资料编辑、修改密码、退出/注销账户、PAT 令牌管理与云端 AI 配置绑定真实云端 API（切换工作区/账号时按 `origin` 同步刷新状态）。
+- **`CAP-14-09` 可选端到端加密工作区（`e2ee_v1` 一期）**：支持在工作区切换菜单中按需创建端到端加密工作区（`encryption_mode = 'e2ee_v1'`，创建后由 DB 触发器冻结不可变，与普通明文工作区 `none` 完全隔离）：
+  - **纯 Rust 零 C 依赖内核（`crates/mica-crypto`）**：桌面端与 WebAssembly 共享同一份 `XChaCha20-Poly1305` 信封（`MCE1` + 强绑定域隔离 AAD）、`HKDF-SHA256` 派生文档/元数据/白板子密钥、`Argon2id`（64 MiB）恢复码封装（方案 A，支持轮换恢复码而无需重加密文档）、抗量子混合设备配对（`X25519 + ML-KEM-768` + 6 位 SAS 安全码）与分块流式加密附件（`MCEF`）。
+  - **密文同步与安全 Blob GC**：加密文档走独立 WebSocket `e2ee.*` 密文通道与客户端 CAS 压实状态机（遇到任何解密异常立即熔断压实），服务端只校验 `MCE1` 信封头与 `key_epoch` 永不持密钥；加密附件强制 `application/octet-stream` 且由 `e2ee_document_file_refs` + `e2ee_document_ref_watermarks` 驱动 fail-closed Blob GC，绝不误删并发编辑或命名版本中的加密附件。
+  - **Web 解锁策略与桌面本地纯密文落盘**：Web 端密钥严格仅驻留当前页面内存（绝不写入 `localStorage`），且工作区设置提供「允许在浏览器中解锁」开关（关闭后服务端与 Web 端双端拒绝）；桌面端本地 `store.db` 同样只落 `MCE1` 密文，仅在解锁后于内存中解密与执行本地全文检索。
+  - **功能边界强制护栏**：一期单人多端模式下自动停用成员邀请、公开分享、服务端全文检索与云端 AI，并以清晰的中文引导提示用户。
 
 ---
 
@@ -52,6 +57,7 @@
 | `CAP-14-05` 工作区设置与成员邀请 | P1 | 桌面/Web | 🟡 | UI 与 `net::tests` 本地 mock 已通；`e2e/web_e2e.mjs` `[10/10]` 已补工作区设置弹窗黑盒检查（待下次 CI 实跑转绿） |
 | `CAP-14-06` / `07` 公开分享与 API 令牌 | P1 | 桌面/Web | 🟡 | `share_dialog::tests` + `net::tests` 已通；`e2e/web_e2e.mjs` `[10/10]` 已补 `/s/{token}` 开关→200→关闭→404 黑盒测试（待下次 CI 实跑转绿） |
 | `CAP-14-08` 账号头像与云端账户治理 | P1 | 桌面/Web | ✅ | `user_avatar::tests` + `wave2_settings_tests::regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions` |
+| `CAP-14-09` 可选端到端加密工作区（`e2ee_v1` 一期） | P1 | 桌面/Web | ✅ | `mica-crypto` + `mica-sync::e2ee` + `mica-client::e2ee` + `api-server::routes::e2ee` + `blob_gc` + `app_flows::e2ee_flows` |
 
 ---
 
@@ -72,3 +78,4 @@
 - **2026-11-28（Web 切换工作区、工作区浮层菜单与头像全量恢复）**：① 修复 Web Cookie-only 会话在 `require_auth` 误判未登录及同包缓存覆盖导致切换云端工作区空白，并严格以页面真实父文件夹链推导面包屑；② 将工作区切换器行内 `⋯` 动作菜单迁移至顶层 `overlay()` 浮层（Web 隐藏本地文件夹导入），不再挤压遮挡下方工作区列表；③ 接入账号头像字段、头像上传/移除与 `4` 处一致展示（左侧栏底栏、账号菜单卡片、设置账户页、工作区成员列表），并将设置页资料/改密/注销、PAT 令牌与云端 AI 配置绑定真实云端 API。
 - **2026-11-30**：文档和侧栏的 WebSocket 收到服务端关闭码 `4401`（令牌过期）后，与握手 HTTP 401 走同一单飞刷新流程。移除工作区成员的关闭码 `4403`、网络断开、URL 中的数字，以及 AI 提供商在错误正文中报告的 401，均保留当前账号会话。
 - **2026-12-03**　修复桌面从缓存恢复时，实时连接抢在凭据就绪前启动、旧请求的 401 使新会话退出的问题。令牌轮换统一在成功时写回，图片、分享、转移和设置请求完成时只更新各自的业务结果。
+- **2026-12-12（一期「可选端到端加密工作区 `e2ee_v1`」M1–M5 全栈落地）**：新增纯 Rust `crates/mica-crypto` 密码学内核（`XChaCha20-Poly1305` + `Argon2id` + `HKDF-SHA256` + `X25519 + ML-KEM-768` 混合配对 + `MCEF` 分块文件加密）、DB 迁移 `0043_e2ee_workspaces.sql`（含 `encryption_mode` 不可变与明文/分享/邀请拦截触发器）、服务端 `/api/workspaces/e2ee` / `/api/e2ee/pairings` / WS `e2ee.*` 密文通道与 CAS 压实、fail-closed E2EE Blob GC 与加密附件元数据抹除、L2 `E2eeSyncEngine` / `E2eeKeyManager` / `E2eeVaultBridge` 本地纯密文缓存与内存解密搜索，以及 L3 创建向导（强制恢复码确认）、锁定门禁（恢复码 + 6 位 SAS 配对 + Web 禁解锁拦截）、设备授权弹窗与工作区设置安全区。

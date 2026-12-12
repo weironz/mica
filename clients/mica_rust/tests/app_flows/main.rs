@@ -3,6 +3,7 @@
 
 mod block_boundaries;
 mod board_and_e2e;
+mod e2ee_flows;
 mod editor_core;
 mod extension_catalog;
 #[cfg(target_os = "windows")]

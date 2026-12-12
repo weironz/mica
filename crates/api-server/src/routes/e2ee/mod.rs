@@ -17,8 +17,8 @@ use mica_api_types::{
   Workspace,
   e2ee::{
     ApprovePairingRequest, CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest,
-    ENCRYPTION_MODE_E2EE_V1, E2eeCompactRequest, E2eeCompactResponse, E2eeVersionEntry,
-    E2eeVersionListResponse, E2eeWorkspaceKeyInfo, PairingListResponse, PairingRecord,
+    E2eeCompactRequest, E2eeCompactResponse, E2eeVersionEntry, E2eeVersionListResponse,
+    E2eeWorkspaceKeyInfo, ENCRYPTION_MODE_E2EE_V1, PairingListResponse, PairingRecord,
     StartPairingRequest, StartPairingResponse, UpdateE2eeWorkspaceRequest,
   },
 };
@@ -410,7 +410,11 @@ pub(crate) async fn execute_e2ee_compaction(
       "referenced_file_ids exceeds limit".into(),
     ));
   }
-  let ciphertext = decode_mce1_b64("ciphertext_b64", &req.ciphertext_b64, MAX_E2EE_SNAPSHOT_BYTES)?;
+  let ciphertext = decode_mce1_b64(
+    "ciphertext_b64",
+    &req.ciphertext_b64,
+    MAX_E2EE_SNAPSHOT_BYTES,
+  )?;
   if peek_envelope_epoch(&ciphertext) != Ok(req.key_epoch as u32) {
     return Err(ApiError::BadRequest(
       "ciphertext envelope key_epoch mismatch".into(),
@@ -420,13 +424,12 @@ pub(crate) async fn execute_e2ee_compaction(
   let mut tx = db.begin().await?;
 
   // 1. Serialize compactions per document via row lock on `documents`.
-  let doc_exists: Option<Uuid> = sqlx::query_scalar(
-    "SELECT id FROM documents WHERE id = $1 AND workspace_id = $2 FOR UPDATE",
-  )
-  .bind(document_id)
-  .bind(workspace_id)
-  .fetch_optional(&mut *tx)
-  .await?;
+  let doc_exists: Option<Uuid> =
+    sqlx::query_scalar("SELECT id FROM documents WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
+      .bind(document_id)
+      .bind(workspace_id)
+      .fetch_optional(&mut *tx)
+      .await?;
   if doc_exists.is_none() {
     return Err(ApiError::NotFound);
   }
@@ -484,14 +487,12 @@ pub(crate) async fn execute_e2ee_compaction(
   .await?;
 
   // 4. Prune updates covered by the compacted snapshot.
-  let pruned = sqlx::query(
-    "DELETE FROM e2ee_document_updates WHERE document_id = $1 AND rid <= $2",
-  )
-  .bind(document_id)
-  .bind(req.compacted_up_to_rid)
-  .execute(&mut *tx)
-  .await?
-  .rows_affected() as i64;
+  let pruned = sqlx::query("DELETE FROM e2ee_document_updates WHERE document_id = $1 AND rid <= $2")
+    .bind(document_id)
+    .bind(req.compacted_up_to_rid)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected() as i64;
 
   // 5. Reconcile Blob GC file references WITHOUT deleting concurrent refs where
   //    `declared_at_rid > compacted_up_to_rid` (RFC §6.2).
@@ -566,8 +567,14 @@ pub async fn compact_document(
 ) -> ApiResult<Json<E2eeCompactResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   let ws = ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
-  match execute_e2ee_compaction(&state.db, workspace_id, document_id, ws.e2ee_key_epoch, &payload)
-    .await?
+  match execute_e2ee_compaction(
+    &state.db,
+    workspace_id,
+    document_id,
+    ws.e2ee_key_epoch,
+    &payload,
+  )
+  .await?
   {
     CompactOutcome::Ok {
       snapshot_gen,
@@ -841,10 +848,16 @@ pub async fn start_pairing(
     ));
   }
 
-  let new_pk_x25519 =
-    decode_exact_len_b64("new_pk_x25519_b64", &payload.new_pk_x25519_b64, X25519_PK_LEN)?;
-  let new_pk_mlkem =
-    decode_exact_len_b64("new_pk_mlkem_b64", &payload.new_pk_mlkem_b64, MLKEM768_PK_LEN)?;
+  let new_pk_x25519 = decode_exact_len_b64(
+    "new_pk_x25519_b64",
+    &payload.new_pk_x25519_b64,
+    X25519_PK_LEN,
+  )?;
+  let new_pk_mlkem = decode_exact_len_b64(
+    "new_pk_mlkem_b64",
+    &payload.new_pk_mlkem_b64,
+    MLKEM768_PK_LEN,
+  )?;
 
   let expires_at = Utc::now() + chrono::Duration::seconds(PAIRING_TTL_SECONDS);
   let pairing_id: Uuid = sqlx::query_scalar(
@@ -928,10 +941,17 @@ pub async fn approve_pairing(
   Json(payload): Json<ApprovePairingRequest>,
 ) -> ApiResult<Json<PairingRecord>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let old_pk_x25519 =
-    decode_exact_len_b64("old_pk_x25519_b64", &payload.old_pk_x25519_b64, X25519_PK_LEN)?;
+  let old_pk_x25519 = decode_exact_len_b64(
+    "old_pk_x25519_b64",
+    &payload.old_pk_x25519_b64,
+    X25519_PK_LEN,
+  )?;
   let ct_kem = decode_exact_len_b64("ct_kem_b64", &payload.ct_kem_b64, MLKEM768_CT_LEN)?;
-  let wrapped_wmk = decode_mce1_b64("wrapped_wmk_b64", &payload.wrapped_wmk_b64, MAX_E2EE_META_BYTES)?;
+  let wrapped_wmk = decode_mce1_b64(
+    "wrapped_wmk_b64",
+    &payload.wrapped_wmk_b64,
+    MAX_E2EE_META_BYTES,
+  )?;
 
   let row = sqlx::query_as::<_, PairingRow>(
     r#"

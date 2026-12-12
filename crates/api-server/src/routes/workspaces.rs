@@ -670,7 +670,9 @@ pub(crate) async fn workspace_encryption_mode(
 
 /// Rejects plaintext-only operations on an `e2ee_v1` workspace with a clear 403 code.
 pub(crate) async fn ensure_plaintext_workspace(db: &PgPool, workspace_id: Uuid) -> ApiResult<()> {
-  if workspace_encryption_mode(db, workspace_id).await?.as_deref()
+  if workspace_encryption_mode(db, workspace_id)
+    .await?
+    .as_deref()
     == Some(mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1)
   {
     return Err(ApiError::ForbiddenCode(

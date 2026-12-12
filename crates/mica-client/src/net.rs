@@ -2367,7 +2367,11 @@ impl CloudConnector {
     .map_err(|e| format!("PUT {path} failed: {e}"))
   }
 
-  pub(crate) async fn authed_delete(&self, path: &str, timeout_secs: u64) -> Result<String, String> {
+  pub(crate) async fn authed_delete(
+    &self,
+    path: &str,
+    timeout_secs: u64,
+  ) -> Result<String, String> {
     let (base, token) = self.require_auth()?;
     send_http(
       "DELETE",
@@ -2677,7 +2681,10 @@ async fn send_put_bytes(
   crate::web_runtime::fetch_put_bytes(url, bearer_token, content_type, body, timeout_secs).await
 }
 
-pub(crate) fn parse_uploaded_file_value(val: &Value, fallback_name: &str) -> Result<UploadedFile, String> {
+pub(crate) fn parse_uploaded_file_value(
+  val: &Value,
+  fallback_name: &str,
+) -> Result<UploadedFile, String> {
   let file_obj = val.get("file").unwrap_or(val);
   let file_id = file_obj
     .get("id")

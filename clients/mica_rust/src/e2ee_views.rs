@@ -1,0 +1,1598 @@
+//! End-to-end encrypted workspace (`e2ee_v1`) L3 UI components & reactive state.
+//!
+//! Houses all Phase 1 E2EE UI surfaces in a dedicated module so root shell files
+//! stay compact:
+//! - [`create_e2ee_workspace_modal`]: Create encrypted workspace wizard with
+//!   Web unlock toggle, 256-bit recovery code display, copy action, and
+//!   mandatory "saved recovery code" confirmation checkbox.
+//! - [`e2ee_locked_gate_pane`]: Main-pane unlock gate shown for locked `e2ee_v1`
+//!   workspaces (Recovery Code tab + Hybrid X25519+ML-KEM-768 Device Pairing
+//!   tab + browser unlock policy block banner).
+//! - [`e2ee_pairing_approval_modal`]: Trusted-device SAS verification & approval
+//!   dialog.
+//! - [`e2ee_workspace_settings_section`]: Workspace Settings E2EE controls
+//!   (badge, browser unlock policy toggle, recovery code rotation, lock now,
+//!   pairing approvals, and Phase 1 feature boundary notice).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use mica_api_types::e2ee::{
+  CreateE2eeWorkspaceRequest, E2eeFileBlockMeta, E2eeWorkspaceKeyInfo, PairingRecord,
+};
+use mica_client::E2eeKeyManager;
+use mica_crypto::{PairingSession, RecoveryKdfParams, WorkspaceMasterKey};
+use nsh_base::{button, input};
+use nsh_core::{
+  SubmitBehavior,
+  element::set_clipboard_text,
+  geometry::{px, relative},
+  prelude::*,
+};
+use uuid::Uuid;
+
+use crate::{mica_icons, mica_theme::palette};
+
+/// Cached E2EE metadata for a workspace known to the L3 shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct E2eeWorkspaceUiMeta {
+  pub workspace_id: Uuid,
+  pub key_epoch: i32,
+  pub allow_web_unlock: bool,
+  pub encrypted_name_b64: String,
+  pub key_info: Option<E2eeWorkspaceKeyInfo>,
+}
+
+/// A pending device pairing item rendered in the trusted-device approval modal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPairingItem {
+  pub record: PairingRecord,
+  pub sas_code: String,
+}
+
+/// Reactive state & L2 key manager handle for `e2ee_v1` workspaces.
+#[derive(Clone)]
+pub struct E2eeAppState {
+  pub key_manager: E2eeKeyManager,
+  pub encrypted_workspaces: Signal<HashMap<Uuid, E2eeWorkspaceUiMeta>>,
+  /// Incremented on every lock/unlock/register transition to drive reactive views.
+  pub unlock_rev: Signal<u64>,
+  /// Whether this instance should enforce Web browser unlock policies.
+  pub is_web_client: Signal<bool>,
+
+  // Create Encrypted Workspace wizard state
+  pub create_modal_open: Signal<bool>,
+  pub create_name: Signal<String>,
+  pub create_allow_web_unlock: Signal<bool>,
+  /// `0` = enter name & options, `1` = save generated recovery code & confirm.
+  pub create_step: Signal<u8>,
+  pub create_recovery_code: Signal<String>,
+  pub create_recovery_copied: Signal<bool>,
+  pub create_saved_confirmed: Signal<bool>,
+  pub create_error: Signal<String>,
+  pub create_busy: Signal<bool>,
+  pub pending_create: Rc<RefCell<Option<(CreateE2eeWorkspaceRequest, WorkspaceMasterKey, String)>>>,
+
+  // Locked gate state
+  /// `0` = recovery code unlock, `1` = trusted device pairing.
+  pub unlock_tab: Signal<u8>,
+  pub unlock_code_input: Signal<String>,
+  pub unlock_error: Signal<String>,
+  pub unlock_busy: Signal<bool>,
+  pub active_pairing_id: Signal<Option<Uuid>>,
+  pub active_pairing_sas: Signal<Option<String>>,
+  pub active_pairing_session: Rc<RefCell<Option<PairingSession>>>,
+
+  // Trusted-device pairing approval modal
+  pub approval_modal_open: Signal<bool>,
+  pub pending_approvals: Signal<Vec<PendingPairingItem>>,
+  pub approval_status: Signal<String>,
+
+  // Workspace Settings E2EE feedback
+  pub rotated_recovery_code: Signal<Option<String>>,
+  pub settings_feedback: Signal<Option<(String, bool)>>,
+}
+
+impl E2eeAppState {
+  pub fn new(key_manager: E2eeKeyManager) -> Self {
+    Self {
+      key_manager,
+      encrypted_workspaces: signal(HashMap::new()),
+      unlock_rev: signal(0),
+      is_web_client: signal(cfg!(target_arch = "wasm32")),
+      create_modal_open: signal(false),
+      create_name: signal(String::new()),
+      create_allow_web_unlock: signal(true),
+      create_step: signal(0),
+      create_recovery_code: signal(String::new()),
+      create_recovery_copied: signal(false),
+      create_saved_confirmed: signal(false),
+      create_error: signal(String::new()),
+      create_busy: signal(false),
+      pending_create: Rc::new(RefCell::new(None)),
+      unlock_tab: signal(0),
+      unlock_code_input: signal(String::new()),
+      unlock_error: signal(String::new()),
+      unlock_busy: signal(false),
+      active_pairing_id: signal(None),
+      active_pairing_sas: signal(None),
+      active_pairing_session: Rc::new(RefCell::new(None)),
+      approval_modal_open: signal(false),
+      pending_approvals: signal(Vec::new()),
+      approval_status: signal(String::new()),
+      rotated_recovery_code: signal(None),
+      settings_feedback: signal(None),
+    }
+  }
+
+  pub fn bump_rev(&self) {
+    self.unlock_rev.update(|n| *n = n.wrapping_add(1));
+  }
+
+  pub fn is_workspace_encrypted(&self, ws_id: Uuid) -> bool {
+    let _ = self.unlock_rev.get();
+    self.encrypted_workspaces.get().contains_key(&ws_id)
+  }
+
+  pub fn is_workspace_locked(&self, origin: &str, ws_id: Uuid) -> bool {
+    let _ = self.unlock_rev.get();
+    if !self.encrypted_workspaces.get().contains_key(&ws_id) {
+      return false;
+    }
+    !self.key_manager.is_unlocked(origin, ws_id)
+  }
+
+  pub fn workspace_meta(&self, ws_id: Uuid) -> Option<E2eeWorkspaceUiMeta> {
+    let _ = self.unlock_rev.get();
+    self.encrypted_workspaces.get().get(&ws_id).cloned()
+  }
+
+  pub fn open_create_wizard(&self) {
+    self.create_name.set(String::new());
+    self.create_allow_web_unlock.set(true);
+    self.create_step.set(0);
+    self.create_recovery_code.set(String::new());
+    self.create_recovery_copied.set(false);
+    self.create_saved_confirmed.set(false);
+    self.create_error.set(String::new());
+    self.create_busy.set(false);
+    *self.pending_create.borrow_mut() = None;
+    self.create_modal_open.set(true);
+  }
+
+  pub fn close_create_wizard(&self) {
+    self.create_modal_open.set(false);
+    self.create_recovery_code.set(String::new());
+    *self.pending_create.borrow_mut() = None;
+  }
+
+  /// Generate `WMK`, 256-bit recovery code, and `CreateE2eeWorkspaceRequest`,
+  /// advancing the wizard from Step 0 to Step 1 (recovery code backup screen).
+  pub fn generate_wizard_keys(&self, fast_kdf: bool) -> Result<(), String> {
+    let trimmed = self.create_name.get_untracked().trim().to_string();
+    if trimmed.is_empty() {
+      self.create_error.set("请输入工作区名称".to_string());
+      return Err("empty workspace name".to_string());
+    }
+    let allow_web = self.create_allow_web_unlock.get_untracked();
+    let kdf = if fast_kdf {
+      RecoveryKdfParams::fast_for_test()
+    } else {
+      RecoveryKdfParams::standard()
+    };
+    let (req, code, wmk) = E2eeKeyManager::prepare_create_workspace(&trimmed, allow_web, &kdf)
+      .map_err(|e| e.to_string())?;
+    self.create_recovery_code.set(code.to_formatted_string());
+    self.create_recovery_copied.set(false);
+    self.create_saved_confirmed.set(false);
+    self.create_error.set(String::new());
+    *self.pending_create.borrow_mut() = Some((req, wmk, trimmed));
+    self.create_step.set(1);
+    Ok(())
+  }
+
+  /// Register a newly-created or discovered encrypted workspace's metadata.
+  pub fn register_encrypted_workspace(&self, meta: E2eeWorkspaceUiMeta) {
+    self.encrypted_workspaces.update(|m| {
+      m.insert(meta.workspace_id, meta);
+    });
+    self.bump_rev();
+  }
+
+  /// Lock an encrypted workspace immediately in memory (and forget persisted key).
+  pub fn lock_workspace(&self, origin: &str, ws_id: Uuid) {
+    self.key_manager.lock_workspace(origin, ws_id, true);
+    self.unlock_code_input.set(String::new());
+    self.unlock_error.set(String::new());
+    self.active_pairing_id.set(None);
+    self.active_pairing_sas.set(None);
+    *self.active_pairing_session.borrow_mut() = None;
+    self.bump_rev();
+  }
+
+  /// Update the local cached `allow_web_unlock` flag for a workspace.
+  pub fn set_local_allow_web_unlock(&self, ws_id: Uuid, allow: bool) {
+    self.encrypted_workspaces.update(|m| {
+      if let Some(entry) = m.get_mut(&ws_id) {
+        entry.allow_web_unlock = allow;
+        if let Some(ki) = entry.key_info.as_mut() {
+          ki.allow_web_unlock = allow;
+        }
+      }
+    });
+    self.bump_rev();
+  }
+}
+
+/// Encrypt image bytes for an `e2ee_v1` workspace image block.
+pub fn encrypt_image_for_e2ee_block(
+  workspace_id: Uuid,
+  file_id: Uuid,
+  plain_bytes: &[u8],
+  file_name: &str,
+  mime_type: &str,
+) -> Result<(Vec<u8>, E2eeFileBlockMeta), String> {
+  E2eeKeyManager::encrypt_file_for_upload(workspace_id, file_id, plain_bytes, file_name, mime_type)
+    .map_err(|e| e.to_string())
+}
+
+/// Decrypt an `MCEF` image blob downloaded for an `e2ee_v1` workspace image block.
+pub fn decrypt_image_from_e2ee_block(
+  workspace_id: Uuid,
+  file_id: Uuid,
+  mcef_bytes: &[u8],
+  meta: &E2eeFileBlockMeta,
+) -> Result<Vec<u8>, String> {
+  E2eeKeyManager::decrypt_downloaded_file(workspace_id, file_id, mcef_bytes, meta)
+    .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// 1. Create Encrypted Workspace Wizard Modal
+// ============================================================================
+
+/// Two-step modal for creating an `e2ee_v1` encrypted workspace.
+///
+/// `fast_kdf` should be `false` in production (Argon2id 64 MiB / t=3) and may be
+/// `true` in headless UI tests to keep test runs fast.
+pub fn create_e2ee_workspace_modal(
+  state: E2eeAppState,
+  dark_mode: Signal<bool>,
+  fast_kdf: bool,
+  on_commit: Rc<dyn Fn(CreateE2eeWorkspaceRequest, WorkspaceMasterKey, String)>,
+) -> impl IntoElement {
+  when(
+    {
+      let s = state.clone();
+      move || s.create_modal_open.get()
+    },
+    {
+      let state = state.clone();
+      let on_commit = on_commit.clone();
+      move || {
+        let st_bg = state.clone();
+        let st_close = state.clone();
+        let st_body = state.clone();
+        let commit_cb = on_commit.clone();
+
+        view()
+          .test_id("e2ee-create-backdrop")
+          .absolute()
+          .inset_0()
+          .z_index(70)
+          .items_center()
+          .justify_center()
+          .bg(move || palette(dark_mode.get()).backdrop)
+          .child(
+            button()
+              .test_id("e2ee-create-backdrop-dismiss")
+              .accessibility_label("关闭新建加密工作区")
+              .absolute()
+              .inset_0()
+              .on_press(move || st_bg.close_create_wizard()),
+          )
+          .child(
+            view()
+              .test_id("e2ee-create-modal")
+              .w(px(460.0))
+              .max_w(relative(0.92))
+              .rounded(px(12.0))
+              .border_1()
+              .border_color(move || palette(dark_mode.get()).border_normal)
+              .bg(move || palette(dark_mode.get()).surface_overlay)
+              .overflow_hidden()
+              .shadow_md()
+              .z_index(71)
+              .child(
+                view()
+                  .h(px(50.0))
+                  .px(px(20.0))
+                  .flex_row()
+                  .items_center()
+                  .justify_between()
+                  .border_b_1()
+                  .border_color(move || palette(dark_mode.get()).border_subtle)
+                  .child(
+                    text("🔒 新建端到端加密工作区")
+                      .text_size(px(15.5))
+                      .font_weight(FontWeight::SEMIBOLD)
+                      .text_color(move || palette(dark_mode.get()).text_primary),
+                  )
+                  .child(
+                    button()
+                      .test_id("e2ee-create-close")
+                      .accessibility_label("关闭")
+                      .w(px(26.0))
+                      .h(px(26.0))
+                      .items_center()
+                      .justify_center()
+                      .rounded(px(6.0))
+                      .on_press(move || st_close.close_create_wizard())
+                      .child(dynamic(move || {
+                        mica_icons::close_sm(palette(dark_mode.get()).text_faint_hex)
+                      })),
+                  ),
+              )
+              .child(dynamic(move || {
+                let p = palette(dark_mode.get());
+                let step = st_body.create_step.get();
+                if step == 0 {
+                  render_create_step_zero(st_body.clone(), dark_mode, fast_kdf, p)
+                } else {
+                  render_create_step_one(st_body.clone(), dark_mode, commit_cb.clone(), p)
+                }
+              })),
+          )
+      }
+    },
+  )
+}
+
+fn render_create_step_zero(
+  st: E2eeAppState,
+  dark_mode: Signal<bool>,
+  fast_kdf: bool,
+  p: crate::mica_theme::MicaPalette,
+) -> View {
+  let st_in = st.clone();
+  let st_in_val = st.clone();
+  let st_toggle = st.clone();
+  let st_gen = st.clone();
+  let st_cancel = st.clone();
+  let allow_web = st.create_allow_web_unlock.get();
+  let err = st.create_error.get();
+
+  let mut body = view()
+    .w_full()
+    .p(px(20.0))
+    .gap(px(14.0))
+    .child(
+      view()
+        .w_full()
+        .p(px(12.0))
+        .rounded(px(8.0))
+        .bg(p.surface_sunken)
+        .gap(px(4.0))
+        .child(
+          text("零知识端到端加密（e2ee_v1）")
+            .text_size(px(13.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text_primary),
+        )
+        .child(
+          text(
+            "所有文档、标题与图片均在您的设备本地加密后上传，服务器无法解密或查看内容。一期支持单人多端使用，不支持成员协作、公开分享与云端 AI；请务必保存恢复码，丢失后无法找回。",
+          )
+          .text_size(px(12.0))
+          .text_color(p.text_muted),
+        ),
+    )
+    .child(
+      view()
+        .w_full()
+        .gap(px(6.0))
+        .child(
+          text("工作区名称")
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.text_muted),
+        )
+        .child(
+          input()
+            .test_id("e2ee-create-name-input")
+            .auto_focus(true)
+            .submit_behavior(SubmitBehavior::Submit)
+            .placeholder("例如：个人隐私保险库")
+            .w_full()
+            .h(px(36.0))
+            .px_3()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(p.border_normal)
+            .bg(p.surface_base)
+            .text_size(px(13.5))
+            .text_color(p.text_primary)
+            .value(move || st_in_val.create_name.get())
+            .on_change(move |v: &str| {
+              st_in.create_name.set(v.to_owned());
+              st_in.create_error.set(String::new());
+            }),
+        ),
+    )
+    .child(
+      button()
+        .test_id("e2ee-create-web-unlock-toggle")
+        .accessibility_label("允许在浏览器中解锁")
+        .w_full()
+        .p(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(p.border_subtle)
+        .bg(p.surface_base)
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .on_press(move || {
+          st_toggle.create_allow_web_unlock.update(|b| *b = !*b);
+        })
+        .child(
+          view()
+            .flex_1()
+            .gap(px(2.0))
+            .child(
+              text("允许在浏览器（Web）中解锁")
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text_primary),
+            )
+            .child(
+              text("关闭后仅允许桌面端/移动端解锁；开启时 Web 端密钥仅驻留内存，不落盘。")
+                .text_size(px(11.5))
+                .text_color(p.text_muted),
+            ),
+        )
+        .child(
+          text(if allow_web { "已开启" } else { "已禁止" })
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if allow_web { p.accent } else { p.text_faint }),
+        ),
+    );
+
+  if !err.is_empty() {
+    body = body.child(
+      text(err)
+        .test_id("e2ee-create-error")
+        .text_size(px(12.0))
+        .text_color(p.danger),
+    );
+  }
+
+  let _ = dark_mode;
+  body.child(
+    view()
+      .w_full()
+      .pt(px(4.0))
+      .flex_row()
+      .items_center()
+      .justify_end()
+      .gap_2()
+      .child(
+        button()
+          .test_id("e2ee-create-cancel")
+          .px_3()
+          .h(px(34.0))
+          .items_center()
+          .justify_center()
+          .rounded(px(6.0))
+          .on_press(move || st_cancel.close_create_wizard())
+          .child(text("取消").text_size(px(13.0)).text_color(p.text_muted)),
+      )
+      .child(
+        button()
+          .test_id("e2ee-create-next")
+          .px_4()
+          .h(px(34.0))
+          .items_center()
+          .justify_center()
+          .rounded(px(6.0))
+          .bg(p.accent)
+          .on_press(move || {
+            let _ = st_gen.generate_wizard_keys(fast_kdf);
+          })
+          .child(
+            text("下一步：生成恢复码")
+              .text_size(px(13.0))
+              .font_weight(FontWeight::MEDIUM)
+              .text_color(p.on_primary),
+          ),
+      ),
+  )
+}
+
+fn render_create_step_one(
+  st: E2eeAppState,
+  _dark_mode: Signal<bool>,
+  on_commit: Rc<dyn Fn(CreateE2eeWorkspaceRequest, WorkspaceMasterKey, String)>,
+  p: crate::mica_theme::MicaPalette,
+) -> View {
+  let code = st.create_recovery_code.get();
+  let copied = st.create_recovery_copied.get();
+  let confirmed = st.create_saved_confirmed.get();
+  let code_copy = code.clone();
+  let st_copy = st.clone();
+  let st_check = st.clone();
+  let st_back = st.clone();
+  let st_confirm = st.clone();
+
+  view()
+    .w_full()
+    .p(px(20.0))
+    .gap(px(14.0))
+    .child(
+      text("请立即妥善保存您的 256-bit 恢复码")
+        .text_size(px(14.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.text_primary),
+    )
+    .child(
+      text("此恢复码仅显示一次。若您丢失所有已授权设备且未保存恢复码，服务器无法帮您恢复数据。")
+        .text_size(px(12.0))
+        .text_color(p.danger),
+    )
+    .child(
+      view()
+        .w_full()
+        .p(px(14.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(p.border_normal)
+        .bg(p.surface_sunken)
+        .gap(px(8.0))
+        .child(
+          text(code)
+            .test_id("e2ee-recovery-code-display")
+            .text_size(px(13.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text_primary),
+        )
+        .child(
+          button()
+            .test_id("e2ee-copy-recovery-btn")
+            .px_3()
+            .h(px(28.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(p.border_normal)
+            .bg(p.surface_base)
+            .on_press(move || {
+              let txt = code_copy.clone();
+              spawn(async move {
+                let _ = set_clipboard_text(&txt).await;
+              });
+              st_copy.create_recovery_copied.set(true);
+            })
+            .child(
+              text(if copied {
+                "已复制恢复码 ✓"
+              } else {
+                "复制恢复码"
+              })
+              .text_size(px(12.0))
+              .text_color(p.text_primary),
+            ),
+        ),
+    )
+    .child(
+      button()
+        .test_id("e2ee-recovery-saved-checkbox")
+        .accessibility_label("我已妥善保存恢复码")
+        .w_full()
+        .p(px(10.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(if confirmed { p.accent } else { p.border_subtle })
+        .bg(p.surface_base)
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .on_press(move || {
+          st_check.create_saved_confirmed.update(|b| *b = !*b);
+        })
+        .child(
+          text(if confirmed { "☑" } else { "☐" })
+            .text_size(px(14.0))
+            .text_color(if confirmed { p.accent } else { p.text_muted }),
+        )
+        .child(
+          text("我已将恢复码安全保存在离线介质或密码管理器中")
+            .text_size(px(12.5))
+            .text_color(p.text_primary),
+        ),
+    )
+    .child(
+      view()
+        .w_full()
+        .pt(px(4.0))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(
+          button()
+            .test_id("e2ee-create-back")
+            .px_3()
+            .h(px(34.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .on_press(move || st_back.create_step.set(0))
+            .child(text("上一步").text_size(px(13.0)).text_color(p.text_muted)),
+        )
+        .child(
+          button()
+            .test_id("e2ee-create-confirm")
+            .px_4()
+            .h(px(34.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .bg(if confirmed {
+              p.accent
+            } else {
+              p.surface_sunken
+            })
+            .on_press(move || {
+              if !st_confirm.create_saved_confirmed.get_untracked() {
+                return;
+              }
+              let taken = st_confirm.pending_create.borrow_mut().take();
+              if let Some((req, wmk, name)) = taken {
+                st_confirm.close_create_wizard();
+                on_commit(req, wmk, name);
+              }
+            })
+            .child(
+              text("确认创建加密工作区")
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if confirmed {
+                  p.on_primary
+                } else {
+                  p.text_faint
+                }),
+            ),
+        ),
+    )
+}
+
+// ============================================================================
+// 2. Locked Workspace Gate Pane (Recovery Code + Hybrid Pairing + Web Policy)
+// ============================================================================
+
+/// Full main-pane unlock gate rendered when the active workspace is `e2ee_v1`
+/// and locked on the current device.
+pub fn e2ee_locked_gate_pane(
+  state: E2eeAppState,
+  workspace_id: Uuid,
+  dark_mode: Signal<bool>,
+  on_unlock_recovery: Rc<dyn Fn(Uuid, String)>,
+  on_start_pairing: Rc<dyn Fn(Uuid)>,
+) -> View {
+  view()
+    .test_id("e2ee-locked-pane")
+    .w_full()
+    .flex_1()
+    .items_center()
+    .justify_center()
+    .p(px(24.0))
+    .bg(move || palette(dark_mode.get()).surface_base)
+    .child(dynamic(move || {
+      let p = palette(dark_mode.get());
+      let meta = state.workspace_meta(workspace_id);
+      let is_web = state.is_web_client.get();
+      let allow_web = meta.as_ref().map(|m| m.allow_web_unlock).unwrap_or(true);
+
+      if is_web && !allow_web {
+        return view()
+          .test_id("e2ee-web-unlock-blocked")
+          .w(px(420.0))
+          .max_w(relative(0.92))
+          .p(px(24.0))
+          .rounded(px(12.0))
+          .border_1()
+          .border_color(p.border_normal)
+          .bg(p.surface_overlay)
+          .gap(px(10.0))
+          .child(
+            text("🔒 已禁止在浏览器中解锁")
+              .text_size(px(16.0))
+              .font_weight(FontWeight::SEMIBOLD)
+              .text_color(p.text_primary),
+          )
+          .child(
+            text("该端到端加密工作区在设置中关闭了「允许在浏览器中解锁」。请使用已签名的 Mica 桌面端或移动端客户端访问此工作区。")
+              .text_size(px(13.0))
+              .text_color(p.text_muted),
+          );
+      }
+
+      let tab = state.unlock_tab.get();
+      let err = state.unlock_error.get();
+      let sas = state.active_pairing_sas.get();
+      let st_tab0 = state.clone();
+      let st_tab1 = state.clone();
+      let st_in = state.clone();
+      let st_in_val = state.clone();
+      let st_submit = state.clone();
+      let on_unlock_btn = on_unlock_recovery.clone();
+      let on_unlock_sub = on_unlock_recovery.clone();
+      let on_pair = on_start_pairing.clone();
+
+      let mut card = view()
+        .w(px(440.0))
+        .max_w(relative(0.92))
+        .p(px(24.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(p.border_normal)
+        .bg(p.surface_overlay)
+        .gap(px(14.0))
+        .child(
+          view()
+            .gap(px(4.0))
+            .child(
+              text("🔒 端到端加密工作区已锁定")
+                .text_size(px(16.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_primary),
+            )
+            .child(
+              text(if is_web {
+                "浏览器端密钥仅驻留当前页面内存，刷新或关闭标签页后自动清除。"
+              } else {
+                "请通过已信任设备配对授权，或输入 256-bit 恢复码在本地解密。"
+              })
+              .text_size(px(12.5))
+              .text_color(p.text_muted),
+            ),
+        )
+        .child(
+          view()
+            .w_full()
+            .flex_row()
+            .gap_2()
+            .child(
+              button()
+                .test_id("e2ee-unlock-tab-recovery")
+                .flex_1()
+                .h(px(32.0))
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(if tab == 0 { p.accent } else { p.surface_sunken })
+                .on_press(move || st_tab0.unlock_tab.set(0))
+                .child(
+                  text("输入恢复码解锁")
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if tab == 0 { p.on_primary } else { p.text_primary }),
+                ),
+            )
+            .child(
+              button()
+                .test_id("e2ee-unlock-tab-pairing")
+                .flex_1()
+                .h(px(32.0))
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(if tab == 1 { p.accent } else { p.surface_sunken })
+                .on_press(move || st_tab1.unlock_tab.set(1))
+                .child(
+                  text("从已信任设备配对")
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if tab == 1 { p.on_primary } else { p.text_primary }),
+                ),
+            ),
+        );
+
+      if tab == 0 {
+        card = card
+          .child(
+            input()
+              .test_id("e2ee-unlock-recovery-input")
+              .auto_focus(true)
+              .submit_behavior(SubmitBehavior::Submit)
+              .placeholder("输入分组恢复码，如 XXXX-XXXX-…")
+              .w_full()
+              .h(px(36.0))
+              .px_3()
+              .rounded(px(6.0))
+              .border_1()
+              .border_color(p.border_normal)
+              .bg(p.surface_base)
+              .text_size(px(13.0))
+              .text_color(p.text_primary)
+              .value(move || st_in_val.unlock_code_input.get())
+              .on_change(move |v: &str| {
+                st_in.unlock_code_input.set(v.to_owned());
+                st_in.unlock_error.set(String::new());
+              })
+              .on_submit(move |v: &str| {
+                on_unlock_sub(workspace_id, v.to_string());
+              }),
+          )
+          .child(
+            button()
+              .test_id("e2ee-unlock-submit")
+              .w_full()
+              .h(px(36.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(6.0))
+              .bg(p.accent)
+              .on_press(move || {
+                let code = st_submit.unlock_code_input.get_untracked();
+                on_unlock_btn(workspace_id, code);
+              })
+              .child(
+                text("解锁工作区")
+                  .text_size(px(13.5))
+                  .font_weight(FontWeight::MEDIUM)
+                  .text_color(p.on_primary),
+              ),
+          );
+      } else {
+        card = card.child(
+          view()
+            .w_full()
+            .p(px(14.0))
+            .rounded(px(8.0))
+            .bg(p.surface_sunken)
+            .gap(px(8.0))
+            .child(
+              text("抗量子混合设备配对（X25519 + ML-KEM-768）")
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_primary),
+            )
+            .child(if let Some(code) = sas {
+              view()
+                .gap(px(6.0))
+                .child(
+                  text("请在已解锁设备上核对下方 6 位安全码并点击「允许授权」：")
+                    .text_size(px(12.0))
+                    .text_color(p.text_muted),
+                )
+                .child(
+                  text(code)
+                    .test_id("e2ee-pairing-sas-code")
+                    .text_size(px(26.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.accent),
+                )
+            } else {
+              view().child(
+                button()
+                  .test_id("e2ee-start-pairing-btn")
+                  .w_full()
+                  .h(px(34.0))
+                  .items_center()
+                  .justify_center()
+                  .rounded(px(6.0))
+                  .bg(p.accent)
+                  .on_press(move || on_pair(workspace_id))
+                  .child(
+                    text("发起设备配对（生成 6 位安全码）")
+                      .text_size(px(13.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(p.on_primary),
+                  ),
+              )
+            }),
+        );
+      }
+
+      if !err.is_empty() {
+        card = card.child(
+          text(err)
+            .test_id("e2ee-unlock-error")
+            .text_size(px(12.5))
+            .text_color(p.danger),
+        );
+      }
+
+      card
+    }))
+}
+
+// ============================================================================
+// 3. Trusted-Device Pairing Approval Modal
+// ============================================================================
+
+/// Modal shown on an already-unlocked device to verify a new device's 6-digit
+/// SAS code and approve key transfer.
+pub fn e2ee_pairing_approval_modal(
+  state: E2eeAppState,
+  dark_mode: Signal<bool>,
+  on_approve: Rc<dyn Fn(PairingRecord)>,
+) -> impl IntoElement {
+  when(
+    {
+      let s = state.clone();
+      move || s.approval_modal_open.get()
+    },
+    {
+      let state = state.clone();
+      let on_approve = on_approve.clone();
+      move || {
+        let st_bg = state.clone();
+        let st_close = state.clone();
+        let st_body = state.clone();
+        let approve_cb = on_approve.clone();
+
+        view()
+          .test_id("e2ee-pairing-approval-modal")
+          .absolute()
+          .inset_0()
+          .z_index(72)
+          .items_center()
+          .justify_center()
+          .bg(move || palette(dark_mode.get()).backdrop)
+          .child(
+            button()
+              .absolute()
+              .inset_0()
+              .on_press(move || st_bg.approval_modal_open.set(false)),
+          )
+          .child(
+            view()
+              .w(px(420.0))
+              .max_w(relative(0.92))
+              .p(px(20.0))
+              .rounded(px(12.0))
+              .border_1()
+              .border_color(move || palette(dark_mode.get()).border_normal)
+              .bg(move || palette(dark_mode.get()).surface_overlay)
+              .gap(px(12.0))
+              .z_index(73)
+              .child(
+                view()
+                  .flex_row()
+                  .items_center()
+                  .justify_between()
+                  .child(
+                    text("设备配对授权")
+                      .text_size(px(15.5))
+                      .font_weight(FontWeight::SEMIBOLD)
+                      .text_color(move || palette(dark_mode.get()).text_primary),
+                  )
+                  .child(
+                    button()
+                      .test_id("e2ee-approval-close")
+                      .w(px(26.0))
+                      .h(px(26.0))
+                      .items_center()
+                      .justify_center()
+                      .rounded(px(6.0))
+                      .on_press(move || st_close.approval_modal_open.set(false))
+                      .child(dynamic(move || {
+                        mica_icons::close_sm(palette(dark_mode.get()).text_faint_hex)
+                      })),
+                  ),
+              )
+              .child(dynamic(move || {
+                let p = palette(dark_mode.get());
+                let items = st_body.pending_approvals.get();
+                let status = st_body.approval_status.get();
+                let mut col = view().w_full().gap(px(10.0));
+                if items.is_empty() {
+                  col = col.child(
+                    text("当前没有待授权的设备配对请求。")
+                      .text_size(px(13.0))
+                      .text_color(p.text_muted),
+                  );
+                } else {
+                  for item in items {
+                    let rec = item.record.clone();
+                    let cb = approve_cb.clone();
+                    col = col.child(
+                      view()
+                        .w_full()
+                        .p(px(12.0))
+                        .rounded(px(8.0))
+                        .bg(p.surface_sunken)
+                        .gap(px(8.0))
+                        .child(
+                          text("请核对新设备屏幕上的 6 位安全码：")
+                            .text_size(px(12.0))
+                            .text_color(p.text_muted),
+                        )
+                        .child(
+                          text(item.sas_code.clone())
+                            .test_id("e2ee-approve-sas-code")
+                            .text_size(px(22.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.accent),
+                        )
+                        .child(
+                          button()
+                            .test_id("e2ee-approve-confirm")
+                            .w_full()
+                            .h(px(32.0))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.0))
+                            .bg(p.accent)
+                            .on_press(move || cb(rec.clone()))
+                            .child(
+                              text("核对一致，允许授权")
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.on_primary),
+                            ),
+                        ),
+                    );
+                  }
+                }
+                if !status.is_empty() {
+                  col = col.child(text(status).text_size(px(12.0)).text_color(p.accent));
+                }
+                col
+              })),
+          )
+      }
+    },
+  )
+}
+
+// ============================================================================
+// 4. Workspace Settings E2EE Security Section
+// ============================================================================
+
+/// Hooks passed into [`e2ee_workspace_settings_section`] from `lib.rs` / tests.
+#[derive(Clone)]
+pub struct E2eeSettingsHooks {
+  pub state: E2eeAppState,
+  pub active_workspace_id: Signal<Uuid>,
+  pub on_toggle_web_unlock: Rc<dyn Fn(Uuid, bool)>,
+  pub on_rotate_recovery: Rc<dyn Fn(Uuid)>,
+  pub on_lock_now: Rc<dyn Fn(Uuid)>,
+  pub on_open_pairings: Rc<dyn Fn()>,
+}
+
+/// Embedded inside Workspace Settings when the active workspace is `e2ee_v1`.
+pub fn e2ee_workspace_settings_section(
+  hooks: E2eeSettingsHooks,
+  dark_mode: Signal<bool>,
+) -> impl IntoElement {
+  view().w_full().child(dynamic(move || {
+    let p = palette(dark_mode.get());
+    let ws_id = hooks.active_workspace_id.get();
+    let meta = hooks.state.workspace_meta(ws_id);
+    let allow_web = meta.as_ref().map(|m| m.allow_web_unlock).unwrap_or(true);
+    let rotated = hooks.state.rotated_recovery_code.get();
+    let feedback = hooks.state.settings_feedback.get();
+
+    let on_toggle = hooks.on_toggle_web_unlock.clone();
+    let on_rotate = hooks.on_rotate_recovery.clone();
+    let on_lock = hooks.on_lock_now.clone();
+    let on_pair = hooks.on_open_pairings.clone();
+
+    let mut col = view()
+      .test_id("e2ee-workspace-settings-section")
+      .w_full()
+      .gap(px(12.0))
+      .child(
+        view()
+          .w_full()
+          .p(px(12.0))
+          .rounded(px(8.0))
+          .bg(p.surface_sunken)
+          .gap(px(4.0))
+          .child(
+            text("🔒 端到端加密工作区（e2ee_v1）")
+              .text_size(px(13.0))
+              .font_weight(FontWeight::SEMIBOLD)
+              .text_color(p.text_primary),
+          )
+          .child(
+            text("一期仅支持单人多端使用。成员邀请、公开分享与云端 AI 已自动停用；搜索仅在本地解密后运行。")
+              .test_id("e2ee-members-disabled-notice")
+              .text_size(px(12.0))
+              .text_color(p.text_muted),
+          ),
+      )
+      .child(
+        button()
+          .test_id("e2ee-settings-web-unlock-toggle")
+          .w_full()
+          .p(px(10.0))
+          .rounded(px(8.0))
+          .border_1()
+          .border_color(p.border_subtle)
+          .bg(p.surface_base)
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .on_press(move || on_toggle(ws_id, !allow_web))
+          .child(
+            text("允许在浏览器（Web）中解锁")
+              .text_size(px(13.0))
+              .text_color(p.text_primary),
+          )
+          .child(
+            text(if allow_web { "已开启" } else { "已禁止" })
+              .text_size(px(12.5))
+              .font_weight(FontWeight::SEMIBOLD)
+              .text_color(if allow_web { p.accent } else { p.danger }),
+          ),
+      )
+      .child(
+        view()
+          .w_full()
+          .flex_row()
+          .gap_2()
+          .child(
+            button()
+              .test_id("e2ee-settings-rotate-btn")
+              .flex_1()
+              .h(px(32.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(6.0))
+              .border_1()
+              .border_color(p.border_normal)
+              .bg(p.surface_base)
+              .on_press(move || on_rotate(ws_id))
+              .child(
+                text("轮换恢复码")
+                  .text_size(px(12.5))
+                  .text_color(p.text_primary),
+              ),
+          )
+          .child(
+            button()
+              .test_id("e2ee-settings-pairings-btn")
+              .flex_1()
+              .h(px(32.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(6.0))
+              .border_1()
+              .border_color(p.border_normal)
+              .bg(p.surface_base)
+              .on_press(move || on_pair())
+              .child(
+                text("设备配对授权")
+                  .text_size(px(12.5))
+                  .text_color(p.text_primary),
+              ),
+          ),
+      )
+      .child(
+        button()
+          .test_id("e2ee-settings-lock-btn")
+          .w_full()
+          .h(px(32.0))
+          .items_center()
+          .justify_center()
+          .rounded(px(6.0))
+          .border_1()
+          .border_color(p.border_normal)
+          .bg(p.surface_base)
+          .on_press(move || on_lock(ws_id))
+          .child(
+            text("立即锁定此工作区")
+              .text_size(px(12.5))
+              .font_weight(FontWeight::MEDIUM)
+              .text_color(p.danger),
+          ),
+      );
+
+    if let Some(code) = rotated {
+      let c_copy = code.clone();
+      col = col.child(
+        view()
+          .w_full()
+          .p(px(10.0))
+          .rounded(px(8.0))
+          .border_1()
+          .border_color(p.accent)
+          .bg(p.surface_sunken)
+          .gap(px(6.0))
+          .child(
+            text("新恢复码（请立即保存，旧恢复码已失效）：")
+              .text_size(px(12.0))
+              .text_color(p.text_muted),
+          )
+          .child(
+            text(code)
+              .test_id("e2ee-rotated-recovery-display")
+              .text_size(px(12.5))
+              .font_weight(FontWeight::SEMIBOLD)
+              .text_color(p.text_primary),
+          )
+          .child(
+            button()
+              .test_id("e2ee-copy-rotated-btn")
+              .px_3()
+              .h(px(26.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(6.0))
+              .bg(p.accent)
+              .on_press(move || {
+                let txt = c_copy.clone();
+                spawn(async move {
+                  let _ = set_clipboard_text(&txt).await;
+                });
+              })
+              .child(text("复制新恢复码").text_size(px(11.5)).text_color(p.on_primary)),
+          ),
+      );
+    }
+
+    if let Some((msg, is_err)) = feedback {
+      col = col.child(
+        text(msg)
+          .text_size(px(12.0))
+          .text_color(if is_err { p.danger } else { p.accent }),
+      );
+    }
+
+    col
+  }))
+}
+
+// ============================================================================
+// 5. App-Level E2EE Wiring Helpers (keeps `lib.rs` diff minimal)
+// ============================================================================
+
+/// Bundles the root-app callbacks for E2EE workspace creation, unlock, pairing,
+/// rotation, and locking. Works seamlessly against both Cloud API (`CloudConnector`)
+/// and local/offline test vaults.
+pub struct E2eeAppCallbacks {
+  pub settings_hooks: E2eeSettingsHooks,
+  pub on_commit_create: Rc<dyn Fn(CreateE2eeWorkspaceRequest, WorkspaceMasterKey, String)>,
+  pub on_unlock_recovery: Rc<dyn Fn(Uuid, String)>,
+  pub on_start_pairing: Rc<dyn Fn(Uuid)>,
+  pub on_approve_pairing: Rc<dyn Fn(PairingRecord)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_e2ee_app_callbacks(
+  e2ee: E2eeAppState,
+  app_owner: Owner,
+  vault: Rc<mica_client::storage::VaultStore>,
+  cloud_session: crate::cloud_sync::CloudSessionHandles,
+  active_origin: Signal<String>,
+  active_workspace_id: Signal<Uuid>,
+  workspaces: Signal<Vec<crate::WorkspaceEntry>>,
+  is_cloud_signed_in: Signal<bool>,
+  workspace_settings_open: Signal<bool>,
+  on_switch_workspace: Rc<dyn Fn(crate::WorkspaceEntry)>,
+  toast_host: crate::toast::ToastHost,
+  fast_kdf: bool,
+) -> E2eeAppCallbacks {
+  let on_commit_create: Rc<dyn Fn(CreateE2eeWorkspaceRequest, WorkspaceMasterKey, String)> = {
+    let e2 = e2ee.clone();
+    let v = vault.clone();
+    let cs = cloud_session.clone();
+    let sw = on_switch_workspace.clone();
+    let th = toast_host;
+    Rc::new(move |req, wmk, name| {
+      let orig = active_origin.get_untracked();
+      let ws_id = req.workspace_id;
+      let key_info = E2eeWorkspaceKeyInfo {
+        workspace_id: ws_id,
+        encryption_mode: mica_api_types::e2ee::ENCRYPTION_MODE_E2EE_V1.to_string(),
+        key_epoch: 1,
+        kcv_b64: req.kcv_b64.clone(),
+        recovery_wrap_b64: req.recovery_wrap_b64.clone(),
+        recovery_kdf: req.recovery_kdf.clone(),
+        encrypted_name_b64: req.encrypted_name_b64.clone(),
+        allow_web_unlock: req.allow_web_unlock,
+      };
+      let persist = !e2.is_web_client.get_untracked();
+      let _ = e2.key_manager.install_key(&orig, ws_id, 1, wmk, persist);
+      e2.register_encrypted_workspace(E2eeWorkspaceUiMeta {
+        workspace_id: ws_id,
+        key_epoch: 1,
+        allow_web_unlock: req.allow_web_unlock,
+        encrypted_name_b64: req.encrypted_name_b64.clone(),
+        key_info: Some(key_info),
+      });
+
+      let _ = v.save_workspace_name(&orig, ws_id, &name);
+      let entry = crate::WorkspaceEntry {
+        id: ws_id,
+        name: name.clone(),
+        origin: orig.clone(),
+        page_count: Some(0),
+        can_write_documents: true,
+      };
+      let mut all = workspaces.get_untracked();
+      if !all.iter().any(|w| w.id == ws_id) {
+        all.push(entry.clone());
+        workspaces.set(all);
+      }
+      sw(entry);
+      th.show(format!("🔒 已创建端到端加密工作区「{name}」"));
+
+      if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
+        let req_cloud = req.clone();
+        cs.spawn_cloud_op("创建云端加密工作区", move |c| {
+          let req_cloud = req_cloud.clone();
+          async move { c.create_e2ee_workspace(&req_cloud).await.map(|_| ()) }
+        });
+      }
+    })
+  };
+
+  let on_unlock_recovery: Rc<dyn Fn(Uuid, String)> = {
+    let e2 = e2ee.clone();
+    let cs = cloud_session.clone();
+    let th = toast_host;
+    Rc::new(move |ws_id, code_input| {
+      let orig = active_origin.get_untracked();
+      let persist = !e2.is_web_client.get_untracked();
+      if let Some(meta) = e2.workspace_meta(ws_id)
+        && let Some(ki) = meta.key_info
+      {
+        if e2.is_web_client.get_untracked() && !ki.allow_web_unlock {
+          e2.unlock_error
+            .set("此加密工作区已禁止在浏览器中解锁".to_string());
+          return;
+        }
+        match e2
+          .key_manager
+          .unlock_with_recovery_code(&orig, &ki, &code_input, persist)
+        {
+          Ok(ws_name) => {
+            e2.unlock_code_input.set(String::new());
+            e2.unlock_error.set(String::new());
+            e2.bump_rev();
+            th.show(format!("🔓 已解锁工作区「{ws_name}」"));
+          }
+          Err(_) => {
+            e2.unlock_error
+              .set("恢复码错误或校验失败，请检查后重试".to_string());
+          }
+        }
+        return;
+      }
+
+      if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
+        let mut conn = cs.cloud_connector.borrow().clone();
+        let e2_a = e2.clone();
+        let th_a = th;
+        app_owner.run(move || {
+          spawn(async move {
+            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
+              c.get_e2ee_key_info(ws_id).await
+            })
+            .await;
+            match res {
+              Ok((ki, _)) => {
+                match e2_a
+                  .key_manager
+                  .unlock_with_recovery_code(&orig, &ki, &code_input, persist)
+                {
+                  Ok(ws_name) => {
+                    e2_a.unlock_code_input.set(String::new());
+                    e2_a.unlock_error.set(String::new());
+                    e2_a.bump_rev();
+                    th_a.show(format!("🔓 已解锁工作区「{ws_name}」"));
+                  }
+                  Err(_) => e2_a
+                    .unlock_error
+                    .set("恢复码错误或校验失败，请检查后重试".to_string()),
+                }
+              }
+              Err(e) => e2_a.unlock_error.set(format!("获取密钥信息失败：{e}")),
+            }
+          });
+        });
+      }
+    })
+  };
+
+  let on_start_pairing: Rc<dyn Fn(Uuid)> = {
+    let e2 = e2ee.clone();
+    let cs = cloud_session.clone();
+    Rc::new(move |ws_id| {
+      let orig = active_origin.get_untracked();
+      let (session, start_req) = E2eeKeyManager::start_pairing(ws_id);
+      if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
+        let mut conn = cs.cloud_connector.borrow().clone();
+        let e2_a = e2.clone();
+        *e2.active_pairing_session.borrow_mut() = Some(session);
+        app_owner.run(move || {
+          spawn(async move {
+            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
+              let req = start_req.clone();
+              async move { c.start_e2ee_pairing(&req).await }
+            })
+            .await;
+            match res {
+              Ok((resp, _)) => {
+                if let Some(sess) = e2_a.active_pairing_session.borrow().as_ref() {
+                  let sas = E2eeKeyManager::session_sas_code(resp.pairing_id, sess);
+                  e2_a.active_pairing_id.set(Some(resp.pairing_id));
+                  e2_a.active_pairing_sas.set(Some(sas));
+                }
+              }
+              Err(e) => e2_a.unlock_error.set(format!("发起配对失败：{e}")),
+            }
+          });
+        });
+      } else {
+        // Local/offline preview & test path: generate pairing_id + SAS locally.
+        let pid = Uuid::new_v4();
+        let sas = E2eeKeyManager::session_sas_code(pid, &session);
+        let rec = PairingRecord {
+          pairing_id: pid,
+          workspace_id: ws_id,
+          status: "pending".to_string(),
+          new_pk_x25519_b64: start_req.new_pk_x25519_b64,
+          new_pk_mlkem_b64: start_req.new_pk_mlkem_b64,
+          old_pk_x25519_b64: None,
+          ct_kem_b64: None,
+          wrapped_wmk_b64: None,
+          created_at: chrono::Utc::now(),
+          expires_at: chrono::Utc::now() + chrono::Duration::minutes(5),
+        };
+        *e2.active_pairing_session.borrow_mut() = Some(session);
+        e2.active_pairing_id.set(Some(pid));
+        e2.active_pairing_sas.set(Some(sas.clone()));
+        e2.pending_approvals.update(|list| {
+          list.push(PendingPairingItem {
+            record: rec,
+            sas_code: sas,
+          });
+        });
+      }
+    })
+  };
+
+  let on_approve_pairing: Rc<dyn Fn(PairingRecord)> = {
+    let e2 = e2ee.clone();
+    let cs = cloud_session.clone();
+    let th = toast_host;
+    Rc::new(move |rec| {
+      let orig = active_origin.get_untracked();
+      match e2.key_manager.approve_pairing(&orig, &rec) {
+        Ok((approve_req, _sas)) => {
+          e2.pending_approvals
+            .update(|list| list.retain(|i| i.record.pairing_id != rec.pairing_id));
+          e2.approval_status.set("已授权新设备 ✓".to_string());
+          th.show("已批准设备配对授权");
+          if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
+            let pid = rec.pairing_id;
+            let req_c = approve_req.clone();
+            cs.spawn_cloud_op("批准设备配对", move |c| {
+              let req_c = req_c.clone();
+              async move { c.approve_e2ee_pairing(pid, &req_c).await.map(|_| ()) }
+            });
+          }
+        }
+        Err(e) => {
+          e2.approval_status.set(format!("授权失败：{e}"));
+        }
+      }
+    })
+  };
+
+  let settings_hooks = E2eeSettingsHooks {
+    state: e2ee.clone(),
+    active_workspace_id,
+    on_toggle_web_unlock: {
+      let e2 = e2ee.clone();
+      let cs = cloud_session.clone();
+      Rc::new(move |ws_id, allow| {
+        e2.set_local_allow_web_unlock(ws_id, allow);
+        e2.settings_feedback.set(Some((
+          if allow {
+            "已允许在浏览器中解锁（仅内存会话）".to_string()
+          } else {
+            "已禁止在浏览器中解锁此工作区".to_string()
+          },
+          false,
+        )));
+        let orig = active_origin.get_untracked();
+        if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
+          cs.spawn_cloud_op("更新 Web 解锁策略", move |c| async move {
+            c.update_e2ee_workspace(
+              ws_id,
+              &mica_api_types::e2ee::UpdateE2eeWorkspaceRequest {
+                encrypted_name_b64: None,
+                allow_web_unlock: Some(allow),
+                recovery_wrap_b64: None,
+                recovery_kdf: None,
+              },
+            )
+            .await
+            .map(|_| ())
+          });
+        }
+      })
+    },
+    on_rotate_recovery: {
+      let e2 = e2ee.clone();
+      let cs = cloud_session.clone();
+      Rc::new(move |ws_id| {
+        let orig = active_origin.get_untracked();
+        let kdf = if fast_kdf {
+          RecoveryKdfParams::fast_for_test()
+        } else {
+          RecoveryKdfParams::standard()
+        };
+        match e2
+          .key_manager
+          .prepare_rotate_recovery_code(&orig, ws_id, &kdf)
+        {
+          Ok((req, new_code)) => {
+            let formatted = new_code.to_formatted_string();
+            e2.rotated_recovery_code.set(Some(formatted));
+            e2.encrypted_workspaces.update(|m| {
+              if let Some(entry) = m.get_mut(&ws_id)
+                && let Some(ki) = entry.key_info.as_mut()
+              {
+                if let Some(wrap) = &req.recovery_wrap_b64 {
+                  ki.recovery_wrap_b64 = wrap.clone();
+                }
+                if let Some(kdf_v) = &req.recovery_kdf {
+                  ki.recovery_kdf = kdf_v.clone();
+                }
+              }
+            });
+            e2.settings_feedback
+              .set(Some(("恢复码已轮换，旧恢复码已失效".to_string(), false)));
+            if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
+              let req_c = req.clone();
+              cs.spawn_cloud_op("轮换恢复码", move |c| {
+                let req_c = req_c.clone();
+                async move { c.update_e2ee_workspace(ws_id, &req_c).await.map(|_| ()) }
+              });
+            }
+          }
+          Err(e) => {
+            e2.settings_feedback
+              .set(Some((format!("轮换恢复码失败：{e}"), true)));
+          }
+        }
+      })
+    },
+    on_lock_now: {
+      let e2 = e2ee.clone();
+      let th = toast_host;
+      Rc::new(move |ws_id| {
+        let orig = active_origin.get_untracked();
+        e2.lock_workspace(&orig, ws_id);
+        workspace_settings_open.set(false);
+        th.show("🔒 已锁定加密工作区");
+      })
+    },
+    on_open_pairings: {
+      let e2 = e2ee.clone();
+      Rc::new(move || {
+        workspace_settings_open.set(false);
+        e2.approval_status.set(String::new());
+        e2.approval_modal_open.set(true);
+      })
+    },
+  };
+
+  E2eeAppCallbacks {
+    settings_hooks,
+    on_commit_create,
+    on_unlock_recovery,
+    on_start_pairing,
+    on_approve_pairing,
+  }
+}

@@ -24,6 +24,7 @@ mica-api-types = { path = "../../crates/api-types" }
 mica-board = { path = "../../crates/mica-board" }
 mica-client = { path = "../../crates/mica-client" }
 mica-core = { path = "../../crates/mica-core" }
+mica-crypto = { path = "../../crates/mica-crypto" }
 mica-editor = { path = "../../crates/mica-editor" }
 mica-docx = { path = "../../crates/mica-docx" }
 mica-interchange = { path = "../../crates/interchange" }

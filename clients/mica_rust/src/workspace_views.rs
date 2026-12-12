@@ -78,6 +78,7 @@ pub struct WorkspaceSettingsState {
   pub on_remove_member: Rc<dyn Fn(String)>,
   pub on_delete_workspace: Rc<dyn Fn()>,
   pub on_close: Rc<dyn Fn()>,
+  pub e2ee_hooks: Option<crate::e2ee_views::E2eeSettingsHooks>,
 }
 
 /// Binary byte formatting matching Flutter `formatBytesBinary` (`B / KiB / MiB / GiB`).
@@ -193,12 +194,23 @@ pub fn workspace_settings_modal(
                   .child(ws_details_section(st_details, dark_mode))
                   .child(ws_rename_section(st_rename, rename_draft, dark_mode))
                   .child(ws_divider(dark_mode))
-                  .child(ws_members_section(
-                    st_members,
-                    invite_email,
-                    invite_role,
-                    dark_mode,
-                  ))
+                  .child(dynamic(move || {
+                    if let Some(hooks) = st_members.e2ee_hooks.clone()
+                      && hooks
+                        .state
+                        .is_workspace_encrypted(hooks.active_workspace_id.get())
+                    {
+                      return view().w_full().child(
+                        crate::e2ee_views::e2ee_workspace_settings_section(hooks, dark_mode),
+                      );
+                    }
+                    view().w_full().child(ws_members_section(
+                      st_members.clone(),
+                      invite_email,
+                      invite_role,
+                      dark_mode,
+                    ))
+                  }))
                   .child(ws_divider(dark_mode))
                   .child(ws_delete_section(st_del, confirm_delete, dark_mode)),
               ),

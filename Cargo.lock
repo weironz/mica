@@ -2326,6 +2326,7 @@ dependencies = [
  "mica-app-core",
  "mica-board",
  "mica-core",
+ "mica-crypto",
  "mica-infra",
  "mica-interchange",
  "mica-markdown",
@@ -2441,6 +2442,7 @@ dependencies = [
  "mica-api-types",
  "mica-board",
  "mica-core",
+ "mica-crypto",
  "mica-editor",
  "mica-md",
  "mica-plugin-protocol",
@@ -2629,6 +2631,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "mica-core",
+ "mica-crypto",
  "serde",
  "serde_json",
  "thiserror 2.0.18",

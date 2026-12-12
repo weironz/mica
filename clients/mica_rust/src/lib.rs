@@ -38,6 +38,7 @@ pub mod comment_panel;
 mod comments;
 pub mod doc_sync_session;
 pub mod doc_thumb_view;
+pub mod e2ee_views;
 pub mod editor_bridge;
 pub mod editor_header;
 mod editor_keys;
@@ -490,6 +491,20 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       prev_narrow.set(now_narrow);
     });
   }
+
+  // End-to-end encrypted workspace (`e2ee_v1`) state & key manager.
+  // Use in-memory keystore + fast KDF inside integration tests or Web; desktop
+  // production persists to user-private keystore file with 64 MiB Argon2id.
+  let e2ee_fast_kdf = !allow_local && cfg!(test);
+  let e2ee_state = e2ee_views::E2eeAppState::new(if cfg!(test) {
+    mica_client::E2eeKeyManager::in_memory()
+  } else {
+    mica_client::E2eeKeyManager::desktop_default()
+  });
+  let e2ee_state_for_share = e2ee_state.clone();
+  let e2ee_state_for_switcher = e2ee_state.clone();
+  let e2ee_state_for_open_wizard = e2ee_state.clone();
+  let e2ee_state_for_gate = e2ee_state.clone();
 
   // Overlays & modals
   let modals = ModalSignals::new(allow_local);
@@ -3120,6 +3135,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_save_snapshot: on_save_snapshot.clone(),
     on_share: {
       let cc = cloud_connector.clone();
+      let e2_share = e2ee_state_for_share.clone();
       let share_fetch_gen = signal(0u64);
       Rc::new(move || {
         share_error.set(None);
@@ -3127,6 +3143,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         share_enabled.set(false);
         share_token.set(None);
         share_modal_open.set(true);
+        if e2_share.is_workspace_encrypted(active_workspace_id.get_untracked()) {
+          share_loading.set(false);
+          share_error.set(Some(
+            "端到端加密工作区（一期）不支持公开分享，以保护您的数据隐私。".to_string(),
+          ));
+          return;
+        }
         let orig = active_origin.get_untracked();
         if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
           share_loading.set(false);
@@ -3684,6 +3707,23 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       }
     });
   }
+  let e2ee_callbacks = e2ee_views::build_e2ee_app_callbacks(
+    e2ee_state.clone(),
+    app_owner,
+    vault.clone(),
+    cloud_session.clone(),
+    active_origin,
+    active_workspace_id,
+    workspaces,
+    is_cloud_signed_in,
+    workspace_settings_open,
+    on_switch_workspace.clone(),
+    toast_host,
+    e2ee_fast_kdf,
+  );
+  let e2ee_on_unlock_recovery = e2ee_callbacks.on_unlock_recovery.clone();
+  let e2ee_on_start_pairing = e2ee_callbacks.on_start_pairing.clone();
+
   let ws_settings_state = WorkspaceSettingsState {
     open: workspace_settings_open,
     workspace_id: ws_settings_id_sig,
@@ -3820,29 +3860,38 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       })
     },
     on_close: Rc::new(move || workspace_settings_open.set(false)),
+    e2ee_hooks: Some(e2ee_callbacks.settings_hooks.clone()),
   };
 
   // Workspace switcher 320px popover items & callbacks
   let ws_switcher_items: Signal<Vec<WorkspaceSwitcherItem>> = signal(Vec::new());
   {
     let tree_ref = tree.clone();
+    let e2_sw = e2ee_state_for_switcher.clone();
     effect(move || {
       let _rev = tree_rev.get();
+      let _e2_rev = e2_sw.unlock_rev.get();
       let list = workspaces.get();
       let cur_id = active_workspace_id.get();
       let cur_pages = tree_ref.borrow().count_live_pages();
       ws_switcher_items.set(
         list
           .into_iter()
-          .map(|w| WorkspaceSwitcherItem {
-            id: w.id,
-            name: w.name,
-            is_local: !cloud_sync::is_cloud_origin(&w.origin),
-            page_count: if w.id == cur_id {
-              cur_pages
-            } else {
-              w.page_count.unwrap_or(0)
-            },
+          .map(|w| {
+            let is_encrypted = e2_sw.is_workspace_encrypted(w.id);
+            let is_locked = e2_sw.is_workspace_locked(&w.origin, w.id);
+            WorkspaceSwitcherItem {
+              id: w.id,
+              name: w.name,
+              is_local: !cloud_sync::is_cloud_origin(&w.origin),
+              page_count: if w.id == cur_id {
+                cur_pages
+              } else {
+                w.page_count.unwrap_or(0)
+              },
+              is_encrypted,
+              is_locked,
+            }
           })
           .collect(),
       );
@@ -3858,6 +3907,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     workspace_menu_open,
     is_cloud_signed_in,
     on_switch_workspace: on_switch_workspace.clone(),
+    on_open_create_e2ee: {
+      let e2 = e2ee_state_for_open_wizard.clone();
+      Rc::new(move || e2.open_create_wizard())
+    },
     export_workspace_zip: export_workspace_zip.clone(),
     on_import_files_picker: on_import_files_picker.clone(),
     on_import_folder_picker: on_import_folder_picker.clone(),
@@ -4033,6 +4086,29 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                           })),
                         "展开侧边栏",
                       ))
+                  },
+                ))
+                .child(when(
+                  {
+                    let e2 = e2ee_state_for_gate.clone();
+                    move || e2.is_workspace_locked(&active_origin.get(), active_workspace_id.get())
+                  },
+                  {
+                    let e2 = e2ee_state_for_gate.clone();
+                    let on_unlock = e2ee_on_unlock_recovery.clone();
+                    let on_pair = e2ee_on_start_pairing.clone();
+                    move || {
+                      let ws_id = active_workspace_id.get_untracked();
+                      view().absolute().inset_0().z_index(12).child(
+                        e2ee_views::e2ee_locked_gate_pane(
+                          e2.clone(),
+                          ws_id,
+                          dark_mode,
+                          on_unlock.clone(),
+                          on_pair.clone(),
+                        ),
+                      )
+                    }
                   },
                 ))
                 .child(when(
@@ -4315,6 +4391,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       on_switch_workspace,
       on_rename_view,
       on_set_icon,
+      e2ee_state,
+      e2ee_fast_kdf,
+      on_commit_create_e2ee: e2ee_callbacks.on_commit_create,
+      on_approve_e2ee_pairing: e2ee_callbacks.on_approve_pairing,
     },
   )
 }

@@ -521,6 +521,7 @@ pub(crate) struct WsSwitcherCtx {
   pub(crate) workspace_menu_open: Signal<bool>,
   pub(crate) is_cloud_signed_in: Signal<bool>,
   pub(crate) on_switch_workspace: Rc<dyn Fn(WorkspaceEntry)>,
+  pub(crate) on_open_create_e2ee: Rc<dyn Fn()>,
   pub(crate) export_workspace_zip: Rc<dyn Fn(Option<Uuid>, ArchiveExportFormat)>,
   pub(crate) on_import_files_picker: Rc<dyn Fn(Option<Uuid>)>,
   pub(crate) on_import_folder_picker: Rc<dyn Fn(Option<Uuid>)>,
@@ -538,6 +539,7 @@ pub(crate) fn build_ws_switcher_callbacks(ctx: WsSwitcherCtx) -> Rc<WorkspaceSwi
     workspace_menu_open,
     is_cloud_signed_in,
     on_switch_workspace,
+    on_open_create_e2ee,
     export_workspace_zip,
     on_import_files_picker,
     on_import_folder_picker,
@@ -580,6 +582,7 @@ pub(crate) fn build_ws_switcher_callbacks(ctx: WsSwitcherCtx) -> Rc<WorkspaceSwi
         sw(entry);
       })
     },
+    on_open_create_e2ee,
     on_rename: {
       let v = vault.clone();
       let cs = cloud_session.clone();
