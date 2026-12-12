@@ -1267,7 +1267,7 @@ fn looks_like_image_url(url: &str) -> bool {
     .any(|ext| path.ends_with(ext))
 }
 
-fn find_block_index_by_id(bridge: &MicaDocumentBridge, block_id: &str) -> Option<usize> {
+pub(crate) fn find_block_index_by_id(bridge: &MicaDocumentBridge, block_id: &str) -> Option<usize> {
   let count = bridge.block_len();
   (0..count).find(|&i| bridge.block_at(i).is_some_and(|b| b.id == block_id))
 }
@@ -1506,6 +1506,8 @@ pub fn render_image_block_view(
     let uri_zoom = display_uri.clone();
     let uri_cache = display_uri.clone();
     let alt_zoom = caption_text.clone();
+    let bid_zoom = block_id.clone();
+    let res_zoom = resolved.clone();
     let sizes_cache = img_ctx.natural_sizes.clone();
     let br_click = bridge.clone();
     let fail_host = external_host.clone();
@@ -1539,6 +1541,8 @@ pub fn render_image_block_view(
             url: uri_zoom.clone(),
             alt: alt_zoom.clone(),
             natural_size: natural_size.get_untracked(),
+            block_id: Some(bid_zoom.clone()),
+            resolved: Some(Box::new(res_zoom.clone())),
           }));
         }
       })
@@ -1624,6 +1628,8 @@ pub fn render_image_block_view(
 
   let url_expand = display_uri.clone();
   let alt_expand = caption_text.clone();
+  let bid_expand = block_id.clone();
+  let res_expand = resolved.clone();
   let resolved_copy = resolved.clone();
   let ctx_copy = img_ctx.clone();
   let br_align = bridge.clone();
@@ -1722,9 +1728,13 @@ pub fn render_image_block_view(
             .child(when(move || has_zoom_url, {
               let u2 = url_expand.clone();
               let a2 = alt_expand.clone();
+              let bid2 = bid_expand.clone();
+              let res2 = res_expand.clone();
               move || {
                 let u3 = u2.clone();
                 let a3 = a2.clone();
+                let bid3 = bid2.clone();
+                let res3 = res2.clone();
                 with_tooltip(
                   img_toolbar_icon_btn(
                     "image-zoom-btn",
@@ -1737,6 +1747,8 @@ pub fn render_image_block_view(
                         url: u3.clone(),
                         alt: a3.clone(),
                         natural_size: natural_size.get_untracked(),
+                        block_id: Some(bid3.clone()),
+                        resolved: Some(Box::new(res3.clone())),
                       }));
                     },
                   ),
@@ -2065,6 +2077,8 @@ pub fn render_image_context_menu_overlay(
       if !display_uri.is_empty() {
         let u = display_uri.clone();
         let a = caption_cur.clone();
+        let bid_fs = bid.clone();
+        let res_fs = state.resolved.clone();
         let sizes = ctx_o.natural_sizes.clone();
         menu = menu.child(ctx_menu_row(
           "img-menu-fullscreen",
@@ -2078,6 +2092,8 @@ pub fn render_image_context_menu_overlay(
               url: u.clone(),
               alt: a.clone(),
               natural_size: nat,
+              block_id: Some(bid_fs.clone()),
+              resolved: Some(Box::new(res_fs.clone())),
             }));
           },
         ));

@@ -496,6 +496,14 @@ pub fn check_sm(color: &str) -> Svg {
   stroked(14.0, color, r##"<path d="M4.5 10.2L8.2 13.8L15.5 6.2"/>"##)
 }
 
+pub fn download_icon(color: &str) -> Svg {
+  stroked(
+    16.0,
+    color,
+    r##"<path d="M10 3.5V12.5M6.8 9.4L10 12.6L13.2 9.4M4 13.5V15.2C4 15.9 4.6 16.5 5.3 16.5H14.7C15.4 16.5 16 15.9 16 15.2V13.5"/>"##,
+  )
+}
+
 #[cfg(test)]
 mod tests {
   /// The browser tab icon has to exist before the wasm app does, so it is a

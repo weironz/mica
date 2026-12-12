@@ -339,11 +339,60 @@ fn regression_image_compact_hover_toolbar_and_frameless_lightbox() {
   app.press("id:lightbox-zoom-reset").unwrap();
   app.wait_for("100%").unwrap();
 
+  // Bottom dock also exposes download, copy, and delete quick action buttons.
+  app.wait_for("id:lightbox-bottom-bar").unwrap();
+  app.wait_for("id:lightbox-download-btn").unwrap();
+  app.wait_for("id:lightbox-copy-btn").unwrap();
+  app.wait_for("id:lightbox-delete-btn").unwrap();
+
   app.press("id:lightbox-close-btn").unwrap();
   app
     .wait_for_gone(
       "id:mica-lightbox-modal",
       std::time::Duration::from_millis(600),
     )
+    .unwrap();
+
+  // In reading mode, download & copy remain available while delete is hidden.
+  app.press("id:ed-more").unwrap();
+  app.wait_for("id:page-menu-reading-mode").unwrap();
+  app.press("id:page-menu-reading-mode").unwrap();
+  app.settle();
+
+  app.hover("id:image-card").unwrap();
+  app.wait_for("id:image-zoom-btn").unwrap();
+  app.press("id:image-zoom-btn").unwrap();
+  app.wait_for("id:mica-lightbox-modal").unwrap();
+  app.wait_for("id:lightbox-download-btn").unwrap();
+  app.wait_for("id:lightbox-copy-btn").unwrap();
+  assert!(
+    !app.shows("id:lightbox-delete-btn"),
+    "lightbox-delete-btn must stay hidden in reading mode"
+  );
+  app.press("id:lightbox-close-btn").unwrap();
+  app
+    .wait_for_gone(
+      "id:mica-lightbox-modal",
+      std::time::Duration::from_millis(600),
+    )
+    .unwrap();
+
+  // Exit reading mode, re-open lightbox, and delete the image block directly from the dock.
+  app.press("id:exit-reading-mode").unwrap();
+  app.settle();
+
+  app.hover("id:image-card").unwrap();
+  app.wait_for("id:image-zoom-btn").unwrap();
+  app.press("id:image-zoom-btn").unwrap();
+  app.wait_for("id:lightbox-delete-btn").unwrap();
+  app.press("id:lightbox-delete-btn").unwrap();
+  app
+    .wait_for_gone(
+      "id:mica-lightbox-modal",
+      std::time::Duration::from_millis(600),
+    )
+    .unwrap();
+  app
+    .wait_for_gone("id:image-card", std::time::Duration::from_millis(600))
     .unwrap();
 }

@@ -203,6 +203,8 @@ pub enum LightboxContent {
     url: String,
     alt: String,
     natural_size: Option<(f32, f32)>,
+    block_id: Option<String>,
+    resolved: Option<Box<crate::image_blocks::ResolvedImage>>,
   },
 }
 
@@ -2078,6 +2080,8 @@ pub(crate) fn compute_image_lightbox_fit(
 pub fn render_lightbox_modal(
   lightbox: Signal<Option<LightboxContent>>,
   bridge: Rc<MicaDocumentBridge>,
+  image_ctx: crate::image_blocks::ImageContext,
+  reading_mode: Signal<bool>,
   dark_mode: Signal<bool>,
 ) -> impl IntoElement {
   let zoom = signal(1.0_f32);
@@ -2091,12 +2095,14 @@ pub fn render_lightbox_modal(
 
   when(move || lightbox.get().is_some(), {
     let br = bridge.clone();
+    let img_ctx_root = image_ctx.clone();
     let gesture_root = gesture.clone();
     move || {
       let Some(content) = lightbox.get() else {
         return view().into_element();
       };
       let br_s = br.clone();
+      let img_ctx = img_ctx_root.clone();
       let is_image = matches!(content, LightboxContent::Image { .. });
       let is_math = matches!(content, LightboxContent::Math { .. });
       let base_size = signal((780.0_f32, 500.0_f32));
@@ -2301,8 +2307,12 @@ pub fn render_lightbox_modal(
           url,
           alt,
           natural_size,
+          block_id,
+          resolved,
         } => {
           let raw_natural = signal(natural_size);
+          let copied_flash = signal(false);
+          let copied_gen = signal(0u64);
           let fit_now = compute_image_lightbox_fit(natural_size, canvas_size.get_untracked());
           base_size.set(fit_now);
           let on_fit_resize: Rc<dyn Fn((f32, f32))> = Rc::new(move |vp| {
@@ -2330,8 +2340,180 @@ pub fn render_lightbox_modal(
 
           let reset_fn = gesture_reset.clone();
           let close_btn_fn = close_dialog.clone();
+          let close_after_del = close_dialog.clone();
           let alt_cap = alt.clone();
           let has_alt = !alt.trim().is_empty();
+
+          let mut dock = view()
+            .test_id("lightbox-bottom-bar")
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded(px(12.0))
+            .border_curve(BorderCurve::Continuous)
+            .bg(rgba(0x1E20_24D8))
+            .border_1()
+            .border_color(rgba(0xFFFF_FF24))
+            .shadow_md()
+            .child(
+              button()
+                .test_id("lightbox-zoom-out")
+                .accessibility_label("缩小")
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(8.0))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(rgba(0xFFFF_FF22)))
+                .on_press(move || apply_zoom(zoom.get_untracked() / 1.25))
+                .child(text("−").text_size(px(13.0)).text_color(rgba(0xF4F4_F5FF))),
+            )
+            .child(
+              text(move || format!("{}%", (zoom.get() * 100.0).round() as i32))
+                .px_2()
+                .text_size(px(12.0))
+                .text_color(rgba(0xE4E4_E7FF)),
+            )
+            .child(
+              button()
+                .test_id("lightbox-zoom-in")
+                .accessibility_label("放大")
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(8.0))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(rgba(0xFFFF_FF22)))
+                .on_press(move || apply_zoom(zoom.get_untracked() * 1.25))
+                .child(text("+").text_size(px(13.0)).text_color(rgba(0xF4F4_F5FF))),
+            )
+            .child(
+              button()
+                .test_id("lightbox-zoom-reset")
+                .px_2()
+                .h(px(28.0))
+                .items_center()
+                .justify_center()
+                .rounded(px(8.0))
+                .hover(|s| s.bg(rgba(0xFFFF_FF22)))
+                .on_press(move || {
+                  zoom.set(1.0);
+                  pan.set((0.0, 0.0));
+                  reset_fn.borrow_mut().reset();
+                })
+                .child(
+                  text("重置")
+                    .text_size(px(11.5))
+                    .text_color(rgba(0xF4F4_F5FF)),
+                ),
+            );
+
+          if let Some(res) = resolved {
+            let res = *res;
+            let res_dl = res.clone();
+            let ctx_dl = img_ctx.clone();
+            let res_cp = res;
+            let ctx_cp = img_ctx.clone();
+            dock = dock
+              .child(view().w(px(1.0)).h(px(16.0)).mx_1().bg(rgba(0xFFFF_FF28)))
+              .child(crate::tooltip::with_tooltip(
+                button()
+                  .test_id("lightbox-download-btn")
+                  .accessibility_label("下载图片")
+                  .w(px(30.0))
+                  .h(px(28.0))
+                  .rounded(px(8.0))
+                  .items_center()
+                  .justify_center()
+                  .hover(|s| s.bg(rgba(0xFFFF_FF22)))
+                  .on_press(move || {
+                    crate::tooltip::hide_tooltip();
+                    crate::image_blocks::download_image_block(res_dl.clone(), ctx_dl.clone());
+                  })
+                  .child(mica_icons::download_icon("#F4F4F5")),
+                "下载图片",
+              ))
+              .child(crate::tooltip::with_tooltip(
+                button()
+                  .test_id("lightbox-copy-btn")
+                  .accessibility_label("复制图片")
+                  .w(px(30.0))
+                  .h(px(28.0))
+                  .rounded(px(8.0))
+                  .items_center()
+                  .justify_center()
+                  .hover(|s| s.bg(rgba(0xFFFF_FF22)))
+                  .on_press(move || {
+                    crate::tooltip::hide_tooltip();
+                    crate::image_blocks::copy_image_from_user_action(
+                      res_cp.clone(),
+                      ctx_cp.clone(),
+                    );
+                    let next_gen = copied_gen.get_untracked().wrapping_add(1);
+                    copied_gen.set(next_gen);
+                    copied_flash.set(true);
+                    drop(nsh_core::element::set_timeout(
+                      std::time::Duration::from_millis(1400),
+                      move || {
+                        if copied_gen.get_untracked() == next_gen {
+                          copied_flash.set(false);
+                        }
+                      },
+                    ));
+                  })
+                  .child(dynamic(move || {
+                    if copied_flash.get() {
+                      mica_icons::check_sm("#4ADE80")
+                    } else {
+                      mica_icons::copy_icon("#F4F4F5")
+                    }
+                  })),
+                "复制图片",
+              ));
+          }
+
+          if let Some(bid) = block_id {
+            let br_del = br_s.clone();
+            dock = dock.child(when(move || !reading_mode.get(), {
+              let bid_c = bid.clone();
+              let br_c = br_del.clone();
+              let close_c = close_after_del.clone();
+              move || {
+                let bid_d = bid_c.clone();
+                let br_d = br_c.clone();
+                let close_d = close_c.clone();
+                view()
+                  .flex_row()
+                  .items_center()
+                  .gap_1()
+                  .child(view().w(px(1.0)).h(px(16.0)).mx_1().bg(rgba(0xFFFF_FF28)))
+                  .child(crate::tooltip::with_tooltip(
+                    button()
+                      .test_id("lightbox-delete-btn")
+                      .accessibility_label("删除图片")
+                      .w(px(30.0))
+                      .h(px(28.0))
+                      .rounded(px(8.0))
+                      .items_center()
+                      .justify_center()
+                      .hover(|s| s.bg(rgba(0xEF44_4433)))
+                      .on_press(move || {
+                        crate::tooltip::hide_tooltip();
+                        if let Some(idx) =
+                          crate::image_blocks::find_block_index_by_id(&br_d, &bid_d)
+                        {
+                          br_d.delete_block_at(idx);
+                        }
+                        close_d();
+                      })
+                      .child(mica_icons::trash_icon("#F87171")),
+                    "删除图片",
+                  ))
+              }
+            }));
+          }
 
           view()
             .test_id("mica-lightbox-modal")
@@ -2391,70 +2573,7 @@ pub fn render_lightbox_modal(
                       )
                   }
                 }))
-                .child(
-                  view()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(999.0))
-                    .bg(rgba(0x1E20_24CC))
-                    .border_1()
-                    .border_color(rgba(0xFFFF_FF24))
-                    .shadow_sm()
-                    .child(
-                      button()
-                        .test_id("lightbox-zoom-out")
-                        .accessibility_label("缩小")
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded(px(13.0))
-                        .items_center()
-                        .justify_center()
-                        .hover(|s| s.bg(rgba(0xFFFF_FF22)))
-                        .on_press(move || apply_zoom(zoom.get_untracked() / 1.25))
-                        .child(text("−").text_size(px(13.0)).text_color(rgba(0xF4F4_F5FF))),
-                    )
-                    .child(
-                      text(move || format!("{}%", (zoom.get() * 100.0).round() as i32))
-                        .px_2()
-                        .text_size(px(12.0))
-                        .text_color(rgba(0xE4E4_E7FF)),
-                    )
-                    .child(
-                      button()
-                        .test_id("lightbox-zoom-in")
-                        .accessibility_label("放大")
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded(px(13.0))
-                        .items_center()
-                        .justify_center()
-                        .hover(|s| s.bg(rgba(0xFFFF_FF22)))
-                        .on_press(move || apply_zoom(zoom.get_untracked() * 1.25))
-                        .child(text("+").text_size(px(13.0)).text_color(rgba(0xF4F4_F5FF))),
-                    )
-                    .child(view().w(px(1.0)).h(px(14.0)).mx_1().bg(rgba(0xFFFF_FF26)))
-                    .child(
-                      button()
-                        .test_id("lightbox-zoom-reset")
-                        .px_2()
-                        .py_1()
-                        .rounded(px(999.0))
-                        .hover(|s| s.bg(rgba(0xFFFF_FF22)))
-                        .on_press(move || {
-                          zoom.set(1.0);
-                          pan.set((0.0, 0.0));
-                          reset_fn.borrow_mut().reset();
-                        })
-                        .child(
-                          text("重置")
-                            .text_size(px(11.5))
-                            .text_color(rgba(0xF4F4_F5FF)),
-                        ),
-                    ),
-                ),
+                .child(dock),
             )
             .into_element()
         }

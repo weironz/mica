@@ -2216,6 +2216,8 @@ pub fn editor_view(
     .child(render_lightbox_modal(
       lightbox,
       b_lightbox.clone(),
+      header.image_ctx.clone(),
+      reading_mode,
       dark_mode,
     ))
     .child(commands.overlay(b_lightbox.clone(), dark_mode))
