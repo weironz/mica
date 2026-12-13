@@ -169,6 +169,22 @@ pub(crate) fn build_palette_entries(
       run: cb.on_toggle_split.clone(),
     },
     PaletteAction {
+      id: "cmd-reading-mode".into(),
+      group: "命令",
+      icon: "📖",
+      title: "切换阅读模式（专注只读浏览）".into(),
+      subtitle: "锁定页面防止误触编辑，隐藏编辑工具栏".into(),
+      shortcut: "Ctrl+Alt+R",
+      run: {
+        let reading_ctx = use_context::<crate::editor_view::ReadingModeSignal>();
+        Rc::new(move || {
+          if let Some(crate::editor_view::ReadingModeSignal(sig)) = reading_ctx {
+            sig.update(|locked| *locked = !*locked);
+          }
+        })
+      },
+    },
+    PaletteAction {
       id: "cmd-new-window".into(),
       group: "命令",
       icon: "↗",

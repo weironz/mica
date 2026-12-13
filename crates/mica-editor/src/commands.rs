@@ -273,6 +273,14 @@ pub enum EditorCommand {
   /// content moves down (or collapse onto the sole empty paragraph on a blank
   /// document). Used when pressing Enter in the page title.
   PrependEmptyParagraph,
+  /// Prepend a plain, unformatted paragraph carrying `text` at block index 0
+  /// and focus `(0, 0)` (reusing a sole empty paragraph on a blank document).
+  /// Used when pressing Enter in the middle of the page title to push trailing
+  /// title text into body line 1.
+  PrependParagraphWithText { text: String },
+  /// Consume the leading visual line of block 0 after its plain text has been
+  /// merged onto the end of the page title via Backspace at `(0, 0)`.
+  ConsumeLeadingTextForTitle,
   /// Insert a paragraph directly after this block and move the caret into it.
   InsertEmptyParagraphAfter { block_index: usize },
   /// Explicitly close any open typing-coalescing history batch (e.g. on 400ms timer).

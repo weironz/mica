@@ -739,9 +739,16 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       p.on_select_doc,
       p.on_save_secondary_md,
     ))
-    // 12. Global dark-pill hover tooltip, unified toast, and zoom badge overlays
+    // 12. Global dark-pill hover tooltip, unified toast, import progress HUD, and zoom badge overlays
     .child(tooltip::tooltip_overlay(p.tooltip_host, dark_mode))
     .child(toast::toast_overlay(p.toast_host, dark_mode))
+    .child(dynamic(move || {
+      if let Some(st) = use_context::<crate::import_progress::ImportProgressState>() {
+        crate::import_progress::import_progress_overlay(st, dark_mode).into_element()
+      } else {
+        view().into_element()
+      }
+    }))
     .child(zoom_controller::zoom_badge_overlay(&p.zoom_ctrl, dark_mode))
 }
 

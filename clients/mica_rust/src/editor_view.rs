@@ -74,6 +74,11 @@ const TRANSPARENT_RGBA: Rgba = Rgba {
 #[derive(Clone, Copy)]
 pub struct FocusTitleSignal(pub Signal<u64>);
 
+/// Ambient reactive flag for global Reading Mode (read-only distraction-free view),
+/// shared cleanly with app shortcuts, the View menu, and the Command Palette.
+#[derive(Clone, Copy)]
+pub struct ReadingModeSignal(pub Signal<bool>);
+
 /// Hidden native IME sink buffer tracker (mirrors NSH's battle-tested sink state).
 #[derive(Default)]
 pub(crate) struct ImeSinkState {
@@ -153,6 +158,7 @@ pub fn editor_view(
   let sink_ref = element_ref();
   let paper_ref = element_ref();
   let title_ref = element_ref();
+  let title_selection: Signal<Option<(u32, u32)>> = signal(None);
   let title_drag = crate::page_title_selection::TitleFieldDrag::new(title_text, title_ref);
   let title_drag_anchor = title_drag.anchor;
   let editor_focused = signal(false);
@@ -763,6 +769,8 @@ pub fn editor_view(
   // title input, code block editor, table cell, find bar, search, or whiteboard!).
   let show_page_title_key = header.show_page_title;
   let page_title_key = header.page_title;
+  let on_rename_title_key = header.on_rename_title.clone();
+  let on_rename_title_sink = header.on_rename_title.clone();
   let img_ctx_key = header.image_ctx.clone();
   {
     let b_keys = bridge.clone();
@@ -771,6 +779,7 @@ pub fn editor_view(
     let on_ai_k = on_inline_ai_key.clone();
     let on_img_k = on_insert_image_key.clone();
     let img_ctx_k = img_ctx_key.clone();
+    let rename_k = on_rename_title_key.clone();
     effect(move || {
       if !editor_focused.get()
         || focused_code_block.get().is_some()
@@ -888,6 +897,7 @@ pub fn editor_view(
         let ai_k = on_ai_k.clone();
         let img_k = on_img_k.clone();
         let img_ctx_k2 = img_ctx_k.clone();
+        let rename_k2 = rename_k.clone();
         on_key_with(
           "mod+k",
           KeyOptions {
@@ -915,6 +925,8 @@ pub fn editor_view(
               &img_ctx_k2,
               show_page_title_key,
               page_title_key,
+              &rename_k2,
+              title_selection,
               title_ref,
               sink_ref,
               editor_focused,
@@ -929,6 +941,7 @@ pub fn editor_view(
         let ai_cb = on_ai_k.clone();
         let img_cb = on_img_k.clone();
         let img_ctx_c = img_ctx_k.clone();
+        let rename_c = rename_k.clone();
         on_key_with(
           stroke,
           KeyOptions {
@@ -962,6 +975,8 @@ pub fn editor_view(
               &img_ctx_c,
               show_page_title_key,
               page_title_key,
+              &rename_c,
+              title_selection,
               title_ref,
               sink_ref,
               editor_focused,
@@ -1880,6 +1895,8 @@ pub fn editor_view(
                     &br_key_press,
                     show_page_title,
                     page_title_key,
+                    &on_rename_title_sink,
+                    title_selection,
                     title_ref,
                     sink_ref,
                     editor_focused,
@@ -1997,6 +2014,7 @@ pub fn editor_view(
                       let h_foc = h_title_v.on_title_focus_change.clone();
                       let h_blur = h_title_v.on_title_focus_change.clone();
                       let h_sub = h_title_v.on_title_focus_change.clone();
+                      let h_sub_rename = h_chg.clone();
                       let b_enter = b_title_e.clone();
                       let b_tf = br_title_focus.clone();
                       let m_tc = m_title_clear.clone();
@@ -2012,6 +2030,9 @@ pub fn editor_view(
                             .on_press_down(move |e: &PressEvent| {
                               if !last_pointer_is_touch.get_untracked() {
                                 title_drag.press(e.position.x.0, drag_anchor);
+                                if let Some(off) = title_drag.anchor.get_untracked() {
+                                  title_selection.set(Some((off, off)));
+                                }
                               }
                             })
                             .element_ref(&title_ref)
@@ -2026,6 +2047,9 @@ pub fn editor_view(
                             .text_color(move || palette(dark_mode.get()).text_primary)
                             .bg(move || palette(dark_mode.get()).surface_base)
                             .value(move || page_title_input_value(&h_val.page_title.get()))
+                            .on_selection_change(move |sel: &Selection| {
+                              title_selection.set(Some((sel.start, sel.end)));
+                            })
                             .on_focus(move || {
                               if let Some(cb) = &h_foc {
                                 cb(true);
@@ -2048,15 +2072,27 @@ pub fn editor_view(
                                 (h_chg.on_rename_title)(v.to_owned());
                               }
                             })
-                            .on_submit(move |_: &str| {
+                            .on_submit(move |submitted: &str| {
                               if reading_mode.get_untracked() {
                                 return;
                               }
+                              let (before, after) = crate::editor_keys::split_title_at_selection(
+                                submitted,
+                                title_selection.get_untracked(),
+                              );
+                              if before != submitted {
+                                (h_sub_rename.on_rename_title)(before);
+                              }
+                              title_selection.set(None);
                               if let Some(cb) = &h_sub {
                                 cb(false);
                               }
                               suppress_next_enter.set(true);
-                              b_enter.prepend_empty_paragraph_and_focus();
+                              if !after.is_empty() {
+                                b_enter.prepend_plain_paragraph_and_focus(after);
+                              } else {
+                                b_enter.prepend_empty_paragraph_and_focus();
+                              }
                               spawn(async move {
                                 timer(Duration::from_millis(0)).await;
                                 suppress_next_enter.set(false);
@@ -2394,5 +2430,46 @@ mod tests {
     }
     assert!(!is_default_untitled_title("纯Rust架构设计"));
     assert_eq!(page_title_input_value("纯Rust架构设计 "), "纯Rust架构设计 ");
+  }
+
+  #[test]
+  fn title_split_and_leading_line_merge_handle_cjk_emoji_and_multiline() {
+    use crate::editor_keys::{leading_line_for_title_merge, split_title_at_selection};
+
+    assert_eq!(
+      split_title_at_selection("项目计划书", Some((2, 2))),
+      ("项目".into(), "计划书".into())
+    );
+    assert_eq!(
+      split_title_at_selection("项目计划书", Some((0, 0))),
+      ("".into(), "项目计划书".into())
+    );
+    assert_eq!(
+      split_title_at_selection("项目计划书", Some((5, 5))),
+      ("项目计划书".into(), "".into())
+    );
+    assert_eq!(
+      split_title_at_selection("项目计划书", None),
+      ("项目计划书".into(), "".into())
+    );
+    assert_eq!(
+      split_title_at_selection("前[删掉]后", Some((1, 5))),
+      ("前".into(), "后".into())
+    );
+    // Emoji uses 2 UTF-16 code units.
+    assert_eq!(
+      split_title_at_selection("🚀发布说明", Some((2, 2))),
+      ("🚀".into(), "发布说明".into())
+    );
+
+    assert_eq!(
+      leading_line_for_title_merge("第一行内容"),
+      Some("第一行内容")
+    );
+    assert_eq!(leading_line_for_title_merge("首行\\\n次行"), Some("首行"));
+    assert_eq!(leading_line_for_title_merge("首行\n次行"), Some("首行"));
+    assert_eq!(leading_line_for_title_merge(""), Some(""));
+    assert_eq!(leading_line_for_title_merge("\n保留正文"), None);
+    assert_eq!(leading_line_for_title_merge("\\\n保留正文"), None);
   }
 }

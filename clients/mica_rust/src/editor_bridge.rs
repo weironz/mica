@@ -1582,6 +1582,13 @@ impl MicaDocumentBridge {
     self.request_focus();
   }
 
+  /// Prepend a plain unformatted paragraph carrying `text` as body line 1 and
+  /// focus `(0, 0)` (used when pressing Enter inside the page title).
+  pub fn prepend_plain_paragraph_and_focus(&self, text: String) {
+    self.dispatch(EditorCommand::PrependParagraphWithText { text });
+    self.request_focus();
+  }
+
   /// Compatibility alias for `lib.rs` / `right_sidebar.rs` outline jump (`pos == block_index`).
   pub fn focus_pos(&self, block_index: usize) {
     self.focus_block(block_index, 0);

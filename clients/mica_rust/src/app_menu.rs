@@ -334,6 +334,30 @@ fn view_submenu(
       dark_mode,
       cb.on_toggle_right_panel,
     ))
+    .child(dynamic(move || {
+      if let Some(crate::editor_view::ReadingModeSignal(reading_mode)) =
+        use_context::<crate::editor_view::ReadingModeSignal>()
+      {
+        menu_check_row(
+          "app-menu-reading-mode",
+          "切换阅读模式",
+          move || {
+            if reading_mode.get() {
+              "退出阅读模式"
+            } else {
+              "进入阅读模式"
+            }
+          },
+          reading_mode,
+          open,
+          dark_mode,
+          Rc::new(move || reading_mode.update(|locked| *locked = !*locked)),
+        )
+        .into_element()
+      } else {
+        view().into_element()
+      }
+    }))
 }
 
 fn history_submenu(

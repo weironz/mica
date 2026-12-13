@@ -3020,126 +3020,218 @@ impl CloudSessionHandles {
   }
 
   /// Import a batch of parsed pages (and any nested folder paths) directly into
-  /// the active cloud workspace via the server API, then refresh the tree.
+  /// the active cloud workspace via the server API, reporting live progress and
+  /// honoring cooperative cancellation.
   pub(crate) fn import_cloud_pages(
     &self,
     origin: String,
     ws_id: Uuid,
     base_parent: Option<Uuid>,
     specs: Vec<crate::transfer::ImportedPageSpec>,
+    progress: Option<(crate::import_progress::ImportProgressState, u64, String)>,
   ) {
     if specs.is_empty()
       || !is_cloud_origin(&origin)
       || !self.is_cloud_signed_in.get_untracked()
       || ws_id.is_nil()
     {
+      if let Some((prog, gen_id, label)) = progress {
+        prog.finish(gen_id, label, 0, 0, false, Some(self.app_owner));
+      }
       return;
     }
     let total = specs.len();
+    if let Some((ref prog, gen_id, ref label)) = progress {
+      prog.start_importing(gen_id, label.clone(), total);
+    }
     self
       .cloud_status
       .set(format!("正在导入 {total} 篇页面到云端…"));
     let mut conn = self.cloud_connector.borrow().clone();
     let h = self.clone();
     self.spawn_on_app(async move {
-      let res = async {
-        let mut folder_cache: HashMap<(Option<Uuid>, String), Uuid> = HashMap::new();
-        let mut created_views: Vec<View> = Vec::new();
-        let mut created_docs: Vec<(Uuid, String, String)> = Vec::new();
+      let mut folder_cache: HashMap<(Option<Uuid>, String), Uuid> = HashMap::new();
+      let mut created_views: Vec<View> = Vec::new();
+      let mut created_docs: Vec<(Uuid, String, String)> = Vec::new();
+      let mut failed_count = 0usize;
+      let mut last_err: Option<String> = None;
+      let mut cancelled = false;
+      let mut processed = 0usize;
 
-        for spec in specs {
-          let mut parent = base_parent;
-          for seg in spec.folder_path {
-            let seg_trim = seg.trim().to_string();
-            if seg_trim.is_empty() {
-              continue;
-            }
-            let key = (parent, seg_trim.clone());
-            let fid = if let Some(&existing) = folder_cache.get(&key) {
-              existing
-            } else {
-              let seg_c = seg_trim.clone();
-              let (mut fview, _) = with_auto_refresh(&mut conn, move |c| {
-                let s = seg_c.clone();
-                async move { c.create_folder(ws_id, &s, parent).await }
-              })
-              .await?;
-              if fview.workspace_id.is_nil() {
-                fview.workspace_id = ws_id;
-              }
-              let fid = fview.id;
-              created_views.push(fview);
-              folder_cache.insert(key, fid);
-              fid
-            };
-            parent = Some(fid);
+      for spec in specs {
+        if let Some((ref prog, gen_id, _)) = progress
+          && prog.is_cancelled(gen_id)
+        {
+          cancelled = true;
+          break;
+        }
+        if h.active_origin.get_untracked() != origin
+          || h.active_workspace_id.get_untracked() != ws_id
+        {
+          cancelled = true;
+          break;
+        }
+        let spec_title = spec.title.clone();
+        if let Some((ref prog, gen_id, ref label)) = progress {
+          prog.advance(gen_id, label, processed, total, &spec_title, failed_count);
+        }
+
+        let mut parent = base_parent;
+        let mut folder_ok = true;
+        for seg in spec.folder_path {
+          let seg_trim = seg.trim().to_string();
+          if seg_trim.is_empty() {
+            continue;
           }
+          let key = (parent, seg_trim.clone());
+          let fid = if let Some(&existing) = folder_cache.get(&key) {
+            existing
+          } else {
+            let seg_c = seg_trim.clone();
+            match with_auto_refresh(&mut conn, move |c| {
+              let s = seg_c.clone();
+              async move { c.create_folder(ws_id, &s, parent).await }
+            })
+            .await
+            {
+              Ok((mut fview, _)) => {
+                if fview.workspace_id.is_nil() {
+                  fview.workspace_id = ws_id;
+                }
+                let fid = fview.id;
+                created_views.push(fview);
+                folder_cache.insert(key, fid);
+                fid
+              }
+              Err(err) => {
+                failed_count += 1;
+                last_err = Some(err);
+                folder_ok = false;
+                break;
+              }
+            }
+          };
+          parent = Some(fid);
+        }
 
+        if folder_ok {
           let title_c = spec.title.clone();
-          let (mut pview, _) = with_auto_refresh(&mut conn, move |c| {
+          match with_auto_refresh(&mut conn, move |c| {
             let t = title_c.clone();
             async move { c.create_document(ws_id, &t, parent).await }
           })
-          .await?;
-          if pview.workspace_id.is_nil() {
-            pview.workspace_id = ws_id;
+          .await
+          {
+            Ok((mut pview, _)) => {
+              if pview.workspace_id.is_nil() {
+                pview.workspace_id = ws_id;
+              }
+              let mut write_ok = true;
+              if !spec.markdown.trim().is_empty() {
+                let obj_id = pview.object_id;
+                let md_c = spec.markdown.clone();
+                if let Err(err) = with_auto_refresh(&mut conn, move |c| {
+                  let m = md_c.clone();
+                  async move { c.save_document_markdown(ws_id, obj_id, &m).await }
+                })
+                .await
+                {
+                  failed_count += 1;
+                  last_err = Some(err);
+                  write_ok = false;
+                }
+              }
+              if write_ok {
+                created_docs.push((pview.object_id, pview.name.clone(), spec.markdown));
+                created_views.push(pview);
+              }
+            }
+            Err(err) => {
+              failed_count += 1;
+              last_err = Some(err);
+            }
           }
-          if !spec.markdown.trim().is_empty() {
-            let obj_id = pview.object_id;
-            let md_c = spec.markdown.clone();
-            with_auto_refresh(&mut conn, move |c| {
-              let m = md_c.clone();
-              async move { c.save_document_markdown(ws_id, obj_id, &m).await }
-            })
-            .await?;
-          }
-          created_docs.push((pview.object_id, pview.name.clone(), spec.markdown));
-          created_views.push(pview);
         }
-        Ok::<_, String>((created_views, created_docs))
+        processed += 1;
+        if let Some((ref prog, gen_id, ref label)) = progress {
+          prog.advance(gen_id, label, processed, total, &spec_title, failed_count);
+        }
       }
-      .await;
+
       if h.active_origin.get_untracked() != origin || h.active_workspace_id.get_untracked() != ws_id
       {
+        if let Some((prog, gen_id, label)) = progress {
+          prog.finish(
+            gen_id,
+            label,
+            created_docs.len(),
+            failed_count,
+            true,
+            Some(h.app_owner),
+          );
+        }
         return;
       }
-      match res {
-        Ok((created_views, created_docs)) => {
-          let count = created_docs.len();
-          {
-            let mut t = h.tree.borrow_mut();
-            for v in created_views {
-              let is_folder = v.object_type == "folder";
-              let vid = v.id;
-              let pid = v.parent_view_id;
-              let _ = h.vault.save_view(&origin, &v);
-              t.upsert_view(v);
-              if is_folder {
-                t.set_expanded(vid, true);
-              }
-              if let Some(p) = pid {
-                t.set_expanded(p, true);
-              }
+
+      let count = created_docs.len();
+      if count > 0 || !created_views.is_empty() {
+        {
+          let mut t = h.tree.borrow_mut();
+          for v in created_views {
+            let is_folder = v.object_type == "folder";
+            let vid = v.id;
+            let pid = v.parent_view_id;
+            let _ = h.vault.save_view(&origin, &v);
+            t.upsert_view(v);
+            if is_folder {
+              t.set_expanded(vid, true);
+            }
+            if let Some(p) = pid {
+              t.set_expanded(p, true);
             }
           }
-          let mut last_doc = None;
-          {
-            let mut ds = h.docs_store.borrow_mut();
-            for (did, title, md) in created_docs {
-              ds.insert(did, md);
-              last_doc = Some((did, title));
-            }
-          }
-          (h.sync_tree_snapshots)();
-          if let Some((did, title)) = last_doc {
-            (h.open_doc_internal)(did, title, true, false);
-          }
-          h.cloud_status.set(format!("已导入 {count} 篇页面到云端"));
-          h.bridge.set_status_flash(format!("已导入 {count} 篇页面"));
         }
-        Err(err) => {
-          h.cloud_status.set(format!("云端导入失败：{err}"));
-          h.bridge.set_status_flash(format!("导入失败：{err}"));
+        let mut last_doc = None;
+        {
+          let mut ds = h.docs_store.borrow_mut();
+          for (did, title, md) in created_docs {
+            ds.insert(did, md);
+            last_doc = Some((did, title));
+          }
+        }
+        (h.sync_tree_snapshots)();
+        if let Some((did, title)) = last_doc {
+          (h.open_doc_internal)(did, title, true, false);
+        }
+      }
+
+      if count == 0
+        && let Some(err) = last_err
+      {
+        h.cloud_status.set(format!("云端导入失败：{err}"));
+        h.bridge.set_status_flash(format!("导入失败：{err}"));
+        if let Some((prog, gen_id, label)) = progress {
+          prog.fail(gen_id, label, err);
+        }
+      } else {
+        let msg = if cancelled {
+          format!("已取消导入，已完成 {count} 篇页面")
+        } else if failed_count > 0 {
+          format!("已导入 {count} 篇页面到云端（{failed_count} 篇失败）")
+        } else {
+          format!("已导入 {count} 篇页面到云端")
+        };
+        h.cloud_status.set(msg.clone());
+        h.bridge.set_status_flash(msg);
+        if let Some((prog, gen_id, label)) = progress {
+          prog.finish(
+            gen_id,
+            label,
+            count,
+            failed_count,
+            cancelled,
+            Some(h.app_owner),
+          );
         }
       }
     });

@@ -534,6 +534,66 @@ impl EditorSession {
           self.insert_empty_paragraph_at(0, &mut ctx);
         }
       }
+      EditorCommand::PrependParagraphWithText { text } => {
+        self.prose_input.reset();
+        if text.is_empty() {
+          let sole_empty_para = self.blocks.len() == 1
+            && self.blocks[0].kind == "paragraph"
+            && self.blocks[0].text.is_empty();
+          if sole_empty_para {
+            self.collapse_to(DocPosition::new(0, 0));
+          } else {
+            self.insert_empty_paragraph_at(0, &mut ctx);
+          }
+        } else {
+          let sole_empty_para = self.blocks.len() == 1
+            && self.blocks[0].kind == "paragraph"
+            && self.blocks[0].text.is_empty();
+          if sole_empty_para {
+            let b = &mut self.blocks[0];
+            b.kind = "paragraph".to_string();
+            b.text = text;
+            b.set_marks(&[]);
+            b.data = json!({});
+            ctx.ops.push(Self::update_full_op(b));
+            self.collapse_to(DocPosition::new(0, 0));
+            ctx.typing_block = None;
+          } else {
+            let created = EditorBlock::new(self.gen_block_id(), "paragraph", text);
+            ctx.ops.push(self.insert_op(&created, 0));
+            self.blocks.insert(0, created);
+            self.collapse_to(DocPosition::new(0, 0));
+            ctx.typing_block = None;
+          }
+        }
+      }
+      EditorCommand::ConsumeLeadingTextForTitle => {
+        self.prose_input.reset();
+        if let Some(first) = self.blocks.first()
+          && first.kind == "paragraph"
+          && !first.is_atomic()
+        {
+          if let Some(nl_byte) = first.text.find('\n') {
+            let del_end_u16 = utf16_len(&first.text[..nl_byte + 1]);
+            let range = DocSelection::from_positions(
+              DocPosition::new(0, 0),
+              DocPosition::new(0, del_end_u16),
+            );
+            self.splice_range(&range, "", &[], true, true, &mut ctx);
+          } else if self.blocks.len() >= 2 {
+            let removed_id = self.blocks.remove(0).id;
+            ctx.ops.push(DocOp::DeleteBlock {
+              block_id: removed_id,
+            });
+          } else {
+            let b = &mut self.blocks[0];
+            b.text.clear();
+            b.set_marks(&[]);
+            ctx.ops.push(Self::update_full_op(b));
+          }
+          ctx.typing_block = None;
+        }
+      }
       EditorCommand::InsertEmptyParagraphAfter { block_index } => {
         if block_index < self.blocks.len() {
           self.prose_input.reset();
@@ -1575,8 +1635,18 @@ impl EditorSession {
       return;
     }
 
-    // Empty first line drops when there is a block below (2026-08-28 fix).
+    // Empty first line drops when there is a block below (2026-08-28 fix);
+    // styled first block (e.g. heading/quote) sheds its block formatting first
+    // so a subsequent Backspace can merge its plain text into the page title.
     if idx == 0 {
+      if cur.kind != "paragraph" && !cur.is_atomic() {
+        let b = &mut self.blocks[0];
+        b.kind = "paragraph".to_string();
+        b.data = json!({});
+        ctx.ops.push(Self::update_full_op(b));
+        ctx.typing_block = None;
+        return;
+      }
       if self.blocks.len() >= 2 && cur.text.is_empty() && !cur.is_atomic() {
         let removed_id = self.blocks.remove(0).id;
         ctx.ops.push(DocOp::DeleteBlock {
@@ -2570,4 +2640,67 @@ pub fn export_blocks_markdown(blocks: &[EditorBlock], assets: &BTreeMap<String, 
       assets: assets.clone(),
     },
   )
+}
+
+#[cfg(test)]
+mod title_boundary_tests {
+  use super::*;
+
+  #[test]
+  fn prepend_paragraph_with_text_creates_plain_unformatted_first_line() {
+    // 1. Blank doc: reuses sole empty paragraph without leaving an extra blank line.
+    let mut blank = EditorSession::from_markdown("");
+    blank.dispatch(EditorCommand::PrependParagraphWithText {
+      text: "拆入首行".into(),
+    });
+    assert_eq!(blank.blocks().len(), 1);
+    assert_eq!(blank.blocks()[0].kind, "paragraph");
+    assert_eq!(blank.blocks()[0].text, "拆入首行");
+    assert!(blank.blocks()[0].marks().is_empty());
+    assert_eq!(blank.selection(), Some(&DocSelection::caret(0, 0)));
+
+    // 2. Doc starting with heading: prepends plain unformatted paragraph above heading.
+    let mut headed = EditorSession::from_markdown("# 原标题块\n\n下方正文");
+    headed.dispatch(EditorCommand::PrependParagraphWithText {
+      text: "标题后半段".into(),
+    });
+    assert_eq!(headed.blocks().len(), 3);
+    assert_eq!(headed.blocks()[0].kind, "paragraph");
+    assert_eq!(headed.blocks()[0].text, "标题后半段");
+    assert!(headed.blocks()[0].marks().is_empty());
+    assert_eq!(headed.blocks()[1].kind, "heading");
+    assert_eq!(headed.blocks()[1].text, "原标题块");
+    assert_eq!(headed.selection(), Some(&DocSelection::caret(0, 0)));
+  }
+
+  #[test]
+  fn consume_leading_text_for_title_handles_single_multi_block_and_multiline() {
+    // Multi-block: deletes block 0 cleanly so block 1 slides up.
+    let mut multi = EditorSession::from_markdown("第一行内容\n\n第二行内容");
+    multi.dispatch(EditorCommand::ConsumeLeadingTextForTitle);
+    assert_eq!(multi.blocks().len(), 1);
+    assert_eq!(multi.blocks()[0].text, "第二行内容");
+
+    // Sole block: clears text/marks in place keeping >= 1 block invariant.
+    let mut single = EditorSession::from_markdown("**唯一行**");
+    single.dispatch(EditorCommand::ConsumeLeadingTextForTitle);
+    assert_eq!(single.blocks().len(), 1);
+    assert_eq!(single.blocks()[0].text, "");
+    assert!(single.blocks()[0].marks().is_empty());
+
+    // Multi-line first block: removes only the first visual line and its newline.
+    let mut soft = EditorSession::from_markdown("首行\\\n次行保留");
+    soft.dispatch(EditorCommand::ConsumeLeadingTextForTitle);
+    assert_eq!(soft.blocks().len(), 1);
+    assert_eq!(soft.blocks()[0].text, "次行保留");
+
+    // Styled non-empty heading at (0, 0): first Backspace unwraps to plain paragraph.
+    let mut headed = EditorSession::from_markdown("## 章节标题");
+    headed.dispatch(EditorCommand::SetSelection {
+      selection: Some(DocSelection::caret(0, 0)),
+    });
+    headed.dispatch(EditorCommand::DeleteBackward);
+    assert_eq!(headed.blocks()[0].kind, "paragraph");
+    assert_eq!(headed.blocks()[0].text, "章节标题");
+  }
 }

@@ -1098,23 +1098,66 @@ pub(crate) fn editor_header_view(
                 )
               },
             ))
-            .child(when(
-              move || reading_mode.get(),
-              move || {
-                button()
-                  .test_id("exit-reading-mode")
-                  .accessibility_label("退出阅读模式")
-                  .h(px(26.0))
-                  .px_2()
-                  .justify_center()
-                  .on_press(move || reading_mode.set(false))
-                  .child(
-                    text("退出阅读")
-                      .text_size(px(12.0))
-                      .text_color(move || palette(dark_mode.get()).text_primary),
-                  )
-              },
-            ))
+            .child(dynamic(move || {
+              let p = palette(dark_mode.get());
+              if reading_mode.get() {
+                crate::tooltip::with_tooltip(
+                  button()
+                    .test_id("exit-reading-mode")
+                    .accessibility_label("退出阅读模式")
+                    .h(px(26.0))
+                    .px(px(9.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(p.accent)
+                    .bg(p.accent_soft)
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .on_press(move || {
+                      crate::tooltip::hide_tooltip();
+                      reading_mode.set(false);
+                    })
+                    .child(text("📖").text_size(px(12.0)))
+                    .child(
+                      text("阅读中 · 退出")
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.accent),
+                    ),
+                  "退出阅读模式 (Ctrl+Alt+R)",
+                )
+                .into_element()
+              } else {
+                crate::tooltip::with_tooltip(
+                  button()
+                    .test_id("ed-reading-mode-btn")
+                    .accessibility_label("进入阅读模式")
+                    .h(px(26.0))
+                    .px(px(7.0))
+                    .rounded(px(5.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || {
+                      crate::tooltip::hide_tooltip();
+                      reading_mode.set(true);
+                    })
+                    .child(text("📖").text_size(px(12.0)))
+                    .child(when(
+                      move || !header_compact.get(),
+                      move || {
+                        text("阅读")
+                          .text_size(px(12.0))
+                          .text_color(move || palette(dark_mode.get()).text_muted)
+                      },
+                    )),
+                  "阅读模式 (Ctrl+Alt+R)",
+                )
+                .into_element()
+              }
+            }))
             .child(when(move || is_cloud.get(), {
               let hs = h_share.clone();
               move || {

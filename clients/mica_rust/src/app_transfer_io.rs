@@ -44,8 +44,9 @@ pub(crate) struct AppTransferContext {
   pub(crate) workspaces: Signal<Vec<WorkspaceEntry>>,
   pub(crate) export_preview: Signal<String>,
   pub(crate) e2ee_state: E2eeAppState,
+  pub(crate) cloud_session: cloud_sync::CloudSessionHandles,
+  pub(crate) import_progress: crate::import_progress::ImportProgressState,
   pub(crate) create_page_with_content: Rc<dyn Fn(String, String)>,
-  pub(crate) import_page_specs: Rc<dyn Fn(Option<Uuid>, Vec<ImportedPageSpec>) -> usize>,
 }
 
 pub(crate) struct AppTransferHandlers {
@@ -81,8 +82,9 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     workspaces,
     export_preview,
     e2ee_state,
+    cloud_session,
+    import_progress,
     create_page_with_content,
-    import_page_specs,
   } = ctx;
 
   let spawn_save_dialog = move |suggested: String,
@@ -580,25 +582,186 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     )
   };
 
+  // Non-blocking chunked batch importer (local SQLite vault & cloud API) wired
+  // directly to the bottom-right `ImportProgressState` HUD.
+  type BatchImportFn = Rc<dyn Fn(Option<Uuid>, Vec<ImportedPageSpec>, String, u64)>;
+  let run_batch_import: BatchImportFn = {
+    let cs = cloud_session.clone();
+    let prog = import_progress.clone();
+    let br = bridge.clone();
+    Rc::new(
+      move |base_parent: Option<Uuid>, specs: Vec<ImportedPageSpec>, label: String, gen_id: u64| {
+        if specs.is_empty() {
+          prog.finish(gen_id, label, 0, 0, false, Some(app_owner));
+          return;
+        }
+        let orig = active_origin.get_untracked();
+        let cur_ws = active_workspace_id.get_untracked();
+        if cloud_sync::is_cloud_origin(&orig)
+          && cs.is_cloud_signed_in.get_untracked()
+          && !cur_ws.is_nil()
+        {
+          cs.import_cloud_pages(
+            orig,
+            cur_ws,
+            base_parent,
+            specs,
+            Some((prog.clone(), gen_id, label)),
+          );
+          return;
+        }
+        let total = specs.len();
+        prog.start_importing(gen_id, label.clone(), total);
+        let cs_loc = cs.clone();
+        let prog_loc = prog.clone();
+        let br_loc = br.clone();
+        app_owner.run(move || {
+          spawn(async move {
+            let mut folder_cache: HashMap<(Option<Uuid>, String), Uuid> = HashMap::new();
+            let mut last_opened: Option<(Uuid, String)> = None;
+            let mut imported = 0usize;
+            let mut cancelled = false;
+            const CHUNK_SIZE: usize = 4;
+
+            for (idx, spec) in specs.into_iter().enumerate() {
+              if prog_loc.is_cancelled(gen_id)
+                || cs_loc.active_origin.get_untracked() != orig
+                || cs_loc.active_workspace_id.get_untracked() != cur_ws
+              {
+                cancelled = true;
+                break;
+              }
+              let spec_title = spec.title.clone();
+              let mut parent = base_parent;
+              for seg in spec.folder_path {
+                let seg_trim = seg.trim().to_string();
+                if seg_trim.is_empty() {
+                  continue;
+                }
+                let key = (parent, seg_trim.clone());
+                let fid = if let Some(&existing) = folder_cache.get(&key) {
+                  existing
+                } else {
+                  let fid = Uuid::new_v4();
+                  let pos = format!(
+                    "{:010}",
+                    (cs_loc.tree.borrow().all_live_rows().len() + 1) * 10
+                  );
+                  let f = crate::make_view(cur_ws, fid, &seg_trim, "folder", parent, &pos);
+                  crate::e2ee_runtime::save_local_view_for_workspace(
+                    &cs_loc.vault,
+                    &cs_loc.e2ee_state,
+                    &orig,
+                    cur_ws,
+                    &f,
+                  );
+                  {
+                    let mut t = cs_loc.tree.borrow_mut();
+                    t.upsert_view(f);
+                    t.set_expanded(fid, true);
+                  }
+                  folder_cache.insert(key, fid);
+                  fid
+                };
+                parent = Some(fid);
+              }
+              let doc_id = Uuid::new_v4();
+              let pos = format!(
+                "{:010}",
+                (cs_loc.tree.borrow().all_live_rows().len() + 1) * 10
+              );
+              let page = crate::make_view(cur_ws, doc_id, &spec.title, "page", parent, &pos);
+              crate::e2ee_runtime::save_local_view_for_workspace(
+                &cs_loc.vault,
+                &cs_loc.e2ee_state,
+                &orig,
+                cur_ws,
+                &page,
+              );
+              crate::e2ee_runtime::save_local_doc_for_workspace(
+                &cs_loc.vault,
+                &cs_loc.e2ee_state,
+                &orig,
+                cur_ws,
+                doc_id,
+                &spec.markdown,
+                false,
+              );
+              if !cs_loc.is_workspace_e2ee(cur_ws) {
+                cs_loc.vault.record_doc_created(
+                  &orig,
+                  cur_ws,
+                  doc_id,
+                  mica_core::ActivitySource::Import,
+                  &spec.markdown,
+                );
+              }
+              {
+                let mut t = cs_loc.tree.borrow_mut();
+                t.upsert_view(page);
+                if let Some(pid) = parent {
+                  t.set_expanded(pid, true);
+                }
+              }
+              cs_loc.docs_store.borrow_mut().insert(doc_id, spec.markdown);
+              last_opened = Some((doc_id, spec_title.clone()));
+              imported += 1;
+
+              prog_loc.advance(gen_id, &label, idx + 1, total, &spec_title, 0);
+              if (idx + 1).is_multiple_of(CHUNK_SIZE) {
+                (cs_loc.sync_tree_snapshots)();
+                timer(std::time::Duration::from_millis(0)).await;
+              }
+            }
+
+            (cs_loc.sync_tree_snapshots)();
+            if let Some((did, title)) = last_opened {
+              (cs_loc.open_doc_internal)(did, title, true, false);
+            }
+            let msg = if cancelled {
+              format!("已取消导入，已完成 {imported} 篇页面")
+            } else {
+              format!("已导入 {imported} 篇页面")
+            };
+            export_preview.set(msg.clone());
+            br_loc.set_status_flash(msg);
+            prog_loc.finish(gen_id, label, imported, 0, cancelled, Some(app_owner));
+          });
+        });
+      },
+    )
+  };
+
   let on_import_zip_picker: Rc<dyn Fn(Option<Uuid>, bool)> = {
-    let imp = import_page_specs.clone();
+    let imp = run_batch_import.clone();
+    let prog = import_progress.clone();
     let br = bridge.clone();
     Rc::new(move |parent: Option<Uuid>, notion: bool| {
       let imp_c = imp.clone();
+      let prog_c = prog.clone();
       let br_c = br.clone();
       app_owner.run(move || {
         spawn(async move {
           match transfer::pick_import_file_bytes("ZIP Archive", &["zip"], false).await {
-            Ok(files) if !files.is_empty() => {
-              match transfer::parse_zip_archive_to_pages(&files[0].bytes, notion) {
-                Ok(specs) => {
-                  let n = imp_c(parent, specs);
-                  export_preview.set(format!("已从 ZIP 导入 {n} 篇页面"));
-                  br_c.set_status_flash(format!("已导入 {n} 篇页面"));
-                }
+            Ok(mut files) if !files.is_empty() => {
+              let file = files.remove(0);
+              let label = file.name.clone();
+              let gen_id = prog_c.start_scanning(label.clone());
+              let bytes = file.bytes;
+              let parsed = mica_client::net::run_blocking(move || {
+                transfer::parse_zip_archive_to_pages(&bytes, notion)
+              })
+              .await;
+              if prog_c.is_cancelled(gen_id) {
+                prog_c.finish(gen_id, label, 0, 0, true, Some(app_owner));
+                return;
+              }
+              match parsed {
+                Ok(specs) => imp_c(parent, specs, label, gen_id),
                 Err(e) => {
                   export_preview.set(format!("解析 ZIP 失败：{e}"));
                   br_c.set_status_flash(format!("导入失败：{e}"));
+                  prog_c.fail(gen_id, label, e);
                 }
               }
             }
@@ -614,10 +777,12 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
   };
 
   let on_import_files_picker: Rc<dyn Fn(Option<Uuid>)> = {
-    let imp = import_page_specs.clone();
+    let imp = run_batch_import.clone();
+    let prog = import_progress.clone();
     let br = bridge.clone();
     Rc::new(move |parent: Option<Uuid>| {
       let imp_c = imp.clone();
+      let prog_c = prog.clone();
       let br_c = br.clone();
       app_owner.run(move || {
         spawn(async move {
@@ -629,15 +794,27 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
           .await
           {
             Ok(files) if !files.is_empty() => {
-              let mut all_specs = Vec::new();
-              for f in files {
-                if let Ok(specs) = transfer::parse_picked_file_bytes(&f.name, &f.bytes, false) {
-                  all_specs.extend(specs);
+              let label = if files.len() == 1 {
+                files[0].name.clone()
+              } else {
+                format!("{} 个文件", files.len())
+              };
+              let gen_id = prog_c.start_scanning(label.clone());
+              let all_specs = mica_client::net::run_blocking(move || {
+                let mut out = Vec::new();
+                for f in files {
+                  if let Ok(specs) = transfer::parse_picked_file_bytes(&f.name, &f.bytes, false) {
+                    out.extend(specs);
+                  }
                 }
+                out
+              })
+              .await;
+              if prog_c.is_cancelled(gen_id) {
+                prog_c.finish(gen_id, label, 0, 0, true, Some(app_owner));
+                return;
               }
-              let n = imp_c(parent, all_specs);
-              export_preview.set(format!("已导入 {n} 篇页面"));
-              br_c.set_status_flash(format!("已导入 {n} 篇页面"));
+              imp_c(parent, all_specs, label, gen_id);
             }
             Ok(_) => {}
             Err(e) => {
@@ -651,25 +828,45 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
   };
 
   let on_import_folder_picker: Rc<dyn Fn(Option<Uuid>)> = {
-    let imp = import_page_specs.clone();
+    let imp = run_batch_import;
+    let prog = import_progress;
     let br = bridge.clone();
     Rc::new(move |parent: Option<Uuid>| {
       let imp_c = imp.clone();
+      let prog_c = prog.clone();
       let br_c = br.clone();
       app_owner.run(move || {
         spawn(async move {
           match transfer::pick_import_folder().await {
-            Ok(Some(dir)) => match transfer::import_folder_from_disk(&dir, true) {
-              Ok(specs) => {
-                let n = imp_c(parent, specs);
-                export_preview.set(format!("已从文件夹导入 {n} 篇页面"));
-                br_c.set_status_flash(format!("已导入 {n} 篇页面"));
+            Ok(Some(dir)) => {
+              let label = dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("导入文件夹")
+                .to_string();
+              let gen_id = prog_c.start_scanning(label.clone());
+              // Offload disk walking & Markdown parsing off the UI thread so the
+              // window remains 100% responsive and immediately paints the progress HUD.
+              let dir_bg = dir.clone();
+              let scanned = mica_client::net::run_blocking(move || {
+                transfer::import_folder_from_disk(&dir_bg, true)
+              })
+              .await;
+              if prog_c.is_cancelled(gen_id) {
+                prog_c.finish(gen_id, label, 0, 0, true, Some(app_owner));
+                return;
               }
-              Err(e) => {
-                export_preview.set(format!("导入文件夹失败：{e}"));
-                br_c.set_status_flash(format!("导入失败：{e}"));
+              match scanned {
+                Ok(specs) => imp_c(parent, specs, label, gen_id),
+                Err(e) => {
+                  export_preview.set(format!("导入文件夹失败：{e}"));
+                  br_c.set_status_flash(format!("导入失败：{e}"));
+                  prog_c.fail(gen_id, label, e);
+                }
               }
-            },
+            }
             Ok(None) => {}
             Err(e) => {
               export_preview.set(format!("选择文件夹失败：{e}"));

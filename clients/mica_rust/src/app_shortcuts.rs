@@ -153,6 +153,18 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
       },
     );
   }
+  if let Some(crate::editor_view::ReadingModeSignal(reading_mode)) =
+    use_context::<crate::editor_view::ReadingModeSignal>()
+  {
+    on_key_with(
+      "alt+mod+r",
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| reading_mode.update(|locked| *locked = !*locked),
+    );
+  }
   {
     let open_s = on_open_search_with;
     on_key_with(

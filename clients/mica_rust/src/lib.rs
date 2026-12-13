@@ -65,6 +65,7 @@ pub mod folder_card_grid;
 mod folder_overview;
 pub mod graph_dialog;
 pub mod image_blocks;
+pub mod import_progress;
 pub mod mica_icons;
 pub mod mica_theme;
 pub mod notifications_panel;
@@ -149,7 +150,7 @@ use crate::{
   right_sidebar::{BacklinkEntry, RightSidebarExtras, RightSidebarProps, ToolsTab},
   sidebar::{SidebarCallbacks, WorkspaceSwitcherItem},
   storage::{DEFAULT_ORIGIN, VaultStore},
-  transfer::{ArchiveExportFormat, ImportedPageSpec},
+  transfer::ArchiveExportFormat,
   world_switcher::LOCAL_ORIGIN,
 };
 
@@ -1497,6 +1498,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
 
   let focus_title_rev = signal(0u64);
   provide_context(editor_view::FocusTitleSignal(focus_title_rev));
+  provide_context(editor_view::ReadingModeSignal(reading_mode));
   let sidebar_inline_rename_ctl = sidebar::SidebarInlineRenameSignal::new();
   let sidebar_inline_rename = sidebar_inline_rename_ctl.active_view;
   provide_context(sidebar_inline_rename_ctl.clone());
@@ -1565,6 +1567,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   provide_context(notifications_panel::NotificationsController::new(
     cloud_session.clone(),
   ));
+  let import_progress_state = import_progress::ImportProgressState::new();
+  provide_context(import_progress_state.clone());
   let split_handlers = split_view::build_split_handlers(split_view::SplitHandlersCtx {
     state: split_pane,
     popout_windows,
@@ -1790,99 +1794,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       );
       let _ = create_f(p, None);
     })
-  };
-
-  // Import batch of ImportedPageSpec into an optional parent folder
-  let import_page_specs: Rc<dyn Fn(Option<Uuid>, Vec<ImportedPageSpec>) -> usize> = {
-    let tree_ref = tree.clone();
-    let docs = docs_store.clone();
-    let v = vault.clone();
-    let inner = open_doc_internal.clone();
-    let sync_t = sync_tree_snapshots.clone();
-    let cs = cloud_session.clone();
-    Rc::new(
-      move |base_parent: Option<Uuid>, specs: Vec<ImportedPageSpec>| {
-        if specs.is_empty() {
-          return 0;
-        }
-        let orig = active_origin.get_untracked();
-        let cur_ws = active_workspace_id.get_untracked();
-        if cloud_sync::is_cloud_origin(&orig)
-          && is_cloud_signed_in.get_untracked()
-          && !cur_ws.is_nil()
-        {
-          let count = specs.len();
-          cs.import_cloud_pages(orig, cur_ws, base_parent, specs);
-          return count;
-        }
-        let mut folder_cache: HashMap<(Option<Uuid>, String), Uuid> = HashMap::new();
-        let mut last_opened: Option<(Uuid, String)> = None;
-        let mut imported = 0usize;
-        for spec in specs {
-          let mut parent = base_parent;
-          for seg in spec.folder_path {
-            let seg_trim = seg.trim().to_string();
-            if seg_trim.is_empty() {
-              continue;
-            }
-            let key = (parent, seg_trim.clone());
-            let fid = if let Some(&existing) = folder_cache.get(&key) {
-              existing
-            } else {
-              let fid = Uuid::new_v4();
-              let pos = format!("{:010}", (tree_ref.borrow().all_live_rows().len() + 1) * 10);
-              let f = make_view(cur_ws, fid, &seg_trim, "folder", parent, &pos);
-              e2ee_runtime::save_local_view_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws, &f);
-              {
-                let mut t = tree_ref.borrow_mut();
-                t.upsert_view(f);
-                t.set_expanded(fid, true);
-              }
-              folder_cache.insert(key, fid);
-              fid
-            };
-            parent = Some(fid);
-          }
-          let doc_id = Uuid::new_v4();
-          let pos = format!("{:010}", (tree_ref.borrow().all_live_rows().len() + 1) * 10);
-          let page = make_view(cur_ws, doc_id, &spec.title, "page", parent, &pos);
-          e2ee_runtime::save_local_view_for_workspace(&v, &cs.e2ee_state, &orig, cur_ws, &page);
-          e2ee_runtime::save_local_doc_for_workspace(
-            &v,
-            &cs.e2ee_state,
-            &orig,
-            cur_ws,
-            doc_id,
-            &spec.markdown,
-            false,
-          );
-          if !cs.is_workspace_e2ee(cur_ws) {
-            v.record_doc_created(
-              &orig,
-              cur_ws,
-              doc_id,
-              mica_core::ActivitySource::Import,
-              &spec.markdown,
-            );
-          }
-          {
-            let mut t = tree_ref.borrow_mut();
-            t.upsert_view(page);
-            if let Some(pid) = parent {
-              t.set_expanded(pid, true);
-            }
-          }
-          docs.borrow_mut().insert(doc_id, spec.markdown);
-          last_opened = Some((doc_id, spec.title));
-          imported += 1;
-        }
-        sync_t();
-        if let Some((did, title)) = last_opened {
-          inner(did, title, true, false);
-        }
-        imported
-      },
-    )
   };
 
   let reload_workspace_tree = {
@@ -2437,8 +2348,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     workspaces,
     export_preview,
     e2ee_state: e2ee_state.clone(),
+    cloud_session: cloud_session.clone(),
+    import_progress: import_progress_state.clone(),
     create_page_with_content: create_page_with_content.clone(),
-    import_page_specs: import_page_specs.clone(),
   });
 
   // Snapshots & 980×640 Version History Diff callbacks (plaintext + encrypted cloud `e2ee/versions`)

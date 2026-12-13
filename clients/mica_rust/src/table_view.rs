@@ -921,6 +921,7 @@ pub(crate) fn render_table_block_view(
   }
 
   // Right `+` slim vertical expand-column bar hugging the right edge of the table grid
+  let reading_col = bridge.reading_mode();
   let br_add_col = bridge.clone();
   let add_col_hovered = signal(false);
   let right_add_bar = button()
@@ -936,6 +937,9 @@ pub(crate) fn render_table_block_view(
     .on_mouse_enter(move |_: &MouseEvent| add_col_hovered.set(true))
     .on_mouse_leave(move |_: &MouseEvent| add_col_hovered.set(false))
     .opacity(move || {
+      if reading_col.get() {
+        return 0.0_f32;
+      }
       let show = hovered_table.get() || add_col_hovered.get();
       if show { 1.0_f32 } else { 0.0_f32 }
     })
@@ -994,6 +998,7 @@ pub(crate) fn render_table_block_view(
     .child(resize_layer);
 
   // ── 3. Bottom `+` slim horizontal expand-row bar hugging the bottom edge of the grid ──
+  let reading_row = bridge.reading_mode();
   let br_add_row = bridge.clone();
   let add_row_hovered = signal(false);
   let bottom_add_row = view()
@@ -1017,6 +1022,9 @@ pub(crate) fn render_table_block_view(
         .on_mouse_enter(move |_: &MouseEvent| add_row_hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| add_row_hovered.set(false))
         .opacity(move || {
+          if reading_row.get() {
+            return 0.0_f32;
+          }
           let show = hovered_table.get() || add_row_hovered.get();
           if show { 1.0_f32 } else { 0.0_f32 }
         })
@@ -1995,117 +2003,123 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       },
     ))
     // 3. Invisible caret-anchored IME input proxy (`test_id("table-cell-input-...")`)
-    .child(when(move || is_active.get(), {
-      let br_c = br_chg.clone();
-      let br_s = br_sub.clone();
-      let bid_n = bid_nav.clone();
-      move || {
-        let br_c2 = br_c.clone();
-        let br_s2 = br_s.clone();
-        let bid_n2 = bid_n.clone();
-        let init_val = live_text.get_untracked();
-        let mount_synced = Rc::new(Cell::new(false));
-        let mount_synced_sel = mount_synced.clone();
-        let mount_synced_chg = mount_synced;
-        input()
-          .element_ref(&cell_input_ref)
-          .test_id(&format!("table-cell-input-{init_idx}-{r}-{c}"))
-          .auto_focus(true)
-          .absolute()
-          .left(move || px(caret_rect.get().0))
-          .top(move || px(caret_rect.get().1))
-          .w(px(1.0))
-          .h(px(18.0))
-          .pointer_events(PointerEvents::None)
-          .p_0()
-          .border(px(0.0))
-          .bg(TRANSPARENT_RGBA)
-          .text_color(TRANSPARENT_RGBA)
-          .caret(false)
-          .multiline(true)
-          .scrollbar(false)
-          .submit_behavior(SubmitBehavior::Submit)
-          .default_value(init_val)
-          .selected_range(move || {
-            let _ = sel_push_rev.get();
-            desired_sel.get()
-          })
-          .on_focus(move || {
-            // Sync native RichEdit/input selection to the exact clicked/dragged
-            // offset so initial `default_value` mount cannot leave caret at end.
-            let (s, e) = desired_sel.get_untracked();
-            cell_input_ref.set_selection(s, e);
-          })
-          .on_selection_change(move |sel: &Selection| {
-            let reported = (sel.start, sel.end);
-            // Ignore asynchronous native selection echoes while the user is
-            // actively dragging with the mouse inside this cell.
-            if table_drag_anchor.get_untracked().is_some()
-              && cell_text_drag_anchor.get_untracked().is_some()
-            {
-              return;
-            }
-            // On Windows RichEdit, initial `default_value` (`set_value`) calls
-            // `EM_SETSEL` to end-of-text and emits `SelectionChange(end, end)`
-            // before `selected_range` / `on_focus` settles. Do not let that
-            // first spurious echo snap `visual_sel` back to the end of the cell.
-            if !mount_synced_sel.get() {
-              let desired = desired_sel.get_untracked();
-              if reported == desired {
-                mount_synced_sel.set(true);
-              } else {
-                mount_synced_sel.set(true);
-                cell_input_ref.set_selection(desired.0, desired.1);
+    .child(when(
+      {
+        let reading_cell = br_chg.reading_mode();
+        move || is_active.get() && !reading_cell.get()
+      },
+      {
+        let br_c = br_chg.clone();
+        let br_s = br_sub.clone();
+        let bid_n = bid_nav.clone();
+        move || {
+          let br_c2 = br_c.clone();
+          let br_s2 = br_s.clone();
+          let bid_n2 = bid_n.clone();
+          let init_val = live_text.get_untracked();
+          let mount_synced = Rc::new(Cell::new(false));
+          let mount_synced_sel = mount_synced.clone();
+          let mount_synced_chg = mount_synced;
+          input()
+            .element_ref(&cell_input_ref)
+            .test_id(&format!("table-cell-input-{init_idx}-{r}-{c}"))
+            .auto_focus(true)
+            .absolute()
+            .left(move || px(caret_rect.get().0))
+            .top(move || px(caret_rect.get().1))
+            .w(px(1.0))
+            .h(px(18.0))
+            .pointer_events(PointerEvents::None)
+            .p_0()
+            .border(px(0.0))
+            .bg(TRANSPARENT_RGBA)
+            .text_color(TRANSPARENT_RGBA)
+            .caret(false)
+            .multiline(true)
+            .scrollbar(false)
+            .submit_behavior(SubmitBehavior::Submit)
+            .default_value(init_val)
+            .selected_range(move || {
+              let _ = sel_push_rev.get();
+              desired_sel.get()
+            })
+            .on_focus(move || {
+              // Sync native RichEdit/input selection to the exact clicked/dragged
+              // offset so initial `default_value` mount cannot leave caret at end.
+              let (s, e) = desired_sel.get_untracked();
+              cell_input_ref.set_selection(s, e);
+            })
+            .on_selection_change(move |sel: &Selection| {
+              let reported = (sel.start, sel.end);
+              // Ignore asynchronous native selection echoes while the user is
+              // actively dragging with the mouse inside this cell.
+              if table_drag_anchor.get_untracked().is_some()
+                && cell_text_drag_anchor.get_untracked().is_some()
+              {
                 return;
               }
-            }
-            visual_sel.set(reported);
-            blink_reset_rev.update(|v| *v = v.wrapping_add(1));
-          })
-          .on_composition_change(move |comp: &Composition| {
-            if comp.composing && !comp.text.is_empty() {
-              let off = visual_sel.get_untracked().0;
-              cell_preedit.set(Some((off, comp.text.clone())));
-            } else {
+              // On Windows RichEdit, initial `default_value` (`set_value`) calls
+              // `EM_SETSEL` to end-of-text and emits `SelectionChange(end, end)`
+              // before `selected_range` / `on_focus` settles. Do not let that
+              // first spurious echo snap `visual_sel` back to the end of the cell.
+              if !mount_synced_sel.get() {
+                let desired = desired_sel.get_untracked();
+                if reported == desired {
+                  mount_synced_sel.set(true);
+                } else {
+                  mount_synced_sel.set(true);
+                  cell_input_ref.set_selection(desired.0, desired.1);
+                  return;
+                }
+              }
+              visual_sel.set(reported);
+              blink_reset_rev.update(|v| *v = v.wrapping_add(1));
+            })
+            .on_composition_change(move |comp: &Composition| {
+              if comp.composing && !comp.text.is_empty() {
+                let off = visual_sel.get_untracked().0;
+                cell_preedit.set(Some((off, comp.text.clone())));
+              } else {
+                cell_preedit.set(None);
+              }
+            })
+            .on_change(move |v: &str| {
+              mount_synced_chg.set(true);
+              cell_text_drag_anchor.set(None);
+              let prev = live_text.get_untracked();
+              let next_marks = splice_cell_marks(&prev, &live_marks.get_untracked(), v);
+              live_text.set(v.to_owned());
+              live_marks.set(next_marks.clone());
               cell_preedit.set(None);
-            }
-          })
-          .on_change(move |v: &str| {
-            mount_synced_chg.set(true);
-            cell_text_drag_anchor.set(None);
-            let prev = live_text.get_untracked();
-            let next_marks = splice_cell_marks(&prev, &live_marks.get_untracked(), v);
-            live_text.set(v.to_owned());
-            live_marks.set(next_marks.clone());
-            cell_preedit.set(None);
-            blink_reset_rev.update(|v| *v = v.wrapping_add(1));
-            br_c2.table_op_live(
-              live_index(at),
-              TableOp::SetCell {
-                row: r,
-                col: c,
-                cell: TableCell::new(v, next_marks),
-              },
-            );
-          })
-          .on_submit(move |_: &str| {
-            let next_r = r + 1;
-            if next_r < row_count {
-              focused_cell.set(Some((bid_n2.clone(), next_r, c)));
-            } else {
-              br_s2.table_op(
+              blink_reset_rev.update(|v| *v = v.wrapping_add(1));
+              br_c2.table_op_live(
                 live_index(at),
-                TableOp::Navigate {
+                TableOp::SetCell {
                   row: r,
                   col: c,
-                  direction: TableNavDirection::Tab,
+                  cell: TableCell::new(v, next_marks),
                 },
               );
-              focused_cell.set(Some((bid_n2.clone(), next_r, 0)));
-            }
-          })
-      }
-    }));
+            })
+            .on_submit(move |_: &str| {
+              let next_r = r + 1;
+              if next_r < row_count {
+                focused_cell.set(Some((bid_n2.clone(), next_r, c)));
+              } else {
+                br_s2.table_op(
+                  live_index(at),
+                  TableOp::Navigate {
+                    row: r,
+                    col: c,
+                    direction: TableNavDirection::Tab,
+                  },
+                );
+                focused_cell.set(Some((bid_n2.clone(), next_r, 0)));
+              }
+            })
+        }
+      },
+    ));
 
   let handled_pointer_down = Rc::new(Cell::new(false));
   let handled_down_flag = handled_pointer_down.clone();

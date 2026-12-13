@@ -908,6 +908,8 @@ fn reading_mode_locks_and_unlocks_from_the_page_menu() {
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
   app.wait_for("欢迎使用 Mica").unwrap();
+
+  // 1. Toggle via page `⋯` menu.
   app.press("id:ed-more").unwrap();
   app.press("id:page-menu-reading-mode").unwrap();
   app.wait_for("id:exit-reading-mode").unwrap();
@@ -915,6 +917,29 @@ fn reading_mode_locks_and_unlocks_from_the_page_menu() {
     .wait_for_gone("id:ed-undo", std::time::Duration::from_millis(800))
     .unwrap();
   app.press("id:exit-reading-mode").unwrap();
+  app.wait_for("id:ed-undo").unwrap();
+
+  // 2. Toggle via direct header Reading Mode button (`ed-reading-mode-btn`).
+  app.wait_for("id:ed-reading-mode-btn").unwrap();
+  app.press("id:ed-reading-mode-btn").unwrap();
+  app.wait_for("id:exit-reading-mode").unwrap();
+
+  // 3. Toggle via keyboard shortcut (`Ctrl+Alt+R`).
+  app.press_key("ctrl+alt+r").unwrap();
+  app.wait_for("id:ed-reading-mode-btn").unwrap();
+
+  // 4. Toggle via Global Command Palette (`Ctrl+K` -> `阅读`).
+  app.press_key("ctrl+shift+k").unwrap();
+  app.wait_for("id:command-palette-input").unwrap();
+  app.type_text("id:command-palette-input", "阅读").unwrap();
+  app
+    .wait_for("id:cmd-palette-item-cmd-reading-mode")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.wait_for("id:exit-reading-mode").unwrap();
+
+  // Exit cleanly via shortcut back to editable mode.
+  app.press_key("ctrl+alt+r").unwrap();
   app.wait_for("id:ed-undo").unwrap();
 }
 

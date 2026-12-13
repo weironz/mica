@@ -166,3 +166,56 @@ fn mobile_code_block_does_not_wrap_long_lines_by_default() {
     scroll_box.size.width.0
   );
 }
+
+#[test]
+fn first_line_backspace_appends_to_title_and_title_enter_splits_back_as_plain_text() {
+  let mut app = blank_page();
+
+  // 1. Set title and two body paragraphs.
+  app.type_text("id:page-title-input", "项目计划").unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "第一阶段目标")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "第二阶段目标")
+    .unwrap();
+  app.wait_for("第一阶段目标").unwrap();
+  app.wait_for("第二阶段目标").unwrap();
+
+  // 2. Move caret to start of line 1 (`block-text-0`) and press Backspace:
+  //    line 1 text MUST append to the end of title, leaving line 2 as the new line 1.
+  let start = nsh_core::geometry::point(px(1.0), px(4.0));
+  app.press_at("id:block-text-0", start).unwrap();
+  app.press_key("home").unwrap();
+  app.press_key("backspace").unwrap();
+  app.settle();
+
+  app.wait_for("项目计划第一阶段目标").unwrap();
+  app.wait_for("第二阶段目标").unwrap();
+  assert!(
+    !app.screen().texts().contains(&"第一阶段目标"),
+    "merged first body line must be removed from body: {:?}",
+    app.screen().texts()
+  );
+
+  // 3. Caret now sits right at the join boundary (`项目计划|第一阶段目标`).
+  //    Pressing Enter in the title MUST split trailing text back into body line 1
+  //    as plain unformatted text above `第二阶段目标`.
+  app.press_key("enter").unwrap();
+  app.settle();
+
+  app.wait_for("项目计划").unwrap();
+  app.wait_for("第一阶段目标").unwrap();
+  app.wait_for("第二阶段目标").unwrap();
+  assert!(
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("项目计划第一阶段目标")),
+    "title must keep only text before caret after Enter split: {:?}",
+    app.screen().texts()
+  );
+}

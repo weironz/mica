@@ -203,31 +203,41 @@ pub(crate) fn render_board_block_view(
                     )
                 }
               }))
-              .child(
-                button()
-                  .test_id("board-open-full-btn")
-                  .accessibility_label("编辑内嵌白板")
-                  .px_2()
-                  .py_1()
-                  .rounded(px(6.0))
-                  .flex_row()
-                  .items_center()
-                  .gap(px(5.0))
-                  .bg(move || palette(dark_mode.get()).surface_overlay)
-                  .border_1()
-                  .border_color(move || palette(dark_mode.get()).border_normal)
-                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                  .on_press(move || ob())
-                  .child(dynamic(move || {
-                    mica_icons::whiteboard(palette(dark_mode.get()).text_muted_hex)
-                  }))
-                  .child(
-                    text("编辑白板")
-                      .text_size(px(12.0))
-                      .font_weight(FontWeight::MEDIUM)
-                      .text_color(move || palette(dark_mode.get()).text_primary),
-                  ),
-              )
+              .child(when(
+                {
+                  let reading_sig = use_context::<crate::editor_view::ReadingModeSignal>();
+                  move || !reading_sig.is_some_and(|s| s.0.get())
+                },
+                {
+                  let ob = ob.clone();
+                  move || {
+                    let ob = ob.clone();
+                    button()
+                      .test_id("board-open-full-btn")
+                      .accessibility_label("编辑内嵌白板")
+                      .px_2()
+                      .py_1()
+                      .rounded(px(6.0))
+                      .flex_row()
+                      .items_center()
+                      .gap(px(5.0))
+                      .bg(move || palette(dark_mode.get()).surface_overlay)
+                      .border_1()
+                      .border_color(move || palette(dark_mode.get()).border_normal)
+                      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                      .on_press(move || ob())
+                      .child(dynamic(move || {
+                        mica_icons::whiteboard(palette(dark_mode.get()).text_muted_hex)
+                      }))
+                      .child(
+                        text("编辑白板")
+                          .text_size(px(12.0))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(move || palette(dark_mode.get()).text_primary),
+                      )
+                  }
+                },
+              ))
           },
         ))
         // Bottom resize handle

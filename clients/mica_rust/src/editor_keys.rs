@@ -142,6 +142,41 @@ pub(crate) fn write_rich_clipboard(payload: mica_editor::ClipboardPayload) {
   drop(set_clipboard_item(item));
 }
 
+/// Split `title` at the UTF-16 selection `(start, end)` when pressing Enter in
+/// the page title field.
+///
+/// - Caret at end (or unknown selection): returns `(title, "")`.
+/// - Caret in middle (`"前半|后半"`): returns `("前半", "后半")`.
+/// - Non-collapsed range (`"前[删]后"`): drops the selected slice and returns `("前", "后")`.
+pub(crate) fn split_title_at_selection(title: &str, sel: Option<(u32, u32)>) -> (String, String) {
+  let total = utf16_len(title);
+  let Some((a, b)) = sel else {
+    return (title.to_string(), String::new());
+  };
+  let start = a.min(b).min(total);
+  let end = a.max(b).min(total);
+  let before = utf16_slice(title, 0, start).to_string();
+  let after = utf16_slice(title, end, total).to_string();
+  (before, after)
+}
+
+/// Extract the leading single line of block 0 that should be appended to the
+/// page title on Backspace at `(0, 0)`.
+///
+/// Returns `None` when block 0 starts with an explicit leading line break
+/// (`\n` or `\\\n`), which must instead be stripped in-place inside block 0.
+pub(crate) fn leading_line_for_title_merge(block_text: &str) -> Option<&str> {
+  if block_text.starts_with('\n') || block_text.starts_with("\\\n") {
+    return None;
+  }
+  if let Some(nl) = block_text.find('\n') {
+    let raw = &block_text[..nl];
+    Some(raw.strip_suffix('\\').unwrap_or(raw))
+  } else {
+    Some(block_text)
+  }
+}
+
 /// If the caret is collapsed at `(block 0, offset 0)` of a plain paragraph and
 /// the page title input is visible, moves focus cleanly back onto the title.
 pub(crate) fn should_backspace_to_title(
@@ -168,10 +203,13 @@ pub(crate) fn should_backspace_to_title(
   blk.kind == "paragraph"
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn try_backspace_to_title(
   bridge: &MicaDocumentBridge,
   show_page_title: Signal<bool>,
   page_title: Signal<String>,
+  on_rename_title: &Rc<dyn Fn(String)>,
+  title_selection: Signal<Option<(u32, u32)>>,
   title_ref: ElementRef,
   sink_ref: ElementRef,
   editor_focused: Signal<bool>,
@@ -188,15 +226,39 @@ pub(crate) fn try_backspace_to_title(
   ) {
     return false;
   }
-  // The session removes a leading empty paragraph or in-paragraph line break.
-  // Ordinary text at the start stays intact before focus moves to the title.
-  bridge.dispatch(EditorCommand::DeleteBackward);
-  let end = page_title.get_untracked().encode_utf16().count() as u32;
+  let first_text = first.as_ref().map(|b| b.text.as_str()).unwrap_or("");
+  let Some(line_to_append) = leading_line_for_title_merge(first_text) else {
+    // Leading blank line inside a multi-line first paragraph: remove the blank
+    // line break in-place without pulling the second line into the title.
+    bridge.dispatch(EditorCommand::DeleteBackward);
+    return true;
+  };
+
+  let base_title = crate::editor_view::page_title_input_value(&page_title.get_untracked());
+  let join_u16 = utf16_len(&base_title);
+
+  if line_to_append.is_empty() {
+    bridge.dispatch(EditorCommand::DeleteBackward);
+  } else {
+    let merged = format!("{base_title}{line_to_append}");
+    on_rename_title(merged);
+    bridge.dispatch(EditorCommand::ConsumeLeadingTextForTitle);
+  }
+
   sink_ref.blur();
   editor_focused.set(false);
   bridge.clear_selection();
+  title_selection.set(Some((join_u16, join_u16)));
   title_ref.focus();
-  title_ref.set_selection(end, end);
+  title_ref.set_selection(join_u16, join_u16);
+  // Re-apply join caret on next microtask after reactive `page_title` value
+  // propagates into the native input so caret lands right at the merge boundary.
+  spawn(async move {
+    timer(std::time::Duration::from_millis(0)).await;
+    title_ref.focus();
+    title_ref.set_selection(join_u16, join_u16);
+    title_selection.set(Some((join_u16, join_u16)));
+  });
   true
 }
 
@@ -372,6 +434,8 @@ pub(crate) fn handle_editor_key(
   image_ctx: &crate::image_blocks::ImageContext,
   show_page_title: Signal<bool>,
   page_title: Signal<String>,
+  on_rename_title: &Rc<dyn Fn(String)>,
+  title_selection: Signal<Option<(u32, u32)>>,
   title_ref: ElementRef,
   sink_ref: ElementRef,
   editor_focused: Signal<bool>,
@@ -478,6 +542,8 @@ pub(crate) fn handle_editor_key(
         bridge,
         show_page_title,
         page_title,
+        on_rename_title,
+        title_selection,
         title_ref,
         sink_ref,
         editor_focused,
