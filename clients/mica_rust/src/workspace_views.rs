@@ -82,6 +82,187 @@ pub struct WorkspaceSettingsState {
   pub e2ee_hooks: Option<crate::e2ee_views::E2eeSettingsHooks>,
 }
 
+/// Wiring bundle for [`build_workspace_settings_state`] (keeps `lib.rs` compact).
+pub(crate) struct WorkspaceSettingsWiring {
+  pub app_owner: Owner,
+  pub vault: Rc<mica_client::storage::VaultStore>,
+  pub cloud_session: crate::cloud_sync::CloudSessionHandles,
+  pub workspace_settings_open: Signal<bool>,
+  pub ws_settings_id_sig: Signal<String>,
+  pub workspace_name: Signal<String>,
+  pub is_cloud_signed_in: Signal<bool>,
+  pub active_origin: Signal<String>,
+  pub active_workspace_id: Signal<Uuid>,
+  pub workspaces: Signal<Vec<crate::WorkspaceEntry>>,
+  pub ws_settings_gen: Signal<u64>,
+  pub ws_storage_usage: Signal<Option<WorkspaceStorageUsage>>,
+  pub ws_members: Signal<Vec<WorkspaceMemberEntry>>,
+  pub ws_pending_invitations: Signal<Vec<PendingInvitationEntry>>,
+  pub ws_invite_status: Signal<Option<(String, bool)>>,
+  pub on_switch_workspace: Rc<dyn Fn(crate::WorkspaceEntry)>,
+  pub e2ee_hooks: Option<crate::e2ee_views::E2eeSettingsHooks>,
+}
+
+pub(crate) fn build_workspace_settings_state(w: WorkspaceSettingsWiring) -> WorkspaceSettingsState {
+  let WorkspaceSettingsWiring {
+    app_owner,
+    vault,
+    cloud_session,
+    workspace_settings_open,
+    ws_settings_id_sig,
+    workspace_name,
+    is_cloud_signed_in,
+    active_origin,
+    active_workspace_id,
+    workspaces,
+    ws_settings_gen,
+    ws_storage_usage,
+    ws_members,
+    ws_pending_invitations,
+    ws_invite_status,
+    on_switch_workspace,
+    e2ee_hooks,
+  } = w;
+  WorkspaceSettingsState {
+    open: workspace_settings_open,
+    workspace_id: ws_settings_id_sig,
+    workspace_name,
+    role: signal("owner".to_string()),
+    is_cloud: is_cloud_signed_in,
+    can_manage: signal(true),
+    storage_usage: ws_storage_usage,
+    members: ws_members,
+    pending_invitations: ws_pending_invitations,
+    invite_status: ws_invite_status,
+    on_rename: {
+      let v = vault.clone();
+      let cs = cloud_session.clone();
+      Rc::new(move |next_name: String| {
+        let cur_ws = active_workspace_id.get_untracked();
+        let orig = active_origin.get_untracked();
+        let _ = v.save_workspace_name(&orig, cur_ws, &next_name);
+        let name_req = next_name.clone();
+        cs.spawn_cloud_op("云端重命名工作区", move |c| {
+          let name_req = name_req.clone();
+          async move { c.update_workspace(cur_ws, &name_req).await }
+        });
+        workspace_name.set(next_name.clone());
+        let mut all = workspaces.get_untracked();
+        for w in &mut all {
+          if w.id == cur_ws {
+            w.name = next_name.clone();
+          }
+        }
+        workspaces.set(all);
+      })
+    },
+    on_invite: {
+      let cs = cloud_session.clone();
+      Rc::new(move |email: String, role: String| {
+        let cur_ws = active_workspace_id.get_untracked();
+        let orig = active_origin.get_untracked();
+        if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
+          return;
+        }
+        let mut conn = cs.cloud_connector.borrow().clone();
+        let cs_done = cs.clone();
+        app_owner.run(move || {
+          spawn(async move {
+            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
+              let (email, role) = (email.clone(), role.clone());
+              async move { c.invite_member(cur_ws, &email, &role).await }
+            })
+            .await;
+            if active_origin.get_untracked() != orig
+              || active_workspace_id.get_untracked() != cur_ws
+            {
+              return;
+            }
+            match res {
+              Ok(_) => {
+                ws_invite_status.set(Some(("邀请已发送".to_string(), false)));
+                cs_done.load_workspace_settings(
+                  ws_settings_gen,
+                  ws_storage_usage,
+                  ws_members,
+                  ws_pending_invitations,
+                );
+              }
+              Err(e) => ws_invite_status.set(Some((format!("邀请失败：{e}"), true))),
+            }
+          });
+        });
+      })
+    },
+    on_revoke_invitation: {
+      let cs = cloud_session.clone();
+      Rc::new(move |inv_id: String| {
+        let cur_ws = active_workspace_id.get_untracked();
+        let inv_req = inv_id.clone();
+        cs.spawn_cloud_op("撤回邀请", move |c| {
+          let inv_req = inv_req.clone();
+          async move { c.revoke_invitation(cur_ws, &inv_req).await }
+        });
+        ws_pending_invitations.update(|list| list.retain(|i| i.id != inv_id));
+      })
+    },
+    on_change_member_role: {
+      let cs = cloud_session.clone();
+      Rc::new(move |uid: String, role: String| {
+        let cur_ws = active_workspace_id.get_untracked();
+        let (uid_req, role_req) = (uid.clone(), role.clone());
+        cs.spawn_cloud_op("修改成员角色", move |c| {
+          let (uid_req, role_req) = (uid_req.clone(), role_req.clone());
+          async move { c.update_member_role(cur_ws, &uid_req, &role_req).await }
+        });
+        ws_members.update(|list| {
+          for m in list.iter_mut() {
+            if m.user_id == uid {
+              m.role = role.clone();
+            }
+          }
+        });
+      })
+    },
+    on_remove_member: {
+      let cs = cloud_session.clone();
+      Rc::new(move |uid: String| {
+        let cur_ws = active_workspace_id.get_untracked();
+        let uid_req = uid.clone();
+        cs.spawn_cloud_op("移除成员", move |c| {
+          let uid_req = uid_req.clone();
+          async move { c.remove_member(cur_ws, &uid_req).await }
+        });
+        ws_members.update(|list| list.retain(|m| m.user_id != uid));
+      })
+    },
+    on_delete_workspace: {
+      let v = vault;
+      let sw = on_switch_workspace;
+      let cs = cloud_session;
+      Rc::new(move || {
+        let cur = active_workspace_id.get_untracked();
+        let mut all = workspaces.get_untracked();
+        if all.len() <= 1 {
+          return;
+        }
+        let orig = active_origin.get_untracked();
+        let _ = v.delete_workspace(&orig, cur);
+        cs.spawn_cloud_op("云端删除工作区", move |c| async move {
+          c.delete_workspace(cur).await
+        });
+        all.retain(|w| w.id != cur);
+        let next = all[0].clone();
+        workspaces.set(all);
+        workspace_settings_open.set(false);
+        sw(next);
+      })
+    },
+    on_close: Rc::new(move || workspace_settings_open.set(false)),
+    e2ee_hooks,
+  }
+}
+
 /// Binary byte formatting matching Flutter `formatBytesBinary` (`B / KiB / MiB / GiB`).
 pub fn format_bytes_binary(bytes: u64) -> String {
   const KIB: f64 = 1024.0;
@@ -818,6 +999,9 @@ pub struct OverviewItem {
 pub enum OverviewMode {
   Cards,
   List,
+  DbTable,
+  DbBoard,
+  DbGallery,
 }
 
 /// Workspace / folder overview pane with breadcrumb (`全部页面 › Folder`),
@@ -841,6 +1025,38 @@ pub fn overview_pane_view(
   on_change_sort: Rc<dyn Fn(TreeSortOrder)>,
   sidebar_cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
+  overview_pane_view_with_db(
+    breadcrumb,
+    items,
+    sort_order,
+    dark_mode,
+    on_open_item,
+    on_nav_folder,
+    on_new_page,
+    on_reorder_current,
+    on_move_into_folder,
+    on_change_sort,
+    sidebar_cb,
+    None,
+  )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn overview_pane_view_with_db(
+  breadcrumb: Signal<Vec<(Option<Uuid>, String)>>,
+  items: Signal<Vec<OverviewItem>>,
+  sort_order: Signal<TreeSortOrder>,
+  dark_mode: Signal<bool>,
+  on_open_item: Rc<dyn Fn(Uuid, bool)>,
+  on_nav_folder: Rc<dyn Fn(Option<Uuid>)>,
+  on_new_page: Rc<dyn Fn()>,
+  on_reorder_current: Rc<dyn Fn(Vec<Uuid>)>,
+  on_move_into_folder: Rc<dyn Fn(Uuid, Uuid)>,
+  on_change_sort: Rc<dyn Fn(TreeSortOrder)>,
+  sidebar_cb: Rc<SidebarCallbacks>,
+  db_cb: Option<crate::database_view::DatabaseViewCallbacks>,
+) -> impl IntoElement {
+  let has_db = db_cb.is_some();
   let mode = signal(OverviewMode::Cards);
   let pane_width = signal(960.0_f32);
   let pane_height = signal(720.0_f32);
@@ -874,6 +1090,12 @@ pub fn overview_pane_view(
   };
 
   let is_empty = computed(move || items.get().is_empty());
+  let is_db_mode = computed(move || {
+    matches!(
+      mode.get(),
+      OverviewMode::DbTable | OverviewMode::DbBoard | OverviewMode::DbGallery
+    )
+  });
   let show_cards = computed(move || !is_empty.get() && mode.get() == OverviewMode::Cards);
   let show_list = computed(move || !is_empty.get() && mode.get() == OverviewMode::List);
 
@@ -914,12 +1136,32 @@ pub fn overview_pane_view(
           .px(px(24.0))
           .pb(px(24.0))
           .gap(px(18.0))
-          .child(overview_header(mode, sort_order, sort_menu_open, dark_mode))
-          .child(when(move || is_empty.get(), {
+          .child(overview_header(
+            mode,
+            has_db,
+            sort_order,
+            sort_menu_open,
+            dark_mode,
+          ))
+          .child(when(move || is_empty.get() && !is_db_mode.get(), {
             let np = on_new_page.clone();
             move || {
               let p = palette(dark_mode.get());
               overview_empty_state(dark_mode, p, np.clone())
+            }
+          }))
+          .child(when(move || is_db_mode.get(), {
+            let db_opt = db_cb.clone();
+            move || {
+              let Some(cb) = db_opt.clone() else {
+                return view().into_element();
+              };
+              let layout = computed(move || match mode.get() {
+                OverviewMode::DbBoard => crate::database_view::DbLayout::Board,
+                OverviewMode::DbGallery => crate::database_view::DbLayout::Gallery,
+                _ => crate::database_view::DbLayout::Table,
+              });
+              crate::database_view::database_pane_view(layout, items, dark_mode, cb).into_element()
             }
           }))
           .child(when(move || show_cards.get(), {
@@ -1155,6 +1397,7 @@ fn overview_breadcrumb(
 
 fn overview_header(
   mode: Signal<OverviewMode>,
+  has_db: bool,
   sort_order: Signal<TreeSortOrder>,
   sort_menu_open: Signal<bool>,
   dark_mode: Signal<bool>,
@@ -1162,8 +1405,10 @@ fn overview_header(
   view()
     .w_full()
     .flex_row()
+    .flex_wrap()
     .items_center()
     .justify_between()
+    .gap_2()
     .child(
       text("内容")
         .text_size(px(13.0))
@@ -1173,6 +1418,7 @@ fn overview_header(
     .child(
       view()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .gap(px(8.0))
         .child(sort_trigger_button(
@@ -1184,7 +1430,7 @@ fn overview_header(
         .child(dynamic(move || {
           let p = palette(dark_mode.get());
           let cur = mode.get();
-          view()
+          let mut switcher = view()
             .p(px(2.0))
             .flex_row()
             .items_center()
@@ -1217,8 +1463,78 @@ fn overview_header(
                 p.text_faint_hex
               }),
               move || mode.set(OverviewMode::List),
-            ))
+            ));
+          if has_db {
+            switcher = switcher
+              .child(db_mode_pill(
+                "overview-mode-db-table",
+                "表格",
+                cur == OverviewMode::DbTable,
+                dark_mode,
+                p,
+                move || mode.set(OverviewMode::DbTable),
+              ))
+              .child(db_mode_pill(
+                "overview-mode-db-board",
+                "看板",
+                cur == OverviewMode::DbBoard,
+                dark_mode,
+                p,
+                move || mode.set(OverviewMode::DbBoard),
+              ))
+              .child(db_mode_pill(
+                "overview-mode-db-gallery",
+                "画廊",
+                cur == OverviewMode::DbGallery,
+                dark_mode,
+                p,
+                move || mode.set(OverviewMode::DbGallery),
+              ));
+          }
+          switcher
         })),
+    )
+}
+
+fn db_mode_pill(
+  tid: &'static str,
+  label: &'static str,
+  selected: bool,
+  dark_mode: Signal<bool>,
+  p: MicaPalette,
+  on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+  button()
+    .test_id(tid)
+    .accessibility_label(label)
+    .px(px(8.0))
+    .h(px(28.0))
+    .items_center()
+    .justify_center()
+    .rounded(px(6.0))
+    .bg(if selected {
+      p.accent_soft
+    } else {
+      p.surface_base
+    })
+    .hover(move |s| {
+      let pal = palette(dark_mode.get_untracked());
+      s.bg(if selected {
+        pal.accent_soft
+      } else {
+        pal.surface_sunken
+      })
+    })
+    .on_press(on_press)
+    .child(
+      text(label)
+        .text_size(px(12.0))
+        .font_weight(if selected {
+          FontWeight::SEMIBOLD
+        } else {
+          FontWeight::NORMAL
+        })
+        .text_color(if selected { p.accent } else { p.text_muted }),
     )
 }
 

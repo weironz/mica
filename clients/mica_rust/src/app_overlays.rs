@@ -251,6 +251,7 @@ pub(crate) struct AppOverlaysProps {
   pub image_ctx: crate::image_blocks::ImageContext,
   pub on_create_from_template: Rc<dyn Fn(String, String, Option<Uuid>)>,
   pub on_save_secondary_md: Rc<dyn Fn(Uuid, String)>,
+  pub graph_tag_filter: Signal<Option<String>>,
 }
 
 /// Attach all root popovers, modals, and floating feedback layers directly to
@@ -346,9 +347,10 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       dark_mode,
       p.on_approve_e2ee_pairing,
     ))
-    .child(graph_dialog::graph_dialog_modal(
+    .child(graph_dialog::graph_dialog_modal_with_tag_filter(
       graph_modal_open,
       modals.graph_data,
+      p.graph_tag_filter,
       p.active_doc,
       dark_mode,
       {

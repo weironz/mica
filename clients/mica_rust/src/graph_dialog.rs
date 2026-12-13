@@ -42,6 +42,7 @@ pub struct GraphNode {
   pub degree: usize,
   pub x: f32,
   pub y: f32,
+  pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -55,11 +56,46 @@ pub struct PageGraphData {
   pub nodes: Vec<GraphNode>,
   pub edges: Vec<GraphEdge>,
   pub unlinked: usize,
+  /// Sorted `(tag, page_count)` across all live pages in the workspace.
+  pub all_tags: Vec<(String, usize)>,
+  /// Unlinked pages that still carry `#tags`, available when filtering by tag.
+  pub tagged_unlinked: Vec<GraphNode>,
 }
 
 impl PageGraphData {
   pub fn is_empty(&self) -> bool {
-    self.nodes.is_empty()
+    self.nodes.is_empty() && self.tagged_unlinked.is_empty()
+  }
+
+  /// Return a deterministic subgraph containing only pages carrying `tag`
+  /// (including tagged pages that have zero wiki links).
+  pub fn filtered_by_tag(&self, tag: Option<&str>) -> PageGraphData {
+    let Some(target) = tag.map(str::trim).filter(|s| !s.is_empty()) else {
+      return self.clone();
+    };
+    let target_l = target.to_lowercase();
+    let mut nodes: Vec<GraphNode> = self
+      .nodes
+      .iter()
+      .chain(self.tagged_unlinked.iter())
+      .filter(|n| n.tags.iter().any(|t| t.to_lowercase() == target_l))
+      .cloned()
+      .collect();
+    let kept: HashSet<Uuid> = nodes.iter().map(|n| n.id).collect();
+    let edges: Vec<GraphEdge> = self
+      .edges
+      .iter()
+      .filter(|e| kept.contains(&e.source) && kept.contains(&e.target))
+      .cloned()
+      .collect();
+    layout_page_graph(&mut nodes, &edges);
+    PageGraphData {
+      nodes,
+      edges,
+      unlinked: 0,
+      all_tags: self.all_tags.clone(),
+      tagged_unlinked: Vec::new(),
+    }
   }
 }
 
@@ -124,29 +160,48 @@ pub fn build_local_page_graph(views: &[View], docs: &HashMap<Uuid, String>) -> P
   }
 
   let mut nodes: Vec<GraphNode> = Vec::new();
+  let mut tagged_unlinked: Vec<GraphNode> = Vec::new();
   let mut unlinked = 0usize;
   let mut seen_pages: HashSet<Uuid> = HashSet::with_capacity(pages.len());
+  let mut tag_counts: HashMap<String, (String, usize)> = HashMap::new();
 
   for v in &pages {
     if !seen_pages.insert(v.object_id) {
       continue;
     }
+    let page_tags = docs
+      .get(&v.object_id)
+      .map(|md| crate::tags::extract_tags_from_markdown(md))
+      .unwrap_or_default();
+    for t in &page_tags {
+      let key = t.to_lowercase();
+      let entry = tag_counts.entry(key).or_insert_with(|| (t.clone(), 0));
+      entry.1 += 1;
+    }
     let degree = degrees.get(&v.object_id).copied().unwrap_or(0);
+    let node = GraphNode {
+      id: v.object_id,
+      name: page_names
+        .get(&v.object_id)
+        .cloned()
+        .unwrap_or_else(|| v.name.clone()),
+      degree,
+      x: GRAPH_CANVAS_SIZE * 0.5,
+      y: GRAPH_CANVAS_SIZE * 0.5,
+      tags: page_tags,
+    };
     if degree == 0 {
       unlinked += 1;
+      if !node.tags.is_empty() {
+        tagged_unlinked.push(node);
+      }
     } else {
-      nodes.push(GraphNode {
-        id: v.object_id,
-        name: page_names
-          .get(&v.object_id)
-          .cloned()
-          .unwrap_or_else(|| v.name.clone()),
-        degree,
-        x: GRAPH_CANVAS_SIZE * 0.5,
-        y: GRAPH_CANVAS_SIZE * 0.5,
-      });
+      nodes.push(node);
     }
   }
+
+  let mut all_tags: Vec<(String, usize)> = tag_counts.into_values().collect();
+  all_tags.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
   // Degree descending, then name, then UUID so hubs seed apart and top-30 labels pick hubs.
   nodes.sort_by(|a, b| {
@@ -162,6 +217,8 @@ pub fn build_local_page_graph(views: &[View], docs: &HashMap<Uuid, String>) -> P
     nodes,
     edges,
     unlinked,
+    all_tags,
+    tagged_unlinked,
   }
 }
 
@@ -356,16 +413,40 @@ pub fn graph_dialog_modal(
   on_open_page: Rc<dyn Fn(Uuid)>,
   on_close: Rc<dyn Fn()>,
 ) -> impl IntoElement {
+  let tag_filter: Signal<Option<String>> = signal(None);
+  graph_dialog_modal_with_tag_filter(
+    open,
+    graph,
+    tag_filter,
+    current_doc,
+    dark_mode,
+    on_open_page,
+    on_close,
+  )
+}
+
+/// Centered `900×640` Knowledge Graph modal (`关系图`) with interactive `#tag`
+/// subgraph filtering and deterministic color-by-tag rendering.
+pub fn graph_dialog_modal_with_tag_filter(
+  open: Signal<bool>,
+  graph: Signal<PageGraphData>,
+  tag_filter: Signal<Option<String>>,
+  current_doc: Signal<Option<Uuid>>,
+  dark_mode: Signal<bool>,
+  on_open_page: Rc<dyn Fn(Uuid)>,
+  on_close: Rc<dyn Fn()>,
+) -> impl IntoElement {
   when(move || open.get(), {
     let on_open_page = on_open_page.clone();
     let on_close = on_close.clone();
     move || {
-      let (init_zoom, init_pan) = fit_viewport_transform(900.0, 586.0);
+      let (init_zoom, init_pan) = fit_viewport_transform(900.0, 540.0);
       let zoom = signal(init_zoom);
       let pan = signal(init_pan);
-      let viewport_size = signal((900.0_f32, 586.0_f32));
+      let viewport_size = signal((900.0_f32, 540.0_f32));
       let has_fitted = Rc::new(RefCell::new(false));
       let hovered_id: Signal<Option<Uuid>> = signal(None);
+      let color_by_tag = signal(true);
       let drag_state: Rc<RefCell<Option<DragPanState>>> = Rc::new(RefCell::new(None));
 
       let close_bg = on_close.clone();
@@ -403,7 +484,7 @@ pub fn graph_dialog_modal(
             .shadow_md()
             .z_index(61)
             .child(
-              // Header: 关系图 + ×
+              // Header: 关系图 + 按标签着色开关 + ×
               view()
                 .h(px(52.0))
                 .px(px(20.0))
@@ -428,36 +509,179 @@ pub fn graph_dialog_modal(
                     ),
                 )
                 .child(
-                  button()
-                    .test_id("graph-dialog-close")
-                    .accessibility_label("关闭关系图")
-                    .w(px(28.0))
-                    .h(px(28.0))
+                  view()
+                    .flex_row()
                     .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                    .on_press(move || close_btn())
-                    .child(dynamic(move || {
-                      mica_icons::close_sm(palette(dark_mode.get()).text_faint_hex)
-                    })),
+                    .gap_2()
+                    .child(
+                      button()
+                        .test_id("graph-color-by-tag-toggle")
+                        .px(px(9.0))
+                        .h(px(26.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(move || {
+                          let p = palette(dark_mode.get());
+                          if color_by_tag.get() {
+                            p.accent
+                          } else {
+                            p.border_subtle
+                          }
+                        })
+                        .bg(move || {
+                          let p = palette(dark_mode.get());
+                          if color_by_tag.get() {
+                            p.accent_soft
+                          } else {
+                            p.surface_sunken
+                          }
+                        })
+                        .on_press(move || color_by_tag.set(!color_by_tag.get_untracked()))
+                        .child(
+                          text(move || {
+                            if color_by_tag.get() {
+                              "按标签着色：开"
+                            } else {
+                              "按标签着色：关"
+                            }
+                          })
+                          .text_size(px(11.5))
+                          .text_color(move || {
+                            let p = palette(dark_mode.get());
+                            if color_by_tag.get() {
+                              p.accent
+                            } else {
+                              p.text_muted
+                            }
+                          }),
+                        ),
+                    )
+                    .child(
+                      button()
+                        .test_id("graph-dialog-close")
+                        .accessibility_label("关闭关系图")
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                        .on_press(move || close_btn())
+                        .child(dynamic(move || {
+                          mica_icons::close_sm(palette(dark_mode.get()).text_faint_hex)
+                        })),
+                    ),
                 ),
             )
+            .child(when(
+              move || !graph.get().all_tags.is_empty(),
+              move || {
+                view()
+                  .test_id("graph-tag-filter-bar")
+                  .w_full()
+                  .px(px(16.0))
+                  .py(px(8.0))
+                  .border_b_1()
+                  .border_color(move || palette(dark_mode.get()).border_subtle)
+                  .bg(move || palette(dark_mode.get()).surface_sunken)
+                  .child(dynamic(move || {
+                    let dark = dark_mode.get();
+                    let p = palette(dark);
+                    let active_tag = tag_filter.get();
+                    let tags = graph.get().all_tags;
+                    let mut row = view()
+                      .w_full()
+                      .flex_row()
+                      .flex_wrap()
+                      .items_center()
+                      .gap(px(6.0));
+                    row = row.child(
+                      button()
+                        .test_id("graph-tag-filter-all")
+                        .px(px(9.0))
+                        .h(px(24.0))
+                        .rounded(px(999.0))
+                        .border_1()
+                        .border_color(if active_tag.is_none() {
+                          p.accent
+                        } else {
+                          p.border_subtle
+                        })
+                        .bg(if active_tag.is_none() {
+                          p.accent_soft
+                        } else {
+                          p.surface_base
+                        })
+                        .items_center()
+                        .justify_center()
+                        .on_press(move || tag_filter.set(None))
+                        .child(text("全部节点").text_size(px(11.5)).text_color(
+                          if active_tag.is_none() {
+                            p.accent
+                          } else {
+                            p.text_muted
+                          },
+                        )),
+                    );
+                    for (i, (t, cnt)) in tags.iter().take(16).enumerate() {
+                      let is_sel = active_tag
+                        .as_deref()
+                        .is_some_and(|a| a.eq_ignore_ascii_case(t));
+                      let t_click = t.clone();
+                      let fg = crate::tags::tag_color_rgba(t, dark, 1.0);
+                      let bg =
+                        crate::tags::tag_color_rgba(t, dark, if is_sel { 0.24 } else { 0.10 });
+                      row = row.child(
+                        button()
+                          .test_id(&format!("graph-tag-filter-{i}"))
+                          .px(px(9.0))
+                          .h(px(24.0))
+                          .rounded(px(999.0))
+                          .border_1()
+                          .border_color(if is_sel { fg } else { p.border_subtle })
+                          .bg(bg)
+                          .flex_row()
+                          .items_center()
+                          .gap(px(4.0))
+                          .on_press(move || {
+                            if is_sel {
+                              tag_filter.set(None);
+                            } else {
+                              tag_filter.set(Some(t_click.clone()));
+                            }
+                          })
+                          .child(text(format!("#{t}")).text_size(px(11.5)).text_color(fg))
+                          .child(
+                            text(cnt.to_string())
+                              .text_size(px(10.5))
+                              .text_color(p.text_muted),
+                          ),
+                      );
+                    }
+                    row
+                  }))
+              },
+            ))
             .child(
-              // Body: Empty state OR Interactive Canvas
+              // Body: Empty state OR Interactive Canvas (respecting active `#tag` filter)
               view().flex_1().min_h(px(0.0)).relative().child(dynamic({
                 let open_cb = open_cb.clone();
                 let has_fitted = has_fitted.clone();
                 let drag_state = drag_state.clone();
                 move || {
-                  let data = graph.get();
-                  if data.is_empty() {
-                    return empty_graph_view(data.unlinked, dark_mode).into_element();
+                  let active_tag = tag_filter.get();
+                  let filtered = graph.get().filtered_by_tag(active_tag.as_deref());
+                  if filtered.nodes.is_empty() {
+                    return empty_graph_view(filtered.unlinked, dark_mode).into_element();
                   }
+                  let filtered_sig = signal(filtered);
                   interactive_graph_body(
-                    graph,
+                    filtered_sig,
                     current_doc,
                     dark_mode,
+                    color_by_tag,
                     zoom,
                     pan,
                     viewport_size,
@@ -521,6 +745,7 @@ fn interactive_graph_body(
   graph: Signal<PageGraphData>,
   current_doc: Signal<Option<Uuid>>,
   dark_mode: Signal<bool>,
+  color_by_tag: Signal<bool>,
   zoom: Signal<f32>,
   pan: Signal<(f32, f32)>,
   viewport_size: Signal<(f32, f32)>,
@@ -582,10 +807,11 @@ fn interactive_graph_body(
         let dark = dark_mode.get();
         let current = current_doc.get();
         let hovered = hovered_id.get();
+        let tag_color = color_by_tag.get();
         let z = zoom.get();
         let p = pan.get();
         let vp = viewport_size.get();
-        paint_graph(&data, current, hovered, dark, z, p, vp)
+        paint_graph(&data, current, hovered, dark, tag_color, z, p, vp)
       })
       .test_id("graph-canvas")
       .w_full()
@@ -764,11 +990,13 @@ fn zoom_btn(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_graph(
   data: &PageGraphData,
   current: Option<Uuid>,
   hovered: Option<Uuid>,
   dark: bool,
+  color_by_tag: bool,
   zoom: f32,
   pan: (f32, f32),
   vp: (f32, f32),
@@ -821,7 +1049,9 @@ fn paint_graph(
     let is_current = current == Some(node.id);
     let is_hovered = hovered == Some(node.id);
 
-    let fill = if is_current || is_hovered {
+    let fill = if color_by_tag && let Some(primary_tag) = node.tags.first() {
+      crate::tags::tag_color_rgba(primary_tag, dark, 1.0)
+    } else if is_current || is_hovered {
       pal.text_primary
     } else {
       pal.text_muted
@@ -994,6 +1224,7 @@ mod tests {
         degree: 2,
         x: 100.0,
         y: 100.0,
+        tags: Vec::new(),
       },
       GraphNode {
         id: b,
@@ -1001,9 +1232,37 @@ mod tests {
         degree: 1,
         x: 200.0,
         y: 200.0,
+        tags: Vec::new(),
       },
     ];
     assert_eq!(nearest_node(&nodes, 110.0, 110.0, 26.0), Some(a));
     assert_eq!(nearest_node(&nodes, 150.0, 150.0, 26.0), None);
+  }
+
+  #[test]
+  fn graph_extracts_tags_and_filters_subgraph_including_tagged_unlinked_pages() {
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    let solo = Uuid::new_v4();
+    let views = vec![
+      make_page_view(a, "A", false),
+      make_page_view(b, "B", false),
+      make_page_view(solo, "Solo", false),
+    ];
+    let mut docs = HashMap::new();
+    docs.insert(a, "[[B]] #rust".to_string());
+    docs.insert(b, "普通正文".to_string());
+    docs.insert(solo, "单独记录 #rust #架构".to_string());
+
+    let graph = build_local_page_graph(&views, &docs);
+    assert_eq!(graph.nodes.len(), 2);
+    assert_eq!(graph.tagged_unlinked.len(), 1);
+    assert_eq!(graph.all_tags[0], ("rust".to_string(), 2));
+
+    let rust_sub = graph.filtered_by_tag(Some("rust"));
+    assert_eq!(rust_sub.nodes.len(), 2);
+    assert!(rust_sub.nodes.iter().any(|n| n.id == a));
+    assert!(rust_sub.nodes.iter().any(|n| n.id == solo));
+    assert!(rust_sub.edges.is_empty());
   }
 }

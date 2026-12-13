@@ -38,6 +38,7 @@ pub mod clipboard_platform;
 pub mod cloud_sync;
 pub mod comment_panel;
 mod comments;
+pub mod database_view;
 pub mod doc_sync_session;
 pub mod doc_thumb_view;
 mod e2ee_runtime;
@@ -85,6 +86,7 @@ pub mod single_instance;
 pub mod split_view;
 pub mod startup_prefs;
 pub mod table_view;
+pub mod tags;
 pub mod templates;
 pub mod text_geometry;
 pub mod toast;
@@ -145,13 +147,14 @@ use crate::{
   sidebar::{SidebarCallbacks, WorkspaceSwitcherItem},
   storage::{DEFAULT_ORIGIN, VaultStore},
   transfer::{ArchiveExportFormat, ImportedPageSpec},
-  workspace_views::WorkspaceSettingsState,
   world_switcher::LOCAL_ORIGIN,
 };
 
 pub(crate) const MODE_DOC: u8 = 0;
 /// Folder / workspace overview pane (`folder_overview`).
 const MODE_FOLDER: u8 = 2;
+/// Global `#tag` aggregation view (`tags::tag_aggregate_view`).
+const MODE_TAG: u8 = 4;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, PartialEq, Eq)]
@@ -739,6 +742,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let split_pane = split_view::SplitPaneState::new(&vault);
   let popout_windows = popout_windows::PopoutWindowsState::new();
   let template_lib = templates::TemplateLibraryState::new(&vault);
+  let global_tag_index: Signal<tags::GlobalTagIndex> = signal(tags::GlobalTagIndex::default());
+  let selected_tag_filters: Signal<Vec<String>> = signal(Vec::new());
+  let graph_tag_filter: Signal<Option<String>> = signal(None);
   extension_access::mount(
     move || {
       let server = server_url.get();
@@ -2457,14 +2463,50 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     refresh_snapshots: refresh_snapshots.clone(),
   });
 
-  let on_open_graph: Rc<dyn Fn()> = {
-    let tree_ref = tree.clone();
-    let docs = docs_store.clone();
-    Rc::new(move || {
+  {
+    let (tree_tg, docs_tg, v_tg, e2_tg) = (
+      tree.clone(),
+      docs_store.clone(),
+      vault.clone(),
+      e2ee_state.clone(),
+    );
+    effect(move || {
+      let _ = (tree_rev.get(), doc_dirty_gen.get(), e2_tg.unlock_rev.get());
+      let (orig, ws_id) = (active_origin.get(), active_workspace_id.get());
+      let (live, _) = collect_all_views(&tree_tg.borrow());
+      global_tag_index.set(tags::build_global_tag_index(
+        &live,
+        &docs_tg.borrow(),
+        &v_tg,
+        &orig,
+        &e2_tg,
+        ws_id,
+      ));
+    });
+  }
+
+  let on_open_tag: Rc<dyn Fn(String)> = Rc::new(move |tag: String| {
+    let clean = tags::normalize_tag(&tag).unwrap_or(tag);
+    selected_tag_filters.set(if clean.is_empty() {
+      Vec::new()
+    } else {
+      vec![clean]
+    });
+    active_mode.set(MODE_TAG);
+  });
+
+  let on_open_graph_with_tag: Rc<dyn Fn(Option<String>)> = {
+    let (tree_ref, docs) = (tree.clone(), docs_store.clone());
+    Rc::new(move |tag_opt: Option<String>| {
       let (live, _) = collect_all_views(&tree_ref.borrow());
       graph_data.set(graph_dialog::build_local_page_graph(&live, &docs.borrow()));
+      graph_tag_filter.set(tag_opt);
       graph_modal_open.set(true);
     })
+  };
+  let on_open_graph: Rc<dyn Fn()> = {
+    let og = on_open_graph_with_tag.clone();
+    Rc::new(move || og(None))
   };
 
   let on_toggle_theme: Rc<dyn Fn()> = {
@@ -2729,22 +2771,24 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     },
     on_toggle_sidebar: (!allow_local)
       .then(|| Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())) as Rc<dyn Fn()>),
+    tag_index: Some(global_tag_index),
+    on_open_tag: on_open_tag.clone(),
   });
 
   // Editor header props (1:1 with PropertyPanel + BacklinksPanel + PageWidthFrame + VersionHistory + Share + Inline AI)
   let prop_panel_slot: Rc<dyn Fn() -> AnyElement> = {
     let br_fm = bridge.clone();
     let fm_sig = bridge.front_matter_signal();
-    let open_s = on_open_search_with.clone();
+    let open_t = on_open_tag;
     Rc::new(move || {
       let br_c = br_fm.clone();
-      let open_c = open_s.clone();
+      let open_c = open_t.clone();
       property_panel::property_panel_view(
         show_properties,
         fm_sig,
         dark_mode,
         Rc::new(move |yaml: String| br_c.set_front_matter(&yaml)),
-        Rc::new(move |tag: String| open_c(Some(format!("#{tag}")), false)),
+        Rc::new(move |tag: String| open_c(tag)),
       )
       .into_element()
     })
@@ -3319,144 +3363,26 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let e2ee_on_rotate_epoch = e2ee_callbacks.settings_hooks.on_rotate_epoch.clone();
   let e2ee_state_for_rot_banner = e2ee_state.clone();
 
-  let ws_settings_state = WorkspaceSettingsState {
-    open: workspace_settings_open,
-    workspace_id: ws_settings_id_sig,
-    workspace_name,
-    role: signal("owner".to_string()),
-    is_cloud: is_cloud_signed_in,
-    can_manage: signal(true),
-    storage_usage: ws_storage_usage,
-    members: ws_members,
-    pending_invitations: ws_pending_invitations,
-    invite_status: ws_invite_status,
-    on_rename: {
-      let v = vault.clone();
-      let cs = cloud_session.clone();
-      Rc::new(move |next_name: String| {
-        let cur_ws = active_workspace_id.get_untracked();
-        let orig = active_origin.get_untracked();
-        let _ = v.save_workspace_name(&orig, cur_ws, &next_name);
-        let name_req = next_name.clone();
-        cs.spawn_cloud_op("云端重命名工作区", move |c| {
-          let name_req = name_req.clone();
-          async move { c.update_workspace(cur_ws, &name_req).await }
-        });
-        workspace_name.set(next_name.clone());
-        let mut all = workspaces.get_untracked();
-        for w in &mut all {
-          if w.id == cur_ws {
-            w.name = next_name.clone();
-          }
-        }
-        workspaces.set(all);
-      })
-    },
-    on_invite: {
-      let cs = cloud_session.clone();
-      Rc::new(move |email: String, role: String| {
-        let cur_ws = active_workspace_id.get_untracked();
-        let orig = active_origin.get_untracked();
-        if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
-          return;
-        }
-        let mut conn = cs.cloud_connector.borrow().clone();
-        let cs_done = cs.clone();
-        app_owner.run(move || {
-          spawn(async move {
-            let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
-              let (email, role) = (email.clone(), role.clone());
-              async move { c.invite_member(cur_ws, &email, &role).await }
-            })
-            .await;
-            if active_origin.get_untracked() != orig
-              || active_workspace_id.get_untracked() != cur_ws
-            {
-              return;
-            }
-            match res {
-              Ok(_) => {
-                ws_invite_status.set(Some(("邀请已发送".to_string(), false)));
-                cs_done.load_workspace_settings(
-                  ws_settings_gen,
-                  ws_storage_usage,
-                  ws_members,
-                  ws_pending_invitations,
-                );
-              }
-              Err(e) => ws_invite_status.set(Some((format!("邀请失败：{e}"), true))),
-            }
-          });
-        });
-      })
-    },
-    on_revoke_invitation: {
-      let cs = cloud_session.clone();
-      Rc::new(move |inv_id: String| {
-        let cur_ws = active_workspace_id.get_untracked();
-        let inv_req = inv_id.clone();
-        cs.spawn_cloud_op("撤回邀请", move |c| {
-          let inv_req = inv_req.clone();
-          async move { c.revoke_invitation(cur_ws, &inv_req).await }
-        });
-        ws_pending_invitations.update(|list| list.retain(|i| i.id != inv_id));
-      })
-    },
-    on_change_member_role: {
-      let cs = cloud_session.clone();
-      Rc::new(move |uid: String, role: String| {
-        let cur_ws = active_workspace_id.get_untracked();
-        let (uid_req, role_req) = (uid.clone(), role.clone());
-        cs.spawn_cloud_op("修改成员角色", move |c| {
-          let (uid_req, role_req) = (uid_req.clone(), role_req.clone());
-          async move { c.update_member_role(cur_ws, &uid_req, &role_req).await }
-        });
-        ws_members.update(|list| {
-          for m in list.iter_mut() {
-            if m.user_id == uid {
-              m.role = role.clone();
-            }
-          }
-        });
-      })
-    },
-    on_remove_member: {
-      let cs = cloud_session.clone();
-      Rc::new(move |uid: String| {
-        let cur_ws = active_workspace_id.get_untracked();
-        let uid_req = uid.clone();
-        cs.spawn_cloud_op("移除成员", move |c| {
-          let uid_req = uid_req.clone();
-          async move { c.remove_member(cur_ws, &uid_req).await }
-        });
-        ws_members.update(|list| list.retain(|m| m.user_id != uid));
-      })
-    },
-    on_delete_workspace: {
-      let v = vault.clone();
-      let sw = on_switch_workspace.clone();
-      let cs = cloud_session.clone();
-      Rc::new(move || {
-        let cur = active_workspace_id.get_untracked();
-        let mut all = workspaces.get_untracked();
-        if all.len() <= 1 {
-          return;
-        }
-        let orig = active_origin.get_untracked();
-        let _ = v.delete_workspace(&orig, cur);
-        cs.spawn_cloud_op("云端删除工作区", move |c| async move {
-          c.delete_workspace(cur).await
-        });
-        all.retain(|w| w.id != cur);
-        let next = all[0].clone();
-        workspaces.set(all);
-        workspace_settings_open.set(false);
-        sw(next);
-      })
-    },
-    on_close: Rc::new(move || workspace_settings_open.set(false)),
-    e2ee_hooks: Some(e2ee_callbacks.settings_hooks.clone()),
-  };
+  let ws_settings_state =
+    workspace_views::build_workspace_settings_state(workspace_views::WorkspaceSettingsWiring {
+      app_owner,
+      vault: vault.clone(),
+      cloud_session: cloud_session.clone(),
+      workspace_settings_open,
+      ws_settings_id_sig,
+      workspace_name,
+      is_cloud_signed_in,
+      active_origin,
+      active_workspace_id,
+      workspaces,
+      ws_settings_gen,
+      ws_storage_usage,
+      ws_members,
+      ws_pending_invitations,
+      ws_invite_status,
+      on_switch_workspace: on_switch_workspace.clone(),
+      e2ee_hooks: Some(e2ee_callbacks.settings_hooks.clone()),
+    });
 
   // Workspace switcher 320px popover items & callbacks
   let ws_switcher_items: Signal<Vec<WorkspaceSwitcherItem>> = signal(Vec::new());
@@ -3825,7 +3751,59 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                     sidebar_cb.clone(),
                     tree.clone(),
                   );
+                  let (db_docs, db_vault, db_e2ee, db_save, db_create, db_sel) = (
+                    docs_store.clone(),
+                    vault.clone(),
+                    e2ee_state.clone(),
+                    split_handlers.on_save_right_md.clone(),
+                    create_page_in_parent.clone(),
+                    on_select_doc.clone(),
+                  );
                   move || {
+                    let load_md: Rc<dyn Fn(Uuid) -> String> = {
+                      let (docs, v, e2) = (db_docs.clone(), db_vault.clone(), db_e2ee.clone());
+                      Rc::new(move |did: Uuid| {
+                        docs.borrow().get(&did).cloned().unwrap_or_else(|| {
+                          e2ee_runtime::load_local_doc_for_workspace(
+                            &v,
+                            &e2,
+                            &active_origin.get_untracked(),
+                            active_workspace_id.get_untracked(),
+                            did,
+                          )
+                          .unwrap_or_default()
+                        })
+                      })
+                    };
+                    let (load_u, save_u, create_u, sel_u) = (
+                      load_md.clone(),
+                      db_save.clone(),
+                      db_create.clone(),
+                      db_sel.clone(),
+                    );
+                    let db_cb = database_view::DatabaseViewCallbacks {
+                      load_doc_markdown: load_md,
+                      on_open_doc: Rc::new(move |did, title| {
+                        active_mode.set(MODE_DOC);
+                        sel_u(did, title);
+                      }),
+                      on_update_doc_property: Rc::new(move |did, key, val| {
+                        let next_md =
+                          database_view::update_page_property_in_markdown(&load_u(did), &key, val);
+                        save_u(did, next_md);
+                      }),
+                      on_create_record_with_status: Rc::new(move |st| {
+                        create_u(
+                          tree_dnd::CreatePlacement {
+                            parent_id: overview_folder.get_untracked(),
+                            after_view_id: None,
+                          },
+                          "新记录".to_string(),
+                          database_view::new_database_record_markdown(&st),
+                          false,
+                        );
+                      }),
+                    };
                     folder_overview::render_overview_pane(folder_overview::OverviewPaneWiring {
                       tree: tree_f.clone(),
                       overview_crumbs,
@@ -3838,7 +3816,24 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                       on_new_page: np.clone(),
                       on_reorder_views: reorder.clone(),
                       sidebar_cb: ov_sidebar_cb.clone(),
+                      db_cb: Some(db_cb),
                     })
+                  }
+                }))
+                .child(when(move || active_mode.get() == MODE_TAG, {
+                  let (sel_tg, og_tg) = (on_select_doc.clone(), on_open_graph_with_tag.clone());
+                  move || {
+                    let sel_c = sel_tg.clone();
+                    tags::tag_aggregate_view(
+                      global_tag_index,
+                      selected_tag_filters,
+                      dark_mode,
+                      Rc::new(move |did, title| {
+                        active_mode.set(MODE_DOC);
+                        sel_c(did, title);
+                      }),
+                      og_tg.clone(),
+                    )
                   }
                 })),
             )),
@@ -3994,6 +3989,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         })
       },
       on_save_secondary_md: split_handlers.on_save_right_md.clone(),
+      graph_tag_filter,
     },
   )
 }

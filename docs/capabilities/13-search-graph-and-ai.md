@@ -41,3 +41,4 @@
 
 - **2026-11-23**：沉淀全局搜索、知识关系图谱与多入口 AI 助手规格。
 - **2026-12-10**（#208）：`search_view` 接入云端 `GET /api/search?q=...&include_folders=true&prefer_workspace=...` 异步检索（120 ms 防抖、请求序号 + 账号/origin 代际防陈旧、加载态提示、断网自动回退本地 SQLite 缓存并保留未保存编辑）及跨工作区命中直达；L1/L2 统一通过 `mica_core::search_text::content_text_from_blocks` 索引表格单元格、YAML front-matter 标签与内嵌白板文本。
+- **2026-12-13（全局 `#标签` 自动索引、侧栏标签面板与图谱按标签筛选着色）**：① 新增 `tags.rs` 融合解析 YAML Front-Matter `tags` 与正文 `#tag`（支持中英文与 `/` 嵌套标签，严格跳过代码块、行内代码、ATX 标题、URL 锚点与十六进制颜色）；② 侧栏新增可折叠 `# 标签` 面板（`sidebar-tags-section`），点击标签或页面属性面板标签芯片即可打开支持多标签交集筛选与关键字过滤的标签聚合视图（`tag-aggregate-pane`）；③ `graph_dialog.rs` 升级支持确定性按主标签着色（`graph-color-by-tag-toggle`）与顶栏 `#tag` 子图筛选（含尚未互链的带标签页面），并支持从标签聚合视图一键直达筛选后的知识图谱。

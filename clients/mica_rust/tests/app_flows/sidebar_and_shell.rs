@@ -2560,3 +2560,53 @@ fn regression_page_templates_gallery_apply_save_custom_and_multi_window_menu() {
   app.press("id:doc-tab-ctx-new-window").unwrap();
   app.settle();
 }
+
+#[test]
+fn regression_database_views_and_global_tags_with_graph_filtering() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:ed-breadcrumb-root").unwrap();
+
+  // 1. Navigate to workspace root overview and switch to Database Table view.
+  app.press("id:ed-breadcrumb-root").unwrap();
+  app.wait_for("id:overview-mode-db-table").unwrap();
+  app.press("id:overview-mode-db-table").unwrap();
+  app.wait_for("id:db-table-view").unwrap();
+  app.wait_for("id:db-new-record-btn").unwrap();
+
+  // 2. Create a structured record (`status: 待办`, `priority: 中`, `tags: [任务]`).
+  app.press("id:db-new-record-btn").unwrap();
+  app.wait_for("id:sidebar-tags-section").unwrap();
+  app.wait_for("id:sidebar-tag-0").unwrap();
+
+  // 3. Return to root overview -> verify Table status cycle, Kanban Board, and Gallery views.
+  app.press("id:ed-breadcrumb-root").unwrap();
+  app.wait_for("id:overview-mode-db-table").unwrap();
+  app.press("id:overview-mode-db-table").unwrap();
+  app.wait_for("id:db-row-status-0").unwrap();
+  app.press("id:db-row-status-0").unwrap();
+  app.settle();
+
+  app.press("id:overview-mode-db-board").unwrap();
+  app.wait_for("id:db-board-view").unwrap();
+  app.wait_for("id:db-board-col-0").unwrap();
+  app.wait_for("id:db-board-col-1").unwrap();
+  app.wait_for("id:db-board-col-2").unwrap();
+
+  app.press("id:overview-mode-db-gallery").unwrap();
+  app.wait_for("id:db-gallery-view").unwrap();
+  app.wait_for("id:db-gallery-card-0").unwrap();
+
+  // 4. Click `#任务` in sidebar Tags panel -> opens Tag Aggregation view -> open Knowledge Graph filtered by `#任务`.
+  app.press("id:sidebar-tag-0").unwrap();
+  app.wait_for("id:tag-aggregate-pane").unwrap();
+  app.wait_for("id:tag-doc-row-0").unwrap();
+  app.press("id:tag-open-graph-btn").unwrap();
+  app.wait_for("id:graph-dialog").unwrap();
+  app.wait_for("id:graph-tag-filter-bar").unwrap();
+  app.wait_for("id:graph-color-by-tag-toggle").unwrap();
+  app.wait_for("id:graph-canvas").unwrap();
+  app.press("id:graph-dialog-close").unwrap();
+}

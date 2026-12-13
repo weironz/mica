@@ -111,6 +111,9 @@ pub struct SidebarCallbacks {
   /// Optional sidebar collapse button mounted in the workspace header on Web
   /// (where the 34px desktop tab bar is omitted to avoid double browser tabs).
   pub on_toggle_sidebar: Option<Rc<dyn Fn()>>,
+  /// Optional workspace-wide `#tag` index & click handler for the sidebar Tags panel.
+  pub tag_index: Option<Signal<crate::tags::GlobalTagIndex>>,
+  pub on_open_tag: Rc<dyn Fn(String)>,
 }
 
 impl Default for SidebarCallbacks {
@@ -158,6 +161,8 @@ impl Default for SidebarCallbacks {
       sort_order: None,
       on_change_sort: Rc::new(|_| {}),
       on_toggle_sidebar: None,
+      tag_index: None,
+      on_open_tag: Rc::new(|_| {}),
     }
   }
 }
@@ -801,6 +806,11 @@ pub fn sidebar_view(
       page_to_local,
       cb.clone(),
     ))
+    .child(tags_section(
+      cb.tag_index,
+      dark_mode,
+      cb.on_open_tag.clone(),
+    ))
     .child(pages_section_header(
       show_pages,
       sort_order_sig,
@@ -1214,6 +1224,112 @@ fn section_toggle_header(
 }
 
 // ── Pages Section Header ──────────────────────────────────────────────────────
+
+fn tags_section(
+  tag_index: Option<Signal<crate::tags::GlobalTagIndex>>,
+  dark_mode: Signal<bool>,
+  on_open_tag: Rc<dyn Fn(String)>,
+) -> impl IntoElement {
+  let expanded = signal(true);
+  let Some(idx_sig) = tag_index else {
+    return view().into_element();
+  };
+  when(
+    move || !idx_sig.get().tags.is_empty(),
+    move || {
+      let on_open = on_open_tag.clone();
+      view()
+        .test_id("sidebar-tags-section")
+        .w_full()
+        .pb_1()
+        .child(
+          view()
+            .h(px(26.0))
+            .px_3()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+              button()
+                .test_id("toggle-tags-section")
+                .accessibility_label("展开或收起标签列表")
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .py_1()
+                .rounded(px(4.0))
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || expanded.set(!expanded.get_untracked()))
+                .child(
+                  text(move || {
+                    let count = idx_sig.get().tags.len();
+                    format!("# {} ({count})", crate::mica_theme::tr("标签", "Tags"))
+                  })
+                  .text_size(move || px((12.5 * crate::mica_theme::ui_scale_factor()).round()))
+                  .font_weight(FontWeight::MEDIUM)
+                  .text_color(move || palette(dark_mode.get()).text_faint),
+                )
+                .child(dynamic(move || {
+                  let hex = palette(dark_mode.get()).text_faint_hex;
+                  if expanded.get() {
+                    mica_icons::chevron_down(hex)
+                  } else {
+                    mica_icons::chevron_right(hex)
+                  }
+                })),
+            ),
+        )
+        .child(when(
+          move || expanded.get(),
+          move || {
+            let open_cb = on_open.clone();
+            scroll()
+              .max_h(px(120.0))
+              .px_3()
+              .py(px(2.0))
+              .child(dynamic(move || {
+                let dark = dark_mode.get();
+                let p = palette(dark);
+                let tags = idx_sig.get().tags;
+                let mut wrap = view().w_full().flex_row().flex_wrap().gap(px(5.0));
+                for (i, ts) in tags.iter().take(24).enumerate() {
+                  let cb = open_cb.clone();
+                  let name = ts.name.clone();
+                  let fg = crate::tags::tag_color_rgba(&ts.name, dark, 1.0);
+                  let bg = crate::tags::tag_color_rgba(&ts.name, dark, 0.12);
+                  wrap = wrap.child(
+                    button()
+                      .test_id(&format!("sidebar-tag-{i}"))
+                      .px(px(7.0))
+                      .h(px(22.0))
+                      .rounded(px(999.0))
+                      .bg(bg)
+                      .flex_row()
+                      .items_center()
+                      .gap(px(4.0))
+                      .on_press(move || cb(name.clone()))
+                      .child(
+                        text(format!("#{}", ts.name))
+                          .text_size(px(11.0))
+                          .font_weight(FontWeight::MEDIUM)
+                          .text_color(fg),
+                      )
+                      .child(
+                        text(ts.count.to_string())
+                          .text_size(px(10.0))
+                          .text_color(p.text_muted),
+                      ),
+                  );
+                }
+                wrap
+              }))
+          },
+        ))
+    },
+  )
+  .into_element()
+}
 
 fn pages_section_header(
   show_pages: Signal<bool>,
