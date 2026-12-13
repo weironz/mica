@@ -946,33 +946,38 @@ fn comments_tab_view(
         if is_replying {
           let reply_cb_sub = extras.on_reply_comment.clone();
           let tid_sub = tid.clone();
-          card = card.child(
-            input()
-              .test_id(&format!("comment-reply-input-{i}"))
-              .w_full()
-              .h(px(32.0))
-              .px_2()
-              .rounded(px(6.0))
-              .border_1()
-              .border_color(p.border_normal)
-              .bg(p.surface_raised)
-              .text_size(px(12.5))
-              .text_color(p.text_primary)
-              .auto_focus(true)
-              .placeholder("回复…")
-              .value(move || reply_draft.get())
-              .on_change(move |v: &str| reply_draft.set(v.to_owned()))
-              .on_submit(move |v: &str| {
-                let body = v.trim();
-                if !body.is_empty()
-                  && let Some(f) = &reply_cb_sub
-                {
-                  f(tid_sub.clone(), body.to_string());
-                  reply_draft.set(String::new());
-                  replying_to.set(None);
-                }
-              }),
-          );
+          card = card
+            .child(
+              input()
+                .test_id(&format!("comment-reply-input-{i}"))
+                .w_full()
+                .h(px(32.0))
+                .px_2()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(p.border_normal)
+                .bg(p.surface_raised)
+                .text_size(px(12.5))
+                .text_color(p.text_primary)
+                .auto_focus(true)
+                .placeholder("回复… 输入 @ 可提及成员")
+                .value(move || reply_draft.get())
+                .on_change(move |v: &str| reply_draft.set(v.to_owned()))
+                .on_submit(move |v: &str| {
+                  let body = v.trim();
+                  if !body.is_empty()
+                    && let Some(f) = &reply_cb_sub
+                  {
+                    f(tid_sub.clone(), body.to_string());
+                    reply_draft.set(String::new());
+                    replying_to.set(None);
+                  }
+                }),
+            )
+            .child(crate::notifications_panel::mention_picker_view(
+              reply_draft,
+              dark_mode,
+            ));
         }
 
         let mut actions = view().w_full().flex_row().items_center().gap_2();

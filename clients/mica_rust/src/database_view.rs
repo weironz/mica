@@ -417,11 +417,13 @@ pub struct DatabaseViewCallbacks {
   pub on_open_doc: Rc<dyn Fn(Uuid, String)>,
   pub on_update_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)>,
   pub on_create_record_with_status: Rc<dyn Fn(String)>,
+  pub on_ai_summary: Option<Rc<dyn Fn()>>,
 }
 
 /// Helper building [`DatabaseViewCallbacks`] cleanly outside `lib.rs`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_database_callbacks(
+  tree: Rc<RefCell<mica_client::PageTreeModel>>,
   docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
   vault: Rc<mica_client::storage::VaultStore>,
   e2ee_state: crate::e2ee_views::E2eeAppState,
@@ -429,6 +431,7 @@ pub(crate) fn build_database_callbacks(
   active_workspace_id: Signal<Uuid>,
   overview_folder: Signal<Option<Uuid>>,
   active_mode: Signal<u8>,
+  workspace_ai_qa: crate::workspace_ai_qa::WorkspaceAiQaState,
   on_select_doc: Rc<dyn Fn(Uuid, String)>,
   on_save_doc: Rc<dyn Fn(Uuid, String)>,
   create_page_in_parent: Rc<dyn Fn(crate::tree_dnd::CreatePlacement, String, String, bool)>,
@@ -470,6 +473,45 @@ pub(crate) fn build_database_callbacks(
         false,
       );
     }),
+    on_ai_summary: Some(Rc::new(move || {
+      let fid = overview_folder.get_untracked();
+      let t = tree.borrow();
+      let mut allowed = HashSet::new();
+      if let Some(f) = fid {
+        allowed.insert(f);
+        let mut changed = true;
+        while changed {
+          changed = false;
+          for r in t.all_live_rows() {
+            if let Some(pid) = r.parent_view_id
+              && allowed.contains(&pid)
+              && allowed.insert(r.view_id)
+            {
+              changed = true;
+            }
+          }
+        }
+      }
+      let doc_ids: Vec<Uuid> = t
+        .all_live_rows()
+        .into_iter()
+        .filter(|r| {
+          !r.is_folder
+            && (fid.is_none() || r.parent_view_id.is_some_and(|pid| allowed.contains(&pid)))
+        })
+        .map(|r| r.object_id)
+        .collect();
+      let folder_label = fid
+        .and_then(|f| t.get(f).map(|v| v.name.clone()))
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "全部页面".to_string());
+      drop(t);
+      workspace_ai_qa.open_summary_for_docs(
+        format!("{folder_label} ({} 篇)", doc_ids.len()),
+        doc_ids,
+        crate::workspace_ai_qa::K_WEEKLY_SUMMARY_PROMPT.to_string(),
+      );
+    })),
   }
 }
 

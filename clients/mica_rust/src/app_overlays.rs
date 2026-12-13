@@ -687,7 +687,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       p.template_lib,
       p.vault.clone(),
       dark_mode,
-      p.on_create_from_template,
+      p.on_create_from_template.clone(),
     ))
     .child(crate::command_palette::command_palette_modal(
       p.command_palette_open,
@@ -711,8 +711,27 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
         is_cloud_signed_in: p.is_cloud_signed_in,
         dark_mode,
         on_open_doc: p.on_select_doc.clone(),
+        on_create_summary_page: Some({
+          let create_tpl = p.on_create_from_template;
+          Rc::new(move |title: String, md: String| create_tpl(title, md, None))
+        }),
       },
     ))
+    .child({
+      let on_open_notif_doc = p.on_select_doc.clone();
+      dynamic(move || {
+        if let Some(ctl) = use_context::<crate::notifications_panel::NotificationsController>() {
+          crate::notifications_panel::notifications_panel_modal(
+            ctl,
+            dark_mode,
+            on_open_notif_doc.clone(),
+          )
+          .into_element()
+        } else {
+          view().into_element()
+        }
+      })
+    })
     .child(crate::popout_windows::render_popout_windows_host(
       p.popout_windows,
       dark_mode,

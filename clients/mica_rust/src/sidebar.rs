@@ -114,6 +114,8 @@ pub struct SidebarCallbacks {
   /// Optional workspace-wide `#tag` index & click handler for the sidebar Tags panel.
   pub tag_index: Option<Signal<crate::tags::GlobalTagIndex>>,
   pub on_open_tag: Rc<dyn Fn(String)>,
+  /// Optional folder public share callback (`view_id`).
+  pub on_share_folder: Option<Rc<dyn Fn(Uuid)>>,
 }
 
 impl Default for SidebarCallbacks {
@@ -163,6 +165,7 @@ impl Default for SidebarCallbacks {
       on_toggle_sidebar: None,
       tag_index: None,
       on_open_tag: Rc::new(|_| {}),
+      on_share_folder: None,
     }
   }
 }
@@ -1385,6 +1388,13 @@ fn pages_section_header(
           sort_menu_open,
           dark_mode,
         ))
+        .child(dynamic(move || {
+          if let Some(ctl) = use_context::<crate::notifications_panel::NotificationsController>() {
+            crate::notifications_panel::notifications_bell_button(ctl, dark_mode).into_element()
+          } else {
+            view().into_element()
+          }
+        }))
         .child(crate::tooltip::with_tooltip(
           button()
             .test_id("open-templates-btn")
@@ -3059,6 +3069,18 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
                   (cb_nf.on_new_child_folder)(view_id);
                 },
               ));
+            if let Some(share_fn) = ctx_in.cb.on_share_folder.clone() {
+              panel = panel.child(menu_item_row(
+                "ctx-share-folder",
+                "公开分享文件夹…",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  share_fn(view_id);
+                },
+              ));
+            }
           }
 
           panel = panel

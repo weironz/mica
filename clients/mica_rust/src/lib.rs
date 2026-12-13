@@ -67,6 +67,7 @@ pub mod graph_dialog;
 pub mod image_blocks;
 pub mod mica_icons;
 pub mod mica_theme;
+pub mod notifications_panel;
 pub mod overview_controls;
 mod page_title_selection;
 pub mod page_width;
@@ -1403,22 +1404,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     let inner = open_doc_internal.clone();
     Rc::new(move |doc_id: Uuid, title: String| inner(doc_id, title, true, true))
   };
-  let split_handlers = split_view::build_split_handlers(split_view::SplitHandlersCtx {
-    state: split_pane,
-    popout_windows,
-    template_lib,
-    vault: vault.clone(),
-    bridge: bridge.clone(),
-    docs_store: docs_store.clone(),
-    e2ee_state: e2ee_state.clone(),
-    toast_host,
-    active_origin,
-    active_workspace_id,
-    active_doc,
-    active_title,
-    doc_dirty_gen,
-    open_doc_internal: open_doc_internal.clone(),
-  });
 
   let on_nav_back: Rc<dyn Fn()> = {
     let inner = open_doc_internal.clone();
@@ -1577,6 +1562,26 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     open_doc_internal: open_doc_internal.clone(),
     e2ee_state: e2ee_state.clone(),
   };
+  provide_context(notifications_panel::NotificationsController::new(
+    cloud_session.clone(),
+  ));
+  let split_handlers = split_view::build_split_handlers(split_view::SplitHandlersCtx {
+    state: split_pane,
+    popout_windows,
+    template_lib,
+    vault: vault.clone(),
+    bridge: bridge.clone(),
+    docs_store: docs_store.clone(),
+    e2ee_state: e2ee_state.clone(),
+    cloud_session: cloud_session.clone(),
+    toast_host,
+    active_origin,
+    active_workspace_id,
+    active_doc,
+    active_title,
+    doc_dirty_gen,
+    open_doc_internal: open_doc_internal.clone(),
+  });
   let comments_ctl = comments::CommentsController::new(cloud_session.clone());
 
   {
@@ -2637,6 +2642,32 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   });
 
   // Sidebar callbacks (full 1:1 right-click + DnD + multi-select + Emoji + folder import/export)
+  let share_target_folder: Signal<Option<Uuid>> = signal(None);
+  let open_share_for: Rc<dyn Fn(Option<Uuid>)> = {
+    let cc = cloud_connector.clone();
+    let e2_share = e2ee_state_for_share.clone();
+    let share_fetch_gen = signal(0u64);
+    Rc::new(move |folder_vid: Option<Uuid>| {
+      app_modals::open_share_dialog_for(
+        app_owner,
+        cc.clone(),
+        &e2_share,
+        active_origin,
+        active_workspace_id,
+        active_doc,
+        is_cloud_signed_in,
+        share_modal_open,
+        share_loading,
+        share_busy,
+        share_enabled,
+        share_token,
+        share_error,
+        share_target_folder,
+        share_fetch_gen,
+        folder_vid,
+      );
+    })
+  };
   let sidebar_cb = Rc::new(SidebarCallbacks {
     on_select_doc: on_select_doc.clone(),
     on_new_page: on_new_page.clone(),
@@ -2779,6 +2810,10 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       .then(|| Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())) as Rc<dyn Fn()>),
     tag_index: Some(global_tag_index),
     on_open_tag: on_open_tag.clone(),
+    on_share_folder: Some({
+      let os = open_share_for.clone();
+      Rc::new(move |vid: Uuid| os(Some(vid)))
+    }),
   });
 
   // Editor header props (1:1 with PropertyPanel + BacklinksPanel + PageWidthFrame + VersionHistory + Share + Inline AI)
@@ -2948,63 +2983,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_save_snapshot: on_save_snapshot.clone(),
     on_save_as_template: split_handlers.on_save_active_as_template.clone(),
     on_share: {
-      let cc = cloud_connector.clone();
-      let e2_share = e2ee_state_for_share.clone();
-      let share_fetch_gen = signal(0u64);
-      Rc::new(move || {
-        share_error.set(None);
-        share_busy.set(false);
-        share_enabled.set(false);
-        share_token.set(None);
-        share_modal_open.set(true);
-        if e2_share.is_workspace_encrypted(active_workspace_id.get_untracked()) {
-          share_loading.set(false);
-          share_error.set(Some(
-            "端到端加密工作区（一期）不支持公开分享，以保护您的数据隐私。".to_string(),
-          ));
-          return;
-        }
-        let orig = active_origin.get_untracked();
-        if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
-          share_loading.set(false);
-          share_error.set(Some(
-            "公开分享仅支持云端工作区，请先登录云端账号。".to_string(),
-          ));
-          return;
-        }
-        if let Some(doc_id) = active_doc.get_untracked() {
-          let ws_id = active_workspace_id.get_untracked();
-          let cc_a = cc.clone();
-          let epoch = share_fetch_gen.get_untracked().wrapping_add(1);
-          share_fetch_gen.set(epoch);
-          share_loading.set(true);
-          app_owner.run(move || {
-            spawn(async move {
-              let mut conn = cc_a.borrow().clone();
-              let res = cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-                c.get_share(ws_id, doc_id).await
-              })
-              .await;
-              if share_fetch_gen.get_untracked() != epoch {
-                return;
-              }
-              share_loading.set(false);
-              if active_origin.get_untracked() != orig || active_doc.get_untracked() != Some(doc_id)
-              {
-                return;
-              }
-              match res {
-                Ok((st, _)) => {
-                  share_enabled.set(st.shared);
-                  share_token.set(st.token);
-                  share_error.set(None);
-                }
-                Err(e) => share_error.set(Some(e)),
-              }
-            });
-          });
-        }
-      })
+      let os = open_share_for;
+      Rc::new(move || os(None))
     },
     on_toggle_comments: Rc::new(move || {
       right_panel_tab.set(ToolsTab::Comments);
@@ -3305,6 +3285,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     shared: share_enabled,
     token: share_token,
     error: share_error,
+    target_folder: share_target_folder,
   });
 
   let (global_ai_state, inline_ai_state) = build_ai_dialog_states(AiDialogsCtx {
@@ -3757,16 +3738,18 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                     sidebar_cb.clone(),
                     tree.clone(),
                   );
-                  let (db_docs, db_vault, db_e2ee, db_save, db_create, db_sel) = (
+                  let (db_docs, db_vault, db_e2ee, db_save, db_create, db_sel, db_qa) = (
                     docs_store.clone(),
                     vault.clone(),
                     e2ee_state.clone(),
                     split_handlers.on_save_right_md.clone(),
                     create_page_in_parent.clone(),
                     on_select_doc.clone(),
+                    workspace_ai_qa.clone(),
                   );
                   move || {
                     let db_cb = database_view::build_database_callbacks(
+                      tree_f.clone(),
                       db_docs.clone(),
                       db_vault.clone(),
                       db_e2ee.clone(),
@@ -3774,6 +3757,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                       active_workspace_id,
                       overview_folder,
                       active_mode,
+                      db_qa.clone(),
                       db_sel.clone(),
                       db_save.clone(),
                       db_create.clone(),
@@ -3796,9 +3780,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                   }
                 }))
                 .child(when(move || active_mode.get() == MODE_TAG, {
-                  let (sel_tg, og_tg) = (on_select_doc.clone(), on_open_graph_with_tag.clone());
+                  let (sel_tg, og_tg, qa_tg) = (
+                    on_select_doc.clone(),
+                    on_open_graph_with_tag.clone(),
+                    workspace_ai_qa.clone(),
+                  );
                   move || {
-                    let sel_c = sel_tg.clone();
+                    let (sel_c, qa_c) = (sel_tg.clone(), qa_tg.clone());
                     tags::tag_aggregate_view(
                       global_tag_index,
                       selected_tag_filters,
@@ -3808,6 +3796,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                         sel_c(did, title);
                       }),
                       og_tg.clone(),
+                      Some(Rc::new(move |label, ids| {
+                        qa_c.open_summary_for_docs(
+                          label,
+                          ids,
+                          workspace_ai_qa::K_WEEKLY_SUMMARY_PROMPT.into(),
+                        );
+                      })),
                     )
                   }
                 })),

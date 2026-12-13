@@ -559,3 +559,82 @@ pub(crate) fn create_e2ee_checkpoint(
     true
   }
 }
+
+/// Persist a background document edit (e.g. from Database Table/Board view,
+/// Split View, or Popout Window) on a non-active cloud page to the server:
+/// - Plaintext cloud workspace: `PATCH /api/workspaces/{ws}/documents/{doc}/markdown`
+/// - E2EE cloud workspace: encrypts a CRDT yrs update (`MCE1`) locally and posts
+///   to `POST /api/workspaces/{ws}/documents/{doc}/e2ee/updates`.
+///
+/// Always checks `(auth_epoch, origin, ws_id)` across `await` and surfaces an
+/// error toast if cloud persistence fails.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn persist_background_doc_to_cloud(
+  cs: &CloudSessionHandles,
+  e2ee: &E2eeAppState,
+  toast_host: crate::toast::ToastHost,
+  origin: String,
+  ws_id: Uuid,
+  doc_id: Uuid,
+  next_md: String,
+) {
+  if !is_cloud_origin(&origin) || !cs.is_cloud_signed_in.get_untracked() || ws_id.is_nil() {
+    return;
+  }
+  let auth_epoch = cs.active_auth_epoch.get_untracked();
+  let is_e2ee = e2ee.is_workspace_encrypted(ws_id);
+  let mut conn = cs.cloud_connector.borrow().clone();
+  let cs_c = cs.clone();
+
+  if is_e2ee {
+    let session = mica_editor::EditorSession::from_markdown(&next_md);
+    let yrs_bytes = session.doc().encode_state();
+    let client_op_id = Uuid::new_v4();
+    let Ok((key_epoch, ciphertext_b64)) =
+      e2ee
+        .key_manager
+        .encrypt_doc_update_b64(&origin, ws_id, doc_id, client_op_id, &yrs_bytes)
+    else {
+      toast_host.show("加密工作区已锁定，无法同步此页修改到云端");
+      return;
+    };
+    let req = mica_api_types::e2ee::E2eePushUpdateRequest {
+      key_epoch,
+      client_op_id,
+      ciphertext_b64,
+    };
+    cs.spawn_on_app(async move {
+      let res = with_auto_refresh(&mut conn, move |c| {
+        let r = req.clone();
+        async move { c.push_e2ee_document_update(ws_id, doc_id, &r).await }
+      })
+      .await;
+      if cs_c.active_auth_epoch.get_untracked() != auth_epoch
+        || cs_c.active_origin.get_untracked() != origin
+        || cs_c.active_workspace_id.get_untracked() != ws_id
+      {
+        return;
+      }
+      if let Err(err) = res {
+        toast_host.show(format!("云端加密同步失败：{err}"));
+      }
+    });
+  } else {
+    cs.spawn_on_app(async move {
+      let res = with_auto_refresh(&mut conn, move |c| {
+        let md = next_md.clone();
+        async move { c.save_document_markdown(ws_id, doc_id, &md).await }
+      })
+      .await;
+      if cs_c.active_auth_epoch.get_untracked() != auth_epoch
+        || cs_c.active_origin.get_untracked() != origin
+        || cs_c.active_workspace_id.get_untracked() != ws_id
+      {
+        return;
+      }
+      if let Err(err) = res {
+        toast_host.show(format!("云端属性同步失败：{err}"));
+      }
+    });
+  }
+}

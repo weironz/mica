@@ -25,9 +25,10 @@ use mica_api_types::{
   Workspace,
   e2ee::{
     ApprovePairingRequest, CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest,
-    E2eeCompactRequest, E2eeCompactResponse, E2eeVersionEntry, E2eeVersionListResponse,
-    E2eeWorkspaceKeyInfo, ENCRYPTION_MODE_E2EE_V1, PairingListResponse, PairingRecord,
-    StartPairingRequest, StartPairingResponse, UpdateE2eeWorkspaceRequest,
+    E2eeCompactRequest, E2eeCompactResponse, E2eePushUpdateRequest, E2eePushUpdateResponse,
+    E2eeVersionEntry, E2eeVersionListResponse, E2eeWorkspaceKeyInfo, ENCRYPTION_MODE_E2EE_V1,
+    PairingListResponse, PairingRecord, StartPairingRequest, StartPairingResponse,
+    UpdateE2eeWorkspaceRequest,
   },
 };
 use mica_app_core::AppState;
@@ -622,6 +623,107 @@ pub async fn compact_document(
       "snapshot_gen conflict: current_snapshot_gen={current_snapshot_gen}, current_base_rid={current_base_rid}"
     ))),
   }
+}
+
+/// `POST /api/workspaces/{workspace_id}/documents/{document_id}/e2ee/updates`
+///
+/// Idempotently appends one `MCE1`-encrypted incremental CRDT update for a
+/// background edit (e.g. structured database view property update on an
+/// unopened cloud E2EE page) and broadcasts it to any connected WS room peers.
+pub async fn push_document_update(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path((workspace_id, document_id)): Path<(Uuid, Uuid)>,
+  Json(payload): Json<E2eePushUpdateRequest>,
+) -> ApiResult<Json<E2eePushUpdateResponse>> {
+  let user_id = user_id_from_headers(&state, &headers).await?;
+  let ws = ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
+  if payload.key_epoch != ws.e2ee_key_epoch {
+    return Err(ApiError::Conflict(format!(
+      "key_epoch mismatch: expected {}",
+      ws.e2ee_key_epoch
+    )));
+  }
+  let ciphertext = decode_mce1_b64(
+    "ciphertext_b64",
+    &payload.ciphertext_b64,
+    MAX_E2EE_UPDATE_BYTES,
+  )?;
+  if peek_envelope_epoch(&ciphertext) != Ok(payload.key_epoch as u32) {
+    return Err(ApiError::BadRequest(
+      "ciphertext envelope key_epoch mismatch".into(),
+    ));
+  }
+
+  let doc_exists: Option<Uuid> =
+    sqlx::query_scalar("SELECT id FROM documents WHERE id = $1 AND workspace_id = $2")
+      .bind(document_id)
+      .bind(workspace_id)
+      .fetch_optional(&state.db)
+      .await?;
+  if doc_exists.is_none() {
+    return Err(ApiError::NotFound);
+  }
+
+  let byte_size = ciphertext.len() as i32;
+  let inserted_rid: Option<i64> = sqlx::query_scalar(
+    r#"
+      INSERT INTO e2ee_document_updates (
+        workspace_id, document_id, actor_id, key_epoch, client_op_id, ciphertext, byte_size
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      ON CONFLICT (document_id, client_op_id) DO NOTHING
+      RETURNING rid
+    "#,
+  )
+  .bind(workspace_id)
+  .bind(document_id)
+  .bind(user_id)
+  .bind(payload.key_epoch)
+  .bind(payload.client_op_id)
+  .bind(&ciphertext)
+  .bind(byte_size)
+  .fetch_optional(&state.db)
+  .await?;
+
+  let (rid, is_new) = match inserted_rid {
+    Some(r) => (r, true),
+    None => {
+      let existing: i64 = sqlx::query_scalar(
+        "SELECT COALESCE((SELECT rid FROM e2ee_document_updates WHERE document_id = $1 AND client_op_id = $2), (SELECT COALESCE((SELECT base_rid FROM e2ee_document_snapshots WHERE document_id = $1), 0)))",
+      )
+      .bind(document_id)
+      .bind(payload.client_op_id)
+      .fetch_one(&state.db)
+      .await?;
+      (existing, false)
+    }
+  };
+
+  if is_new {
+    let _ = sqlx::query("UPDATE documents SET updated_at = now() WHERE id = $1")
+      .bind(document_id)
+      .execute(&state.db)
+      .await;
+    let frame = serde_json::json!({
+      "type": "e2ee.update",
+      "document_id": document_id,
+      "rid": rid,
+      "actor_id": user_id,
+      "key_epoch": payload.key_epoch,
+      "client_op_id": payload.client_op_id,
+      "ciphertext": payload.ciphertext_b64,
+    })
+    .to_string();
+    state
+      .hub
+      .broadcast_if_active(document_id, Uuid::nil(), frame.into());
+  }
+
+  Ok(Json(E2eePushUpdateResponse {
+    rid,
+    accepted: true,
+  }))
 }
 
 /// `GET /api/workspaces/{workspace_id}/documents/{document_id}/e2ee/versions`

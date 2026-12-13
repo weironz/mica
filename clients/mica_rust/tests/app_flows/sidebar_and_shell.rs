@@ -2676,3 +2676,50 @@ fn regression_command_palette_and_workspace_ai_qa_with_clickable_citations() {
     .wait_for_gone("id:command-palette-modal", Duration::from_millis(600))
     .unwrap();
 }
+
+#[test]
+fn regression_ai_weekly_summary_ollama_config_save_page_and_notifications_panel() {
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // 1. Enter root folder overview and click one-click `AI 汇总周报` trigger.
+  app.press("id:ed-breadcrumb-root").unwrap();
+  app.wait_for("id:overview-ai-summary-btn").unwrap();
+  app.press("id:overview-ai-summary-btn").unwrap();
+  app.wait_for("id:workspace-ai-qa-modal").unwrap();
+  app.wait_for("id:ai-qa-scope-custom").unwrap();
+  app.wait_for("id:ai-qa-turn-0").unwrap();
+
+  // 2. Desktop local Ollama config bar toggles open with URL & model inputs.
+  app.press("id:ai-qa-local-toggle-btn").unwrap();
+  app.wait_for("id:ai-qa-local-config-panel").unwrap();
+  app.wait_for("id:ai-qa-local-url-input").unwrap();
+
+  // 3. Save summary turn directly as a new page (`💾 存为新页面`).
+  app.wait_for("id:ai-qa-save-turn-0").unwrap();
+  app.press("id:ai-qa-save-turn-0").unwrap();
+  app
+    .wait_for_gone("id:workspace-ai-qa-modal", Duration::from_millis(600))
+    .unwrap();
+
+  // 4. Open Collaboration Notifications & Workspace Activity modal from sidebar bell.
+  app.wait_for("id:notifications-bell-btn").unwrap();
+  app.press("id:notifications-bell-btn").unwrap();
+  app.wait_for("id:notifications-panel-modal").unwrap();
+  app.wait_for("id:notif-tab-inbox").unwrap();
+  app.wait_for("id:notif-tab-activity").unwrap();
+  app.press("id:notif-tab-activity").unwrap();
+  app.wait_for("id:activity-item-0").unwrap();
+  app.press("id:notif-tab-inbox").unwrap();
+
+  // 5. Escape cleanly dismisses the notifications modal.
+  app.press_key("escape").unwrap();
+  app
+    .wait_for_gone("id:notifications-panel-modal", Duration::from_millis(600))
+    .unwrap();
+}

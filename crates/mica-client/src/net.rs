@@ -193,6 +193,46 @@ pub struct UploadedFile {
   pub download_url: String,
 }
 
+/// One collaboration notification item (`GET /api/workspaces/{ws}/notifications`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationItem {
+  pub id: Uuid,
+  pub kind: String,
+  pub actor_id: Uuid,
+  pub actor_name: String,
+  #[serde(default)]
+  pub doc_id: Option<Uuid>,
+  #[serde(default)]
+  pub comment_id: Option<Uuid>,
+  pub title: String,
+  pub body: String,
+  #[serde(default)]
+  pub read_at: Option<String>,
+  pub created_at: String,
+}
+
+/// Notifications feed envelope returned by `GET /api/workspaces/{ws}/notifications`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationsFeed {
+  pub unread_count: i64,
+  pub notifications: Vec<NotificationItem>,
+}
+
+/// One workspace activity event (`GET /api/workspaces/{ws}/activity`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceActivityItem {
+  pub id: Uuid,
+  pub action: String,
+  pub actor_id: Uuid,
+  pub actor_name: String,
+  pub target_type: String,
+  #[serde(default)]
+  pub target_id: Option<Uuid>,
+  pub target_title: String,
+  pub detail: String,
+  pub created_at: String,
+}
+
 /// Compute lowercase hex SHA-256 of `bytes` (matches server `/files/presign`
 /// `content_hash` and desktop CAS filenames).
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -1509,6 +1549,55 @@ impl CloudConnector {
     parse_share_state(&body, self.endpoints.base_url())
   }
 
+  /// Query current public share state for a cloud folder view.
+  pub async fn get_folder_share(
+    &self,
+    workspace_id: Uuid,
+    view_id: Uuid,
+  ) -> Result<ShareState, String> {
+    let body = self
+      .authed_get(
+        &format!("/api/workspaces/{workspace_id}/views/{view_id}/share"),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    parse_share_state(&body, self.endpoints.base_url())
+  }
+
+  /// Create or retrieve the active public share link for a cloud folder view.
+  pub async fn create_folder_share(
+    &self,
+    workspace_id: Uuid,
+    view_id: Uuid,
+  ) -> Result<ShareState, String> {
+    let body = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace_id}/views/{view_id}/share"),
+        &json!({}),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    parse_share_state(&body, self.endpoints.base_url())
+  }
+
+  /// Revoke the active public share link for a cloud folder view.
+  pub async fn delete_folder_share(
+    &self,
+    workspace_id: Uuid,
+    view_id: Uuid,
+  ) -> Result<ShareState, String> {
+    let body = self
+      .authed_delete(
+        &format!("/api/workspaces/{workspace_id}/views/{view_id}/share"),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    if body.trim().is_empty() {
+      return Ok(ShareState::default());
+    }
+    parse_share_state(&body, self.endpoints.base_url())
+  }
+
   /// Read the workspace's shared default board, or merge an idempotent full update.
   pub async fn sync_workspace_board(
     &self,
@@ -1812,6 +1901,57 @@ impl CloudConnector {
       .authed_get("/api/stats/overview", API_TIMEOUT_SECS)
       .await?;
     serde_json::from_str(&body).map_err(|e| format!("invalid usage stats overview response: {e}"))
+  }
+
+  // ── Collaboration Notifications & Activity Feed ──────────────────────────
+
+  /// `GET /api/workspaces/{ws}/notifications`
+  pub async fn list_notifications(&self, workspace_id: Uuid) -> Result<NotificationsFeed, String> {
+    let body = self
+      .authed_get(
+        &format!("/api/workspaces/{workspace_id}/notifications"),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&body).map_err(|e| format!("invalid notifications json: {e}"))
+  }
+
+  /// `POST /api/workspaces/{ws}/notifications/read`
+  pub async fn mark_notifications_read(
+    &self,
+    workspace_id: Uuid,
+    notification_id: Option<Uuid>,
+  ) -> Result<i64, String> {
+    let body = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace_id}/notifications/read"),
+        &json!({ "notification_id": notification_id }),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    let val: Value =
+      serde_json::from_str(&body).map_err(|e| format!("invalid mark_read json: {e}"))?;
+    Ok(val.get("unread_count").and_then(Value::as_i64).unwrap_or(0))
+  }
+
+  /// `GET /api/workspaces/{ws}/activity`
+  pub async fn list_workspace_activity(
+    &self,
+    workspace_id: Uuid,
+  ) -> Result<Vec<WorkspaceActivityItem>, String> {
+    let body = self
+      .authed_get(
+        &format!("/api/workspaces/{workspace_id}/activity"),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    let val: Value =
+      serde_json::from_str(&body).map_err(|e| format!("invalid activity json: {e}"))?;
+    let items_val = val
+      .get("items")
+      .cloned()
+      .unwrap_or_else(|| Value::Array(Vec::new()));
+    serde_json::from_value(items_val).map_err(|e| format!("invalid activity items: {e}"))
   }
 
   /// Fetch writing activity trend & 180-day heatmap (`GET /api/stats/activity`).
@@ -2471,6 +2611,121 @@ impl CloudConnector {
     .await
     .map_err(|e| format!("PUT {path} failed: {e}"))
   }
+}
+
+/// Normalize a local Ollama / OpenAI-compatible base URL into its `/v1/<suffix>`
+/// endpoint without duplicating `/v1`.
+pub fn normalize_openai_v1_url(base_url: &str, suffix: &str) -> Result<String, String> {
+  let trimmed = base_url.trim().trim_end_matches('/');
+  if trimmed.is_empty() {
+    return Err("本地模型服务地址不能为空".to_string());
+  }
+  if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+    return Err("本地模型服务地址必须以 http:// 或 https:// 开头".to_string());
+  }
+  let root = trimmed
+    .strip_suffix("/v1/chat/completions")
+    .or_else(|| trimmed.strip_suffix("/v1/models"))
+    .or_else(|| trimmed.strip_suffix("/v1"))
+    .unwrap_or(trimmed)
+    .trim_end_matches('/');
+  let clean_suffix = suffix.trim_start_matches('/');
+  Ok(format!("{root}/v1/{clean_suffix}"))
+}
+
+/// Extract assistant text from an OpenAI `/v1/chat/completions` or Ollama `/api/chat` JSON body.
+pub fn parse_openai_chat_content(raw_json: &str) -> Result<String, String> {
+  let val: Value =
+    serde_json::from_str(raw_json).map_err(|e| format!("本地模型返回 JSON 无效: {e}"))?;
+  if let Some(content) = val
+    .get("choices")
+    .and_then(Value::as_array)
+    .and_then(|arr| arr.first())
+    .and_then(|c| c.get("message"))
+    .and_then(|m| m.get("content"))
+    .and_then(Value::as_str)
+    && !content.trim().is_empty()
+  {
+    return Ok(content.to_string());
+  }
+  if let Some(content) = val
+    .get("message")
+    .and_then(|m| m.get("content"))
+    .and_then(Value::as_str)
+    && !content.trim().is_empty()
+  {
+    return Ok(content.to_string());
+  }
+  Err("本地模型响应中缺少有效内容".to_string())
+}
+
+/// Extract model IDs from an OpenAI `/v1/models` or Ollama `/api/tags` JSON body.
+pub fn parse_openai_models_list(raw_json: &str) -> Vec<String> {
+  let Ok(val) = serde_json::from_str::<Value>(raw_json) else {
+    return Vec::new();
+  };
+  if let Some(arr) = val.get("data").and_then(Value::as_array) {
+    let mut ids: Vec<String> = arr
+      .iter()
+      .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_string))
+      .collect();
+    ids.sort();
+    ids.dedup();
+    if !ids.is_empty() {
+      return ids;
+    }
+  }
+  if let Some(arr) = val.get("models").and_then(Value::as_array) {
+    let mut ids: Vec<String> = arr
+      .iter()
+      .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+      .collect();
+    ids.sort();
+    ids.dedup();
+    return ids;
+  }
+  Vec::new()
+}
+
+/// Call a local Ollama or OpenAI-compatible chat completions endpoint directly
+/// (`POST {base_url}/v1/chat/completions`), usable offline on desktop without a
+/// cloud account.
+pub async fn local_openai_chat_completion(
+  base_url: &str,
+  model: &str,
+  api_key: Option<&str>,
+  system: &str,
+  prompt: &str,
+) -> Result<String, String> {
+  let model_t = model.trim();
+  if model_t.is_empty() {
+    return Err("请先填写本地模型名称（例如 qwen2.5:7b）".to_string());
+  }
+  let url = normalize_openai_v1_url(base_url, "chat/completions")?;
+  let mut messages = Vec::new();
+  if !system.trim().is_empty() {
+    messages.push(json!({ "role": "system", "content": system.trim() }));
+  }
+  messages.push(json!({ "role": "user", "content": prompt.trim() }));
+  let payload = json!({
+    "model": model_t,
+    "messages": messages,
+    "stream": false,
+  });
+  let token = api_key.map(str::trim).filter(|k| !k.is_empty());
+  let body = send_http("POST", &url, token, Some(&payload), AI_TIMEOUT_SECS).await?;
+  parse_openai_chat_content(&body)
+}
+
+/// Probe a local Ollama / OpenAI-compatible server for installed model IDs.
+pub async fn probe_local_openai_models(
+  base_url: &str,
+  api_key: Option<&str>,
+) -> Result<Vec<String>, String> {
+  let url = normalize_openai_v1_url(base_url, "models")?;
+  let token = api_key.map(str::trim).filter(|k| !k.is_empty());
+  let body = send_http("GET", &url, token, None, HEALTH_TIMEOUT_SECS).await?;
+  Ok(parse_openai_models_list(&body))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

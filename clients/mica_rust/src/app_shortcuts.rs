@@ -252,6 +252,8 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
   }
   {
     let close_p = close_all_popovers;
+    let notif_open_sig =
+      use_context::<crate::notifications_panel::NotificationsController>().map(|c| c.open);
     let any_app_overlay_open = computed(move || {
       settings_modal_open.get()
         || search_modal_open.get()
@@ -265,6 +267,7 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
         || inline_ai_open.get()
         || command_palette_open.get()
         || workspace_ai_qa_open.get()
+        || notif_open_sig.is_some_and(|s| s.get())
         || world_switcher_open.get()
         || app_menu_open.get()
         || workspace_menu_open.get()
@@ -311,6 +314,9 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
           inline_ai_open.set(false);
           command_palette_open.set(false);
           workspace_ai_qa_open.set(false);
+          if let Some(s) = notif_open_sig {
+            s.set(false);
+          }
           world_switcher_open.set(false);
         },
       );

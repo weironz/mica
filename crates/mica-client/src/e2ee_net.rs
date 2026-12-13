@@ -6,10 +6,10 @@ use mica_api_types::{
   e2ee::{
     ApprovePairingRequest, CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest,
     E2eeCompactRequest, E2eeCompactResponse, E2eeMemberListResponse, E2eeMemberWrapRecord,
-    E2eeMyWrapsResponse, E2eeUserIdentityResponse, E2eeVersionEntry, E2eeVersionListResponse,
-    E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest, PairingListResponse, PairingRecord,
-    RegisterE2eeIdentityRequest, RotateE2eeEpochRequest, RotateE2eeEpochResponse,
-    StartPairingRequest, StartPairingResponse, UpdateE2eeWorkspaceRequest,
+    E2eeMyWrapsResponse, E2eePushUpdateRequest, E2eePushUpdateResponse, E2eeUserIdentityResponse,
+    E2eeVersionEntry, E2eeVersionListResponse, E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest,
+    PairingListResponse, PairingRecord, RegisterE2eeIdentityRequest, RotateE2eeEpochRequest,
+    RotateE2eeEpochResponse, StartPairingRequest, StartPairingResponse, UpdateE2eeWorkspaceRequest,
   },
 };
 use serde_json::{Value, json};
@@ -159,6 +159,24 @@ impl CloudConnector {
       .cloned()
       .ok_or_else(|| "missing view field".to_string())?;
     serde_json::from_value(view_val).map_err(|e| format!("invalid view dto: {e}"))
+  }
+
+  /// `POST /api/workspaces/{ws}/documents/{doc}/e2ee/updates`
+  pub async fn push_e2ee_document_update(
+    &self,
+    workspace_id: Uuid,
+    document_id: Uuid,
+    req: &E2eePushUpdateRequest,
+  ) -> Result<E2eePushUpdateResponse, String> {
+    let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
+    let raw = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace_id}/documents/{document_id}/e2ee/updates"),
+        &body,
+        30,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid push_e2ee_update response: {e}"))
   }
 
   /// `POST /api/workspaces/{ws}/documents/{doc}/e2ee/compact`

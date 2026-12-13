@@ -10,6 +10,8 @@ mod ai_ws;
 pub mod auth;
 mod avatar;
 mod boards;
+#[cfg(test)]
+mod collab_and_share_pg_tests;
 mod comments;
 mod csp_report;
 mod documents;
@@ -23,6 +25,7 @@ mod import_notifications;
 mod invitations;
 mod legal;
 mod names;
+pub mod notifications;
 mod password_reset;
 mod stats;
 mod tokens;
@@ -260,6 +263,12 @@ pub fn api_router() -> Router<AppState> {
       "/workspaces/{workspace_id}/documents/{document_id}/e2ee/compact",
       post(e2ee::compact_document).layer(axum::extract::DefaultBodyLimit::max(
         e2ee::MAX_E2EE_SNAPSHOT_BYTES * 4 / 3 + 64 * 1024,
+      )),
+    )
+    .route(
+      "/workspaces/{workspace_id}/documents/{document_id}/e2ee/updates",
+      post(e2ee::push_document_update).layer(axum::extract::DefaultBodyLimit::max(
+        e2ee::MAX_E2EE_UPDATE_BYTES * 4 / 3 + 64 * 1024,
       )),
     )
     .route(
@@ -530,6 +539,24 @@ pub fn api_router() -> Router<AppState> {
       get(documents::get_share)
         .post(documents::create_share)
         .delete(documents::delete_share),
+    )
+    .route(
+      "/workspaces/{workspace_id}/views/{view_id}/share",
+      get(documents::get_folder_share)
+        .post(documents::create_folder_share)
+        .delete(documents::delete_folder_share),
+    )
+    .route(
+      "/workspaces/{workspace_id}/notifications",
+      get(notifications::list_notifications),
+    )
+    .route(
+      "/workspaces/{workspace_id}/notifications/read",
+      post(notifications::mark_notifications_read),
+    )
+    .route(
+      "/workspaces/{workspace_id}/activity",
+      get(notifications::list_workspace_activity),
     )
     .route(
       "/workspaces/{workspace_id}/documents/{document_id}/history",

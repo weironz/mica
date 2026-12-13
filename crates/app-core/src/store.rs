@@ -648,6 +648,93 @@ pub async fn fetch_share_by_token(db: &PgPool, token: &str) -> ApiResult<Option<
   .map_err(ApiError::from)
 }
 
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct FolderShareRecord {
+  pub id: Uuid,
+  pub token: String,
+  pub workspace_id: Uuid,
+  pub view_id: Uuid,
+  pub created_by: Uuid,
+  pub created_at: DateTime<Utc>,
+  pub allow_indexing: bool,
+}
+
+pub async fn fetch_active_folder_share(
+  db: &PgPool,
+  workspace_id: Uuid,
+  view_id: Uuid,
+) -> ApiResult<Option<FolderShareRecord>> {
+  sqlx::query_as::<_, FolderShareRecord>(
+    "SELECT id, token, workspace_id, view_id, created_by, created_at, allow_indexing \
+     FROM folder_shares \
+     WHERE workspace_id = $1 AND view_id = $2 AND revoked_at IS NULL",
+  )
+  .bind(workspace_id)
+  .bind(view_id)
+  .fetch_optional(db)
+  .await
+  .map_err(ApiError::from)
+}
+
+pub async fn create_or_get_folder_share(
+  db: &PgPool,
+  workspace_id: Uuid,
+  view_id: Uuid,
+  user_id: Uuid,
+) -> ApiResult<FolderShareRecord> {
+  if let Some(existing) = fetch_active_folder_share(db, workspace_id, view_id).await? {
+    return Ok(existing);
+  }
+  let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+  let inserted = sqlx::query_as::<_, FolderShareRecord>(
+    "INSERT INTO folder_shares (token, workspace_id, view_id, created_by) \
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING \
+     RETURNING id, token, workspace_id, view_id, created_by, created_at, allow_indexing",
+  )
+  .bind(&token)
+  .bind(workspace_id)
+  .bind(view_id)
+  .bind(user_id)
+  .fetch_optional(db)
+  .await?;
+  match inserted {
+    Some(share) => Ok(share),
+    None => fetch_active_folder_share(db, workspace_id, view_id)
+      .await?
+      .ok_or_else(|| ApiError::Internal("folder share vanished after conflict".to_string())),
+  }
+}
+
+pub async fn revoke_folder_share(
+  db: &PgPool,
+  workspace_id: Uuid,
+  view_id: Uuid,
+) -> ApiResult<bool> {
+  let result = sqlx::query(
+    "UPDATE folder_shares SET revoked_at = now() \
+     WHERE workspace_id = $1 AND view_id = $2 AND revoked_at IS NULL",
+  )
+  .bind(workspace_id)
+  .bind(view_id)
+  .execute(db)
+  .await?;
+  Ok(result.rows_affected() > 0)
+}
+
+pub async fn fetch_folder_share_by_token(
+  db: &PgPool,
+  token: &str,
+) -> ApiResult<Option<FolderShareRecord>> {
+  sqlx::query_as::<_, FolderShareRecord>(
+    "SELECT id, token, workspace_id, view_id, created_by, created_at, allow_indexing \
+     FROM folder_shares WHERE token = $1 AND revoked_at IS NULL",
+  )
+  .bind(token)
+  .fetch_optional(db)
+  .await
+  .map_err(ApiError::from)
+}
+
 // ── yrs-native version history (docs/features/version-history-plan.md) ────────────────
 // The op-model history below froze with P4①b; real history routes through these.
 

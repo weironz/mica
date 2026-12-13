@@ -390,6 +390,9 @@ pub fn build_global_tag_index(
   }
 }
 
+/// Callback to open Workspace AI Q&A summary over a custom set of tagged docs.
+pub type TagAiSummaryCallback = Rc<dyn Fn(String, Vec<Uuid>)>;
+
 /// Center-pane Global Tag Aggregation View (`MODE_TAG`).
 pub fn tag_aggregate_view(
   index: Signal<GlobalTagIndex>,
@@ -397,6 +400,7 @@ pub fn tag_aggregate_view(
   dark_mode: Signal<bool>,
   on_open_doc: Rc<dyn Fn(Uuid, String)>,
   on_open_graph_with_tag: Rc<dyn Fn(Option<String>)>,
+  on_ai_summary: Option<TagAiSummaryCallback>,
 ) -> impl IntoElement {
   let query = signal(String::new());
 
@@ -500,7 +504,53 @@ pub fn tag_aggregate_view(
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || palette(dark_mode.get()).on_primary),
                 )
-            }),
+            })
+            .child(when(
+              {
+                let has = on_ai_summary.is_some();
+                move || has
+              },
+              move || {
+                let sum_cb = on_ai_summary.clone();
+                button()
+                  .test_id("tag-ai-summary-btn")
+                  .px(px(10.0))
+                  .h(px(30.0))
+                  .items_center()
+                  .justify_center()
+                  .rounded(px(6.0))
+                  .border_1()
+                  .border_color(move || palette(dark_mode.get()).border_normal)
+                  .bg(move || palette(dark_mode.get()).surface_sunken)
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    if let Some(ref cb) = sum_cb {
+                      let idx = index.get_untracked();
+                      let sel = selected_tags.get_untracked();
+                      let q = query.get_untracked();
+                      let filtered = idx.filter_docs(&sel, &q);
+                      let doc_ids: Vec<Uuid> = filtered.iter().map(|d| d.doc_id).collect();
+                      let label = if sel.is_empty() {
+                        format!("全部标签 ({} 篇)", doc_ids.len())
+                      } else {
+                        let tags_txt = sel
+                          .iter()
+                          .map(|t| format!("#{t}"))
+                          .collect::<Vec<_>>()
+                          .join(" + ");
+                        format!("{tags_txt} ({} 篇)", doc_ids.len())
+                      };
+                      cb(label, doc_ids);
+                    }
+                  })
+                  .child(
+                    text("✨ AI 总结周报")
+                      .text_size(px(12.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(move || palette(dark_mode.get()).accent),
+                  )
+              },
+            )),
         ),
     )
     .child(

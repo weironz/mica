@@ -111,6 +111,18 @@ pub async fn create_document(
   )
   .await?;
 
+  crate::routes::notifications::record_workspace_activity(
+    &state.db,
+    workspace_id,
+    user_id,
+    "create_page",
+    "page",
+    Some(document.id),
+    &view.name,
+    "",
+  )
+  .await;
+
   Ok(Json(DocumentCreateResponse { document, view }))
 }
 
@@ -188,6 +200,18 @@ pub async fn create_folder(
   .bind(meta_bytes)
   .fetch_one(&state.db)
   .await?;
+
+  crate::routes::notifications::record_workspace_activity(
+    &state.db,
+    workspace_id,
+    user_id,
+    "create_folder",
+    "folder",
+    Some(view.id),
+    &view.name,
+    "",
+  )
+  .await;
 
   Ok(Json(ViewResponse { view }))
 }

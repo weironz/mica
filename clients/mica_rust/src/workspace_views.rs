@@ -1225,6 +1225,7 @@ pub fn overview_pane_view_with_db(
             sort_menu_open,
             dark_mode,
             on_select_mode,
+            db_cb.as_ref().and_then(|c| c.on_ai_summary.clone()),
           ))
           .child(when(move || is_empty.get() && !is_db_mode.get(), {
             let np = on_new_page.clone();
@@ -1485,7 +1486,9 @@ fn overview_header(
   sort_menu_open: Signal<bool>,
   dark_mode: Signal<bool>,
   on_select_mode: Rc<dyn Fn(OverviewMode)>,
+  on_ai_summary: Option<Rc<dyn Fn()>>,
 ) -> impl IntoElement {
+  let has_summary = on_ai_summary.is_some();
   view()
     .w_full()
     .flex_row()
@@ -1505,6 +1508,34 @@ fn overview_header(
         .flex_wrap()
         .items_center()
         .gap(px(8.0))
+        .child(when(
+          move || has_summary,
+          move || {
+            let cb = on_ai_summary.clone();
+            button()
+              .test_id("overview-ai-summary-btn")
+              .px(px(10.0))
+              .h(px(28.0))
+              .rounded(px(6.0))
+              .border_1()
+              .border_color(move || palette(dark_mode.get()).border_normal)
+              .bg(move || palette(dark_mode.get()).surface_sunken)
+              .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+              .items_center()
+              .justify_center()
+              .on_press(move || {
+                if let Some(ref f) = cb {
+                  f();
+                }
+              })
+              .child(
+                text("✨ AI 总结")
+                  .text_size(px(12.0))
+                  .font_weight(FontWeight::MEDIUM)
+                  .text_color(move || palette(dark_mode.get()).accent),
+              )
+          },
+        ))
         .child(sort_trigger_button(
           "overview-sort-btn",
           sort_order,

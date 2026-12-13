@@ -1236,6 +1236,7 @@ pub struct SplitHandlersCtx {
   pub bridge: Rc<MicaDocumentBridge>,
   pub docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
   pub e2ee_state: E2eeAppState,
+  pub(crate) cloud_session: crate::cloud_sync::CloudSessionHandles,
   pub toast_host: crate::toast::ToastHost,
   pub active_origin: Signal<String>,
   pub active_workspace_id: Signal<Uuid>,
@@ -1266,6 +1267,7 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
     bridge,
     docs_store,
     e2ee_state,
+    cloud_session,
     toast_host,
     active_origin,
     active_workspace_id,
@@ -1366,14 +1368,16 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
     let docs = docs_store;
     let v = vault;
     let e2 = e2ee_state;
+    let cs = cloud_session;
     Rc::new(move |doc_id: Uuid, next_md: String| {
       docs.borrow_mut().insert(doc_id, next_md.clone());
       doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
       let orig = active_origin.get_untracked();
       let ws_id = active_workspace_id.get_untracked();
-      if !cloud_sync::is_cloud_origin(&orig) {
-        e2ee_runtime::save_local_doc_for_workspace(&v, &e2, &orig, ws_id, doc_id, &next_md, true);
-      }
+      let is_cloud = cloud_sync::is_cloud_origin(&orig);
+      e2ee_runtime::save_local_doc_for_workspace(
+        &v, &e2, &orig, ws_id, doc_id, &next_md, !is_cloud,
+      );
       state.sync_from_main(doc_id, None, &next_md);
       popout_windows.sync_doc_content(doc_id, None, &next_md);
       if active_doc.get_untracked() == Some(doc_id) {
@@ -1387,6 +1391,10 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
             br.load_markdown(&next_md);
           }
         }
+      } else if is_cloud {
+        e2ee_runtime::persist_background_doc_to_cloud(
+          &cs, &e2, toast_host, orig, ws_id, doc_id, next_md,
+        );
       }
     })
   };

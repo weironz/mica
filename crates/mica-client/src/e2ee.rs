@@ -1083,6 +1083,23 @@ impl E2eeKeyManager {
     Ok(decrypt_file_bytes(&dek, workspace_id, file_id, mcef_bytes)?)
   }
 
+  /// Encrypt a single incremental yrs CRDT update for a background write
+  /// (`POST /api/workspaces/{ws}/documents/{doc}/e2ee/updates`).
+  pub fn encrypt_doc_update_b64(
+    &self,
+    origin: &str,
+    workspace_id: Uuid,
+    doc_id: Uuid,
+    client_op_id: Uuid,
+    yrs_update: &[u8],
+  ) -> Result<(i32, String), E2eeClientError> {
+    let (epoch, wmk) = self
+      .get_key(origin, workspace_id)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    let env = wmk.encrypt_doc_update(workspace_id, doc_id, epoch, client_op_id, yrs_update)?;
+    Ok((epoch as i32, STANDARD.encode(&env)))
+  }
+
   /// Encrypt a workspace board payload (JSON / yrs bytes) into a base64 `MCE1`
   /// envelope along with its `key_epoch` for `PUT /api/workspaces/{ws}/e2ee/board`.
   pub fn encrypt_workspace_board_b64(

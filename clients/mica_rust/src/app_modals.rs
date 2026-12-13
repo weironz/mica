@@ -255,6 +255,93 @@ pub(crate) struct ShareModalCtx {
   pub(crate) shared: Signal<bool>,
   pub(crate) token: Signal<Option<String>>,
   pub(crate) error: Signal<Option<String>>,
+  /// `Some(view_id)` when sharing a folder; `None` when sharing `active_doc`.
+  pub(crate) target_folder: Signal<Option<Uuid>>,
+}
+
+/// Open the public share dialog for either the active page (`target_folder = None`)
+/// or a specific folder view (`target_folder = Some(view_id)`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_share_dialog_for(
+  app_owner: Owner,
+  cloud_connector: Rc<RefCell<CloudConnector>>,
+  e2ee_state: &crate::e2ee_views::E2eeAppState,
+  active_origin: Signal<String>,
+  active_workspace_id: Signal<Uuid>,
+  active_doc: Signal<Option<Uuid>>,
+  is_cloud_signed_in: Signal<bool>,
+  open: Signal<bool>,
+  loading: Signal<bool>,
+  busy: Signal<bool>,
+  shared: Signal<bool>,
+  token: Signal<Option<String>>,
+  error: Signal<Option<String>>,
+  target_folder: Signal<Option<Uuid>>,
+  fetch_gen: Signal<u64>,
+  folder_view_id: Option<Uuid>,
+) {
+  target_folder.set(folder_view_id);
+  error.set(None);
+  busy.set(false);
+  shared.set(false);
+  token.set(None);
+  open.set(true);
+  if e2ee_state.is_workspace_encrypted(active_workspace_id.get_untracked()) {
+    loading.set(false);
+    error.set(Some(
+      "端到端加密工作区不支持公开分享，以保护您的数据隐私。".to_string(),
+    ));
+    return;
+  }
+  let orig = active_origin.get_untracked();
+  if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
+    loading.set(false);
+    error.set(Some(
+      "公开分享仅支持云端工作区，请先登录云端账号。".to_string(),
+    ));
+    return;
+  }
+  let target_id = match folder_view_id {
+    Some(fid) => Some(fid),
+    None => active_doc.get_untracked(),
+  };
+  if let Some(tid) = target_id {
+    let ws_id = active_workspace_id.get_untracked();
+    let epoch = fetch_gen.get_untracked().wrapping_add(1);
+    fetch_gen.set(epoch);
+    loading.set(true);
+    app_owner.run(move || {
+      spawn(async move {
+        let mut conn = cloud_connector.borrow().clone();
+        let res = cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
+          if folder_view_id.is_some() {
+            c.get_folder_share(ws_id, tid).await
+          } else {
+            c.get_share(ws_id, tid).await
+          }
+        })
+        .await;
+        if fetch_gen.get_untracked() != epoch {
+          return;
+        }
+        loading.set(false);
+        if active_origin.get_untracked() != orig
+          || target_folder.get_untracked() != folder_view_id
+          || (folder_view_id.is_none() && active_doc.get_untracked() != Some(tid))
+        {
+          return;
+        }
+        match res {
+          Ok((st, _)) => {
+            shared.set(st.shared);
+            token.set(st.token);
+            error.set(None);
+          }
+          Err(e) => error.set(Some(e)),
+        }
+      });
+    });
+  }
 }
 
 pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
@@ -272,6 +359,7 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
     shared,
     token,
     error,
+    target_folder,
   } = ctx;
   ShareDialogState {
     open,
@@ -291,7 +379,12 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
           ));
           return;
         }
-        let Some(doc_id) = active_doc.get_untracked() else {
+        let folder_id = target_folder.get_untracked();
+        let target_id = match folder_id {
+          Some(fid) => Some(fid),
+          None => active_doc.get_untracked(),
+        };
+        let Some(tid) = target_id else {
           return;
         };
         let ws = active_workspace_id.get_untracked();
@@ -300,17 +393,26 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
         toggle_gen.set(epoch);
         busy.set(true);
         error.set(None);
-        // Spawn under `app_owner` (not the transient `dynamic(...)` button owner),
-        // because setting `busy = true` immediately rebuilds the dialog body
-        // and would otherwise cancel this task before the HTTP request completes.
         app_owner.run(move || {
           spawn(async move {
             let mut conn = cc_a.borrow().clone();
             let res = cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-              if enable {
-                c.create_share(ws, doc_id).await
+              if folder_id.is_some() {
+                if enable {
+                  c.create_folder_share(ws, tid).await
+                } else {
+                  c.delete_folder_share(ws, tid)
+                    .await
+                    .map(|_| crate::net::ShareState {
+                      shared: false,
+                      token: None,
+                      url: None,
+                    })
+                }
+              } else if enable {
+                c.create_share(ws, tid).await
               } else {
-                c.delete_share(ws, doc_id)
+                c.delete_share(ws, tid)
                   .await
                   .map(|_| crate::net::ShareState {
                     shared: false,
@@ -324,7 +426,10 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
               return;
             }
             busy.set(false);
-            if active_origin.get_untracked() != orig || active_doc.get_untracked() != Some(doc_id) {
+            if active_origin.get_untracked() != orig
+              || target_folder.get_untracked() != folder_id
+              || (folder_id.is_none() && active_doc.get_untracked() != Some(tid))
+            {
               return;
             }
             match res {

@@ -1,12 +1,16 @@
-//! Workspace-Level AI Knowledge Q&A (RAG with Clickable Source Citations):
-//! - Scope switcher: `整个工作区` vs `当前文件夹`
-//! - Pure-Rust local retrieval engine (`retrieve_relevant_sources`) scoring
-//!   titles + body paragraphs (CJK bigrams + Latin tokens) to assemble grounded
+//! Workspace-Level AI Knowledge Q&A & Multi-Page Summary (RAG + Local Ollama):
+//! - Scope switcher: `整个工作区` / `当前文件夹` / custom page selection (folder or `#tag` summary)
+//! - Pure-Rust local retrieval engine (`retrieve_relevant_sources` & `collect_custom_sources`)
+//!   scoring titles + body paragraphs (CJK bigrams + Latin tokens) to assemble grounded
 //!   numbered citations `[1]`, `[2]`, …
-//! - Calls configured Cloud AI (`CloudConnector::stream_ai_prompt`) when signed
-//!   in, with graceful local excerpt summary fallback when offline/unconfigured
-//! - **Hard E2EE zero-knowledge boundary**: strictly blocks sending plaintext
-//!   to any cloud/third-party AI service when the active workspace is `e2ee_v1`.
+//! - Multi-provider routing:
+//!   1. **Hard E2EE zero-knowledge boundary**: strictly blocks sending plaintext
+//!      to any AI service when the active workspace is `e2ee_v1`.
+//!   2. **Desktop Local Ollama / OpenAI-compatible direct LLM** (`localAiConfigV1`):
+//!      works completely offline on local vaults or cloud workspaces without sign-in.
+//!   3. **Cloud AI** (`CloudConnector::stream_ai_prompt`) when signed in.
+//!   4. Graceful local excerpt digest fallback when offline/unconfigured.
+//! - One-click multi-page **周报 / 项目复盘** synthesis + **存为新页面**.
 
 use std::{
   cell::RefCell,
@@ -22,6 +26,7 @@ use nsh_core::{
   geometry::{px, relative},
   prelude::*,
 };
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -29,13 +34,54 @@ use crate::{
   tags::split_front_matter_and_body,
 };
 
-const K_WORKSPACE_QA_SYSTEM: &str = "你是 Mica 知识库问答助手。请严格基于下方提供的编号参考资料回答用户问题，\
+const K_WORKSPACE_QA_SYSTEM: &str = "你是 Mica 知识库问答与多页汇总助手。请严格基于下方提供的编号参考资料回答用户问题或生成结构化周报/复盘，\
 并在相关句末使用 [1]、[2] 等编号标注来源。若参考资料未覆盖问题，请如实说明未在知识库中找到相关记录，禁止编造。";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub const K_WEEKLY_SUMMARY_PROMPT: &str = "请基于当前范围内的全部页面，整理一份结构清晰的「工作周报」（包含：本周核心进展、已完成与进行中事项、风险与待办计划），并标注引用编号。";
+
+pub const K_RETRO_SUMMARY_PROMPT: &str = "请基于当前范围内的全部页面，生成一份「项目复盘总结」（包含：关键成果、做得好的地方、遇到的问题与根因、后续改进行动项），并标注引用编号。";
+
+const LOCAL_AI_CONFIG_PREF_KEY: &str = "localAiConfigV1";
+
+/// Desktop direct local LLM (Ollama / LM Studio / vLLM / OpenAI-compatible) settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalAiConfig {
+  pub enabled: bool,
+  pub base_url: String,
+  pub model: String,
+  #[serde(default)]
+  pub api_key: String,
+}
+
+impl Default for LocalAiConfig {
+  fn default() -> Self {
+    Self {
+      enabled: false,
+      base_url: "http://127.0.0.1:11434".to_string(),
+      model: "qwen2.5:7b".to_string(),
+      api_key: String::new(),
+    }
+  }
+}
+
+pub fn load_local_ai_config(vault: &VaultStore) -> LocalAiConfig {
+  vault
+    .get_pref(LOCAL_AI_CONFIG_PREF_KEY)
+    .and_then(|raw| serde_json::from_str(&raw).ok())
+    .unwrap_or_default()
+}
+
+pub fn save_local_ai_config(vault: &VaultStore, cfg: &LocalAiConfig) {
+  if let Ok(json) = serde_json::to_string(cfg) {
+    let _ = vault.set_pref(LOCAL_AI_CONFIG_PREF_KEY, &json);
+  }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QaScope {
   Workspace,
   CurrentFolder,
+  CustomSet { label: String, doc_ids: Vec<Uuid> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +99,7 @@ pub struct QaTurn {
   pub answer: String,
   pub citations: Vec<QaCitation>,
   pub is_local_fallback: bool,
+  pub provider_badge: String,
 }
 
 /// Tokenize a query into normalized Latin words + CJK character/bigram terms.
@@ -124,28 +171,95 @@ fn collect_folder_descendants(views: &[View], folder_id: Uuid) -> HashSet<Uuid> 
   allowed
 }
 
+fn summarize_doc_excerpt(md: &str, title: &str, max_chars: usize) -> String {
+  let (fm, body) = split_front_matter_and_body(md);
+  let mut parts = Vec::new();
+  if !fm.trim().is_empty() {
+    let compact_fm: Vec<&str> = fm
+      .lines()
+      .map(str::trim)
+      .filter(|l| !l.is_empty())
+      .take(4)
+      .collect();
+    if !compact_fm.is_empty() {
+      parts.push(compact_fm.join(" | "));
+    }
+  }
+  let body_clean: String = body
+    .lines()
+    .map(str::trim)
+    .filter(|l| !l.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+  if !body_clean.is_empty() {
+    parts.push(body_clean);
+  }
+  let joined = parts.join(" — ");
+  if joined.is_empty() {
+    title.to_string()
+  } else {
+    joined.chars().take(max_chars).collect()
+  }
+}
+
+/// Gather up to `max_docs` pages explicitly selected (for folder or `#tag` multi-page summaries).
+pub fn collect_custom_sources(
+  views: &[View],
+  docs_map: &HashMap<Uuid, String>,
+  doc_ids: &[Uuid],
+  max_docs: usize,
+) -> Vec<QaCitation> {
+  let want: HashSet<Uuid> = doc_ids.iter().copied().collect();
+  let mut seen = HashSet::new();
+  let mut out = Vec::new();
+  for v in views {
+    if v.object_type == "folder" || v.is_deleted {
+      continue;
+    }
+    if !want.contains(&v.object_id) || !seen.insert(v.object_id) {
+      continue;
+    }
+    let title = if v.name.trim().is_empty() {
+      "未命名".to_string()
+    } else {
+      v.name.clone()
+    };
+    let md = docs_map.get(&v.object_id).map(String::as_str).unwrap_or("");
+    let excerpt = summarize_doc_excerpt(md, &title, 360);
+    out.push(QaCitation {
+      index: out.len() + 1,
+      doc_id: v.object_id,
+      title,
+      excerpt,
+      score: 100,
+    });
+    if out.len() >= max_docs {
+      break;
+    }
+  }
+  out
+}
+
 /// Pure-Rust local RAG retriever selecting Top-K relevant pages & best excerpts.
 pub fn retrieve_relevant_sources(
   question: &str,
   views: &[View],
-  docs: &HashMap<Uuid, String>,
-  folder_filter: Option<Uuid>,
-  limit: usize,
+  docs_map: &HashMap<Uuid, String>,
+  folder_scope: Option<Uuid>,
+  top_k: usize,
 ) -> Vec<QaCitation> {
   let terms = tokenize_query(question);
-  if terms.is_empty() {
-    return Vec::new();
-  }
-  let folder_views = folder_filter.map(|fid| collect_folder_descendants(views, fid));
-  let mut seen_docs: HashSet<Uuid> = HashSet::new();
+  let allowed_folders = folder_scope.map(|fid| collect_folder_descendants(views, fid));
+
+  let mut seen_docs = HashSet::new();
   let mut scored: Vec<(u32, Uuid, String, String)> = Vec::new();
 
   for v in views {
     if v.object_type == "folder" || v.is_deleted || !seen_docs.insert(v.object_id) {
       continue;
     }
-    if let Some(ref allowed) = folder_views
-      && !allowed.contains(&v.id)
+    if let Some(ref folders) = allowed_folders
+      && !v.parent_view_id.is_some_and(|pid| folders.contains(&pid))
     {
       continue;
     }
@@ -154,24 +268,38 @@ pub fn retrieve_relevant_sources(
     } else {
       v.name.clone()
     };
-    let md = docs.get(&v.object_id).map(String::as_str).unwrap_or("");
-    let (_, body) = split_front_matter_and_body(md);
-    let title_l = title.to_lowercase();
-    let body_l = body.to_lowercase();
+    let md = docs_map.get(&v.object_id).map(String::as_str).unwrap_or("");
+    let (fm, body) = split_front_matter_and_body(md);
+    let title_low = title.to_lowercase();
+    let fm_low = fm.to_lowercase();
+    let body_low = body.to_lowercase();
 
-    let mut score = 0u32;
-    for t in &terms {
-      if title_l.contains(t) {
+    let mut score: u32 = 0;
+    if !question.trim().is_empty() {
+      let q_low = question.trim().to_lowercase();
+      if title_low.contains(&q_low) {
         score += 30;
       }
-      let hits = body_l.matches(t.as_str()).count().min(6) as u32;
-      score += hits * 6;
+      if body_low.contains(&q_low) {
+        score += 18;
+      }
     }
+    for term in &terms {
+      if title_low.contains(term.as_str()) {
+        score += 12;
+      }
+      if fm_low.contains(term.as_str()) {
+        score += 6;
+      }
+      let hits = body_low.matches(term.as_str()).count().min(6) as u32;
+      score += hits * 4;
+    }
+
     if score == 0 {
       continue;
     }
 
-    // Pick the paragraph/line with highest term overlap as the grounded excerpt.
+    // Pick the highest-density paragraph from body as grounded excerpt.
     let best_excerpt = body
       .split("\n\n")
       .map(str::trim)
@@ -192,7 +320,7 @@ pub fn retrieve_relevant_sources(
   scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
   scored
     .into_iter()
-    .take(limit)
+    .take(top_k)
     .enumerate()
     .map(|(i, (score, doc_id, title, excerpt))| QaCitation {
       index: i + 1,
@@ -204,7 +332,7 @@ pub fn retrieve_relevant_sources(
     .collect()
 }
 
-/// Build the grounded user prompt with numbered source excerpts.
+/// Assemble the grounded RAG prompt sent to Ollama or Cloud AI.
 pub fn build_rag_prompt(question: &str, sources: &[QaCitation]) -> String {
   let mut ctx = String::from("以下是从当前知识库检索到的参考资料：\n\n");
   for s in sources {
@@ -228,12 +356,39 @@ fn build_local_fallback_answer(
   }
   let mut out = String::new();
   if let Some(r) = reason {
-    out.push_str(&format!("（{r}，以下为本地检索命中的相关依据）\n\n"));
+    out.push_str(&format!("（{r}，以下为本地检索汇总的相关依据）\n\n"));
   }
   for s in sources {
-    out.push_str(&format!("[{}] 《{}》：{}\n", s.index, s.title, s.excerpt));
+    out.push_str(&format!("- [{}] **{}**：{}\n", s.index, s.title, s.excerpt));
   }
   out
+}
+
+/// Format a Q&A or summary turn as a clean Markdown document ready for "存为新页面".
+pub fn format_turn_as_markdown(turn: &QaTurn) -> (String, String) {
+  let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+  let title = if turn.question.contains("周报") {
+    format!("工作周报 ({today})")
+  } else if turn.question.contains("复盘") {
+    format!("项目复盘 ({today})")
+  } else {
+    let short: String = turn.question.chars().take(18).collect();
+    format!("AI 汇总：{short}")
+  };
+  let mut md = format!(
+    "---\ndate: {today}\ntags:\n  - AI汇总\n---\n\n# {title}\n\n{}\n",
+    turn.answer.trim()
+  );
+  if !turn.citations.is_empty() {
+    md.push_str("\n## 参考来源\n\n");
+    for c in &turn.citations {
+      md.push_str(&format!(
+        "- [{}] [{}](mica://page/{})\n",
+        c.index, c.title, c.doc_id
+      ));
+    }
+  }
+  (title, md)
 }
 
 /// Reactive state & wiring for the Workspace AI Knowledge Q&A modal.
@@ -244,6 +399,7 @@ pub struct WorkspaceAiQaState {
   pub question: Signal<String>,
   pub busy: Signal<bool>,
   pub turns: Signal<Vec<QaTurn>>,
+  pub pending_auto_prompt: Signal<Option<String>>,
 }
 
 impl Default for WorkspaceAiQaState {
@@ -260,7 +416,17 @@ impl WorkspaceAiQaState {
       question: signal(String::new()),
       busy: signal(false),
       turns: signal(Vec::new()),
+      pending_auto_prompt: signal(None),
     }
+  }
+
+  /// Open the Q&A modal scoped to an explicit set of pages (folder or `#tag` filter)
+  /// and automatically kick off a multi-page summary (e.g. weekly report / retro).
+  pub fn open_summary_for_docs(&self, label: String, doc_ids: Vec<Uuid>, prompt: String) {
+    self.scope.set(QaScope::CustomSet { label, doc_ids });
+    self.question.set(prompt.clone());
+    self.pending_auto_prompt.set(Some(prompt));
+    self.open.set(true);
   }
 }
 
@@ -278,13 +444,19 @@ pub struct WorkspaceAiQaProps {
   pub is_cloud_signed_in: Signal<bool>,
   pub dark_mode: Signal<bool>,
   pub on_open_doc: Rc<dyn Fn(Uuid, String)>,
+  pub on_create_summary_page: Option<Rc<dyn Fn(String, String)>>,
 }
 
-/// Centered `680×560` Workspace AI Knowledge Q&A modal (`AI 知识库问答`).
+/// Centered `720×580` Workspace AI Knowledge Q&A + Local Ollama + Multi-Page Summary modal.
 pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
   let req_gen = signal(0u64);
   let state = props.state;
   let dark_mode = props.dark_mode;
+  let local_cfg = signal(load_local_ai_config(&props.vault));
+  let local_panel_open = signal(false);
+  let local_probe_status = signal(String::new());
+  let local_models: Signal<Vec<String>> = signal(Vec::new());
+  let allow_local_llm = !cfg!(target_arch = "wasm32");
 
   when(
     move || state.open.get(),
@@ -295,6 +467,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
       let tree_ask = props.tree.clone();
       let docs_ask = props.docs_store.clone();
       let vault_ask = props.vault.clone();
+      let vault_cfg = props.vault.clone();
       let cc_ask = props.cloud_connector.clone();
       let app_owner = props.app_owner;
       let active_origin = props.active_origin;
@@ -302,24 +475,27 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
       let overview_folder = props.overview_folder;
       let is_cloud_signed_in = props.is_cloud_signed_in;
       let on_open_doc = props.on_open_doc.clone();
+      let on_save_page = props.on_create_summary_page.clone();
 
-      let submit_question: Rc<dyn Fn()> = Rc::new(move || {
+      let draft_url = signal(local_cfg.get_untracked().base_url);
+      let draft_model = signal(local_cfg.get_untracked().model);
+      let draft_key = signal(local_cfg.get_untracked().api_key);
+
+      let submit_prompt: Rc<dyn Fn(Option<String>)> = Rc::new(move |override_q: Option<String>| {
         let ws_id = active_workspace_id.get_untracked();
-        // Hard zero-knowledge boundary: NEVER send E2EE workspace plaintext to remote AI.
+        // Hard zero-knowledge boundary: NEVER send E2EE workspace plaintext to any AI service.
         if e2_submit.is_workspace_encrypted(ws_id) {
           return;
         }
-        let q = state.question.get_untracked().trim().to_string();
+        let q = override_q
+          .unwrap_or_else(|| state.question.get_untracked())
+          .trim()
+          .to_string();
         if q.is_empty() || state.busy.get_untracked() {
           return;
         }
         let orig = active_origin.get_untracked();
         let scope = state.scope.get_untracked();
-        let folder_id = if scope == QaScope::CurrentFolder {
-          overview_folder.get_untracked()
-        } else {
-          None
-        };
 
         let views: Vec<View> = tree_ask
           .borrow()
@@ -337,22 +513,46 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
           }
         }
 
-        let citations = retrieve_relevant_sources(&q, &views, &docs_map, folder_id, 5);
+        let is_summary_query = q.contains("周报") || q.contains("复盘") || q.contains("汇总");
+        let citations = match &scope {
+          QaScope::CustomSet { doc_ids, .. } => {
+            collect_custom_sources(&views, &docs_map, doc_ids, 12)
+          }
+          QaScope::CurrentFolder => {
+            let fid = overview_folder.get_untracked();
+            if is_summary_query {
+              let allowed = fid.map(|f| collect_folder_descendants(&views, f));
+              let ids: Vec<Uuid> = views
+                .iter()
+                .filter(|v| {
+                  v.object_type != "folder"
+                    && !v.is_deleted
+                    && allowed
+                      .as_ref()
+                      .is_none_or(|a| v.parent_view_id.is_some_and(|p| a.contains(&p)))
+                })
+                .map(|v| v.object_id)
+                .collect();
+              collect_custom_sources(&views, &docs_map, &ids, 12)
+            } else {
+              retrieve_relevant_sources(&q, &views, &docs_map, fid, 5)
+            }
+          }
+          QaScope::Workspace => {
+            if is_summary_query {
+              let ids: Vec<Uuid> = views
+                .iter()
+                .filter(|v| v.object_type != "folder" && !v.is_deleted)
+                .map(|v| v.object_id)
+                .collect();
+              collect_custom_sources(&views, &docs_map, &ids, 12)
+            } else {
+              retrieve_relevant_sources(&q, &views, &docs_map, None, 5)
+            }
+          }
+        };
+
         state.question.set(String::new());
-
-        if !is_cloud_signed_in.get_untracked() {
-          let ans = build_local_fallback_answer(&q, &citations, Some("未登录云端 AI 服务"));
-          state.turns.update(|list| {
-            list.push(QaTurn {
-              question: q,
-              answer: ans,
-              citations,
-              is_local_fallback: true,
-            });
-          });
-          return;
-        }
-
         if citations.is_empty() {
           let ans = build_local_fallback_answer(&q, &citations, None);
           state.turns.update(|list| {
@@ -361,6 +561,29 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
               answer: ans,
               citations,
               is_local_fallback: true,
+              provider_badge: "本地检索".into(),
+            });
+          });
+          return;
+        }
+
+        let lcfg = local_cfg.get_untracked();
+        let use_local_ollama = allow_local_llm && lcfg.enabled && !lcfg.base_url.trim().is_empty();
+
+        if !use_local_ollama && !is_cloud_signed_in.get_untracked() {
+          let hint = if allow_local_llm {
+            "未登录云端 AI 且未开启本地 Ollama"
+          } else {
+            "未登录云端 AI 服务"
+          };
+          let ans = build_local_fallback_answer(&q, &citations, Some(hint));
+          state.turns.update(|list| {
+            list.push(QaTurn {
+              question: q,
+              answer: ans,
+              citations,
+              is_local_fallback: true,
+              provider_badge: "本地摘要".into(),
             });
           });
           return;
@@ -375,9 +598,22 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
         let ws_snap = ws_id;
         app_owner.run(move || {
           spawn(async move {
-            let res = conn
-              .stream_ai_prompt(K_WORKSPACE_QA_SYSTEM, &rag_prompt)
+            let (res, badge) = if use_local_ollama {
+              let r = mica_client::net::local_openai_chat_completion(
+                &lcfg.base_url,
+                &lcfg.model,
+                Some(&lcfg.api_key),
+                K_WORKSPACE_QA_SYSTEM,
+                &rag_prompt,
+              )
               .await;
+              (r, format!("本地模型 · {}", lcfg.model))
+            } else {
+              let r = conn
+                .stream_ai_prompt(K_WORKSPACE_QA_SYSTEM, &rag_prompt)
+                .await;
+              (r, "云端 AI".to_string())
+            };
             if req_gen.get_untracked() != epoch
               || active_origin.get_untracked() != orig_snap
               || active_workspace_id.get_untracked() != ws_snap
@@ -385,19 +621,21 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
               return;
             }
             state.busy.set(false);
-            let (answer, is_local_fallback) = match res {
-              Ok(text) if !text.trim().is_empty() => (text, false),
+            let (answer, is_local_fallback, final_badge) = match res {
+              Ok(text) if !text.trim().is_empty() => (text, false, badge),
               Ok(_) => (
                 build_local_fallback_answer(&q, &citations, Some("AI 返回为空")),
                 true,
+                "本地摘要".to_string(),
               ),
               Err(err) => (
                 build_local_fallback_answer(
                   &q,
                   &citations,
-                  Some(&format!("云端 AI 暂不可用：{err}")),
+                  Some(&format!("{badge} 暂不可用：{err}")),
                 ),
                 true,
+                "本地摘要".to_string(),
               ),
             };
             state.turns.update(|list| {
@@ -406,12 +644,28 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                 answer,
                 citations,
                 is_local_fallback,
+                provider_badge: final_badge,
               });
             });
           });
         });
       });
-      let submit_enter = submit_question.clone();
+
+      // Auto-trigger pending multi-page summary when opened from Folder Overview / `#Tag` view.
+      {
+        let run_auto = submit_prompt.clone();
+        effect(move || {
+          if let Some(prompt) = state.pending_auto_prompt.get() {
+            state.pending_auto_prompt.set(None);
+            run_auto(Some(prompt));
+          }
+        });
+      }
+
+      let submit_enter = submit_prompt.clone();
+      let submit_click = submit_prompt.clone();
+      let submit_weekly = submit_prompt.clone();
+      let submit_retro = submit_prompt.clone();
 
       view()
         .test_id("workspace-ai-qa-modal")
@@ -422,29 +676,31 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
         .items_center()
         .justify_center()
         .p(px(16.0))
-        .on_key_down(move |e: &KeyEvent| {
-          if e.key == "Escape" {
-            state.open.set(false);
-          }
-        })
+        .child(
+          button()
+            .test_id("workspace-ai-qa-backdrop")
+            .absolute()
+            .inset_0()
+            .on_press(move || state.open.set(false)),
+        )
         .child(
           view()
-            .w(px(680.0))
-            .max_w(relative(0.96))
-            .h(px(560.0))
-            .max_h(relative(0.90))
+            .w(px(720.0))
+            .max_w(relative(0.95))
+            .h(px(600.0))
+            .max_h(relative(0.9))
             .rounded(px(12.0))
             .border_1()
             .border_color(p.border_normal)
             .bg(p.surface_overlay)
-            .shadow_lg()
             .overflow_hidden()
+            .flex_col()
             .child(
-              // Header
+              // Modal Header
               view()
                 .w_full()
-                .h(px(48.0))
                 .px(px(16.0))
+                .py(px(12.0))
                 .border_b_1()
                 .border_color(p.border_subtle)
                 .flex_row()
@@ -454,28 +710,27 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                 .child(
                   view()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap(px(8.0))
                     .child(
-                      text("🤖 AI 知识库问答")
-                        .text_size(px(14.5))
+                      text("🤖 AI 知识库问答与多页汇总")
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text_primary),
                     )
                     .child(dynamic(move || {
                       let p_in = palette(dark_mode.get());
                       let sc = state.scope.get();
-                      view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
+                      let mut pills = view().flex_row().items_center().gap(px(4.0));
+                      pills = pills
                         .child(
                           button()
                             .test_id("ai-qa-scope-workspace")
                             .px(px(8.0))
                             .h(px(22.0))
                             .rounded(px(999.0))
-                            .bg(if sc == QaScope::Workspace {
+                            .bg(if matches!(sc, QaScope::Workspace) {
                               p_in.accent_soft
                             } else {
                               p_in.surface_sunken
@@ -486,7 +741,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                             .child(
                               text("整个工作区")
                                 .text_size(px(11.0))
-                                .text_color(if sc == QaScope::Workspace {
+                                .text_color(if matches!(sc, QaScope::Workspace) {
                                   p_in.accent
                                 } else {
                                   p_in.text_muted
@@ -499,7 +754,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                             .px(px(8.0))
                             .h(px(22.0))
                             .rounded(px(999.0))
-                            .bg(if sc == QaScope::CurrentFolder {
+                            .bg(if matches!(sc, QaScope::CurrentFolder) {
                               p_in.accent_soft
                             } else {
                               p_in.surface_sunken
@@ -510,28 +765,317 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                             .child(
                               text("当前文件夹")
                                 .text_size(px(11.0))
-                                .text_color(if sc == QaScope::CurrentFolder {
+                                .text_color(if matches!(sc, QaScope::CurrentFolder) {
                                   p_in.accent
                                 } else {
                                   p_in.text_muted
                                 }),
                             ),
-                        )
+                        );
+                      if let QaScope::CustomSet { ref label, .. } = sc {
+                        pills = pills.child(
+                          view()
+                            .test_id("ai-qa-scope-custom")
+                            .px(px(8.0))
+                            .h(px(22.0))
+                            .rounded(px(999.0))
+                            .bg(p_in.accent_soft)
+                            .items_center()
+                            .justify_center()
+                            .child(
+                              text(label.clone())
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p_in.accent),
+                            ),
+                        );
+                      }
+                      pills
                     })),
                 )
                 .child(
-                  button()
-                    .test_id("ai-qa-close-btn")
-                    .w(px(28.0))
-                    .h(px(28.0))
+                  view()
+                    .flex_row()
                     .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                    .on_press(move || state.open.set(false))
-                    .child(text("×").text_size(px(16.0)).text_color(p.text_muted)),
+                    .gap(px(6.0))
+                    .child(when(
+                      move || allow_local_llm,
+                      move || {
+                        dynamic(move || {
+                          let p_in = palette(dark_mode.get());
+                          let enabled = local_cfg.get().enabled;
+                          button()
+                            .test_id("ai-qa-local-toggle-btn")
+                            .px(px(8.0))
+                            .h(px(24.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(if enabled {
+                              p_in.accent
+                            } else {
+                              p_in.border_normal
+                            })
+                            .bg(if enabled {
+                              p_in.accent_soft
+                            } else {
+                              p_in.surface_sunken
+                            })
+                            .items_center()
+                            .justify_center()
+                            .on_press(move || {
+                              local_panel_open.set(!local_panel_open.get_untracked());
+                            })
+                            .child(
+                              text(if enabled {
+                                "🦙 Ollama 已启用"
+                              } else {
+                                "🦙 本地模型"
+                              })
+                              .text_size(px(11.0))
+                              .font_weight(FontWeight::MEDIUM)
+                              .text_color(if enabled {
+                                p_in.accent
+                              } else {
+                                p_in.text_muted
+                              }),
+                            )
+                        })
+                      },
+                    ))
+                    .child(
+                      button()
+                        .test_id("ai-qa-close-btn")
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                        .on_press(move || state.open.set(false))
+                        .child(text("✕").text_size(px(12.5)).text_color(p.text_muted)),
+                    ),
                 ),
             )
+            .child(when(
+              move || allow_local_llm && local_panel_open.get(),
+              {
+                let v_save = vault_cfg.clone();
+                let v_toggle = vault_cfg;
+                move || {
+                  let p_in = palette(dark_mode.get());
+                  let v_s = v_save.clone();
+                  let v_t = v_toggle.clone();
+                  view()
+                    .test_id("ai-qa-local-config-panel")
+                    .w_full()
+                    .px(px(16.0))
+                    .py(px(10.0))
+                    .border_b_1()
+                    .border_color(p_in.border_subtle)
+                    .bg(p_in.surface_sunken)
+                    .gap(px(8.0))
+                    .child(
+                      view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                          text("桌面端直连本地 Ollama / LM Studio / OpenAI 兼容接口（无需公网登录）")
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p_in.text_primary),
+                        )
+                        .child(dynamic(move || {
+                          let p2 = palette(dark_mode.get());
+                          let on = local_cfg.get().enabled;
+                          let vt = v_t.clone();
+                          button()
+                            .test_id("ai-qa-local-enable-btn")
+                            .px(px(10.0))
+                            .h(px(24.0))
+                            .rounded(px(999.0))
+                            .bg(if on { p2.accent } else { p2.surface_hover })
+                            .items_center()
+                            .justify_center()
+                            .on_press(move || {
+                              let mut c = local_cfg.get_untracked();
+                              c.enabled = !c.enabled;
+                              c.base_url = draft_url.get_untracked().trim().to_string();
+                              c.model = draft_model.get_untracked().trim().to_string();
+                              c.api_key = draft_key.get_untracked().trim().to_string();
+                              save_local_ai_config(&vt, &c);
+                              local_cfg.set(c);
+                            })
+                            .child(
+                              text(if on { "已启用本地模型" } else { "点击启用" })
+                                .text_size(px(11.0))
+                                .text_color(if on { p2.on_primary } else { p2.text_primary }),
+                            )
+                        })),
+                    )
+                    .child(
+                      view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                          input()
+                            .test_id("ai-qa-local-url-input")
+                            .placeholder("服务地址，如 http://127.0.0.1:11434")
+                            .flex_1()
+                            .h(px(28.0))
+                            .px(px(8.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(p_in.border_normal)
+                            .bg(p_in.surface_base)
+                            .text_size(px(11.5))
+                            .text_color(p_in.text_primary)
+                            .value(move || draft_url.get())
+                            .on_change(move |v: &str| draft_url.set(v.to_owned())),
+                        )
+                        .child(
+                          input()
+                            .test_id("ai-qa-local-model-input")
+                            .placeholder("模型名，如 qwen2.5:7b")
+                            .w(px(150.0))
+                            .h(px(28.0))
+                            .px(px(8.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(p_in.border_normal)
+                            .bg(p_in.surface_base)
+                            .text_size(px(11.5))
+                            .text_color(p_in.text_primary)
+                            .value(move || draft_model.get())
+                            .on_change(move |v: &str| draft_model.set(v.to_owned())),
+                        )
+                        .child(
+                          input()
+                            .test_id("ai-qa-local-key-input")
+                            .placeholder("API Key（Ollama 留空）")
+                            .w(px(120.0))
+                            .h(px(28.0))
+                            .px(px(8.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(p_in.border_normal)
+                            .bg(p_in.surface_base)
+                            .text_size(px(11.5))
+                            .text_color(p_in.text_primary)
+                            .value(move || draft_key.get())
+                            .on_change(move |v: &str| draft_key.set(v.to_owned())),
+                        )
+                        .child(
+                          button()
+                            .test_id("ai-qa-local-probe-btn")
+                            .px(px(8.0))
+                            .h(px(28.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(p_in.border_normal)
+                            .bg(p_in.surface_base)
+                            .items_center()
+                            .justify_center()
+                            .on_press(move || {
+                              let url = draft_url.get_untracked();
+                              let key = draft_key.get_untracked();
+                              local_probe_status.set("正在检测本地模型…".into());
+                              app_owner.run(move || {
+                                spawn(async move {
+                                  match mica_client::net::probe_local_openai_models(&url, Some(&key))
+                                    .await
+                                  {
+                                    Ok(list) if !list.is_empty() => {
+                                      let first = list[0].clone();
+                                      if draft_model.get_untracked().trim().is_empty() {
+                                        draft_model.set(first);
+                                      }
+                                      let count = list.len();
+                                      local_models.set(list);
+                                      local_probe_status.set(format!("连接成功，检测到 {count} 个模型"));
+                                    }
+                                    Ok(_) => {
+                                      local_models.set(Vec::new());
+                                      local_probe_status
+                                        .set("已连通，但未返回模型列表（可手动填写模型名）".into());
+                                    }
+                                    Err(err) => {
+                                      local_models.set(Vec::new());
+                                      local_probe_status.set(format!("连接失败：{err}"));
+                                    }
+                                  }
+                                });
+                              });
+                            })
+                            .child(
+                              text("检测")
+                                .text_size(px(11.5))
+                                .text_color(p_in.text_primary),
+                            ),
+                        )
+                        .child(
+                          button()
+                            .test_id("ai-qa-local-save-btn")
+                            .px(px(10.0))
+                            .h(px(28.0))
+                            .rounded(px(6.0))
+                            .bg(p_in.accent)
+                            .items_center()
+                            .justify_center()
+                            .on_press(move || {
+                              let c = LocalAiConfig {
+                                enabled: true,
+                                base_url: draft_url.get_untracked().trim().to_string(),
+                                model: draft_model.get_untracked().trim().to_string(),
+                                api_key: draft_key.get_untracked().trim().to_string(),
+                              };
+                              save_local_ai_config(&v_s, &c);
+                              local_cfg.set(c);
+                              local_probe_status.set("已保存并启用本地模型配置".into());
+                            })
+                            .child(
+                              text("保存")
+                                .text_size(px(11.5))
+                                .text_color(p_in.on_primary),
+                            ),
+                        ),
+                    )
+                    .child(dynamic(move || {
+                      let p2 = palette(dark_mode.get());
+                      let st = local_probe_status.get();
+                      let ms = local_models.get();
+                      let mut row = view().w_full().flex_row().flex_wrap().items_center().gap(px(6.0));
+                      if !st.is_empty() {
+                        row = row.child(
+                          text(st)
+                            .text_size(px(11.0))
+                            .text_color(p2.text_muted),
+                        );
+                      }
+                      for m in ms.into_iter().take(6) {
+                        let m_pick = m.clone();
+                        row = row.child(
+                          button()
+                            .px(px(7.0))
+                            .h(px(20.0))
+                            .rounded(px(999.0))
+                            .bg(p2.surface_base)
+                            .border_1()
+                            .border_color(p2.border_subtle)
+                            .items_center()
+                            .justify_center()
+                            .on_press(move || draft_model.set(m_pick.clone()))
+                            .child(text(m).text_size(px(10.5)).text_color(p2.accent)),
+                        );
+                      }
+                      row
+                    }))
+                }
+              },
+            ))
             .child(when(
               {
                 let e2 = e2_check.clone();
@@ -562,138 +1106,249 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
             ))
             .child(
               // Conversation thread
-              scroll().flex_1().min_h(px(0.0)).p(px(16.0)).child(dynamic(move || {
-                let p_in = palette(dark_mode.get());
-                let turns = state.turns.get();
-                let busy = state.busy.get();
-                let mut col = view().w_full().gap(px(12.0));
-                if turns.is_empty() && !busy {
-                  col = col.child(
-                    view()
-                      .w_full()
-                      .py(px(48.0))
-                      .items_center()
-                      .justify_center()
-                      .gap(px(6.0))
-                      .child(
-                        text("向你的整个知识库提问")
-                          .text_size(px(14.0))
-                          .font_weight(FontWeight::MEDIUM)
-                          .text_color(p_in.text_primary),
-                      )
-                      .child(
-                        text("自动检索相关文档片段生成回答，并附带可点击跳转的来源引用卡片。")
-                          .text_size(px(12.0))
-                          .text_color(p_in.text_muted),
-                      ),
-                  );
-                }
-                for (ti, turn) in turns.into_iter().enumerate() {
-                  let mut cites_row = view().w_full().flex_row().flex_wrap().gap(px(6.0));
-                  for (ci, cite) in turn.citations.into_iter().enumerate() {
-                    let open_cb = on_open_doc.clone();
-                    let did = cite.doc_id;
-                    let title_c = cite.title.clone();
-                    cites_row = cites_row.child(
-                      button()
-                        .test_id(&format!("ai-qa-source-{ti}-{ci}"))
-                        .px(px(8.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(p_in.border_normal)
-                        .bg(p_in.surface_base)
-                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                        .on_press(move || {
-                          state.open.set(false);
-                          open_cb(did, title_c.clone());
-                        })
+              scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .p(px(16.0))
+                .child(dynamic(move || {
+                  let p_in = palette(dark_mode.get());
+                  let turns = state.turns.get();
+                  let busy = state.busy.get();
+                  let mut col = view().w_full().gap(px(12.0));
+                  if turns.is_empty() && !busy {
+                    col = col.child(
+                      view()
+                        .w_full()
+                        .py(px(40.0))
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.0))
                         .child(
-                          text(format!("[{}] {}", cite.index, cite.title))
-                            .text_size(px(11.5))
+                          text("向你的整个知识库提问，或一键多页汇总")
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(p_in.accent),
+                            .text_color(p_in.text_primary),
+                        )
+                        .child(
+                          text("自动检索相关文档片段生成回答，附可点击跳转来源引用，并支持桌面端直连本地 Ollama。")
+                            .text_size(px(12.0))
+                            .text_color(p_in.text_muted),
                         ),
                     );
                   }
-                  col = col.child(
-                    view()
-                      .test_id(&format!("ai-qa-turn-{ti}"))
-                      .w_full()
-                      .p(px(12.0))
-                      .rounded(px(10.0))
-                      .border_1()
-                      .border_color(p_in.border_subtle)
-                      .bg(p_in.surface_sunken)
-                      .gap(px(8.0))
-                      .child(
-                        text(format!("Q: {}", turn.question))
-                          .text_size(px(13.0))
-                          .font_weight(FontWeight::SEMIBOLD)
-                          .text_color(p_in.text_primary),
-                      )
-                      .child(
-                        text(turn.answer)
-                          .text_size(px(12.5))
-                          .text_color(p_in.text_primary),
-                      )
-                      .child(cites_row),
-                  );
-                }
-                if busy {
-                  col = col.child(
-                    text("正在检索知识库并生成带来源引用的回答…")
-                      .text_size(px(12.0))
-                      .text_color(p_in.accent),
-                  );
-                }
-                col
-              })),
+                  for (ti, turn) in turns.into_iter().enumerate() {
+                    let mut cites_row = view().w_full().flex_row().flex_wrap().items_center().gap(px(6.0));
+                    for (ci, cite) in turn.citations.iter().enumerate() {
+                      let open_cb = on_open_doc.clone();
+                      let did = cite.doc_id;
+                      let title_c = cite.title.clone();
+                      cites_row = cites_row.child(
+                        button()
+                          .test_id(&format!("ai-qa-source-{ti}-{ci}"))
+                          .px(px(8.0))
+                          .py(px(4.0))
+                          .rounded(px(6.0))
+                          .border_1()
+                          .border_color(p_in.border_normal)
+                          .bg(p_in.surface_base)
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || {
+                            state.open.set(false);
+                            open_cb(did, title_c.clone());
+                          })
+                          .child(
+                            text(format!("[{}] {}", cite.index, cite.title))
+                              .text_size(px(11.5))
+                              .font_weight(FontWeight::MEDIUM)
+                              .text_color(p_in.accent),
+                          ),
+                      );
+                    }
+                    if let Some(ref create_cb) = on_save_page {
+                      let cb_c = create_cb.clone();
+                      let (page_title, page_md) = format_turn_as_markdown(&turn);
+                      cites_row = cites_row.child(
+                        button()
+                          .test_id(&format!("ai-qa-save-turn-{ti}"))
+                          .px(px(8.0))
+                          .py(px(4.0))
+                          .rounded(px(6.0))
+                          .bg(p_in.accent_soft)
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || {
+                            state.open.set(false);
+                            cb_c(page_title.clone(), page_md.clone());
+                          })
+                          .child(
+                            text("💾 存为新页面")
+                              .text_size(px(11.5))
+                              .font_weight(FontWeight::MEDIUM)
+                              .text_color(p_in.accent),
+                          ),
+                      );
+                    }
+                    col = col.child(
+                      view()
+                        .test_id(&format!("ai-qa-turn-{ti}"))
+                        .w_full()
+                        .p(px(12.0))
+                        .rounded(px(10.0))
+                        .border_1()
+                        .border_color(p_in.border_subtle)
+                        .bg(p_in.surface_sunken)
+                        .gap(px(8.0))
+                        .child(
+                          view()
+                            .w_full()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                              text(format!("Q: {}", turn.question))
+                                .flex_1()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p_in.text_primary),
+                            )
+                            .child(
+                              view()
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(p_in.surface_base)
+                                .child(
+                                  text(turn.provider_badge)
+                                    .text_size(px(10.0))
+                                    .text_color(p_in.text_faint),
+                                ),
+                            ),
+                        )
+                        .child(
+                          text(turn.answer)
+                            .text_size(px(12.5))
+                            .text_color(p_in.text_primary),
+                        )
+                        .child(cites_row),
+                    );
+                  }
+                  if busy {
+                    col = col.child(
+                      text("正在检索知识库并生成带来源引用的回答…")
+                        .text_size(px(12.0))
+                        .text_color(p_in.accent),
+                    );
+                  }
+                  col
+                })),
             )
             .child(
-              // Bottom input bar
+              // Bottom quick presets + input bar
               view()
                 .w_full()
-                .p(px(12.0))
+                .px(px(12.0))
+                .py(px(10.0))
                 .border_t_1()
                 .border_color(p.border_subtle)
-                .flex_row()
-                .items_center()
-                .gap_2()
+                .gap(px(8.0))
+                .child(when(
+                  {
+                    let e2 = e2_check.clone();
+                    move || !e2.is_workspace_encrypted(active_workspace_id.get())
+                  },
+                  move || {
+                    let p_in = palette(dark_mode.get());
+                    let sw = submit_weekly.clone();
+                    let sr = submit_retro.clone();
+                    view()
+                      .w_full()
+                      .flex_row()
+                      .items_center()
+                      .gap(px(6.0))
+                      .child(
+                        text("快捷汇总:")
+                          .text_size(px(11.0))
+                          .text_color(p_in.text_faint),
+                      )
+                      .child(
+                        button()
+                          .test_id("ai-qa-preset-weekly")
+                          .px(px(8.0))
+                          .h(px(22.0))
+                          .rounded(px(999.0))
+                          .border_1()
+                          .border_color(p_in.border_subtle)
+                          .bg(p_in.surface_sunken)
+                          .items_center()
+                          .justify_center()
+                          .on_press(move || sw(Some(K_WEEKLY_SUMMARY_PROMPT.to_string())))
+                          .child(
+                            text("📋 生成周报")
+                              .text_size(px(11.0))
+                              .text_color(p_in.text_primary),
+                          ),
+                      )
+                      .child(
+                        button()
+                          .test_id("ai-qa-preset-retro")
+                          .px(px(8.0))
+                          .h(px(22.0))
+                          .rounded(px(999.0))
+                          .border_1()
+                          .border_color(p_in.border_subtle)
+                          .bg(p_in.surface_sunken)
+                          .items_center()
+                          .justify_center()
+                          .on_press(move || sr(Some(K_RETRO_SUMMARY_PROMPT.to_string())))
+                          .child(
+                            text("🔁 项目复盘")
+                              .text_size(px(11.0))
+                              .text_color(p_in.text_primary),
+                          ),
+                      )
+                  },
+                ))
                 .child(
-                  input()
-                    .test_id("ai-qa-input")
-                    .submit_behavior(SubmitBehavior::Submit)
-                    .placeholder("输入问题，例如：Mica 支持哪些核心能力？")
-                    .flex_1()
-                    .h(px(34.0))
-                    .px(px(10.0))
-                    .rounded(px(7.0))
-                    .border_1()
-                    .border_color(p.border_normal)
-                    .bg(p.surface_sunken)
-                    .text_size(px(12.5))
-                    .text_color(p.text_primary)
-                    .disabled(move || e2_check.is_workspace_encrypted(active_workspace_id.get()))
-                    .value(move || state.question.get())
-                    .on_change(move |v: &str| state.question.set(v.to_owned()))
-                    .on_submit(move |_: &str| submit_enter()),
-                )
-                .child(
-                  button()
-                    .test_id("ai-qa-submit-btn")
-                    .px(px(14.0))
-                    .h(px(34.0))
+                  view()
+                    .w_full()
+                    .flex_row()
                     .items_center()
-                    .justify_center()
-                    .rounded(px(7.0))
-                    .bg(p.accent)
-                    .on_press(move || submit_question())
+                    .gap_2()
                     .child(
-                      text("提问")
+                      input()
+                        .test_id("ai-qa-input")
+                        .submit_behavior(SubmitBehavior::Submit)
+                        .placeholder("输入问题，例如：Mica 支持哪些核心能力？")
+                        .flex_1()
+                        .h(px(34.0))
+                        .px(px(10.0))
+                        .rounded(px(7.0))
+                        .border_1()
+                        .border_color(p.border_normal)
+                        .bg(p.surface_sunken)
                         .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.on_primary),
+                        .text_color(p.text_primary)
+                        .disabled(move || e2_check.is_workspace_encrypted(active_workspace_id.get()))
+                        .value(move || state.question.get())
+                        .on_change(move |v: &str| state.question.set(v.to_owned()))
+                        .on_submit(move |_: &str| submit_enter(None)),
+                    )
+                    .child(
+                      button()
+                        .test_id("ai-qa-submit-btn")
+                        .px(px(14.0))
+                        .h(px(34.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.0))
+                        .bg(p.accent)
+                        .on_press(move || submit_click(None))
+                        .child(
+                          text("提问")
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.on_primary),
+                        ),
                     ),
                 ),
             ),
@@ -748,8 +1403,44 @@ mod tests {
     assert_eq!(res[0].index, 1);
     assert!(res[0].excerpt.contains("yrs CRDT"));
 
-    // Folder scope excludes root docs outside `f1`.
     let scoped = retrieve_relevant_sources("咖啡豆", &views, &docs, Some(f1), 5);
     assert!(scoped.is_empty());
+  }
+
+  #[test]
+  fn local_ai_config_persists_and_custom_sources_format_weekly_markdown() {
+    let vault = VaultStore::in_memory();
+    let def = load_local_ai_config(&vault);
+    assert!(!def.enabled);
+    assert_eq!(def.base_url, "http://127.0.0.1:11434");
+
+    let custom = LocalAiConfig {
+      enabled: true,
+      base_url: "http://127.0.0.1:11434/v1".into(),
+      model: "llama3.2:latest".into(),
+      api_key: String::new(),
+    };
+    save_local_ai_config(&vault, &custom);
+    assert_eq!(load_local_ai_config(&vault), custom);
+
+    let d1 = Uuid::new_v4();
+    let views = vec![make_view(d1, None, "版本发布记录", false)];
+    let mut docs = HashMap::new();
+    docs.insert(d1, "---\nstatus: 已完成\n---\n完成数据库视图二期。".into());
+    let cites = collect_custom_sources(&views, &docs, &[d1], 10);
+    assert_eq!(cites.len(), 1);
+    assert!(cites[0].excerpt.contains("status: 已完成"));
+
+    let turn = QaTurn {
+      question: K_WEEKLY_SUMMARY_PROMPT.into(),
+      answer: "## 本周进展\n- 完成了数据库视图 [1]".into(),
+      citations: cites,
+      is_local_fallback: false,
+      provider_badge: "本地模型 · llama3.2".into(),
+    };
+    let (title, md) = format_turn_as_markdown(&turn);
+    assert!(title.starts_with("工作周报 ("));
+    assert!(md.contains("mica://page/"));
+    assert!(md.contains("AI汇总"));
   }
 }

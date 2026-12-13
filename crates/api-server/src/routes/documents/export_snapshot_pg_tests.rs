@@ -236,7 +236,12 @@ async fn plugin_fence_html_export_and_public_share_escape_the_source() {
   let share = mica_app_core::store::create_or_get_share(&db, ws, doc, user)
     .await
     .unwrap();
-  let public = super::public_share_page(State(state), Path(share.token)).await;
+  let public = super::public_share_page(
+    State(state),
+    Path(share.token),
+    axum::extract::Query(Default::default()),
+  )
+  .await;
   for response in [export, public] {
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let bytes = axum::body::to_bytes(response.into_body(), 1_000_000)

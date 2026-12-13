@@ -579,6 +579,7 @@ fn regression_e2ee_workspace_blocks_workspace_ai_qa_zero_knowledge() {
           is_cloud_signed_in: signal(true),
           dark_mode: dm,
           on_open_doc: Rc::new(|_, _| {}),
+          on_create_summary_page: None,
         },
       )
     }

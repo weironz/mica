@@ -127,7 +127,7 @@ pub fn add_comment_modal(
                     .test_id("add-comment-body-input")
                     .auto_focus(true)
                     .multiline(true)
-                    .placeholder("写下评论…")
+                    .placeholder("写下评论… 输入 @ 可提及成员")
                     .w_full()
                     .h(px(96.0))
                     .px_3()
@@ -146,7 +146,10 @@ pub fn add_comment_modal(
                         close_key();
                       }
                     }),
-                ),
+                )
+                .child(crate::notifications_panel::mention_picker_view(
+                  body_draft, dark_mode,
+                )),
             )
             .child(
               // Footer actions

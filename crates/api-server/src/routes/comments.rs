@@ -46,11 +46,15 @@ pub struct CreateThreadRequest {
   #[serde(default)]
   pub quote: String,
   pub body: String,
+  #[serde(default)]
+  pub mentioned_user_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ReplyRequest {
   pub body: String,
+  #[serde(default)]
+  pub mentioned_user_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -188,6 +192,17 @@ pub async fn create(
     &req.body,
   )
   .await?;
+  crate::routes::notifications::notify_comment_events(
+    &state.db,
+    workspace_id,
+    user_id,
+    document_id,
+    first.id,
+    &req.body,
+    &req.mentioned_user_ids,
+    &[],
+  )
+  .await;
   let live = doc.resolve_range(&anchor).filter(|r| !r.is_empty());
   Ok(Json(ThreadDto {
     id: thread.id,
@@ -299,8 +314,29 @@ pub async fn reply(
   if req.body.trim().is_empty() {
     return Err(ApiError::BadRequest("comment body is empty".into()));
   }
-  thread_in_document(&state, document_id, thread_id).await?;
+  let thread = thread_in_document(&state, document_id, thread_id).await?;
   let row = store::add_reply(&state.db, thread_id, user_id, &req.body).await?;
+  let mut participants = vec![thread.created_by];
+  if let Ok(existing) = sqlx::query_scalar::<_, Uuid>(
+    "SELECT DISTINCT author_id FROM document_comments WHERE thread_id = $1",
+  )
+  .bind(thread_id)
+  .fetch_all(&state.db)
+  .await
+  {
+    participants.extend(existing);
+  }
+  crate::routes::notifications::notify_comment_events(
+    &state.db,
+    workspace_id,
+    user_id,
+    document_id,
+    row.id,
+    &req.body,
+    &req.mentioned_user_ids,
+    &participants,
+  )
+  .await;
   Ok(Json(comment_dto(row)))
 }
 

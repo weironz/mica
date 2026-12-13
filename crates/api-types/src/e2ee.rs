@@ -127,6 +127,21 @@ pub struct E2eeCompactResponse {
   pub pruned_rows: i64,
 }
 
+/// Request payload to append a single encrypted CRDT update over REST
+/// (used for background document writes such as database view property edits).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eePushUpdateRequest {
+  pub key_epoch: i32,
+  pub client_op_id: Uuid,
+  pub ciphertext_b64: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eePushUpdateResponse {
+  pub rid: i64,
+  pub accepted: bool,
+}
+
 /// Request to create an encrypted named/auto version checkpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateE2eeVersionRequest {

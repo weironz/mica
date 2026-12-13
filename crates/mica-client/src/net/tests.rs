@@ -888,3 +888,123 @@ fn search_path_encodes_query_and_decodes_gold_contract() {
   assert_eq!(hits[1].name, "部署资料");
   assert!(hits[1].is_folder);
 }
+
+#[test]
+fn local_openai_helpers_normalize_urls_and_parse_chat_and_models() {
+  assert_eq!(
+    normalize_openai_v1_url("http://127.0.0.1:11434", "chat/completions").unwrap(),
+    "http://127.0.0.1:11434/v1/chat/completions"
+  );
+  assert_eq!(
+    normalize_openai_v1_url("http://localhost:11434/v1/", "models").unwrap(),
+    "http://localhost:11434/v1/models"
+  );
+  assert_eq!(
+    normalize_openai_v1_url(
+      "http://localhost:1234/v1/chat/completions",
+      "chat/completions"
+    )
+    .unwrap(),
+    "http://localhost:1234/v1/chat/completions"
+  );
+
+  let content = parse_openai_chat_content(
+    r#"{"choices":[{"message":{"role":"assistant","content":"本周完成三项交付。"}}]}"#,
+  )
+  .expect("standard OpenAI content must parse");
+  assert_eq!(content, "本周完成三项交付。");
+
+  let models = parse_openai_models_list(
+    r#"{"data":[{"id":"qwen2.5:7b"},{"id":"llama3.2:latest"},{"id":"qwen2.5:7b"}]}"#,
+  );
+  assert_eq!(models, vec!["llama3.2:latest", "qwen2.5:7b"]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn folder_share_notifications_activity_and_e2ee_push_http_contracts() {
+  block_on_test(async {
+    let (ws, vid, doc, uid, nid, aid) = (
+      Uuid::new_v4(),
+      Uuid::new_v4(),
+      Uuid::new_v4(),
+      Uuid::new_v4(),
+      Uuid::new_v4(),
+      Uuid::new_v4(),
+    );
+
+    let (conn_fs, _, h_fs) = mock_conn(
+      "200 OK",
+      r#"{"token":"f_tok_1","url":"https://mica.test/s/f_tok_1","created_at":"2026-12-13T00:00:00Z"}"#,
+      true,
+    );
+    let fs = conn_fs.create_folder_share(ws, vid).await.unwrap();
+    h_fs.join().unwrap();
+    assert_eq!(fs.token.as_deref(), Some("f_tok_1"));
+    assert_eq!(fs.url.as_deref(), Some("https://mica.test/s/f_tok_1"));
+
+    let notif_json = serde_json::json!({
+      "unread_count": 2,
+      "notifications": [{
+        "id": nid,
+        "kind": "comment_mention",
+        "actor_id": uid,
+        "actor_name": "Alice",
+        "doc_id": doc,
+        "comment_id": null,
+        "title": "Alice 在「周报」中提到了你",
+        "body": "@Bob 请确认",
+        "read_at": null,
+        "created_at": "2026-12-13T01:00:00Z"
+      }]
+    })
+    .to_string();
+    let (conn_n, _, h_n) = mock_conn("200 OK", &notif_json, true);
+    let feed = conn_n.list_notifications(ws).await.unwrap();
+    h_n.join().unwrap();
+    assert_eq!(feed.unread_count, 2);
+    assert_eq!(feed.notifications.len(), 1);
+    assert_eq!(feed.notifications[0].actor_name, "Alice");
+
+    let (conn_r, _, h_r) = mock_conn("200 OK", r#"{"unread_count":0}"#, true);
+    let left = conn_r.mark_notifications_read(ws, None).await.unwrap();
+    h_r.join().unwrap();
+    assert_eq!(left, 0);
+
+    let act_json = serde_json::json!({
+      "items": [{
+        "id": aid,
+        "action": "share",
+        "actor_id": uid,
+        "actor_name": "Alice",
+        "target_type": "folder",
+        "target_id": vid,
+        "target_title": "项目资料",
+        "detail": "",
+        "created_at": "2026-12-13T01:05:00Z"
+      }]
+    })
+    .to_string();
+    let (conn_a, _, h_a) = mock_conn("200 OK", &act_json, true);
+    let acts = conn_a.list_workspace_activity(ws).await.unwrap();
+    h_a.join().unwrap();
+    assert_eq!(acts.len(), 1);
+    assert_eq!(acts[0].target_title, "项目资料");
+
+    let (conn_e, _, h_e) = mock_conn("200 OK", r#"{"rid":7,"accepted":true}"#, true);
+    let pushed = conn_e
+      .push_e2ee_document_update(
+        ws,
+        doc,
+        &mica_api_types::e2ee::E2eePushUpdateRequest {
+          key_epoch: 1,
+          client_op_id: Uuid::new_v4(),
+          ciphertext_b64: "TUNFMQ==".into(),
+        },
+      )
+      .await
+      .unwrap();
+    h_e.join().unwrap();
+    assert!(pushed.accepted && pushed.rid == 7);
+  });
+}
