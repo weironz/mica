@@ -500,3 +500,16 @@ fn ensure_root_in_doc_never_wipes_existing_blocks_when_root_missing() {
     "ensure_root_in_doc must never delete pre-existing block b2"
   );
 }
+
+#[test]
+fn export_markdown_preserves_yaml_front_matter_roundtrip() {
+  let md = "---\nstatus: 进行中\ntags:\n  - 任务\n  - rust\n---\n\n## 概要\n\n- [ ] 待办事项\n";
+  let session = EditorSession::from_markdown(md);
+  let exported = session.export_markdown(&BTreeMap::new());
+  assert!(
+    exported.starts_with("---\nstatus: 进行中\ntags:\n  - 任务\n  - rust\n---\n"),
+    "EditorSession::export_markdown must preserve YAML front-matter verbatim, got:\n{exported}"
+  );
+  assert!(exported.contains("## 概要"));
+  assert!(exported.contains("- [ ] 待办事项"));
+}

@@ -995,6 +995,8 @@ pub struct OverviewItem {
   pub preview: Option<mica_client::DocThumbPreview>,
 }
 
+const FOLDER_OVERVIEW_MODES_PREF_KEY: &str = "folderOverviewModesV1";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverviewMode {
   Cards,
@@ -1002,6 +1004,60 @@ pub enum OverviewMode {
   DbTable,
   DbBoard,
   DbGallery,
+}
+
+impl OverviewMode {
+  pub fn as_pref_str(self) -> &'static str {
+    match self {
+      Self::Cards => "cards",
+      Self::List => "list",
+      Self::DbTable => "db_table",
+      Self::DbBoard => "db_board",
+      Self::DbGallery => "db_gallery",
+    }
+  }
+
+  pub fn from_pref_str(raw: &str) -> Self {
+    match raw {
+      "list" => Self::List,
+      "db_table" => Self::DbTable,
+      "db_board" => Self::DbBoard,
+      "db_gallery" => Self::DbGallery,
+      _ => Self::Cards,
+    }
+  }
+}
+
+pub fn load_folder_overview_mode(
+  vault: &mica_client::storage::VaultStore,
+  folder_id: Option<Uuid>,
+) -> OverviewMode {
+  let key = folder_id
+    .map(|id| id.to_string())
+    .unwrap_or_else(|| "__root__".to_string());
+  vault
+    .get_pref(FOLDER_OVERVIEW_MODES_PREF_KEY)
+    .and_then(|raw| serde_json::from_str::<std::collections::HashMap<String, String>>(&raw).ok())
+    .and_then(|map| map.get(&key).map(|s| OverviewMode::from_pref_str(s)))
+    .unwrap_or(OverviewMode::Cards)
+}
+
+pub fn save_folder_overview_mode(
+  vault: &mica_client::storage::VaultStore,
+  folder_id: Option<Uuid>,
+  mode: OverviewMode,
+) {
+  let key = folder_id
+    .map(|id| id.to_string())
+    .unwrap_or_else(|| "__root__".to_string());
+  let mut map: std::collections::HashMap<String, String> = vault
+    .get_pref(FOLDER_OVERVIEW_MODES_PREF_KEY)
+    .and_then(|raw| serde_json::from_str(&raw).ok())
+    .unwrap_or_default();
+  map.insert(key, mode.as_pref_str().to_string());
+  if let Ok(json) = serde_json::to_string(&map) {
+    let _ = vault.set_pref(FOLDER_OVERVIEW_MODES_PREF_KEY, &json);
+  }
 }
 
 /// Workspace / folder overview pane with breadcrumb (`全部页面 › Folder`),
@@ -1038,6 +1094,8 @@ pub fn overview_pane_view(
     on_change_sort,
     sidebar_cb,
     None,
+    None,
+    None,
   )
 }
 
@@ -1055,9 +1113,33 @@ pub fn overview_pane_view_with_db(
   on_change_sort: Rc<dyn Fn(TreeSortOrder)>,
   sidebar_cb: Rc<SidebarCallbacks>,
   db_cb: Option<crate::database_view::DatabaseViewCallbacks>,
+  folder_id: Option<Signal<Option<Uuid>>>,
+  vault: Option<Rc<mica_client::storage::VaultStore>>,
 ) -> impl IntoElement {
   let has_db = db_cb.is_some();
-  let mode = signal(OverviewMode::Cards);
+  let initial_mode = match (&vault, folder_id) {
+    (Some(v), Some(fid_sig)) => load_folder_overview_mode(v, fid_sig.get_untracked()),
+    _ => OverviewMode::Cards,
+  };
+  let mode = signal(initial_mode);
+  if let (Some(v), Some(fid_sig)) = (vault.clone(), folder_id) {
+    effect(move || {
+      let fid = fid_sig.get();
+      let saved = load_folder_overview_mode(&v, fid);
+      if mode.get_untracked() != saved {
+        mode.set(saved);
+      }
+    });
+  }
+  let on_select_mode: Rc<dyn Fn(OverviewMode)> = {
+    let v_save = vault;
+    Rc::new(move |next: OverviewMode| {
+      mode.set(next);
+      if let (Some(v), Some(fid_sig)) = (&v_save, folder_id) {
+        save_folder_overview_mode(v, fid_sig.get_untracked(), next);
+      }
+    })
+  };
   let pane_width = signal(960.0_f32);
   let pane_height = signal(720.0_f32);
   let pane_origin: Signal<(f32, f32)> = signal((280.0_f32, 36.0_f32));
@@ -1142,6 +1224,7 @@ pub fn overview_pane_view_with_db(
             sort_order,
             sort_menu_open,
             dark_mode,
+            on_select_mode,
           ))
           .child(when(move || is_empty.get() && !is_db_mode.get(), {
             let np = on_new_page.clone();
@@ -1401,6 +1484,7 @@ fn overview_header(
   sort_order: Signal<TreeSortOrder>,
   sort_menu_open: Signal<bool>,
   dark_mode: Signal<bool>,
+  on_select_mode: Rc<dyn Fn(OverviewMode)>,
 ) -> impl IntoElement {
   view()
     .w_full()
@@ -1430,6 +1514,11 @@ fn overview_header(
         .child(dynamic(move || {
           let p = palette(dark_mode.get());
           let cur = mode.get();
+          let m_cards = on_select_mode.clone();
+          let m_list = on_select_mode.clone();
+          let m_table = on_select_mode.clone();
+          let m_board = on_select_mode.clone();
+          let m_gallery = on_select_mode.clone();
           let mut switcher = view()
             .p(px(2.0))
             .flex_row()
@@ -1449,7 +1538,7 @@ fn overview_header(
               } else {
                 p.text_faint_hex
               }),
-              move || mode.set(OverviewMode::Cards),
+              move || m_cards(OverviewMode::Cards),
             ))
             .child(mode_toggle_btn(
               "overview-mode-list",
@@ -1462,7 +1551,7 @@ fn overview_header(
               } else {
                 p.text_faint_hex
               }),
-              move || mode.set(OverviewMode::List),
+              move || m_list(OverviewMode::List),
             ));
           if has_db {
             switcher = switcher
@@ -1472,7 +1561,7 @@ fn overview_header(
                 cur == OverviewMode::DbTable,
                 dark_mode,
                 p,
-                move || mode.set(OverviewMode::DbTable),
+                move || m_table(OverviewMode::DbTable),
               ))
               .child(db_mode_pill(
                 "overview-mode-db-board",
@@ -1480,7 +1569,7 @@ fn overview_header(
                 cur == OverviewMode::DbBoard,
                 dark_mode,
                 p,
-                move || mode.set(OverviewMode::DbBoard),
+                move || m_board(OverviewMode::DbBoard),
               ))
               .child(db_mode_pill(
                 "overview-mode-db-gallery",
@@ -1488,7 +1577,7 @@ fn overview_header(
                 cur == OverviewMode::DbGallery,
                 dark_mode,
                 p,
-                move || mode.set(OverviewMode::DbGallery),
+                move || m_gallery(OverviewMode::DbGallery),
               ));
           }
           switcher
@@ -1816,5 +1905,35 @@ mod tests {
     assert_eq!(format_bytes_binary(1024), "1.0 KiB");
     assert_eq!(format_bytes_binary(5 * 1024 * 1024), "5.0 MiB");
     assert_eq!(format_bytes_binary(2 * 1024 * 1024 * 1024), "2.0 GiB");
+  }
+
+  #[test]
+  fn folder_overview_mode_persists_independently_per_folder() {
+    let vault = mica_client::storage::VaultStore::in_memory();
+    let folder_a = Uuid::new_v4();
+    let folder_b = Uuid::new_v4();
+
+    assert_eq!(load_folder_overview_mode(&vault, None), OverviewMode::Cards);
+    assert_eq!(
+      load_folder_overview_mode(&vault, Some(folder_a)),
+      OverviewMode::Cards
+    );
+
+    save_folder_overview_mode(&vault, Some(folder_a), OverviewMode::DbBoard);
+    save_folder_overview_mode(&vault, Some(folder_b), OverviewMode::DbGallery);
+    save_folder_overview_mode(&vault, None, OverviewMode::DbTable);
+
+    assert_eq!(
+      load_folder_overview_mode(&vault, Some(folder_a)),
+      OverviewMode::DbBoard
+    );
+    assert_eq!(
+      load_folder_overview_mode(&vault, Some(folder_b)),
+      OverviewMode::DbGallery
+    );
+    assert_eq!(
+      load_folder_overview_mode(&vault, None),
+      OverviewMode::DbTable
+    );
   }
 }

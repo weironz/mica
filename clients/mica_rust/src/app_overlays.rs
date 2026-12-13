@@ -252,6 +252,10 @@ pub(crate) struct AppOverlaysProps {
   pub on_create_from_template: Rc<dyn Fn(String, String, Option<Uuid>)>,
   pub on_save_secondary_md: Rc<dyn Fn(Uuid, String)>,
   pub graph_tag_filter: Signal<Option<String>>,
+  pub command_palette_open: Signal<bool>,
+  pub command_palette_cb: crate::command_palette::CommandPaletteCallbacks,
+  pub workspace_ai_qa: crate::workspace_ai_qa::WorkspaceAiQaState,
+  pub overview_folder: Signal<Option<Uuid>>,
 }
 
 /// Attach all root popovers, modals, and floating feedback layers directly to
@@ -343,7 +347,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       p.on_commit_create_e2ee,
     ))
     .child(crate::e2ee_views::e2ee_pairing_approval_modal(
-      p.e2ee_state,
+      p.e2ee_state.clone(),
       dark_mode,
       p.on_approve_e2ee_pairing,
     ))
@@ -383,7 +387,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       let vt = p.vault.clone();
       let br = p.bridge.clone();
       let docs = p.docs_store.clone();
-      let cc = p.cloud_connector;
+      let cc = p.cloud_connector.clone();
       let cs = p.cloud_session.clone();
       let rel = p.reload_tree_from_vault;
       let app_owner = p.app_owner;
@@ -455,8 +459,8 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
     ))
     // 10. Search Modal (600×440) & Settings Modal (1120×840)
     .child(when(move || search_modal_open.get(), {
-      let ts = p.tree;
-      let ds = p.docs_store;
+      let ts = p.tree.clone();
+      let ds = p.docs_store.clone();
       let vault_s = p.vault.clone();
       let cs_s = p.cloud_session.clone();
       let origin_sig = p.active_origin;
@@ -675,15 +679,39 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
     }))
     // 11. Embedded Document Board Fullscreen Modal (mounted below 34px titlebar)
     .child(when(move || embedded_board_edit.get().is_some(), {
-      let br_m = p.bridge;
+      let br_m = p.bridge.clone();
       move || app_chrome::render_embedded_board_modal(embedded_board_edit, br_m.clone(), dark_mode)
     }))
-    // 11B. Page Template Library modal & Native Multi-Window Document Host
+    // 11B. Page Template Library, Command Palette (`Ctrl+K`), Workspace AI Q&A & Multi-Window Host
     .child(crate::templates::template_picker_modal(
       p.template_lib,
       p.vault.clone(),
       dark_mode,
       p.on_create_from_template,
+    ))
+    .child(crate::command_palette::command_palette_modal(
+      p.command_palette_open,
+      p.tree.clone(),
+      p.bridge,
+      dark_mode,
+      p.command_palette_cb,
+    ))
+    .child(crate::workspace_ai_qa::workspace_ai_qa_modal(
+      crate::workspace_ai_qa::WorkspaceAiQaProps {
+        state: p.workspace_ai_qa,
+        app_owner: p.app_owner,
+        tree: p.tree,
+        docs_store: p.docs_store,
+        vault: p.vault,
+        cloud_connector: p.cloud_connector,
+        e2ee_state: p.e2ee_state,
+        active_origin: p.active_origin,
+        active_workspace_id: p.active_workspace_id,
+        overview_folder: p.overview_folder,
+        is_cloud_signed_in: p.is_cloud_signed_in,
+        dark_mode,
+        on_open_doc: p.on_select_doc.clone(),
+      },
     ))
     .child(crate::popout_windows::render_popout_windows_host(
       p.popout_windows,

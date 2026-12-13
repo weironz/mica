@@ -126,6 +126,13 @@ impl MicaDoc {
     blocks_map.contains_key(&txn, id)
   }
 
+  /// Read a single block by `id` in O(1) without traversing the entire document.
+  pub fn get_block(&self, id: &str) -> Option<Block> {
+    let blocks_map = self.doc.get_or_insert_map(BLOCKS);
+    let txn = self.doc.transact();
+    self.read_block(&txn, &blocks_map, id)
+  }
+
   /// Read the document back into a flat block list, in tree order (DFS from the
   /// root following `children`). Blocks unreachable from the root are appended
   /// afterwards so nothing is silently dropped.

@@ -131,6 +131,7 @@ pub(crate) struct OverviewPaneWiring {
   pub(crate) on_reorder_views: std::rc::Rc<dyn Fn(Option<Uuid>, Vec<Uuid>)>,
   pub(crate) sidebar_cb: std::rc::Rc<crate::sidebar::SidebarCallbacks>,
   pub(crate) db_cb: Option<crate::database_view::DatabaseViewCallbacks>,
+  pub(crate) vault: std::rc::Rc<VaultStore>,
 }
 
 /// Mount the folder / workspace overview pane wired to tree navigation and 2D DnD.
@@ -148,6 +149,7 @@ pub(crate) fn render_overview_pane(w: OverviewPaneWiring) -> impl nsh_core::prel
     on_reorder_views,
     sidebar_cb,
     db_cb,
+    vault,
   } = w;
   let tree_into = tree.clone();
   let reorder_cur = on_reorder_views.clone();
@@ -197,5 +199,7 @@ pub(crate) fn render_overview_pane(w: OverviewPaneWiring) -> impl nsh_core::prel
     on_sort,
     sidebar_cb,
     db_cb,
+    Some(overview_folder),
+    Some(vault),
   )
 }

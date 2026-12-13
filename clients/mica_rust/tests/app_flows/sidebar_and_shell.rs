@@ -2581,19 +2581,37 @@ fn regression_database_views_and_global_tags_with_graph_filtering() {
   app.wait_for("id:sidebar-tags-section").unwrap();
   app.wait_for("id:sidebar-tag-0").unwrap();
 
-  // 3. Return to root overview -> verify Table status cycle, Kanban Board, and Gallery views.
+  // 3. Return to root overview -> verify remembered Table view, inline Date editing, status cycle, Kanban Board, and Gallery views.
   app.press("id:ed-breadcrumb-root").unwrap();
-  app.wait_for("id:overview-mode-db-table").unwrap();
-  app.press("id:overview-mode-db-table").unwrap();
+  // Per-folder remembered default view automatically opens Table without re-clicking `overview-mode-db-table`!
+  app.wait_for("id:db-table-view").unwrap();
   app.wait_for("id:db-row-status-0").unwrap();
   app.press("id:db-row-status-0").unwrap();
   app.settle();
+
+  // Inline edit Date directly inside Table cell (`db-row-date-0` -> `db-inline-cell-input` -> Enter).
+  app.wait_for("id:db-row-date-0").unwrap();
+  app.press("id:db-row-date-0").unwrap();
+  app.wait_for("id:db-inline-cell-input").unwrap();
+  app.type_text("id:db-inline-cell-input", "").unwrap();
+  app.press_key("ctrl+a").unwrap();
+  app
+    .type_text("id:db-inline-cell-input", "2026-08-15")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.wait_for("2026-08-15").unwrap();
 
   app.press("id:overview-mode-db-board").unwrap();
   app.wait_for("id:db-board-view").unwrap();
   app.wait_for("id:db-board-col-0").unwrap();
   app.wait_for("id:db-board-col-1").unwrap();
   app.wait_for("id:db-board-col-2").unwrap();
+
+  // Leave overview and return -> root folder remembers Kanban Board as its default view!
+  app.press("id:sidebar-row-1").unwrap();
+  app.wait_for("id:ed-breadcrumb-root").unwrap();
+  app.press("id:ed-breadcrumb-root").unwrap();
+  app.wait_for("id:db-board-view").unwrap();
 
   app.press("id:overview-mode-db-gallery").unwrap();
   app.wait_for("id:db-gallery-view").unwrap();
@@ -2609,4 +2627,52 @@ fn regression_database_views_and_global_tags_with_graph_filtering() {
   app.wait_for("id:graph-color-by-tag-toggle").unwrap();
   app.wait_for("id:graph-canvas").unwrap();
   app.press("id:graph-dialog-close").unwrap();
+}
+
+#[test]
+fn regression_command_palette_and_workspace_ai_qa_with_clickable_citations() {
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // 1. `Ctrl+K` (without text selection) opens the Global Command Palette.
+  app.press_key("ctrl+k").unwrap();
+  app.wait_for("id:command-palette-modal").unwrap();
+  app.wait_for("id:command-palette-input").unwrap();
+
+  // 2. Fuzzy-search `问答` and press Enter -> opens Workspace AI Knowledge Q&A modal.
+  app.type_text("id:command-palette-input", "问答").unwrap();
+  app.wait_for("id:cmd-palette-item-cmd-ai-qa").unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .wait_for_gone("id:command-palette-modal", Duration::from_millis(600))
+    .unwrap();
+  app.wait_for("id:workspace-ai-qa-modal").unwrap();
+  app.wait_for("id:ai-qa-scope-workspace").unwrap();
+  app.wait_for("id:ai-qa-scope-folder").unwrap();
+
+  // 3. Ask a question matching the seeded welcome page -> receives local citation answer with clickable source chip.
+  app.type_text("id:ai-qa-input", "Mica").unwrap();
+  app.press("id:ai-qa-submit-btn").unwrap();
+  app.wait_for("id:ai-qa-turn-0").unwrap();
+  app.wait_for("id:ai-qa-source-0-0").unwrap();
+
+  // 4. Clicking source citation closes the Q&A modal and navigates cleanly to the cited page.
+  app.press("id:ai-qa-source-0-0").unwrap();
+  app
+    .wait_for_gone("id:workspace-ai-qa-modal", Duration::from_millis(600))
+    .unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // 5. `Ctrl+Shift+K` always opens Command Palette and `Escape` dismisses it cleanly.
+  app.press_key("ctrl+shift+k").unwrap();
+  app.wait_for("id:command-palette-modal").unwrap();
+  app.press_key("escape").unwrap();
+  app
+    .wait_for_gone("id:command-palette-modal", Duration::from_millis(600))
+    .unwrap();
 }

@@ -176,7 +176,29 @@ impl EditorSession {
         .push(mica_core::Block::new(empty_id, "paragraph"));
     }
     let doc = MicaDoc::from_blocks_with_client_id(&parsed.root_block_id, &parsed.blocks, client_id);
-    Self::from_doc(doc)
+    let blocks = project_body_blocks(&parsed.blocks, &parsed.root_block_id);
+    Self::from_doc_and_blocks(doc, parsed.root_block_id, blocks)
+  }
+
+  /// Internal constructor when body `EditorBlock`s are already projected in memory,
+  /// avoiding a redundant full-document `doc.to_blocks()` yrs CRDT traversal.
+  fn from_doc_and_blocks(mut doc: MicaDoc, root_id: String, blocks: Vec<EditorBlock>) -> Self {
+    let selection = default_initial_selection(&blocks);
+    doc.track_changes();
+    let _ = doc.take_changed_block_ids();
+    Self {
+      doc,
+      root_block_id: root_id,
+      blocks,
+      selection,
+      content_revision: 0,
+      history: EditorHistoryTracker::new(),
+      applied_plugin_edits: Default::default(),
+      prose_input: ProseInputState::default(),
+      slash_open: false,
+      page_link_open: false,
+      last_auto_indent: None,
+    }
   }
 
   /// Build a session from a flat list of body [`EditorBlock`]s under `root_id`.
@@ -202,7 +224,7 @@ impl EditorSession {
     });
     core_blocks.extend(blocks.iter().map(EditorBlock::to_core_block));
     let doc = MicaDoc::from_blocks_with_client_id(&root, &core_blocks, client_id);
-    Self::from_doc(doc)
+    Self::from_doc_and_blocks(doc, root, blocks)
   }
 
   // ── Read accessors ───────────────────────────────────────────────────────
@@ -258,9 +280,27 @@ impl EditorSession {
     }
   }
 
-  /// Export the live document body as Markdown via `mica_md`.
+  /// Export the live document (including root YAML front matter when present) as Markdown via `mica_md`.
   pub fn export_markdown(&self, assets: &BTreeMap<String, String>) -> String {
-    export_blocks_markdown(&self.blocks, assets)
+    let body = export_blocks_markdown(&self.blocks, assets);
+    let fm = self
+      .doc
+      .get_block(&self.root_block_id)
+      .and_then(|b| {
+        b.data
+          .get("front_matter")
+          .and_then(Value::as_str)
+          .map(str::to_owned)
+      })
+      .unwrap_or_default();
+    let fm_clean = fm.trim_end_matches('\n');
+    if fm_clean.is_empty() {
+      body
+    } else if body.is_empty() {
+      format!("---\n{fm_clean}\n---")
+    } else {
+      format!("---\n{fm_clean}\n---\n{body}")
+    }
   }
 
   /// Export the live document body as HTML via `mica_md`.
@@ -2336,6 +2376,10 @@ fn patches_from_ops(
 
 pub(crate) fn read_body_blocks(doc: &MicaDoc, root_id: &str) -> Vec<EditorBlock> {
   let all = doc.to_blocks();
+  project_body_blocks(&all, root_id)
+}
+
+fn project_body_blocks(all: &[mica_core::Block], root_id: &str) -> Vec<EditorBlock> {
   if all.is_empty() {
     return Vec::new();
   }

@@ -1999,9 +1999,7 @@ fn set_if_changed<T: Clone + PartialEq + 'static>(sig: Signal<T>, val: T) {
 
 fn read_root_front_matter(doc: &MicaDoc, root_id: &str) -> String {
   doc
-    .to_blocks()
-    .into_iter()
-    .find(|b| b.id == root_id)
+    .get_block(root_id)
     .and_then(|b| {
       b.data
         .get("front_matter")

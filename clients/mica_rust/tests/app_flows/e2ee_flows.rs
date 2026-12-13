@@ -524,3 +524,80 @@ fn e2ee_rotation_top_banner_and_missing_identity_member_hint() {
     )
     .unwrap();
 }
+
+#[test]
+fn regression_e2ee_workspace_blocks_workspace_ai_qa_zero_knowledge() {
+  use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+  #[derive(Default)]
+  struct E2eeAiQaGuardHarness;
+
+  impl Component for E2eeAiQaGuardHarness {
+    type Props = ();
+    type Event = NoEvent;
+
+    fn view(_: (), _: Scope<NoEvent>) -> impl IntoElement {
+      let dm = signal(false);
+      let ws_id = Uuid::new_v4();
+      let origin = signal("https://cloud.mica.test".to_string());
+      let ws_sig = signal(ws_id);
+      let e2ee = mica_rust::e2ee_views::E2eeAppState::new(mica_client::E2eeKeyManager::in_memory());
+      e2ee.register_encrypted_workspace(mica_rust::e2ee_views::E2eeWorkspaceUiMeta {
+        workspace_id: ws_id,
+        key_epoch: 1,
+        allow_web_unlock: true,
+        encrypted_name_b64: String::new(),
+        key_info: None,
+      });
+
+      let qa_state = mica_rust::workspace_ai_qa::WorkspaceAiQaState::new();
+      qa_state.open.set(true);
+
+      let vault = Rc::new(mica_client::storage::VaultStore::in_memory());
+      let cc = Rc::new(RefCell::new(mica_rust::net::CloudConnector::new(
+        mica_rust::net::CloudConfig {
+          server_url: "https://cloud.mica.test".to_string(),
+          access_token: None,
+          email: None,
+        },
+      )));
+      let tree = Rc::new(RefCell::new(mica_client::PageTreeModel::default()));
+      let docs = Rc::new(RefCell::new(HashMap::new()));
+
+      mica_rust::workspace_ai_qa::workspace_ai_qa_modal(
+        mica_rust::workspace_ai_qa::WorkspaceAiQaProps {
+          state: qa_state,
+          app_owner: Owner::current(),
+          tree,
+          docs_store: docs,
+          vault,
+          cloud_connector: cc,
+          e2ee_state: e2ee,
+          active_origin: origin,
+          active_workspace_id: ws_sig,
+          overview_folder: signal(None),
+          is_cloud_signed_in: signal(true),
+          dark_mode: dm,
+          on_open_doc: Rc::new(|_, _| {}),
+        },
+      )
+    }
+  }
+
+  let mut config = EngineConfig::new(windowed_root::<E2eeAiQaGuardHarness>());
+  config.viewport = size(px(1080.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  // Must display the zero-knowledge E2EE block banner and hide all AI input/submission controls.
+  app.wait_for("id:workspace-ai-qa-modal").unwrap();
+  app.wait_for("id:ai-qa-e2ee-blocked-banner").unwrap();
+  assert!(
+    !app.shows("id:ai-qa-input"),
+    "e2ee_v1 workspace must never render Workspace AI Q&A prompt input"
+  );
+  assert!(
+    !app.shows("id:ai-qa-submit-btn"),
+    "e2ee_v1 workspace must never render Workspace AI Q&A submit button"
+  );
+}

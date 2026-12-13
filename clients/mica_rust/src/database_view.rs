@@ -3,17 +3,27 @@
 //! (`mica_md::properties`) and inline `#tags` so Markdown round-trip remains an
 //! exact invariant.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+  cell::{Cell, RefCell},
+  collections::{HashMap, HashSet},
+  rc::Rc,
+};
 
 use chrono::Local;
-use mica_md::properties::{PropertyValue, parse_properties, upsert_property};
+use mica_md::properties::{PropertyValue, infer_value, parse_properties, upsert_property};
 use nsh_base::{button, input};
-use nsh_core::{color::Rgba, geometry::px, prelude::*};
+use nsh_core::{
+  PointerEvents, SubmitBehavior,
+  color::Rgba,
+  element::{ResponderEvent, TouchClaim},
+  geometry::{Bounds, Points, px},
+  prelude::*,
+};
 use uuid::Uuid;
 
 use crate::{
   mica_theme::{MicaPalette, palette},
-  tags::{extract_tags_from_markdown, split_front_matter_and_body, tag_color_rgba},
+  tags::{extract_tags_from_markdown, normalize_tag, split_front_matter_and_body, tag_color_rgba},
   workspace_views::OverviewItem,
 };
 
@@ -409,6 +419,116 @@ pub struct DatabaseViewCallbacks {
   pub on_create_record_with_status: Rc<dyn Fn(String)>,
 }
 
+/// Helper building [`DatabaseViewCallbacks`] cleanly outside `lib.rs`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_database_callbacks(
+  docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
+  vault: Rc<mica_client::storage::VaultStore>,
+  e2ee_state: crate::e2ee_views::E2eeAppState,
+  active_origin: Signal<String>,
+  active_workspace_id: Signal<Uuid>,
+  overview_folder: Signal<Option<Uuid>>,
+  active_mode: Signal<u8>,
+  on_select_doc: Rc<dyn Fn(Uuid, String)>,
+  on_save_doc: Rc<dyn Fn(Uuid, String)>,
+  create_page_in_parent: Rc<dyn Fn(crate::tree_dnd::CreatePlacement, String, String, bool)>,
+) -> DatabaseViewCallbacks {
+  let load_md: Rc<dyn Fn(Uuid) -> String> = {
+    let (docs, v, e2) = (docs_store, vault, e2ee_state);
+    Rc::new(move |did: Uuid| {
+      docs.borrow().get(&did).cloned().unwrap_or_else(|| {
+        crate::e2ee_runtime::load_local_doc_for_workspace(
+          &v,
+          &e2,
+          &active_origin.get_untracked(),
+          active_workspace_id.get_untracked(),
+          did,
+        )
+        .unwrap_or_default()
+      })
+    })
+  };
+  let load_u = load_md.clone();
+  DatabaseViewCallbacks {
+    load_doc_markdown: load_md,
+    on_open_doc: Rc::new(move |did, title| {
+      active_mode.set(crate::MODE_DOC);
+      on_select_doc(did, title);
+    }),
+    on_update_doc_property: Rc::new(move |did, key, val| {
+      let next_md = update_page_property_in_markdown(&load_u(did), &key, val);
+      on_save_doc(did, next_md);
+    }),
+    on_create_record_with_status: Rc::new(move |st| {
+      create_page_in_parent(
+        crate::tree_dnd::CreatePlacement {
+          parent_id: overview_folder.get_untracked(),
+          after_view_id: None,
+        },
+        "新记录".to_string(),
+        new_database_record_markdown(&st),
+        false,
+      );
+    }),
+  }
+}
+
+/// Convert raw inline-edited cell input into the canonical YAML `PropertyValue`.
+pub fn parse_inline_property_input(key: &str, raw: &str) -> PropertyValue {
+  let trimmed = raw.trim();
+  match key {
+    "tags" => {
+      let mut out = Vec::new();
+      let mut seen = HashSet::new();
+      for tok in trimmed.split([',', '，', '、', ' ', '\t', '\n', ';', '；']) {
+        if let Some(tag) = normalize_tag(tok) {
+          let low = tag.to_lowercase();
+          if seen.insert(low) {
+            out.push(tag);
+          }
+        }
+      }
+      PropertyValue::List(out)
+    }
+    "date" => {
+      if trimmed.len() == 10 && trimmed.as_bytes()[4] == b'-' && trimmed.as_bytes()[7] == b'-' {
+        PropertyValue::Date(trimmed.to_string())
+      } else {
+        PropertyValue::Text(trimmed.to_string())
+      }
+    }
+    _ => infer_value(trimmed),
+  }
+}
+
+/// Pure hit-test resolving which Kanban column `(status_name)` contains `page_x`.
+pub fn hit_test_board_column(
+  col_rects: &HashMap<String, (f32, f32, f32, f32)>,
+  local_x: f32,
+  local_y: f32,
+) -> Option<String> {
+  // Primary: exact `(x, y)` containment; fallback: nearest horizontal column band.
+  for (status, &(l, t, r, b)) in col_rects {
+    if local_x >= l && local_x <= r && local_y >= t - 24.0 && local_y <= b + 80.0 {
+      return Some(status.clone());
+    }
+  }
+  col_rects
+    .iter()
+    .find(|&(_, &(l, _, r, _))| local_x >= l && local_x <= r)
+    .map(|(st, _)| st.clone())
+}
+
+type BoardColRects = Rc<RefCell<HashMap<String, (f32, f32, f32, f32)>>>;
+
+#[derive(Clone, Copy)]
+struct BoardDragState {
+  dragging: Signal<Option<(Uuid, String, String)>>,
+  hover_col: Signal<Option<String>>,
+  pointer_local: Signal<(f32, f32)>,
+  board_origin: Signal<(f32, f32)>,
+}
+
 /// Renders the shared filter/sort bar + Table / Board / Gallery structured view.
 pub fn database_pane_view(
   layout: Memo<DbLayout>,
@@ -418,6 +538,15 @@ pub fn database_pane_view(
 ) -> impl IntoElement {
   let filter = signal(DatabaseFilter::default());
   let mutation_rev = signal(0u64);
+  let editing_cell: Signal<Option<(Uuid, String)>> = signal(None);
+  let edit_draft = signal(String::new());
+  let board_drag = BoardDragState {
+    dragging: signal(None),
+    hover_col: signal(None),
+    pointer_local: signal((0.0, 0.0)),
+    board_origin: signal((0.0, 0.0)),
+  };
+  let col_rects: BoardColRects = Rc::new(RefCell::new(HashMap::new()));
 
   view()
     .test_id("database-view-root")
@@ -425,6 +554,8 @@ pub fn database_pane_view(
     .gap(px(14.0))
     .child(dynamic(move || {
       let _ = mutation_rev.get();
+      let _ = editing_cell.get();
+      let col_rects_in = col_rects.clone();
       let dark = dark_mode.get();
       let p = palette(dark);
       let raw_items = items.get();
@@ -695,6 +826,8 @@ pub fn database_pane_view(
           dark,
           p,
           dark_mode,
+          editing_cell,
+          edit_draft,
           cb.on_open_doc.clone(),
           on_prop_wrap,
         ),
@@ -703,6 +836,8 @@ pub fn database_pane_view(
           dark,
           p,
           dark_mode,
+          board_drag,
+          col_rects_in,
           cb.on_open_doc.clone(),
           on_prop_wrap,
           cb.on_create_record_with_status.clone(),
@@ -804,12 +939,15 @@ fn sort_pill(
     .into_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_table_view(
   records: &[DatabaseRecord],
   custom_cols: &[String],
   dark: bool,
   p: MicaPalette,
   dark_mode: Signal<bool>,
+  editing_cell: Signal<Option<(Uuid, String)>>,
+  edit_draft: Signal<String>,
   on_open: Rc<dyn Fn(Uuid, String)>,
   on_prop: Rc<dyn Fn(Uuid, String, PropertyValue)>,
 ) -> AnyElement {
@@ -913,24 +1051,165 @@ fn render_table_view(
     let (st_fg, st_bg) = status_badge_colors(&rec.status, dark);
     let (pr_fg, pr_bg) = priority_badge_colors(&rec.priority, dark);
 
-    let mut tags_cell = view()
-      .w(px(150.0))
-      .flex_row()
-      .flex_wrap()
-      .items_center()
-      .gap(px(4.0));
-    for t in rec.tags.iter().take(3) {
-      let fg = tag_color_rgba(t, dark, 1.0);
-      let bg = tag_color_rgba(t, dark, 0.12);
-      tags_cell = tags_cell.child(
-        view()
-          .px(px(6.0))
-          .py(px(1.5))
-          .rounded(px(999.0))
-          .bg(bg)
-          .child(text(format!("#{t}")).text_size(px(10.5)).text_color(fg)),
-      );
-    }
+    let cur_editing = editing_cell.get_untracked();
+    let is_editing_date = cur_editing
+      .as_ref()
+      .is_some_and(|(id, k)| *id == did && k == "date");
+    let is_editing_tags = cur_editing
+      .as_ref()
+      .is_some_and(|(id, k)| *id == did && k == "tags");
+
+    let date_cell: AnyElement = if is_editing_date {
+      let prop_sub = on_prop.clone();
+      let prop_blur = on_prop.clone();
+      input()
+        .test_id("db-inline-cell-input")
+        .submit_behavior(SubmitBehavior::Submit)
+        .placeholder("YYYY-MM-DD")
+        .w(px(96.0))
+        .h(px(24.0))
+        .px(px(6.0))
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(p.accent)
+        .bg(p.surface_sunken)
+        .text_size(px(11.5))
+        .text_color(p.text_primary)
+        .value(move || edit_draft.get())
+        .on_change(move |v: &str| edit_draft.set(v.to_owned()))
+        .on_key_down(move |e: &KeyEvent| {
+          if e.key == "Escape" {
+            editing_cell.set(None);
+          }
+        })
+        .on_submit(move |v: &str| {
+          editing_cell.set(None);
+          prop_sub(
+            did,
+            "date".to_string(),
+            parse_inline_property_input("date", v),
+          );
+        })
+        .on_blur(move || {
+          if editing_cell.get_untracked() == Some((did, "date".to_string())) {
+            let v = edit_draft.get_untracked();
+            editing_cell.set(None);
+            prop_blur(
+              did,
+              "date".to_string(),
+              parse_inline_property_input("date", &v),
+            );
+          }
+        })
+        .into_element()
+    } else {
+      let date_init = rec.date.clone();
+      button()
+        .test_id(&format!("db-row-date-{i}"))
+        .w(px(96.0))
+        .h(px(24.0))
+        .px(px(4.0))
+        .rounded(px(5.0))
+        .items_center()
+        .justify_start()
+        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+        .on_press(move || {
+          edit_draft.set(date_init.clone());
+          editing_cell.set(Some((did, "date".to_string())));
+        })
+        .child(
+          text(if rec.date.is_empty() {
+            "—".to_string()
+          } else {
+            rec.date.clone()
+          })
+          .text_size(px(11.5))
+          .text_color(p.text_muted),
+        )
+        .into_element()
+    };
+
+    let tags_cell_el: AnyElement = if is_editing_tags {
+      let prop_sub = on_prop.clone();
+      let prop_blur = on_prop.clone();
+      input()
+        .test_id("db-inline-cell-input")
+        .submit_behavior(SubmitBehavior::Submit)
+        .placeholder("标签1, 标签2")
+        .w(px(150.0))
+        .h(px(24.0))
+        .px(px(6.0))
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(p.accent)
+        .bg(p.surface_sunken)
+        .text_size(px(11.5))
+        .text_color(p.text_primary)
+        .value(move || edit_draft.get())
+        .on_change(move |v: &str| edit_draft.set(v.to_owned()))
+        .on_key_down(move |e: &KeyEvent| {
+          if e.key == "Escape" {
+            editing_cell.set(None);
+          }
+        })
+        .on_submit(move |v: &str| {
+          editing_cell.set(None);
+          prop_sub(
+            did,
+            "tags".to_string(),
+            parse_inline_property_input("tags", v),
+          );
+        })
+        .on_blur(move || {
+          if editing_cell.get_untracked() == Some((did, "tags".to_string())) {
+            let v = edit_draft.get_untracked();
+            editing_cell.set(None);
+            prop_blur(
+              did,
+              "tags".to_string(),
+              parse_inline_property_input("tags", &v),
+            );
+          }
+        })
+        .into_element()
+    } else {
+      let tags_init = rec.tags.join(", ");
+      let mut tags_inner = view()
+        .w(px(150.0))
+        .min_h(px(24.0))
+        .px(px(4.0))
+        .rounded(px(5.0))
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(4.0));
+      if rec.tags.is_empty() {
+        tags_inner = tags_inner.child(text("+ 标签").text_size(px(10.5)).text_color(p.text_faint));
+      } else {
+        for t in rec.tags.iter().take(3) {
+          let fg = tag_color_rgba(t, dark, 1.0);
+          let bg = tag_color_rgba(t, dark, 0.12);
+          tags_inner = tags_inner.child(
+            view()
+              .px(px(6.0))
+              .py(px(1.5))
+              .rounded(px(999.0))
+              .bg(bg)
+              .child(text(format!("#{t}")).text_size(px(10.5)).text_color(fg)),
+          );
+        }
+      }
+      button()
+        .test_id(&format!("db-row-tags-{i}"))
+        .rounded(px(5.0))
+        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+        .on_press(move || {
+          edit_draft.set(tags_init.clone());
+          editing_cell.set(Some((did, "tags".to_string())));
+        })
+        .child(tags_inner)
+        .into_element()
+    };
 
     let mut row = view()
       .w_full()
@@ -1026,32 +1305,94 @@ fn render_table_view(
             ),
         ),
       )
-      .child(
-        text(if rec.date.is_empty() {
-          "—".to_string()
-        } else {
-          rec.date.clone()
-        })
-        .w(px(96.0))
-        .text_size(px(11.5))
-        .text_color(p.text_muted),
-      )
-      .child(tags_cell);
+      .child(date_cell)
+      .child(tags_cell_el);
 
-    for col_key in custom_cols {
+    for (col_idx, col_key) in custom_cols.iter().enumerate() {
       let val = rec
         .custom_fields
         .iter()
         .find(|(k, _)| k == col_key)
         .map(|(_, v)| v.clone())
-        .unwrap_or_else(|| "—".to_string());
-      row = row.child(
-        text(val)
-          .w(px(96.0))
-          .text_size(px(11.5))
-          .text_color(p.text_muted)
-          .truncate(),
-      );
+        .unwrap_or_default();
+      let is_editing_custom = cur_editing
+        .as_ref()
+        .is_some_and(|(id, k)| *id == did && k == col_key);
+      if is_editing_custom {
+        let key_sub = col_key.clone();
+        let key_blur = col_key.clone();
+        let key_chk = col_key.clone();
+        let prop_sub = on_prop.clone();
+        let prop_blur = on_prop.clone();
+        row = row.child(
+          input()
+            .test_id("db-inline-cell-input")
+            .submit_behavior(SubmitBehavior::Submit)
+            .w(px(96.0))
+            .h(px(24.0))
+            .px(px(6.0))
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(p.accent)
+            .bg(p.surface_sunken)
+            .text_size(px(11.5))
+            .text_color(p.text_primary)
+            .value(move || edit_draft.get())
+            .on_change(move |v: &str| edit_draft.set(v.to_owned()))
+            .on_key_down(move |e: &KeyEvent| {
+              if e.key == "Escape" {
+                editing_cell.set(None);
+              }
+            })
+            .on_submit(move |v: &str| {
+              editing_cell.set(None);
+              prop_sub(
+                did,
+                key_sub.clone(),
+                parse_inline_property_input(&key_sub, v),
+              );
+            })
+            .on_blur(move || {
+              if editing_cell.get_untracked() == Some((did, key_chk.clone())) {
+                let v = edit_draft.get_untracked();
+                editing_cell.set(None);
+                prop_blur(
+                  did,
+                  key_blur.clone(),
+                  parse_inline_property_input(&key_blur, &v),
+                );
+              }
+            }),
+        );
+      } else {
+        let val_init = val.clone();
+        let key_open = col_key.clone();
+        row = row.child(
+          button()
+            .test_id(&format!("db-row-custom-{i}-{col_idx}"))
+            .w(px(96.0))
+            .h(px(24.0))
+            .px(px(4.0))
+            .rounded(px(5.0))
+            .items_center()
+            .justify_start()
+            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+            .on_press(move || {
+              edit_draft.set(val_init.clone());
+              editing_cell.set(Some((did, key_open.clone())));
+            })
+            .child(
+              text(if val.is_empty() {
+                "—".to_string()
+              } else {
+                val
+              })
+              .text_size(px(11.5))
+              .text_color(p.text_muted)
+              .truncate(),
+            ),
+        );
+      }
     }
 
     row = row.child(
@@ -1065,11 +1406,14 @@ fn render_table_view(
   table.into_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_board_view(
   records: &[DatabaseRecord],
   dark: bool,
   p: MicaPalette,
   dark_mode: Signal<bool>,
+  board_drag: BoardDragState,
+  col_rects: BoardColRects,
   on_open: Rc<dyn Fn(Uuid, String)>,
   on_prop: Rc<dyn Fn(Uuid, String, PropertyValue)>,
   on_create_in_col: Rc<dyn Fn(String)>,
@@ -1078,16 +1422,24 @@ fn render_board_view(
   let col_names: Vec<String> = groups.iter().map(|(c, _)| c.clone()).collect();
   let mut board = view()
     .test_id("db-board-view")
+    .relative()
     .w_full()
     .flex_row()
     .flex_wrap()
     .items_start()
-    .gap(px(12.0));
+    .gap(px(12.0))
+    .on_layout(move |b: &Bounds<Points>| {
+      board_drag.board_origin.set((b.origin.x.0, b.origin.y.0));
+    });
 
   for (col_idx, (col_status, cards)) in groups.into_iter().enumerate() {
     let (st_fg, st_bg) = status_badge_colors(&col_status, dark);
     let add_cb = on_create_in_col.clone();
     let col_st_add = col_status.clone();
+    let col_st_layout = col_status.clone();
+    let col_st_hover = col_status.clone();
+    let col_st_hint = col_status.clone();
+    let rects_layout = col_rects.clone();
     let prev_status = col_idx
       .checked_sub(1)
       .and_then(|i| col_names.get(i))
@@ -1100,9 +1452,28 @@ fn render_board_view(
       .p(px(10.0))
       .rounded(px(10.0))
       .border_1()
-      .border_color(p.border_subtle)
+      .border_color(move || {
+        let hovered = board_drag.hover_col.get().as_deref() == Some(col_st_hover.as_str());
+        let p_in = palette(dark_mode.get());
+        if hovered {
+          p_in.accent
+        } else {
+          p_in.border_subtle
+        }
+      })
       .bg(p.surface_sunken)
       .gap(px(8.0))
+      .on_layout(move |b: &Bounds<Points>| {
+        rects_layout.borrow_mut().insert(
+          col_st_layout.clone(),
+          (
+            b.origin.x.0,
+            b.origin.y.0,
+            b.origin.x.0 + b.size.width.0,
+            b.origin.y.0 + b.size.height.0,
+          ),
+        );
+      })
       .child(
         view()
           .w_full()
@@ -1145,7 +1516,41 @@ fn render_board_view(
               .on_press(move || add_cb(col_st_add.clone()))
               .child(text("+ 新建").text_size(px(11.0)).text_color(p.text_muted)),
           ),
-      );
+      )
+      .child(when(
+        {
+          let cst = col_st_hint.clone();
+          move || {
+            board_drag.hover_col.get().as_deref() == Some(cst.as_str())
+              && board_drag
+                .dragging
+                .get()
+                .is_some_and(|(_, src, _)| src != cst)
+          }
+        },
+        {
+          let cst = col_st_hint;
+          move || {
+            let p_in = palette(dark_mode.get());
+            view()
+              .test_id(&format!("db-board-drop-hint-{col_idx}"))
+              .w_full()
+              .py(px(6.0))
+              .rounded(px(6.0))
+              .border_1()
+              .border_color(p_in.accent)
+              .bg(p_in.accent_soft)
+              .items_center()
+              .justify_center()
+              .child(
+                text(format!("松手移入「{cst}」"))
+                  .text_size(px(11.0))
+                  .font_weight(FontWeight::MEDIUM)
+                  .text_color(p_in.accent),
+              )
+          }
+        },
+      ));
 
     for (card_idx, rec) in cards.into_iter().enumerate() {
       let open_cb = on_open.clone();
@@ -1239,6 +1644,20 @@ fn render_board_view(
         );
       }
 
+      let drag_start = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
+      let drag_active = Rc::new(Cell::new(false));
+      let ds_grant = drag_start.clone();
+      let da_grant = drag_active.clone();
+      let ds_move = drag_start;
+      let da_move = drag_active.clone();
+      let da_rel = drag_active.clone();
+      let da_term = drag_active;
+      let rects_move = col_rects.clone();
+      let src_status_drag = col_status.clone();
+      let src_status_rel = col_status.clone();
+      let title_drag = rec.title.clone();
+      let prop_drop = on_prop.clone();
+
       col_el = col_el.child(
         view()
           .w_full()
@@ -1247,7 +1666,61 @@ fn render_board_view(
           .border_1()
           .border_color(p.border_subtle)
           .bg(p.surface_base)
+          .opacity(move || {
+            if board_drag
+              .dragging
+              .get()
+              .is_some_and(|(id, _, _)| id == did)
+            {
+              0.45_f32
+            } else {
+              1.0_f32
+            }
+          })
           .gap(px(6.0))
+          .claim_touches(TouchClaim::on_move().block_native(true))
+          .keep_touches(true)
+          .on_responder_grant(move |e: &ResponderEvent| {
+            ds_grant.set((e.page.x.0, e.page.y.0));
+            da_grant.set(false);
+          })
+          .on_responder_move(move |e: &ResponderEvent| {
+            let (sx, sy) = ds_move.get();
+            if !da_move.get() && (e.page.x.0 - sx).hypot(e.page.y.0 - sy) >= 10.0 {
+              da_move.set(true);
+              board_drag
+                .dragging
+                .set(Some((did, src_status_drag.clone(), title_drag.clone())));
+            }
+            if da_move.get() {
+              let (ox, oy) = board_drag.board_origin.get_untracked();
+              let lx = e.page.x.0 - ox;
+              let ly = e.page.y.0 - oy;
+              board_drag.pointer_local.set((lx, ly));
+              let target = hit_test_board_column(&rects_move.borrow(), lx, ly);
+              if board_drag.hover_col.get_untracked() != target {
+                board_drag.hover_col.set(target);
+              }
+            }
+          })
+          .on_responder_release(move |_: &ResponderEvent| {
+            if da_rel.replace(false) {
+              let target = board_drag.hover_col.get_untracked();
+              board_drag.dragging.set(None);
+              board_drag.hover_col.set(None);
+              if let Some(next_st) = target
+                && next_st != src_status_rel
+              {
+                prop_drop(did, "status".to_string(), PropertyValue::Text(next_st));
+              }
+            }
+          })
+          .on_responder_terminate(move |_: &ResponderEvent| {
+            if da_term.replace(false) {
+              board_drag.dragging.set(None);
+              board_drag.hover_col.set(None);
+            }
+          })
           .child(
             button()
               .test_id(&format!("db-board-card-{col_idx}-{card_idx}"))
@@ -1284,6 +1757,37 @@ fn render_board_view(
 
     board = board.child(col_el);
   }
+  board = board.child(when(
+    move || board_drag.dragging.get().is_some(),
+    move || {
+      let title = board_drag
+        .dragging
+        .get()
+        .map(|(_, _, t)| t)
+        .unwrap_or_default();
+      let p_in = palette(dark_mode.get());
+      view()
+        .test_id("db-board-drag-ghost")
+        .absolute()
+        .left(move || px((board_drag.pointer_local.get().0 - 60.0).max(0.0)))
+        .top(move || px((board_drag.pointer_local.get().1 - 16.0).max(0.0)))
+        .pointer_events(PointerEvents::None)
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(p_in.accent)
+        .bg(p_in.surface_overlay)
+        .shadow_lg()
+        .z_index(40)
+        .child(
+          text(format!("⇄ {title}"))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p_in.text_primary),
+        )
+    },
+  ));
   board.into_element()
 }
 
@@ -1539,5 +2043,38 @@ mod tests {
     assert_eq!(cols[1].1.len(), 1);
     assert_eq!(cols[2].0, "已完成");
     assert_eq!(cols[2].1.len(), 1);
+  }
+
+  #[test]
+  fn inline_property_parser_and_board_column_hit_test_work() {
+    // Tags split across commas / Chinese commas / whitespace and strip leading `#`.
+    assert_eq!(
+      parse_inline_property_input("tags", "#rust, 架构、前端  #rust "),
+      PropertyValue::List(vec!["rust".into(), "架构".into(), "前端".into()])
+    );
+    assert_eq!(
+      parse_inline_property_input("date", " 2026-08-15 "),
+      PropertyValue::Date("2026-08-15".into())
+    );
+    assert_eq!(
+      parse_inline_property_input("owner", "  Alice  "),
+      PropertyValue::Text("Alice".into())
+    );
+
+    let cols = HashMap::from([
+      ("待办".to_string(), (0.0, 0.0, 260.0, 400.0)),
+      ("进行中".to_string(), (272.0, 0.0, 532.0, 400.0)),
+      ("已完成".to_string(), (544.0, 0.0, 804.0, 400.0)),
+    ]);
+    assert_eq!(
+      hit_test_board_column(&cols, 300.0, 120.0).as_deref(),
+      Some("进行中")
+    );
+    // Horizontal column band fallback even when dragged slightly below column bottom.
+    assert_eq!(
+      hit_test_board_column(&cols, 600.0, 520.0).as_deref(),
+      Some("已完成")
+    );
+    assert_eq!(hit_test_board_column(&cols, 900.0, 120.0), None);
   }
 }

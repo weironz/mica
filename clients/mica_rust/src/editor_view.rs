@@ -877,9 +877,51 @@ pub fn editor_view(
           false,
           EditorKeyAction::ToggleMark("highlight"),
         ),
-        ("mod+k", false, EditorKeyAction::OpenLink),
         ("escape", false, EditorKeyAction::Escape),
       ];
+      // `Ctrl+K` inserts a link ONLY when the user has an active non-collapsed
+      // text selection; otherwise `Ctrl+K` falls through to the Global Command Palette.
+      if has_text_selection.get() {
+        let br_k = b_keys.clone();
+        let lay_k = l_keys.clone();
+        let st_k = st_keys.clone();
+        let ai_k = on_ai_k.clone();
+        let img_k = on_img_k.clone();
+        let img_ctx_k2 = img_ctx_k.clone();
+        on_key_with(
+          "mod+k",
+          KeyOptions {
+            when: When::Always,
+            repeat: false,
+            for_focus: true,
+            ..KeyOptions::default()
+          },
+          move |_| {
+            if st_k.borrow().composing {
+              return;
+            }
+            empty_ime_sink(&st_k, sink_value);
+            handle_editor_key(
+              EditorKeyAction::OpenLink,
+              &br_k,
+              &lay_k,
+              preferred_caret_x,
+              slash,
+              ai_enabled,
+              link_prompt_open,
+              link_draft,
+              &ai_k,
+              &img_k,
+              &img_ctx_k2,
+              show_page_title_key,
+              page_title_key,
+              title_ref,
+              sink_ref,
+              editor_focused,
+            );
+          },
+        );
+      }
       for &(stroke, repeat, action) in bindings {
         let br = b_keys.clone();
         let lay = l_keys.clone();

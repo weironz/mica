@@ -42,6 +42,7 @@ import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.mjs';
 import { verifyCloudPageTrash } from './cloud_page_trash.mjs';
 import { verifyE2eeWorkspaceLifecycle } from './e2ee_workspace.mjs';
+import { verifyNewCapabilities } from './new_capabilities.mjs';
 import { verifyPageTitleDrag } from './page_title_drag.mjs';
 import { mobileEditorGestures } from './mobile_editor_gestures.mjs';
 import { verifyResponsiveGraphics } from './responsive_graphics.mjs';
@@ -838,7 +839,9 @@ async function main() {
     await verifyCloudPageTrash(browser, opts, trashHeaders, signInOnPage);
     console.log('[12] optional E2EE workspace (e2ee_v1) creation, reload lock, recovery unlock & Web policy...');
     await verifyE2eeWorkspaceLifecycle(browser, opts, trashHeaders, signInOnPage);
-    console.log('PASS: all 12 pure-Rust Web E2E scenarios passed');
+    console.log('[13] Split View, Page Templates, Database Views (Table/Board/Gallery), #Tags, Graph & Ctrl+K AI Q&A...');
+    await verifyNewCapabilities(browser, opts, signInOnPage);
+    console.log('PASS: all 13 pure-Rust Web E2E scenarios passed');
   } finally {
     await contextA.close();
     await browser.close();

@@ -23,6 +23,8 @@ pub(crate) struct AppShortcutsCtx {
   pub(crate) transfer_modal_open: Signal<bool>,
   pub(crate) global_ai_open: Signal<bool>,
   pub(crate) inline_ai_open: Signal<bool>,
+  pub(crate) command_palette_open: Signal<bool>,
+  pub(crate) workspace_ai_qa_open: Signal<bool>,
   pub(crate) world_switcher_open: Signal<bool>,
   pub(crate) app_menu_open: Signal<bool>,
   pub(crate) workspace_menu_open: Signal<bool>,
@@ -53,6 +55,8 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
     transfer_modal_open,
     global_ai_open,
     inline_ai_open,
+    command_palette_open,
+    workspace_ai_qa_open,
     world_switcher_open,
     app_menu_open,
     workspace_menu_open,
@@ -115,6 +119,24 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
       },
       move |_| {
         new_p();
+      },
+    );
+  }
+  for stroke in ["mod+k", "shift+mod+k"] {
+    on_key_with(
+      stroke,
+      KeyOptions {
+        when: When::Always,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        let next = !command_palette_open.get_untracked();
+        if next {
+          search_modal_open.set(false);
+          settings_modal_open.set(false);
+          workspace_ai_qa_open.set(false);
+        }
+        command_palette_open.set(next);
       },
     );
   }
@@ -241,6 +263,8 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
         || transfer_modal_open.get()
         || global_ai_open.get()
         || inline_ai_open.get()
+        || command_palette_open.get()
+        || workspace_ai_qa_open.get()
         || world_switcher_open.get()
         || app_menu_open.get()
         || workspace_menu_open.get()
@@ -285,6 +309,8 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
           transfer_modal_open.set(false);
           global_ai_open.set(false);
           inline_ai_open.set(false);
+          command_palette_open.set(false);
+          workspace_ai_qa_open.set(false);
           world_switcher_open.set(false);
         },
       );

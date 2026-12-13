@@ -31,8 +31,8 @@ async function fillNshInput(page, testId, value) {
  *      and blocks browser unlock once locked.
  */
 export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signInOnPage) {
-  const stamp = Date.now();
-  const wsName = `E2EE-Vault-${stamp}`;
+  const stamp = String(Date.now()).slice(-6);
+  const wsName = `E2EE-${stamp}`;
   const ctx = await browser.newContext({
     viewport: { width: 1280, height: 820 },
     permissions: ['clipboard-read', 'clipboard-write'],
@@ -84,13 +84,17 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
       createResp.status() === 200 || createResp.status() === 201,
       `expected POST /api/workspaces/e2ee -> 200/201, got ${createResp.status()}`,
     );
+    const createdBody = await createResp.json().catch(() => ({}));
+    const createdWsId = createdBody.workspace?.id || createdBody.id || null;
     await expect(page.getByTestId('e2ee-create-modal')).toHaveCount(0, { timeout: 15000 });
 
     // Verify server stores encrypted metadata ONLY (never plaintext workspace name).
     const listResp = await fetch(`${opts.base}/api/workspaces`, { headers });
     assert(listResp.ok, `GET /api/workspaces failed: HTTP ${listResp.status}`);
     const { workspaces } = await listResp.json();
-    const encWs = workspaces.find((w) => w.encryption_mode === 'e2ee_v1');
+    const encWs =
+      (createdWsId ? workspaces.find((w) => w.id === createdWsId) : null) ||
+      workspaces.find((w) => w.encryption_mode === 'e2ee_v1');
     assert(encWs, 'expected newly created e2ee_v1 workspace in GET /api/workspaces');
     assert(
       !String(encWs.name || '').includes(wsName),
@@ -181,6 +185,26 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
       timeout: 15000,
     });
     await expect(page.getByText(secretPageTitle).first()).toBeVisible({ timeout: 15000 });
+
+    // 4b. Zero-knowledge guard: Workspace AI Q&A is strictly blocked on e2ee_v1 workspaces.
+    await page.keyboard.press('Control+Shift+k');
+    await expect(page.getByTestId('command-palette-modal')).toBeVisible({ timeout: 10000 });
+    await fillNshInput(page, 'command-palette-input', '问答');
+    await page.getByTestId('cmd-palette-item-cmd-ai-qa').click();
+    await expect(page.getByTestId('workspace-ai-qa-modal')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('ai-qa-e2ee-blocked-banner')).toBeVisible();
+    const aiRequests = [];
+    const onReq = (req) => {
+      if (new URL(req.url()).pathname.startsWith('/api/ai')) aiRequests.push(req.url());
+    };
+    page.on('request', onReq);
+    await page.getByTestId('ai-qa-submit-btn').click();
+    await page.waitForTimeout(300);
+    page.off('request', onReq);
+    assert.equal(aiRequests.length, 0, `e2ee_v1 must never send /api/ai requests: ${JSON.stringify(aiRequests)}`);
+    await expect(page.getByTestId('ai-qa-turn-0')).toHaveCount(0);
+    await page.getByTestId('ai-qa-close-btn').click();
+    await expect(page.getByTestId('workspace-ai-qa-modal')).toHaveCount(0, { timeout: 10000 });
 
     // 5. Disable browser unlock policy -> persists via PATCH .../e2ee & blocks Web unlock.
     await page.getByTestId('open-ws-settings-btn').click();

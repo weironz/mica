@@ -36,6 +36,7 @@ pub mod block_views;
 pub mod board_view;
 pub mod clipboard_platform;
 pub mod cloud_sync;
+pub mod command_palette;
 pub mod comment_panel;
 mod comments;
 pub mod database_view;
@@ -101,6 +102,7 @@ pub mod user_avatar;
 pub mod version_history;
 mod word_export;
 pub mod word_graphics;
+pub mod workspace_ai_qa;
 pub mod workspace_views;
 pub mod world_switcher;
 pub mod zoom_controller;
@@ -745,6 +747,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let global_tag_index: Signal<tags::GlobalTagIndex> = signal(tags::GlobalTagIndex::default());
   let selected_tag_filters: Signal<Vec<String>> = signal(Vec::new());
   let graph_tag_filter: Signal<Option<String>> = signal(None);
+  let command_palette_open = signal(false);
+  let workspace_ai_qa = workspace_ai_qa::WorkspaceAiQaState::new();
   extension_access::mount(
     move || {
       let server = server_url.get();
@@ -2612,6 +2616,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     transfer_modal_open,
     global_ai_open,
     inline_ai_open,
+    command_palette_open,
+    workspace_ai_qa_open: workspace_ai_qa.open,
     world_switcher_open,
     app_menu_open,
     workspace_menu_open,
@@ -3760,50 +3766,18 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                     on_select_doc.clone(),
                   );
                   move || {
-                    let load_md: Rc<dyn Fn(Uuid) -> String> = {
-                      let (docs, v, e2) = (db_docs.clone(), db_vault.clone(), db_e2ee.clone());
-                      Rc::new(move |did: Uuid| {
-                        docs.borrow().get(&did).cloned().unwrap_or_else(|| {
-                          e2ee_runtime::load_local_doc_for_workspace(
-                            &v,
-                            &e2,
-                            &active_origin.get_untracked(),
-                            active_workspace_id.get_untracked(),
-                            did,
-                          )
-                          .unwrap_or_default()
-                        })
-                      })
-                    };
-                    let (load_u, save_u, create_u, sel_u) = (
-                      load_md.clone(),
+                    let db_cb = database_view::build_database_callbacks(
+                      db_docs.clone(),
+                      db_vault.clone(),
+                      db_e2ee.clone(),
+                      active_origin,
+                      active_workspace_id,
+                      overview_folder,
+                      active_mode,
+                      db_sel.clone(),
                       db_save.clone(),
                       db_create.clone(),
-                      db_sel.clone(),
                     );
-                    let db_cb = database_view::DatabaseViewCallbacks {
-                      load_doc_markdown: load_md,
-                      on_open_doc: Rc::new(move |did, title| {
-                        active_mode.set(MODE_DOC);
-                        sel_u(did, title);
-                      }),
-                      on_update_doc_property: Rc::new(move |did, key, val| {
-                        let next_md =
-                          database_view::update_page_property_in_markdown(&load_u(did), &key, val);
-                        save_u(did, next_md);
-                      }),
-                      on_create_record_with_status: Rc::new(move |st| {
-                        create_u(
-                          tree_dnd::CreatePlacement {
-                            parent_id: overview_folder.get_untracked(),
-                            after_view_id: None,
-                          },
-                          "新记录".to_string(),
-                          database_view::new_database_record_markdown(&st),
-                          false,
-                        );
-                      }),
-                    };
                     folder_overview::render_overview_pane(folder_overview::OverviewPaneWiring {
                       tree: tree_f.clone(),
                       overview_crumbs,
@@ -3817,6 +3791,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                       on_reorder_views: reorder.clone(),
                       sidebar_cb: ov_sidebar_cb.clone(),
                       db_cb: Some(db_cb),
+                      vault: db_vault.clone(),
                     })
                   }
                 }))
@@ -3952,9 +3927,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       toast_host,
       zoom_ctrl,
       reload_tree_from_vault,
-      on_new_page,
+      on_new_page: on_new_page.clone(),
       on_open_search_with,
-      on_select_doc,
+      on_select_doc: on_select_doc.clone(),
       on_open_in_new_tab,
       on_switch_workspace,
       on_rename_view,
@@ -3990,6 +3965,26 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       },
       on_save_secondary_md: split_handlers.on_save_right_md.clone(),
       graph_tag_filter,
+      command_palette_open,
+      command_palette_cb: command_palette::build_callbacks(
+        on_new_page,
+        split_handlers.on_open_templates,
+        split_handlers.on_toggle_split,
+        split_handlers.on_open_in_new_window,
+        active_doc,
+        active_title,
+        on_open_graph,
+        selected_tag_filters,
+        overview_folder,
+        active_mode,
+        workspace_ai_qa.open,
+        on_toggle_theme,
+        on_open_settings,
+        on_open_search,
+        on_select_doc,
+      ),
+      workspace_ai_qa,
+      overview_folder,
     },
   )
 }

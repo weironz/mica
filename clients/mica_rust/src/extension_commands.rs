@@ -44,8 +44,16 @@ pub(crate) struct Command {
 }
 
 impl Command {
-  fn key(&self) -> String {
+  pub(crate) fn key(&self) -> String {
     format!("{}/{}", self.package, self.id)
+  }
+
+  pub(crate) fn label(&self) -> &str {
+    &self.label
+  }
+
+  pub(crate) fn package(&self) -> &str {
+    &self.package
   }
 }
 

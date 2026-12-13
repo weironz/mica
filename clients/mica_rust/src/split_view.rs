@@ -1376,8 +1376,17 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       }
       state.sync_from_main(doc_id, None, &next_md);
       popout_windows.sync_doc_content(doc_id, None, &next_md);
-      if active_doc.get_untracked() == Some(doc_id) && br.export_markdown() != next_md {
-        br.load_markdown(&next_md);
+      if active_doc.get_untracked() == Some(doc_id) {
+        let cur_md = br.export_markdown();
+        if cur_md != next_md {
+          let (cur_fm, cur_body) = crate::tags::split_front_matter_and_body(&cur_md);
+          let (next_fm, next_body) = crate::tags::split_front_matter_and_body(&next_md);
+          if cur_body.trim() == next_body.trim() && cur_fm != next_fm {
+            br.set_front_matter(&next_fm);
+          } else {
+            br.load_markdown(&next_md);
+          }
+        }
       }
     })
   };
