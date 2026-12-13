@@ -3050,9 +3050,27 @@ impl CloudSessionHandles {
     let mut conn = self.cloud_connector.borrow().clone();
     let h = self.clone();
     self.spawn_on_app(async move {
+      let is_e2ee = h.is_workspace_e2ee(ws_id);
+      if is_e2ee && h.e2ee_state.is_workspace_locked(&origin, ws_id) {
+        let msg = "加密工作区已锁定，请先解锁后再导入页面".to_string();
+        h.cloud_status.set(msg.clone());
+        h.bridge.set_status_flash(msg.clone());
+        if let Some((prog, gen_id, label)) = progress {
+          prog.fail(gen_id, label, msg);
+        }
+        return;
+      }
+
       let mut folder_cache: HashMap<(Option<Uuid>, String), Uuid> = HashMap::new();
       let mut created_views: Vec<View> = Vec::new();
       let mut created_docs: Vec<(Uuid, String, String)> = Vec::new();
+      // Content SHA-256 deduplication cache within one batch import:
+      // plaintext -> permanent blob URL; E2EE -> `(file_id, E2eeFileBlockMeta)`.
+      let mut uploaded_plain_by_sha: HashMap<String, String> = HashMap::new();
+      let mut uploaded_e2ee_by_sha: HashMap<
+        String,
+        (Uuid, mica_api_types::e2ee::E2eeFileBlockMeta),
+      > = HashMap::new();
       let mut failed_count = 0usize;
       let mut last_err: Option<String> = None;
       let mut cancelled = false;
@@ -3086,6 +3104,46 @@ impl CloudSessionHandles {
           let key = (parent, seg_trim.clone());
           let fid = if let Some(&existing) = folder_cache.get(&key) {
             existing
+          } else if is_e2ee {
+            let new_fid = Uuid::new_v4();
+            match h
+              .e2ee_state
+              .key_manager
+              .encrypt_view_meta(&origin, ws_id, new_fid, &seg_trim, None)
+            {
+              Ok(enc_b64) => {
+                let enc_c = enc_b64.clone();
+                match with_auto_refresh(&mut conn, move |c| {
+                  let e = enc_c.clone();
+                  async move { c.create_e2ee_folder(ws_id, new_fid, parent, &e).await }
+                })
+                .await
+                {
+                  Ok((mut fview, _)) => {
+                    if fview.workspace_id.is_nil() {
+                      fview.workspace_id = ws_id;
+                    }
+                    fview.name = seg_trim.clone();
+                    let fid = fview.id;
+                    created_views.push(fview);
+                    folder_cache.insert(key, fid);
+                    fid
+                  }
+                  Err(err) => {
+                    failed_count += 1;
+                    last_err = Some(err);
+                    folder_ok = false;
+                    break;
+                  }
+                }
+              }
+              Err(err) => {
+                failed_count += 1;
+                last_err = Some(err.to_string());
+                folder_ok = false;
+                break;
+              }
+            }
           } else {
             let seg_c = seg_trim.clone();
             match with_auto_refresh(&mut conn, move |c| {
@@ -3115,40 +3173,193 @@ impl CloudSessionHandles {
         }
 
         if folder_ok {
-          let title_c = spec.title.clone();
-          match with_auto_refresh(&mut conn, move |c| {
-            let t = title_c.clone();
-            async move { c.create_document(ws_id, &t, parent).await }
-          })
-          .await
-          {
-            Ok((mut pview, _)) => {
-              if pview.workspace_id.is_nil() {
-                pview.workspace_id = ws_id;
+          // 1. Auto-upload any local image attachments referenced by this page
+          //    (plaintext blob URLs or E2EE `MCEF` ciphertext blobs).
+          let mut plain_replacements: HashMap<String, String> = HashMap::new();
+          let mut e2ee_asset_map: HashMap<String, (Uuid, mica_api_types::e2ee::E2eeFileBlockMeta)> =
+            HashMap::new();
+          for asset in &spec.assets {
+            let sha = mica_client::net::sha256_hex(&asset.bytes);
+            if is_e2ee {
+              if let Some(hit) = uploaded_e2ee_by_sha.get(&sha) {
+                e2ee_asset_map.insert(asset.raw_ref.clone(), hit.clone());
+                continue;
               }
-              let mut write_ok = true;
-              if !spec.markdown.trim().is_empty() {
-                let obj_id = pview.object_id;
-                let md_c = spec.markdown.clone();
-                if let Err(err) = with_auto_refresh(&mut conn, move |c| {
-                  let m = md_c.clone();
-                  async move { c.save_document_markdown(ws_id, obj_id, &m).await }
+              let fid = Uuid::new_v4();
+              if let Ok((mcef, meta)) = mica_client::E2eeKeyManager::encrypt_file_for_upload(
+                ws_id,
+                fid,
+                &asset.bytes,
+                &asset.file_name,
+                &asset.mime_type,
+              ) {
+                let mcef_c = mcef.clone();
+                let chunk_sz = meta.chunk_size;
+                if with_auto_refresh(&mut conn, move |c| {
+                  let b = mcef_c.clone();
+                  async move { c.upload_encrypted_blob(ws_id, fid, &b, chunk_sz).await }
+                })
+                .await
+                .is_ok()
+                {
+                  crate::image_blocks::cas_put_blob_as(&fid.to_string(), &mcef);
+                  uploaded_e2ee_by_sha.insert(sha, (fid, meta.clone()));
+                  e2ee_asset_map.insert(asset.raw_ref.clone(), (fid, meta));
+                }
+              }
+            } else {
+              if let Some(url) = uploaded_plain_by_sha.get(&sha) {
+                plain_replacements.insert(asset.raw_ref.clone(), url.clone());
+                continue;
+              }
+              let fname = asset.file_name.clone();
+              let mime = asset.mime_type.clone();
+              let bytes_c = asset.bytes.clone();
+              if let Ok((up, _)) = with_auto_refresh(&mut conn, move |c| {
+                let f = fname.clone();
+                let m = mime.clone();
+                let b = bytes_c.clone();
+                async move { c.upload_image(ws_id, &f, &m, &b).await }
+              })
+              .await
+              {
+                let blob_url = mica_client::net::build_file_blob_url(
+                  &origin,
+                  ws_id,
+                  &up.file_id,
+                  Some(&asset.file_name),
+                );
+                uploaded_plain_by_sha.insert(sha, blob_url.clone());
+                plain_replacements.insert(asset.raw_ref.clone(), blob_url);
+              }
+            }
+          }
+
+          let final_md = if is_e2ee {
+            spec.markdown.clone()
+          } else {
+            crate::transfer::rewrite_markdown_image_refs(&spec.markdown, &plain_replacements)
+          };
+
+          if is_e2ee {
+            let new_vid = Uuid::new_v4();
+            match h.e2ee_state.key_manager.encrypt_view_meta(
+              &origin,
+              ws_id,
+              new_vid,
+              &spec.title,
+              None,
+            ) {
+              Ok(enc_b64) => {
+                let enc_c = enc_b64.clone();
+                match with_auto_refresh(&mut conn, move |c| {
+                  let e = enc_c.clone();
+                  async move { c.create_e2ee_document(ws_id, new_vid, parent, &e).await }
                 })
                 .await
                 {
-                  failed_count += 1;
-                  last_err = Some(err);
-                  write_ok = false;
+                  Ok((mut pview, _)) => {
+                    if pview.workspace_id.is_nil() {
+                      pview.workspace_id = ws_id;
+                    }
+                    pview.name = spec.title.clone();
+                    let obj_id = pview.object_id;
+                    let doc = crate::transfer::build_e2ee_imported_doc(&final_md, &e2ee_asset_map);
+                    let state_bytes = doc.encode_state();
+                    let client_op_id = Uuid::new_v4();
+                    let mut write_ok = true;
+                    if !final_md.trim().is_empty() || !e2ee_asset_map.is_empty() {
+                      match h.e2ee_state.key_manager.encrypt_doc_update_b64(
+                        &origin,
+                        ws_id,
+                        obj_id,
+                        client_op_id,
+                        &state_bytes,
+                      ) {
+                        Ok((key_epoch, ct_b64)) => {
+                          let req = mica_api_types::e2ee::E2eePushUpdateRequest {
+                            key_epoch,
+                            client_op_id,
+                            ciphertext_b64: ct_b64,
+                          };
+                          if let Err(err) = with_auto_refresh(&mut conn, move |c| {
+                            let r = req.clone();
+                            async move { c.push_e2ee_document_update(ws_id, obj_id, &r).await }
+                          })
+                          .await
+                          {
+                            failed_count += 1;
+                            last_err = Some(err);
+                            write_ok = false;
+                          }
+                        }
+                        Err(err) => {
+                          failed_count += 1;
+                          last_err = Some(err.to_string());
+                          write_ok = false;
+                        }
+                      }
+                    }
+                    if write_ok {
+                      let _ = mica_client::E2eeVaultBridge::save_doc_ciphertext(
+                        &h.vault,
+                        &origin,
+                        ws_id,
+                        obj_id,
+                        &doc,
+                        &h.e2ee_state.key_manager,
+                      );
+                      created_docs.push((pview.object_id, pview.name.clone(), final_md));
+                      created_views.push(pview);
+                    }
+                  }
+                  Err(err) => {
+                    failed_count += 1;
+                    last_err = Some(err);
+                  }
                 }
               }
-              if write_ok {
-                created_docs.push((pview.object_id, pview.name.clone(), spec.markdown));
-                created_views.push(pview);
+              Err(err) => {
+                failed_count += 1;
+                last_err = Some(err.to_string());
               }
             }
-            Err(err) => {
-              failed_count += 1;
-              last_err = Some(err);
+          } else {
+            let title_c = spec.title.clone();
+            match with_auto_refresh(&mut conn, move |c| {
+              let t = title_c.clone();
+              async move { c.create_document(ws_id, &t, parent).await }
+            })
+            .await
+            {
+              Ok((mut pview, _)) => {
+                if pview.workspace_id.is_nil() {
+                  pview.workspace_id = ws_id;
+                }
+                let mut write_ok = true;
+                if !final_md.trim().is_empty() {
+                  let obj_id = pview.object_id;
+                  let md_c = final_md.clone();
+                  if let Err(err) = with_auto_refresh(&mut conn, move |c| {
+                    let m = md_c.clone();
+                    async move { c.save_document_markdown(ws_id, obj_id, &m).await }
+                  })
+                  .await
+                  {
+                    failed_count += 1;
+                    last_err = Some(err);
+                    write_ok = false;
+                  }
+                }
+                if write_ok {
+                  created_docs.push((pview.object_id, pview.name.clone(), final_md));
+                  created_views.push(pview);
+                }
+              }
+              Err(err) => {
+                failed_count += 1;
+                last_err = Some(err);
+              }
             }
           }
         }
@@ -3181,7 +3392,13 @@ impl CloudSessionHandles {
             let is_folder = v.object_type == "folder";
             let vid = v.id;
             let pid = v.parent_view_id;
-            let _ = h.vault.save_view(&origin, &v);
+            crate::e2ee_runtime::save_local_view_for_workspace(
+              &h.vault,
+              &h.e2ee_state,
+              &origin,
+              ws_id,
+              &v,
+            );
             t.upsert_view(v);
             if is_folder {
               t.set_expanded(vid, true);

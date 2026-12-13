@@ -45,7 +45,7 @@
 | `CAP-09-03` 增量 yrs 合并与无回声 | P0 | 全端 | ✅ | `mica-editor::crdt_two_peer_remote_merge_preserves_local_caret_and_undo` + `mica-core::root_invariant` + `mica-editor::ensure_root_in_doc_never_wipes_existing_blocks_when_root_missing` + `mica_rust::doc_sync_session::tests::synthetic_markdown_session_suppresses_crdt_diff_until_load_crdt_doc_binds_lineage` |
 | `CAP-09-04` 远端合并选区重定位 | P0 | 全端 | ✅ | `mica-editor::reconcile_selection_tracks_remote_insert_and_block_shift` |
 | `CAP-09-06` 同页协作光标 | P1 | Web ✅ / 桌面 🟡 | Chromium 双会话已实测，桌面通过无头回归 | `e2e/web_e2e.mjs` 场景 4、`remote_cursor_moves_between_prose_blocks_and_leaves` |
-| `CAP-09-05` 本地 SQLite 离线存储与云同步重试 | P0 | 桌面/Web | 🟡 | `storage_and_sync`（含 `cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence` 多轮断连/重启 SQLite outbox/退避与并发合并回归），真实弱网环境长时间连接仍建议端到端专项复测 |
+| `CAP-09-05` 本地 SQLite / IndexedDB 离线存储与云同步重试 | P0 | 桌面/Web | ✅ | `storage_and_sync`（`cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence` 多轮断连/重启 SQLite outbox/退避与并发合并回归）+ 真实 Chromium `e2e/web_e2e.mjs` `[5]` & `[18]`（断网编辑 → `mica_sync_v1` outbox → 关页重连 → 服务端 Postgres Markdown API 收敛确认） |
 
 ---
 
@@ -62,3 +62,4 @@
 - **2026-11-23**：沉淀单栈 CRDT 撤销、本地脏块保护与 `SelectionReconcile` 契约。
 - **2026-11-27**：根治云端 CRDT 因果断层导致页面变空事故（`PCIe-Switch`）：① `open_doc_internal` 对已由 `doc_sync` 接管的同页重开不再调用 `load_markdown`，AI 插入当前页改为 CRDT 原地追加；② `MicaDocumentBridge` 增加 `crdt_synced` / `pre_sync_dirty` 血缘守卫，禁止合成 Markdown 会话发射 `on_crdt_diff`，并在 `Ready` 到达时自动重放新建空白页的早期编辑；③ `DocSyncController::push_local_diff` 拒绝引入 `has_pending_updates()` 因果断层的本地 diff，且 Web 端与 `SyncEngine` 共享同一 53-bit `client_id`；④ 新增非破坏性 `MicaDoc::ensure_root_block`，彻底移除 `EditorSession::ensure_root_in_doc` 中的整文档 `set_blocks` 清空隐患。
 - **2026-12-13（E2EE 实时密文 CRDT WebSocket 同步与压实闭环）**：`DocSyncController` 识别 `e2ee_v1` 工作区后自动切换至 `mica_sync::e2ee::E2eeSyncEngine` 经由 `/ws/workspaces/{ws}/documents/{doc}` 的 `e2ee.*` 密文帧通道双向同步（本地 diff 经 `MCE1` 加密后走 `e2ee.push`、远端 `e2ee.snapshot`/`e2ee.batch`/`e2ee.update` 内存解密合入 `MicaDocumentBridge`，按阈值自动调度 `e2ee.compact` 压实并汇报 `referenced_file_ids`，断线走 `4401` 单飞续期与指数退避重连）；本地 `VaultStore` 仅落 `MCE1` 密文且修复了 `seal_local_ciphertext` 的 AAD 一致性（由 `doc_sync_session::tests::e2ee_doc_sync_controller_roundtrips_ciphertext_ws_frames_and_persists_only_ciphertext` 回归验证）。
+- **2026-12-13（`CAP-09-05` 真实浏览器断网重连服务端收敛黑盒收口）**：在 `e2e/collab_share_and_ux.mjs` `[18]` 补齐真实 Chromium 断网编辑 → 校验 `mica_sync_v1` outbox 非空 → 断网状态下关闭标签页 → 恢复网络重开页面 → 直查服务端 `GET /api/workspaces/{ws}/documents/{doc}/markdown` 确认离线编辑真实落库 Postgres，完成 `CAP-09-05` 收口转 ✅。

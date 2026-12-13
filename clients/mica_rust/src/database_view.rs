@@ -347,7 +347,7 @@ pub fn group_records_by_status(records: &[DatabaseRecord]) -> Vec<(String, Vec<D
     .collect()
 }
 
-fn status_badge_colors(status: &str, dark: bool) -> (Rgba, Rgba) {
+pub(crate) fn status_badge_colors(status: &str, dark: bool) -> (Rgba, Rgba) {
   let (r, g, b): (u8, u8, u8) = match status.trim() {
     "待办" => (100, 116, 139),
     "进行中" => (37, 99, 235),
@@ -1049,13 +1049,40 @@ fn render_table_view(
         .truncate(),
     );
   }
-  header = header.child(
-    text("修改时间")
-      .w(px(108.0))
-      .text_size(px(11.5))
-      .font_weight(FontWeight::SEMIBOLD)
-      .text_color(p.text_muted),
-  );
+  header = header
+    .child(
+      text("关联 / 汇总")
+        .w(px(148.0))
+        .text_size(px(11.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.text_muted),
+    )
+    .child(
+      text("修改时间")
+        .w(px(108.0))
+        .text_size(px(11.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.text_muted),
+    );
+
+  let rel_ctx = use_context::<crate::embedded_db::EmbeddedDbContext>();
+  let rel_map = rel_ctx
+    .as_ref()
+    .map(|c| {
+      let tree = c.tree.borrow();
+      let docs = c.docs_store.borrow();
+      let all_docs: Vec<(Uuid, String, String)> = tree
+        .all_live_rows()
+        .into_iter()
+        .filter(|r| !r.is_folder)
+        .map(|r| {
+          let md = docs.get(&r.object_id).cloned().unwrap_or_default();
+          (r.object_id, r.name, md)
+        })
+        .collect();
+      crate::embedded_db::compute_relations_and_rollups(&all_docs)
+    })
+    .unwrap_or_default();
 
   let mut table = view()
     .test_id("db-table-view")
@@ -1437,7 +1464,52 @@ fn render_table_view(
       }
     }
 
-    row = row.child(
+    let rel_summary = rel_map.get(&did).cloned().unwrap_or_default();
+    let rel_badge = rel_summary.format_badge("done_percent");
+    let mut rel_cell = view()
+      .test_id(&format!("db-row-relation-{i}"))
+      .w(px(148.0))
+      .flex_row()
+      .items_center()
+      .gap(px(4.0))
+      .flex_wrap();
+    if rel_summary.targets.is_empty() {
+      rel_cell = rel_cell.child(text("—").text_size(px(11.0)).text_color(p.text_faint));
+    } else {
+      for target in rel_summary.targets.iter().take(1) {
+        let tid_doc = target.doc_id;
+        let t_title = target.title.clone();
+        let open_rel = on_open.clone();
+        rel_cell = rel_cell.child(
+          button()
+            .px(px(5.0))
+            .h(px(20.0))
+            .rounded(px(4.0))
+            .bg(p.surface_sunken)
+            .border_1()
+            .border_color(p.border_subtle)
+            .items_center()
+            .justify_center()
+            .on_press(move || open_rel(tid_doc, t_title.clone()))
+            .child(
+              text(format!("↗ {}", target.title))
+                .text_size(px(10.5))
+                .text_color(p.text_primary)
+                .truncate(),
+            ),
+        );
+      }
+      if !rel_badge.is_empty() {
+        rel_cell = rel_cell.child(
+          text(rel_badge)
+            .text_size(px(10.5))
+            .text_color(p.accent)
+            .truncate(),
+        );
+      }
+    }
+
+    row = row.child(rel_cell).child(
       text(rec.updated_label.clone())
         .w(px(108.0))
         .text_size(px(11.5))

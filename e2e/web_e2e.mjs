@@ -41,6 +41,7 @@
 import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.mjs';
 import { verifyCloudPageTrash } from './cloud_page_trash.mjs';
+import { verifyCollabShareAndUx } from './collab_share_and_ux.mjs';
 import { verifyE2eeWorkspaceLifecycle } from './e2ee_workspace.mjs';
 import { verifyNewCapabilities } from './new_capabilities.mjs';
 import { verifyPageTitleDrag } from './page_title_drag.mjs';
@@ -48,12 +49,21 @@ import { mobileEditorGestures } from './mobile_editor_gestures.mjs';
 import { verifyResponsiveGraphics } from './responsive_graphics.mjs';
 
 function parseArgs(argv) {
-  const out = { base: 'http://127.0.0.1:8090', email: '', password: '', register: false };
+  const out = {
+    base: 'http://127.0.0.1:8090',
+    email: '',
+    password: '',
+    bobEmail: '',
+    bobPassword: '',
+    register: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--base') out.base = argv[++i];
     else if (a === '--email') out.email = argv[++i];
     else if (a === '--password') out.password = argv[++i];
+    else if (a === '--bob-email') out.bobEmail = argv[++i];
+    else if (a === '--bob-password') out.bobPassword = argv[++i];
     else if (a === '--register') out.register = true;
   }
   out.base = out.base.replace(/\/+$/, '');
@@ -578,6 +588,7 @@ async function verifyInternalPageLink(page, base, headers) {
   ]);
   assert.equal(response.status(), 200, 'page link must request Markdown by document ID');
   await page.getByTestId('block-text-0').filter({ hasText: targetBody }).waitFor({ state: 'visible' });
+  await waitForSyncBadge(page, 15000);
   await page.getByTestId('ed-copy-link').click();
   await page.waitForFunction(async expected => (await navigator.clipboard.readText()) === expected, `mica://page/${view.id}`);
   await page.getByTestId('block-text-1').filter({ hasText: 'Missing' }).click({ position: { x: 8, y: 10 } });
@@ -841,7 +852,8 @@ async function main() {
     await verifyE2eeWorkspaceLifecycle(browser, opts, trashHeaders, signInOnPage);
     console.log('[13] Split View, Page Templates, Database Views (Table/Board/Gallery), #Tags, Graph & Ctrl+K AI Q&A...');
     await verifyNewCapabilities(browser, opts, signInOnPage);
-    console.log('PASS: all 13 pure-Rust Web E2E scenarios passed');
+    await verifyCollabShareAndUx(browser, opts, trashHeaders, loginApiHeaders, signInOnPage);
+    console.log('PASS: all 18 pure-Rust Web E2E scenarios passed');
   } finally {
     await contextA.close();
     await browser.close();

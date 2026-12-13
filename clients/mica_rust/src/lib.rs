@@ -51,6 +51,7 @@ mod editor_overlays;
 pub mod editor_positioning;
 pub mod editor_slash;
 pub mod editor_view;
+pub mod embedded_db;
 pub mod emoji_picker;
 mod extension_access;
 mod extension_commands;
@@ -1585,6 +1586,16 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     active_title,
     doc_dirty_gen,
     open_doc_internal: open_doc_internal.clone(),
+  });
+  provide_context(embedded_db::EmbeddedDbContext {
+    tree: tree.clone(),
+    docs_store: docs_store.clone(),
+    tree_rev,
+    active_doc,
+    doc_dirty_gen,
+    active_folder_id,
+    on_open_doc: on_select_doc.clone(),
+    on_save_doc_md: split_handlers.on_save_right_md.clone(),
   });
   let comments_ctl = comments::CommentsController::new(cloud_session.clone());
 

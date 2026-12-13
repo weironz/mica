@@ -187,6 +187,16 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
     icon_key: "whiteboard",
   },
   SlashItem {
+    id: "slash-database",
+    label: "内嵌数据库",
+    en_label: "Database",
+    kind: "database",
+    level: None,
+    alert: None,
+    template: None,
+    icon_key: "table",
+  },
+  SlashItem {
     id: "slash-mindmap",
     label: "思维导图",
     en_label: "Mind map",
@@ -287,13 +297,14 @@ mod tests {
   use super::*;
 
   #[test]
-  fn catalog_has_exact_22_items_with_stable_ids() {
-    assert_eq!(SLASH_ITEMS.len(), 22);
+  fn catalog_has_exact_23_items_with_stable_ids() {
+    assert_eq!(SLASH_ITEMS.len(), 23);
     assert_eq!(SLASH_ITEMS[0].id, "slash-ai");
     assert_eq!(SLASH_ITEMS[14].id, "slash-code");
-    assert_eq!(SLASH_ITEMS[21].id, "slash-image");
-    assert_eq!(filter_slash_items("", true).len(), 22);
-    assert_eq!(filter_slash_items("", false).len(), 21);
+    assert_eq!(SLASH_ITEMS[22].id, "slash-image");
+    assert!(SLASH_ITEMS.iter().any(|i| i.id == "slash-database"));
+    assert_eq!(filter_slash_items("", true).len(), 23);
+    assert_eq!(filter_slash_items("", false).len(), 22);
   }
 
   #[test]

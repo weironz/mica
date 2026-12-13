@@ -678,22 +678,60 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
                 cur_ws,
                 &page,
               );
-              crate::e2ee_runtime::save_local_doc_for_workspace(
-                &cs_loc.vault,
-                &cs_loc.e2ee_state,
-                &orig,
-                cur_ws,
-                doc_id,
-                &spec.markdown,
-                false,
-              );
+              let local_md = if cs_loc.is_workspace_e2ee(cur_ws) && !spec.assets.is_empty() {
+                let mut e2ee_map = HashMap::new();
+                for asset in &spec.assets {
+                  let fid = Uuid::new_v4();
+                  if let Ok((mcef, meta)) = mica_client::E2eeKeyManager::encrypt_file_for_upload(
+                    cur_ws,
+                    fid,
+                    &asset.bytes,
+                    &asset.file_name,
+                    &asset.mime_type,
+                  ) {
+                    crate::image_blocks::cas_put_blob_as(&fid.to_string(), &mcef);
+                    e2ee_map.insert(asset.raw_ref.clone(), (fid, meta));
+                  }
+                }
+                let doc = crate::transfer::build_e2ee_imported_doc(&spec.markdown, &e2ee_map);
+                let _ = mica_client::E2eeVaultBridge::save_doc_ciphertext(
+                  &cs_loc.vault,
+                  &orig,
+                  cur_ws,
+                  doc_id,
+                  &doc,
+                  &cs_loc.e2ee_state.key_manager,
+                );
+                spec.markdown
+              } else {
+                let mut cas_repl = HashMap::new();
+                for asset in &spec.assets {
+                  if let Some(key) = crate::image_blocks::cas_put_blob(&asset.bytes)
+                    && let Some(uri) = crate::image_blocks::cas_blob_file_uri(&key)
+                  {
+                    cas_repl.insert(asset.raw_ref.clone(), uri);
+                  }
+                }
+                let rewritten =
+                  crate::transfer::rewrite_markdown_image_refs(&spec.markdown, &cas_repl);
+                crate::e2ee_runtime::save_local_doc_for_workspace(
+                  &cs_loc.vault,
+                  &cs_loc.e2ee_state,
+                  &orig,
+                  cur_ws,
+                  doc_id,
+                  &rewritten,
+                  false,
+                );
+                rewritten
+              };
               if !cs_loc.is_workspace_e2ee(cur_ws) {
                 cs_loc.vault.record_doc_created(
                   &orig,
                   cur_ws,
                   doc_id,
                   mica_core::ActivitySource::Import,
-                  &spec.markdown,
+                  &local_md,
                 );
               }
               {
@@ -703,7 +741,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
                   t.set_expanded(pid, true);
                 }
               }
-              cs_loc.docs_store.borrow_mut().insert(doc_id, spec.markdown);
+              cs_loc.docs_store.borrow_mut().insert(doc_id, local_md);
               last_opened = Some((doc_id, spec_title.clone()));
               imported += 1;
 

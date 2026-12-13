@@ -53,12 +53,379 @@ pub enum ArchiveExportFormat {
   MarkdownZip,
 }
 
+/// Local image asset referenced by an imported page (from a folder or ZIP archive).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedAsset {
+  /// Original relative link text found inside the page's Markdown (used for exact rewrite).
+  pub raw_ref: String,
+  /// Normalized archive path inside the imported directory / ZIP.
+  pub archive_path: String,
+  pub file_name: String,
+  pub mime_type: String,
+  pub bytes: Vec<u8>,
+}
+
 /// Normalized page specification produced by ZIP archive or local folder import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedPageSpec {
   pub title: String,
   pub markdown: String,
   pub folder_path: Vec<String>,
+  pub assets: Vec<ImportedAsset>,
+}
+
+/// Supported bitmap/vector image extensions preserved during folder & ZIP import.
+pub fn is_supported_import_image_ext(ext: &str) -> bool {
+  matches!(
+    ext.to_ascii_lowercase().as_str(),
+    "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg"
+  )
+}
+
+/// Infer MIME type for an imported image filename.
+pub fn guess_image_mime(path: &str) -> &'static str {
+  match Path::new(path)
+    .extension()
+    .and_then(|e| e.to_str())
+    .unwrap_or("")
+    .to_ascii_lowercase()
+    .as_str()
+  {
+    "jpg" | "jpeg" => "image/jpeg",
+    "gif" => "image/gif",
+    "webp" => "image/webp",
+    "bmp" => "image/bmp",
+    "ico" => "image/x-icon",
+    "svg" => "image/svg+xml",
+    _ => "image/png",
+  }
+}
+
+/// Extract local image reference strings from Markdown (`![alt](target)` and
+/// Obsidian `![[target]]`), skipping fenced code blocks and remote/data URLs.
+pub fn extract_markdown_image_refs(md: &str) -> Vec<String> {
+  let mut refs = Vec::new();
+  let mut in_fence = false;
+  let mut fence_char = '`';
+  let mut fence_len = 0usize;
+
+  for line in md.lines() {
+    let trimmed = line.trim_start();
+    if let Some((fc, fl)) = detect_fence_prefix(trimmed) {
+      if !in_fence {
+        in_fence = true;
+        fence_char = fc;
+        fence_len = fl;
+        continue;
+      } else if fc == fence_char && fl >= fence_len && trimmed[fl..].trim().is_empty() {
+        in_fence = false;
+        continue;
+      }
+    }
+    if in_fence {
+      continue;
+    }
+
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i + 2 < bytes.len() {
+      if bytes[i] == b'!' && bytes[i + 1] == b'[' && bytes[i + 2] == b'[' {
+        if let Some(close) = line[i + 3..].find("]]") {
+          let inner = &line[i + 3..i + 3 + close];
+          let raw = inner.split('|').next().unwrap_or(inner).trim();
+          if is_local_image_ref(raw) && !refs.iter().any(|r| r == raw) {
+            refs.push(raw.to_string());
+          }
+          i += 3 + close + 2;
+          continue;
+        }
+      } else if bytes[i] == b'!'
+        && bytes[i + 1] == b'['
+        && let Some(alt_end_rel) = line[i + 2..].find("](")
+      {
+        let url_start = i + 2 + alt_end_rel + 2;
+        if let Some(url_end_rel) = find_md_link_close(&line[url_start..]) {
+          let raw_full = line[url_start..url_start + url_end_rel].trim();
+          let raw = strip_md_link_title(raw_full);
+          if is_local_image_ref(raw) && !refs.iter().any(|r| r == raw) {
+            refs.push(raw.to_string());
+          }
+          i = url_start + url_end_rel + 1;
+          continue;
+        }
+      }
+      i += 1;
+    }
+  }
+  refs
+}
+
+fn detect_fence_prefix(trimmed: &str) -> Option<(char, usize)> {
+  let first = trimmed.chars().next()?;
+  if first != '`' && first != '~' {
+    return None;
+  }
+  let count = trimmed.chars().take_while(|&c| c == first).count();
+  (count >= 3).then_some((first, count))
+}
+
+fn find_md_link_close(rest: &str) -> Option<usize> {
+  let mut depth = 0i32;
+  for (idx, ch) in rest.char_indices() {
+    match ch {
+      '(' => depth += 1,
+      ')' => {
+        if depth == 0 {
+          return Some(idx);
+        }
+        depth -= 1;
+      }
+      _ => {}
+    }
+  }
+  None
+}
+
+fn strip_md_link_title(raw: &str) -> &str {
+  let trimmed = raw.trim();
+  if let Some(inner) = trimmed.strip_prefix('<')
+    && let Some(end) = inner.find('>')
+  {
+    return inner[..end].trim();
+  }
+  trimmed.split_whitespace().next().unwrap_or(trimmed).trim()
+}
+
+fn is_local_image_ref(raw: &str) -> bool {
+  let r = raw.trim();
+  if r.is_empty() {
+    return false;
+  }
+  let lower = r.to_ascii_lowercase();
+  if lower.starts_with("http://")
+    || lower.starts_with("https://")
+    || lower.starts_with("data:")
+    || lower.starts_with("file://")
+    || lower.starts_with("/api/")
+    || lower.starts_with("mica://")
+  {
+    return false;
+  }
+  let without_q = r.split(['?', '#']).next().unwrap_or(r);
+  Path::new(without_q)
+    .extension()
+    .and_then(|e| e.to_str())
+    .is_some_and(is_supported_import_image_ext)
+}
+
+fn normalize_rel_archive_path(base_dir: &str, raw_ref: &str) -> String {
+  let decoded = percent_decode_path(raw_ref.split(['?', '#']).next().unwrap_or(raw_ref));
+  let cleaned = decoded.replace('\\', "/");
+  let mut parts: Vec<&str> = Vec::new();
+  if !cleaned.starts_with('/') && !base_dir.is_empty() {
+    for seg in base_dir.split('/') {
+      if !seg.is_empty() && seg != "." {
+        parts.push(seg);
+      }
+    }
+  }
+  for seg in cleaned.trim_start_matches('/').split('/') {
+    match seg {
+      "" | "." => {}
+      ".." => {
+        parts.pop();
+      }
+      other => parts.push(other),
+    }
+  }
+  parts.join("/")
+}
+
+fn percent_decode_path(s: &str) -> String {
+  let bytes = s.as_bytes();
+  let mut out = Vec::with_capacity(bytes.len());
+  let mut i = 0usize;
+  while i < bytes.len() {
+    if bytes[i] == b'%' && i + 2 < bytes.len() {
+      let hi = (bytes[i + 1] as char).to_digit(16);
+      let lo = (bytes[i + 2] as char).to_digit(16);
+      if let (Some(h), Some(l)) = (hi, lo) {
+        out.push(((h << 4) | l) as u8);
+        i += 3;
+        continue;
+      }
+    }
+    out.push(bytes[i]);
+    i += 1;
+  }
+  String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+fn resolve_archive_asset_path(
+  page_archive_path: Option<&str>,
+  raw_ref: &str,
+  files: &HashMap<String, Vec<u8>>,
+) -> Option<String> {
+  let base_dir = page_archive_path
+    .and_then(|p| p.rsplit_once('/').map(|(d, _)| d))
+    .unwrap_or("");
+  let candidate = normalize_rel_archive_path(base_dir, raw_ref);
+  if files.contains_key(&candidate) {
+    return Some(candidate);
+  }
+  // Exact match against archive root (e.g. `assets/pic.png` referenced from nested folder).
+  let root_cand = normalize_rel_archive_path("", raw_ref);
+  if files.contains_key(&root_cand) {
+    return Some(root_cand);
+  }
+  // Case-insensitive match or Obsidian unique basename fallback.
+  let cand_lower = candidate.to_ascii_lowercase();
+  let root_lower = root_cand.to_ascii_lowercase();
+  let want_base = root_lower.rsplit('/').next().unwrap_or(&root_lower);
+  let mut basename_hit: Option<String> = None;
+  for key in files.keys() {
+    let kl = key.to_ascii_lowercase();
+    if kl == cand_lower || kl == root_lower {
+      return Some(key.clone());
+    }
+    if basename_hit.is_none() && kl.rsplit('/').next() == Some(want_base) {
+      basename_hit = Some(key.clone());
+    }
+  }
+  basename_hit
+}
+
+/// Rewrite matched local image references (`![alt](raw_ref)` and `![[raw_ref]]`)
+/// to their uploaded cloud blob URLs or local CAS URIs, skipping fenced code blocks.
+pub fn rewrite_markdown_image_refs(md: &str, replacements: &HashMap<String, String>) -> String {
+  if replacements.is_empty() {
+    return md.to_string();
+  }
+  let mut out = String::with_capacity(md.len() + 64);
+  let mut in_fence = false;
+  let mut fence_char = '`';
+  let mut fence_len = 0usize;
+
+  for (li, line) in md.split_inclusive('\n').enumerate() {
+    let _ = li;
+    let trimmed = line.trim_start();
+    if let Some((fc, fl)) = detect_fence_prefix(trimmed) {
+      if !in_fence {
+        in_fence = true;
+        fence_char = fc;
+        fence_len = fl;
+        out.push_str(line);
+        continue;
+      } else if fc == fence_char && fl >= fence_len && trimmed[fl..].trim().is_empty() {
+        in_fence = false;
+        out.push_str(line);
+        continue;
+      }
+    }
+    if in_fence {
+      out.push_str(line);
+      continue;
+    }
+
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i + 2 < bytes.len() {
+      if bytes[i] == b'!' && bytes[i + 1] == b'[' && bytes[i + 2] == b'[' {
+        if let Some(close) = line[i + 3..].find("]]") {
+          let inner = &line[i + 3..i + 3 + close];
+          let mut split = inner.splitn(2, '|');
+          let raw = split.next().unwrap_or(inner).trim();
+          let alias = split.next().map(str::trim).unwrap_or("");
+          if let Some(target_url) = replacements.get(raw) {
+            out.push_str(&line[last..i]);
+            let alt = if alias.is_empty() {
+              Path::new(raw)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("image")
+            } else {
+              alias
+            };
+            out.push_str(&format!("![{alt}]({target_url})"));
+            i += 3 + close + 2;
+            last = i;
+            continue;
+          }
+        }
+      } else if bytes[i] == b'!'
+        && bytes[i + 1] == b'['
+        && let Some(alt_end_rel) = line[i + 2..].find("](")
+      {
+        let alt = &line[i + 2..i + 2 + alt_end_rel];
+        let url_start = i + 2 + alt_end_rel + 2;
+        if let Some(url_end_rel) = find_md_link_close(&line[url_start..]) {
+          let raw_full = line[url_start..url_start + url_end_rel].trim();
+          let raw = strip_md_link_title(raw_full);
+          if let Some(target_url) = replacements.get(raw) {
+            out.push_str(&line[last..i]);
+            out.push_str(&format!("![{alt}]({target_url})"));
+            i = url_start + url_end_rel + 1;
+            last = i;
+            continue;
+          }
+        }
+      }
+      i += 1;
+    }
+    out.push_str(&line[last..]);
+  }
+  out
+}
+
+/// Parse imported Markdown into a `MicaDoc` while replacing any matched local
+/// image references with E2EE `MCEF` (`file_id` + `e2ee_file`) block metadata
+/// and stripping plaintext `url`/`src` paths.
+pub fn build_e2ee_imported_doc(
+  md: &str,
+  uploaded_e2ee: &HashMap<String, (Uuid, mica_api_types::e2ee::E2eeFileBlockMeta)>,
+) -> mica_core::MicaDoc {
+  // Convert any Obsidian `![[ref]]` matching an uploaded asset into standard
+  // `![alt](ref)` so `mica_md::parse` produces proper `"image"` blocks.
+  let mut identity_map: HashMap<String, String> = HashMap::new();
+  for k in uploaded_e2ee.keys() {
+    identity_map.insert(k.clone(), k.clone());
+  }
+  let normalized_md = rewrite_markdown_image_refs(md, &identity_map);
+  let parsed = parse_markdown(&normalized_md, &ParseOptions::default());
+  let core_blocks: Vec<mica_core::Block> = parsed
+    .blocks
+    .into_iter()
+    .map(|mut b| {
+      if b.kind == "image"
+        && let Some(obj) = b.data.as_object_mut()
+      {
+        let raw_url = obj
+          .get("url")
+          .or_else(|| obj.get("src"))
+          .and_then(serde_json::Value::as_str)
+          .map(str::to_string);
+        if let Some(ref u) = raw_url
+          && let Some((fid, meta)) = uploaded_e2ee.get(u)
+        {
+          obj.remove("url");
+          obj.remove("src");
+          obj.insert("file_id".into(), serde_json::Value::String(fid.to_string()));
+          if let Ok(meta_val) = serde_json::to_value(meta) {
+            obj.insert("e2ee_file".into(), meta_val);
+          }
+        }
+      }
+      mica_core::Block {
+        id: b.id,
+        kind: b.kind,
+        text: b.text,
+        data: b.data,
+        children: b.children,
+      }
+    })
+    .collect();
+  mica_core::MicaDoc::from_blocks(&parsed.root_block_id, &core_blocks)
 }
 
 /// Sanitize a document or workspace title into a cross-platform safe filename
@@ -530,10 +897,32 @@ fn plan_to_imported_pages(plan: &ImportPlan) -> Vec<ImportedPageSpec> {
       cursor = parent.parent;
     }
     folder_path.reverse();
+    let mut assets = Vec::new();
+    for raw_ref in extract_markdown_image_refs(&page.markdown) {
+      if let Some(arch_path) =
+        resolve_archive_asset_path(page.archive_path.as_deref(), &raw_ref, &plan.files)
+        && let Some(bytes) = plan.files.get(&arch_path)
+        && !bytes.is_empty()
+      {
+        let file_name = Path::new(&arch_path)
+          .file_name()
+          .and_then(|s| s.to_str())
+          .unwrap_or("image.png")
+          .to_string();
+        assets.push(ImportedAsset {
+          raw_ref,
+          mime_type: guess_image_mime(&arch_path).to_string(),
+          archive_path: arch_path,
+          file_name,
+          bytes: bytes.clone(),
+        });
+      }
+    }
     out.push(ImportedPageSpec {
       title: page.title.clone(),
       markdown: page.markdown.clone(),
       folder_path,
+      assets,
     });
   }
   out
@@ -631,6 +1020,8 @@ pub fn import_folder_from_disk(
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_LOCAL_BOARD_SVG_BYTES: u64 = 10 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_LOCAL_IMPORT_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn walk_markdown_dir(
@@ -661,14 +1052,14 @@ fn walk_markdown_dir(
       let ext = path.extension().and_then(|e| e.to_str());
       let is_md =
         ext.is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
-      let is_svg = ext.is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-      if !is_md && !is_svg {
+      let is_img = ext.is_some_and(is_supported_import_image_ext);
+      if !is_md && !is_img {
         continue;
       }
-      if is_svg
+      if is_img
         && path
           .metadata()
-          .is_ok_and(|m| m.len() > MAX_LOCAL_BOARD_SVG_BYTES)
+          .is_ok_and(|m| m.len() > MAX_LOCAL_IMPORT_IMAGE_BYTES)
       {
         continue;
       }
@@ -915,6 +1306,7 @@ pub fn parse_picked_file_bytes(
         },
         markdown: md,
         folder_path: Vec::new(),
+        assets: Vec::new(),
       }]);
     }
     return Err("该 SVG 不包含可编辑的 Mica 画板元数据".to_string());
@@ -927,6 +1319,7 @@ pub fn parse_picked_file_bytes(
     title,
     markdown: stripped,
     folder_path: Vec::new(),
+    assets: Vec::new(),
   }])
 }
 
@@ -1472,5 +1865,85 @@ mod tests {
     let reimported = parse_zip_archive_to_pages(&zip_bytes, false).unwrap();
     assert_eq!(reimported.len(), 1);
     assert!(reimported[0].markdown.contains("Cloud Body"));
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn import_folder_collects_relative_and_obsidian_images_and_rewrites_cleanly() {
+    let dir = std::env::temp_dir().join(format!("mica-img-import-{}", Uuid::new_v4()));
+    let assets_dir = dir.join("assets");
+    let sub_dir = dir.join("notes");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    std::fs::create_dir_all(&sub_dir).unwrap();
+
+    let fake_png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    let fake_jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 5, 6, 7, 8];
+    std::fs::write(assets_dir.join("shot.png"), &fake_png).unwrap();
+    std::fs::write(assets_dir.join("diagram.jpg"), &fake_jpg).unwrap();
+    std::fs::write(
+      sub_dir.join("guide.md"),
+      "# 安装指南\n\n![截图](../assets/shot.png)\n\n![[diagram.jpg|架构图]]\n\n```md\n![ignore](../assets/shot.png)\n```\n",
+    )
+    .unwrap();
+
+    let specs = import_folder_from_disk(&dir, true).expect("folder import with images");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(specs.len(), 1);
+    assert_eq!(specs[0].assets.len(), 2);
+    assert!(
+      specs[0]
+        .assets
+        .iter()
+        .any(|a| a.raw_ref == "../assets/shot.png" && a.bytes == fake_png)
+    );
+    assert!(
+      specs[0]
+        .assets
+        .iter()
+        .any(|a| a.raw_ref == "diagram.jpg" && a.bytes == fake_jpg)
+    );
+
+    let mut repl = HashMap::new();
+    repl.insert(
+      "../assets/shot.png".to_string(),
+      "https://mica.test/api/workspaces/1/files/a/blob/shot.png".to_string(),
+    );
+    repl.insert(
+      "diagram.jpg".to_string(),
+      "https://mica.test/api/workspaces/1/files/b/blob/diagram.jpg".to_string(),
+    );
+    let rewritten = rewrite_markdown_image_refs(&specs[0].markdown, &repl);
+    assert!(
+      rewritten.contains("![截图](https://mica.test/api/workspaces/1/files/a/blob/shot.png)")
+    );
+    assert!(
+      rewritten.contains("![架构图](https://mica.test/api/workspaces/1/files/b/blob/diagram.jpg)")
+    );
+    // Image syntax inside fenced code block MUST remain untouched!
+    assert!(rewritten.contains("![ignore](../assets/shot.png)"));
+
+    // Verify E2EE MCEF block injection strips plaintext url and writes file_id + e2ee_file.
+    let fid = Uuid::new_v4();
+    let (_, meta) = mica_client::E2eeKeyManager::encrypt_file_for_upload(
+      Uuid::new_v4(),
+      fid,
+      &fake_png,
+      "shot.png",
+      "image/png",
+    )
+    .unwrap();
+    let mut e2ee_map = HashMap::new();
+    e2ee_map.insert("../assets/shot.png".to_string(), (fid, meta));
+    let doc = build_e2ee_imported_doc(&specs[0].markdown, &e2ee_map);
+    let img_block = doc
+      .to_blocks()
+      .into_iter()
+      .find(|b| {
+        b.kind == "image"
+          && b.data.get("file_id").and_then(|v| v.as_str()) == Some(&fid.to_string())
+      })
+      .expect("E2EE image block with file_id");
+    assert!(img_block.data.get("url").is_none());
+    assert!(img_block.data.get("e2ee_file").is_some());
   }
 }

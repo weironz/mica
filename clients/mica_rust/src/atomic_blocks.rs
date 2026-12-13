@@ -30,6 +30,7 @@ pub(crate) fn render_atomic_block(
       crate::extension_renderers::block(env, at, block.id, rev_sig)
     }
     "board" => crate::block_atomic_views::render_board_block_view(env, at, block).into_element(),
+    "database" => crate::embedded_db::render_embedded_db_block_view(env, at, block).into_element(),
     "mermaid" => {
       crate::block_atomic_views::render_mermaid_block_view(env, at, block).into_element()
     }

@@ -2723,3 +2723,53 @@ fn regression_ai_weekly_summary_ollama_config_save_page_and_notifications_panel(
     .wait_for_gone("id:notifications-panel-modal", Duration::from_millis(600))
     .unwrap();
 }
+
+#[test]
+fn regression_embedded_database_block_relation_and_rollup() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // 1. Create a target task page marked `已完成` with numeric `工时: 5`.
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:page-title-input").unwrap();
+  app
+    .type_text("id:page-title-input", "接口联调任务")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  let mut paste_task = nsh_core::PasteEvent::default();
+  paste_task.text = "---\nstatus: 已完成\n工时: 5\n---\n\n任务已交付。".into();
+  app.paste("id:mica-editor-ime-sink", &paste_task).unwrap();
+  app.wait_for("任务已交付。").unwrap();
+
+  // 2. Create a milestone page referencing `接口联调任务` via `[[WikiLink]]` and embedding a `mica-db` block.
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:page-title-input").unwrap();
+  app
+    .type_text("id:page-title-input", "版本发布总览")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  let mut paste_db = nsh_core::PasteEvent::default();
+  paste_db.text = concat!(
+    "关联任务：[[接口联调任务]]\n\n",
+    "```mica-db\n{\"title\":\"里程碑视图\",\"view\":\"table\",\"source\":\"workspace\",\"rollup\":\"done_percent\"}\n```\n"
+  )
+  .into();
+  app.paste("id:mica-editor-ime-sink", &paste_db).unwrap();
+
+  // 3. Embedded database block renders live table, clickable Relation chip, and 100% Rollup badge!
+  app.wait_for("id:embedded-db-block").unwrap();
+  app.wait_for("id:embedded-db-table").unwrap();
+  app.wait_for("里程碑视图").unwrap();
+  app.wait_for("1/1 完成 (100%)").unwrap();
+
+  // 4. Switch embedded block layout to Board and Gallery cleanly.
+  app.press("id:embedded-db-mode-board").unwrap();
+  app.wait_for("id:embedded-db-board").unwrap();
+  app.press("id:embedded-db-mode-gallery").unwrap();
+  app.wait_for("id:embedded-db-gallery").unwrap();
+  app.press("id:embedded-db-mode-table").unwrap();
+  app.wait_for("id:embedded-db-table").unwrap();
+}

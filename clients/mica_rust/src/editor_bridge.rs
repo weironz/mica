@@ -1028,6 +1028,14 @@ impl MicaDocumentBridge {
         };
         self.insert_block_after_caret("code_block", &src, json!({ "language": "mica-board" }));
       }
+      "database" | "mica-db" => {
+        let src = if text.trim().is_empty() {
+          crate::embedded_db::starter_embedded_db_json()
+        } else {
+          text.to_owned()
+        };
+        self.insert_block_after_caret("code_block", &src, json!({ "language": "mica-db" }));
+      }
       "code_block" | "code" => {
         let lang = language.unwrap_or_default();
         self.insert_block_after_caret("code_block", text, json!({ "language": lang }));
@@ -1182,6 +1190,11 @@ impl MicaDocumentBridge {
         delete_slash();
         let starter = mica_board::starter_board_json(template.unwrap_or("whiteboard"));
         self.insert_custom_block("board", &starter, None);
+      }
+      "database" | "mica-db" => {
+        delete_slash();
+        let starter = crate::embedded_db::starter_embedded_db_json();
+        self.insert_custom_block("database", &starter, None);
       }
       "table" => {
         delete_slash();
@@ -2135,6 +2148,9 @@ pub fn effective_block_kind(block: &EditorBlock) -> &str {
     }
     if lang.eq_ignore_ascii_case("mica-board") || lang.eq_ignore_ascii_case("board") {
       return "board";
+    }
+    if lang.eq_ignore_ascii_case("mica-db") || lang.eq_ignore_ascii_case("database") {
+      return "database";
     }
   }
   block.kind.as_str()

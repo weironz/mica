@@ -33,7 +33,7 @@
 | --- | --- | --- | --- | --- |
 | `CAP-13-01` / `02` 全局搜索（工作区/文件夹/页面 + 云端跨工作区检索 + 表格/标签索引 + 高亮 + 键盘） | P0 | 全端 | ✅ | `search_view::tests` + `app_flows::board_and_e2e::regression_cloud_search_*` + `mica_core::search_text::tests` + `mica_client::net::tests` |
 | `CAP-13-03` 知识关系图谱（力导向布局 + 缩放/平移/跳转） | P1 | 桌面/Web | ✅ | `graph_dialog::tests` + `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` |
-| `CAP-13-04` / `05` 全局/行内/代码块 AI 与服务商配置 | P1 | 桌面/Web | 🟡 | `ai_dialog::tests` + `mica-editor::ai_block_edits_apply_atomically_and_reject_stale_snapshot` + `net::tests` + `routes::ai*`；2026-11-28 已使用真实 DeepSeek API 完成非流式（HTTP 200）与 SSE 流式（8 chunks + `[DONE]`）协议兼容实测，待生产环境配置管理员 Key 后端到端页面操作复验 |
+| `CAP-13-04` / `05` 全局/行内/代码块 AI 与服务商配置 | P1 | 桌面/Web | ✅ | `ai_dialog::tests` + `mica-editor::ai_block_edits_apply_atomically_and_reject_stale_snapshot` + `net::tests` + `routes::ai*` + 真实 DeepSeek API 非流式/SSE 实测 + 真实 Chromium `e2e/web_e2e.mjs` `[18]`（管理员 `PATCH /api/ai/settings` 配置 OpenAI SSE 服务端 → `/ai` 唤起行内流式 AI → `/ws/ai` 流式输出落入正文 → `Ctrl+Z` 原子撤销） |
 
 ---
 
@@ -44,3 +44,4 @@
 - **2026-12-13（全局 `#标签` 自动索引、侧栏标签面板与图谱按标签筛选着色）**：① 新增 `tags.rs` 融合解析 YAML Front-Matter `tags` 与正文 `#tag`（支持中英文与 `/` 嵌套标签，严格跳过代码块、行内代码、ATX 标题、URL 锚点与十六进制颜色）；② 侧栏新增可折叠 `# 标签` 面板（`sidebar-tags-section`），点击标签或页面属性面板标签芯片即可打开支持多标签交集筛选与关键字过滤的标签聚合视图（`tag-aggregate-pane`）；③ `graph_dialog.rs` 升级支持确定性按主标签着色（`graph-color-by-tag-toggle`）与顶栏 `#tag` 子图筛选（含尚未互链的带标签页面），并支持从标签聚合视图一键直达筛选后的知识图谱。
 - **2026-12-13（全局命令面板 `Ctrl+K` 与工作区级 AI 知识库问答 RAG 溯源）**：① 新增 `command_palette.rs`（`Ctrl+K` 无选区直呼 / `Ctrl+Shift+K` 全局直呼，保留正文选区时 `Ctrl+K` 插入链接），支持中英文模糊匹配页面跳转、新建页面、模板库、分屏、新窗口、数据库视图、`#标签` 聚合、知识关系图、AI 问答、主题切换、全文搜索、设置及已授权扩展命令；② 新增 `workspace_ai_qa.rs` 工作区级 AI 知识库问答（支持「整个工作区」/「当前文件夹」范围切换、本地中英文分词检索生成 `[1]` 编号来源引用与可点击跳转卡片、云端流式生成与离线/未配置本地依据回退，并对 `e2ee_v1` 加密工作区在 UI 与提交层双重硬拦截外发）；已通过 `app_flows` 与真实 Chromium `e2e/web_e2e.mjs` `[12]`/`[13]` 黑盒验证。
 - **2026-12-13（AI 问答进阶：桌面端本地 Ollama 直连与多页周报/复盘一键汇总）**：① `crates/mica-client/src/net.rs` 新增 OpenAI 兼容本地推理客户端（`local_openai_chat_completion`、`probe_local_openai_models`、`normalize_openai_v1_url`），桌面端无需登录云端即可直连本机 Ollama / LM Studio / vLLM 并自动拉取可用模型列表，配置持久化至 `localAiConfigV1`（对 `e2ee_v1` 加密工作区继续严格拦截外发）；② `workspace_ai_qa.rs` 新增自定义多页范围（`QaScope::CustomSet`）、一键「📋 生成周报」/「🔁 项目复盘」快捷汇总（由文件夹概览页 `overview-ai-summary-btn` 与 `#标签` 聚合页 `tag-ai-summary-btn` 直达）以及回复卡片「💾 存为新页面」（`ai-qa-save-turn-*`），已通过 `mica-client` / `mica_rust` 单元测试与 `app_flows` 回归验证。
+- **2026-12-13（`CAP-13-04/05` 真实浏览器流式 AI 黑盒 E2E 收口）**：在 `e2e/collab_share_and_ux.mjs` `[18]` 接入进程内回环 OpenAI SSE 测试服务端与 `POST /api/ai/models` 可达探测，完整跑通管理员 `PATCH /api/ai/settings` 配置 → `/ai` 斜杠菜单唤起 `inline-ai-dialog` → `/ws/ai` 真流式输出至 `inline-ai-output` → 插入正文 → `Ctrl+Z` 原子撤回，完成 `CAP-13-04/05` 转 ✅。

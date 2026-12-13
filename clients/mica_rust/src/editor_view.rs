@@ -2063,11 +2063,13 @@ pub fn editor_view(
                               editor_focused.set(false);
                             })
                             .on_blur(move || {
+                              title_selection.set(None);
                               if let Some(cb) = &h_blur {
                                 cb(false);
                               }
                             })
                             .on_change(move |v: &str| {
+                              title_selection.set(None);
                               if !reading_mode.get_untracked() {
                                 (h_chg.on_rename_title)(v.to_owned());
                               }
