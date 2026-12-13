@@ -541,12 +541,11 @@ impl KeyPersistence for LinuxSecretServicePersistence {
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
   use super::*;
   use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-  #[cfg(target_os = "windows")]
   #[test]
   fn windows_credential_manager_roundtrip_and_cleanup() {
     // Use an isolated per-test prefix so real user credentials are never touched.
