@@ -59,6 +59,7 @@ pub struct EditorHeaderProps {
   pub on_export_html: Rc<dyn Fn()>,
   pub on_export_word: Rc<dyn Fn()>,
   pub on_save_snapshot: Rc<dyn Fn()>,
+  pub on_save_as_template: Rc<dyn Fn()>,
   // ── 1:1 Parity Props ─────────────────────────────────────────────────────
   pub is_cloud_signed_in: Signal<bool>,
   pub sync_phase: Signal<mica_sync::SyncPhase>,

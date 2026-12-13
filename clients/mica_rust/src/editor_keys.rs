@@ -596,7 +596,12 @@ pub(crate) fn handle_editor_key(
   }
 }
 
-fn move_caret_horizontal(bridge: &MicaDocumentBridge, dir: i32, shift: bool, word: bool) {
+pub(crate) fn move_caret_horizontal(
+  bridge: &MicaDocumentBridge,
+  dir: i32,
+  shift: bool,
+  word: bool,
+) {
   let Some(sel) = bridge.selection() else {
     return;
   };

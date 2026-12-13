@@ -86,6 +86,9 @@ pub struct SidebarCallbacks {
   pub on_remove_favorite: Rc<dyn Fn(Uuid)>,
   pub on_open_in_new_tab: Rc<dyn Fn(Uuid, String)>,
   pub on_open_in_split_pane: Rc<dyn Fn(Uuid, String)>,
+  pub on_open_in_new_window: Rc<dyn Fn(Uuid, String)>,
+  pub on_save_as_template: Rc<dyn Fn(Uuid, String)>,
+  pub on_open_templates: Rc<dyn Fn(Option<Uuid>)>,
   pub on_new_child_page: Rc<dyn Fn(Uuid)>,
   pub on_new_child_folder: Rc<dyn Fn(Uuid)>,
   pub on_set_icon: Rc<dyn Fn(Uuid, Option<String>)>,
@@ -133,6 +136,9 @@ impl Default for SidebarCallbacks {
       on_remove_favorite: noop_u(),
       on_open_in_new_tab: noop_us(),
       on_open_in_split_pane: noop_us(),
+      on_open_in_new_window: noop_us(),
+      on_save_as_template: noop_us(),
+      on_open_templates: Rc::new(|_| {}),
       on_new_child_page: noop_u(),
       on_new_child_folder: noop_u(),
       on_set_icon: Rc::new(|_, _| {}),
@@ -1217,6 +1223,7 @@ fn pages_section_header(
   cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
   let cb_p = cb.clone();
+  let cb_t = cb.clone();
   let cb_f = cb;
   view()
     .h(px(28.0))
@@ -1261,6 +1268,27 @@ fn pages_section_header(
           sort_order,
           sort_menu_open,
           dark_mode,
+        ))
+        .child(crate::tooltip::with_tooltip(
+          button()
+            .test_id("open-templates-btn")
+            .accessibility_label("从模板新建页面")
+            .w(px(24.0))
+            .h(px(24.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+            .on_press(move || {
+              crate::tooltip::hide_tooltip();
+              (cb_t.on_open_templates)(None);
+            })
+            .child(
+              text("✨")
+                .text_size(px(12.0))
+                .text_color(move || palette(dark_mode.get()).text_faint),
+            ),
+          "页面模板库",
         ))
         .child(crate::tooltip::with_tooltip(
           button()
@@ -2717,7 +2745,9 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
             .map(|r| r.name)
             .unwrap_or_else(|| "新页面".to_string());
           let cb_split = ctx_in.cb.clone();
+          let cb_win = ctx_in.cb.clone();
           let fav_title_split = fav_title.clone();
+          let fav_title_win = fav_title.clone();
           panel = panel
             .child(menu_item_row(
               "ctx-favorite-open-new-tab",
@@ -2737,6 +2767,16 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
               move || {
                 context_menu.set(None);
                 (cb_split.on_open_in_split_pane)(doc_id, fav_title_split.clone());
+              },
+            ))
+            .child(menu_item_row(
+              "ctx-favorite-open-new-window",
+              "在新窗口中打开",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                (cb_win.on_open_in_new_window)(doc_id, fav_title_win.clone());
               },
             ))
             .child(menu_divider(dark_mode))
@@ -2824,7 +2864,11 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
           if !is_folder {
             let cb_tab = ctx_in.cb.clone();
             let cb_split = ctx_in.cb.clone();
+            let cb_win = ctx_in.cb.clone();
+            let cb_tpl = ctx_in.cb.clone();
             let name_split = name.clone();
+            let name_win = name.clone();
+            let name_tpl = name.clone();
             panel = panel
               .child(menu_item_row(
                 "ctx-open-new-tab",
@@ -2845,9 +2889,29 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
                   context_menu.set(None);
                   (cb_split.on_open_in_split_pane)(object_id, name_split.clone());
                 },
+              ))
+              .child(menu_item_row(
+                "ctx-open-new-window",
+                "在新窗口中打开",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_win.on_open_in_new_window)(object_id, name_win.clone());
+                },
+              ))
+              .child(menu_item_row(
+                "ctx-save-template",
+                "存为模板",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_tpl.on_save_as_template)(object_id, name_tpl.clone());
+                },
               ));
           } else {
-            let (cb_np, cb_nf) = (ctx_in.cb.clone(), ctx_in.cb.clone());
+            let (cb_np, cb_nf, cb_ntpl) = (ctx_in.cb.clone(), ctx_in.cb.clone(), ctx_in.cb.clone());
             panel = panel
               .child(menu_item_row(
                 "ctx-new-child-page",
@@ -2857,6 +2921,16 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
                 move || {
                   context_menu.set(None);
                   (cb_np.on_new_child_page)(view_id);
+                },
+              ))
+              .child(menu_item_row(
+                "ctx-new-child-from-template",
+                "从模板新建子页面…",
+                dark_mode,
+                false,
+                move || {
+                  context_menu.set(None);
+                  (cb_ntpl.on_open_templates)(Some(view_id));
                 },
               ))
               .child(menu_item_row(

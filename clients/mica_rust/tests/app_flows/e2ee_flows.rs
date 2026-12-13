@@ -413,3 +413,114 @@ fn e2ee_mobile_viewport_pairing_layout_grouped_sas_and_copy() {
   app.wait_for("482 - 917").unwrap();
   app.wait_for("id:e2ee-copy-sas-btn").unwrap();
 }
+
+#[test]
+fn e2ee_rotation_top_banner_and_missing_identity_member_hint() {
+  use std::time::Duration;
+
+  struct E2eeUxPolishHarness;
+  impl Component for E2eeUxPolishHarness {
+    type Props = ();
+    type Event = NoEvent;
+    fn view(_props: Self::Props, _scope: Scope<Self::Event>) -> impl IntoElement {
+      let origin = signal("https://cloud.mica.test".to_string());
+      let kdf = RecoveryKdfParams::fast_for_test();
+      let (req, _code, wmk) =
+        E2eeKeyManager::prepare_create_workspace("机密协作空间", true, &kdf).unwrap();
+      let ws_id = req.workspace_id;
+      let ws_sig = signal(ws_id);
+      let ws_name = signal("机密协作空间".to_string());
+      let dm = signal(false);
+
+      let e2ee = E2eeAppState::new(E2eeKeyManager::in_memory());
+      e2ee
+        .key_manager
+        .install_key("https://cloud.mica.test", ws_id, 1, wmk, false)
+        .unwrap();
+      e2ee.register_encrypted_workspace(E2eeWorkspaceUiMeta {
+        workspace_id: ws_id,
+        key_epoch: 1,
+        allow_web_unlock: true,
+        encrypted_name_b64: req.encrypted_name_b64,
+        key_info: None,
+      });
+      e2ee.e2ee_rotation_required.set(true);
+      e2ee
+        .e2ee_members
+        .set(vec![mica_api_types::e2ee::E2eeMemberKeyStatus {
+          user_id: Uuid::new_v4(),
+          display_name: "Bob 新成员".to_string(),
+          email: "bob@mica.test".to_string(),
+          role: "editor".to_string(),
+          has_identity_key: false,
+          has_current_epoch_wrap: false,
+          pk_x25519_b64: None,
+          pk_mlkem_b64: None,
+          wrapped_epoch: None,
+        }]);
+
+      let rotated_flag = signal(false);
+      let e2_rot = e2ee.clone();
+      let on_rotate: Rc<dyn Fn(Uuid, Option<Uuid>)> = Rc::new(move |_ws, _revoke| {
+        e2_rot.e2ee_rotation_required.set(false);
+        rotated_flag.set(true);
+      });
+      let hooks = mica_rust::e2ee_views::E2eeSettingsHooks {
+        state: e2ee.clone(),
+        active_origin: origin,
+        active_workspace_id: ws_sig,
+        workspace_name: ws_name,
+        on_toggle_web_unlock: Rc::new(|_, _| {}),
+        on_toggle_keychain_remember: Rc::new(|_, _| {}),
+        on_rotate_recovery: Rc::new(|_| {}),
+        on_verify_recovery: Rc::new(|_, _| {}),
+        on_lock_now: Rc::new(|_| {}),
+        on_open_pairings: Rc::new(|| {}),
+        on_refresh_members: Rc::new(|_| {}),
+        on_grant_member_wrap: Rc::new(|_, _| {}),
+        on_rotate_epoch: on_rotate.clone(),
+      };
+      view()
+        .size_full()
+        .flex_col()
+        .child(mica_rust::e2ee_views::e2ee_workspace_rotation_banner(
+          e2ee,
+          origin,
+          ws_sig,
+          dm,
+          on_rotate,
+          Rc::new(|| {}),
+        ))
+        .child(scroll().flex_1().p_4().child(
+          mica_rust::e2ee_views::e2ee_workspace_settings_section(hooks, dm),
+        ))
+    }
+  }
+
+  let mut config = EngineConfig::new(windowed_root::<E2eeUxPolishHarness>());
+  config.viewport = size(px(1080.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  // 1. Top workspace rotation banner & missing-identity guidance + copy button appear.
+  app.wait_for("id:e2ee-workspace-rotation-banner").unwrap();
+  app.wait_for("id:e2ee-missing-identity-hint").unwrap();
+  app.wait_for("id:e2ee-member-copy-invite-hint-0").unwrap();
+
+  // 2. Clicking `复制激活提醒` gives immediate feedback to the owner.
+  app.press("id:e2ee-member-copy-invite-hint-0").unwrap();
+  app
+    .wait_for(
+      "已复制加密身份激活提醒（Bob 新成员），对方登录最新版 Mica 后点击「刷新成员」即可分发密钥",
+    )
+    .unwrap();
+
+  // 3. Clicking `立即轮换至 v2` in the top banner clears the warning banner cleanly.
+  app.press("id:e2ee-banner-rotate-now-btn").unwrap();
+  app
+    .wait_for_gone(
+      "id:e2ee-workspace-rotation-banner",
+      Duration::from_millis(600),
+    )
+    .unwrap();
+}

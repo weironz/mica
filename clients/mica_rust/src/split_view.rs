@@ -113,6 +113,8 @@ pub struct SplitPaneState {
   pub title: Signal<String>,
   pub markdown: Signal<String>,
   pub edit_mode: Signal<bool>,
+  /// Phase 3: Full WYSIWYG rich block editor mode inside the right split pane.
+  pub rich_edit_mode: Signal<bool>,
   pub ratio: Signal<f32>,
   pub content_origin: Signal<(f32, f32)>,
   pub content_width: Signal<f32>,
@@ -137,6 +139,7 @@ impl SplitPaneState {
       title: signal(String::new()),
       markdown: signal(String::new()),
       edit_mode: signal(false),
+      rich_edit_mode: signal(false),
       ratio: signal(saved_ratio),
       content_origin: signal((0.0, 0.0)),
       content_width: signal(960.0),
@@ -178,6 +181,7 @@ impl SplitPaneState {
     self.sync_active_signals(&list, idx);
     self.tabs.set(list);
     self.edit_mode.set(false);
+    self.rich_edit_mode.set(false);
     self.open.set(true);
   }
 
@@ -187,6 +191,7 @@ impl SplitPaneState {
     if idx < list.len() {
       self.sync_active_signals(&list, idx);
       self.edit_mode.set(false);
+      self.rich_edit_mode.set(false);
     }
   }
 
@@ -349,7 +354,9 @@ pub struct SplitRightPaneProps {
   pub active_main_doc: Signal<Option<Uuid>>,
   pub dark_mode: Signal<bool>,
   pub vault: Rc<VaultStore>,
+  pub image_ctx: crate::image_blocks::ImageContext,
   pub on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
+  pub on_popout_window: Rc<dyn Fn(Uuid, String)>,
   pub on_save_markdown: Rc<dyn Fn(Uuid, String)>,
 }
 
@@ -434,9 +441,12 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
     active_main_doc,
     dark_mode,
     vault,
+    image_ctx,
     on_swap_to_main,
+    on_popout_window,
     on_save_markdown,
   } = props;
+  let on_save_rich = on_save_markdown.clone();
 
   view()
     .test_id("split-right-pane")
@@ -614,6 +624,52 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
             .flex_shrink_0()
             .child(tooltip::with_tooltip(
               button()
+                .test_id("split-pane-rich-toggle-btn")
+                .accessibility_label("切换右侧分屏完整富文本块编辑器")
+                .h(px(24.0))
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .items_center()
+                .justify_center()
+                .bg(move || {
+                  let p = palette(dark_mode.get());
+                  if state.rich_edit_mode.get() {
+                    p.accent_soft
+                  } else {
+                    TRANSPARENT
+                  }
+                })
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || {
+                  tooltip::hide_tooltip();
+                  let next = !state.rich_edit_mode.get_untracked();
+                  if next {
+                    state.edit_mode.set(false);
+                  }
+                  state.rich_edit_mode.set(next);
+                })
+                .child(
+                  text(move || {
+                    if state.rich_edit_mode.get() {
+                      "富文本中"
+                    } else {
+                      "富文本"
+                    }
+                  })
+                  .text_size(px(12.0))
+                  .text_color(move || {
+                    let p = palette(dark_mode.get());
+                    if state.rich_edit_mode.get() {
+                      p.accent
+                    } else {
+                      p.text_muted
+                    }
+                  }),
+                ),
+              "右侧分屏完整所见即所得富文本块编辑",
+            ))
+            .child(tooltip::with_tooltip(
+              button()
                 .test_id("split-pane-edit-toggle-btn")
                 .accessibility_label("切换右侧分屏快速编辑模式")
                 .h(px(24.0))
@@ -632,7 +688,11 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                 .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                 .on_press(move || {
                   tooltip::hide_tooltip();
-                  state.edit_mode.set(!state.edit_mode.get_untracked());
+                  let next = !state.edit_mode.get_untracked();
+                  if next {
+                    state.rich_edit_mode.set(false);
+                  }
+                  state.edit_mode.set(next);
                 })
                 .child(
                   text(move || {
@@ -654,6 +714,32 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                 ),
               "切换预览 / Markdown 快速编辑",
             ))
+            .child({
+              let pop = on_popout_window.clone();
+              tooltip::with_tooltip(
+                button()
+                  .test_id("split-pane-popout-btn")
+                  .accessibility_label("在新窗口中打开此分屏文档")
+                  .h(px(24.0))
+                  .px(px(7.0))
+                  .rounded(px(6.0))
+                  .items_center()
+                  .justify_center()
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    tooltip::hide_tooltip();
+                    if let Some(did) = state.doc_id.get_untracked() {
+                      pop(did, state.title.get_untracked());
+                    }
+                  })
+                  .child(
+                    text("↗")
+                      .text_size(px(12.5))
+                      .text_color(move || palette(dark_mode.get()).text_muted),
+                  ),
+                "在新窗口中打开",
+              )
+            })
             .child({
               let swap = on_swap_to_main.clone();
               tooltip::with_tooltip(
@@ -728,95 +814,123 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
         ),
     )
     .child(
-      // 3. Scrollable body: rich preview (interactive todo toggles) OR live Markdown quick editor
-      scroll()
-        .flex_1()
-        .min_h(px(0.0))
-        .w_full()
-        .px(px(28.0))
-        .py(px(20.0))
-        .child(dynamic(move || {
-          let dark = dark_mode.get();
-          let p = palette(dark);
-          let title = state.title.get();
-          let md = state.markdown.get();
-          if state.edit_mode.get() {
-            let save = on_save_markdown.clone();
-            return view()
-              .w_full()
-              .flex_col()
-              .gap(px(12.0))
-              .child(
+      // 3A. Phase 3 full WYSIWYG rich block editor mode (virtualized, isolated IME sink)
+      when(
+        move || state.rich_edit_mode.get(),
+        move || {
+          let save = on_save_rich.clone();
+          crate::secondary_editor::secondary_rich_editor_view(
+            crate::secondary_editor::SecondaryEditorProps {
+              id_prefix: "split-ed".to_string(),
+              doc_id: state.doc_id,
+              external_markdown: state.markdown,
+              dark_mode,
+              image_ctx: image_ctx.clone(),
+              on_markdown_change: Rc::new(move |did, next_md| {
+                state.update_active_markdown(did, next_md.clone());
+                save(did, next_md);
+              }),
+            },
+          )
+        },
+      ),
+    )
+    .child(
+      // 3B. Scrollable body: rich preview (interactive todo toggles) OR live Markdown quick editor
+      when(
+        move || !state.rich_edit_mode.get(),
+        move || {
+          let on_save_markdown = on_save_markdown.clone();
+          scroll()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .px(px(28.0))
+            .py(px(20.0))
+            .child(dynamic(move || {
+              let dark = dark_mode.get();
+              let p = palette(dark);
+              let title = state.title.get();
+              let md = state.markdown.get();
+              if state.edit_mode.get() {
+                let save = on_save_markdown.clone();
+                return view()
+                  .w_full()
+                  .flex_col()
+                  .gap(px(12.0))
+                  .child(
+                    text(if title.trim().is_empty() {
+                      "未命名".to_string()
+                    } else {
+                      title
+                    })
+                    .text_size(px(24.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text_primary),
+                  )
+                  .child(
+                    input()
+                      .test_id("split-pane-md-editor")
+                      .value(md)
+                      .placeholder("在此直接编辑 Markdown，实时保存并与主栏同步…")
+                      .multiline(true)
+                      .w_full()
+                      .min_h(px(420.0))
+                      .p(px(12.0))
+                      .rounded(px(8.0))
+                      .border_1()
+                      .border_color(p.border_normal)
+                      .bg(p.surface_raised)
+                      .text_size(px(14.0))
+                      .text_color(p.text_primary)
+                      .on_change(move |next: &str| {
+                        let next = next.to_string();
+                        if let Some(did) = state.doc_id.get_untracked() {
+                          state.update_active_markdown(did, next.clone());
+                          save(did, next);
+                        }
+                      }),
+                  )
+                  .into_element();
+              }
+
+              let blocks = parse_body(&md, ParseMode::Document);
+              let mut col = view()
+                .test_id("split-pane-preview-body")
+                .w_full()
+                .max_w(px(760.0))
+                .flex_col()
+                .gap(px(8.0))
+                .pb(px(64.0));
+
+              col = col.child(
                 text(if title.trim().is_empty() {
                   "未命名".to_string()
                 } else {
                   title
                 })
-                .text_size(px(24.0))
+                .text_size(px(26.0))
                 .font_weight(FontWeight::SEMIBOLD)
+                .pb(px(6.0))
                 .text_color(p.text_primary),
-              )
-              .child(
-                input()
-                  .test_id("split-pane-md-editor")
-                  .value(md)
-                  .placeholder("在此直接编辑 Markdown，实时保存并与主栏同步…")
-                  .multiline(true)
-                  .w_full()
-                  .min_h(px(420.0))
-                  .p(px(12.0))
-                  .rounded(px(8.0))
-                  .border_1()
-                  .border_color(p.border_normal)
-                  .bg(p.surface_raised)
-                  .text_size(px(14.0))
-                  .text_color(p.text_primary)
-                  .on_change(move |next: &str| {
-                    let next = next.to_string();
-                    if let Some(did) = state.doc_id.get_untracked() {
-                      state.update_active_markdown(did, next.clone());
-                      save(did, next);
-                    }
-                  }),
-              )
-              .into_element();
-          }
+              );
 
-          let blocks = parse_body(&md, ParseMode::Document);
-          let mut col = view()
-            .test_id("split-pane-preview-body")
-            .w_full()
-            .max_w(px(760.0))
-            .flex_col()
-            .gap(px(8.0))
-            .pb(px(64.0));
-
-          col = col.child(
-            text(if title.trim().is_empty() {
-              "未命名".to_string()
-            } else {
-              title
-            })
-            .text_size(px(26.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .pb(px(6.0))
-            .text_color(p.text_primary),
-          );
-
-          if blocks.is_empty() {
-            col = col.child(
-              text("此文档暂无正文，点击右上角「编辑」即可直接写作。")
-                .text_size(px(14.0))
-                .text_color(p.text_muted),
-            );
-          } else {
-            for (bi, b) in blocks.iter().enumerate() {
-              let save_todo = on_save_markdown.clone();
-              col = col.child(render_split_block(b, bi, dark, p, state, save_todo));
-            }
-          }
-          col.into_element()
-        })),
+              if blocks.is_empty() {
+                col = col.child(
+                  text("此文档暂无正文，点击右上角「富文本」或「编辑」即可直接写作。")
+                    .text_size(px(14.0))
+                    .text_color(p.text_muted),
+                );
+              } else {
+                for (bi, b) in blocks.iter().enumerate() {
+                  let save_todo = on_save_markdown.clone();
+                  col = col.child(render_split_block(b, bi, dark, p, state, save_todo));
+                }
+              }
+              col.into_element()
+            }))
+        },
+      ),
     )
 }
 
@@ -1116,10 +1230,13 @@ fn render_split_block(
 
 pub struct SplitHandlersCtx {
   pub state: SplitPaneState,
+  pub popout_windows: crate::popout_windows::PopoutWindowsState,
+  pub template_lib: crate::templates::TemplateLibraryState,
   pub vault: Rc<VaultStore>,
   pub bridge: Rc<MicaDocumentBridge>,
   pub docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
   pub e2ee_state: E2eeAppState,
+  pub toast_host: crate::toast::ToastHost,
   pub active_origin: Signal<String>,
   pub active_workspace_id: Signal<Uuid>,
   pub active_doc: Signal<Option<Uuid>>,
@@ -1133,16 +1250,23 @@ pub struct SplitHandlers {
   pub on_toggle_split: Rc<dyn Fn()>,
   pub on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
   pub on_save_right_md: Rc<dyn Fn(Uuid, String)>,
+  pub on_open_in_new_window: Rc<dyn Fn(Uuid, String)>,
+  pub on_save_as_template: Rc<dyn Fn(Uuid, String)>,
+  pub on_save_active_as_template: Rc<dyn Fn()>,
+  pub on_open_templates: Rc<dyn Fn(Option<Uuid>)>,
 }
 
-/// Build all Split View orchestration callbacks (open, toggle, swap, live save).
+/// Build all Split View, Popout Multi-Window, and Template Library callbacks.
 pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
   let SplitHandlersCtx {
     state,
+    popout_windows,
+    template_lib,
     vault,
     bridge,
     docs_store,
     e2ee_state,
+    toast_host,
     active_origin,
     active_workspace_id,
     active_doc,
@@ -1177,6 +1301,36 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       state.open_doc(doc_id, title, md);
     })
   };
+
+  let on_open_in_new_window: Rc<dyn Fn(Uuid, String)> = {
+    let loader = load_doc_md.clone();
+    Rc::new(move |doc_id: Uuid, title: String| {
+      let md = loader(doc_id);
+      popout_windows.open_doc(doc_id, title, md);
+    })
+  };
+
+  let on_save_as_template: Rc<dyn Fn(Uuid, String)> = {
+    let loader = load_doc_md.clone();
+    let v = vault.clone();
+    Rc::new(move |doc_id: Uuid, title: String| {
+      let md = loader(doc_id);
+      let saved = template_lib.save_current_as_template(&v, &title, &md);
+      toast_host.show(format!("已将「{}」存为页面模板", saved.name));
+    })
+  };
+
+  let on_save_active_as_template: Rc<dyn Fn()> = {
+    let save_tpl = on_save_as_template.clone();
+    Rc::new(move || {
+      if let Some(did) = active_doc.get_untracked() {
+        save_tpl(did, active_title.get_untracked());
+      }
+    })
+  };
+
+  let on_open_templates: Rc<dyn Fn(Option<Uuid>)> =
+    Rc::new(move |folder_id: Option<Uuid>| template_lib.open_gallery(folder_id));
 
   let on_toggle_split: Rc<dyn Fn()> = {
     let open_s = on_open_in_split.clone();
@@ -1220,6 +1374,8 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       if !cloud_sync::is_cloud_origin(&orig) {
         e2ee_runtime::save_local_doc_for_workspace(&v, &e2, &orig, ws_id, doc_id, &next_md, true);
       }
+      state.sync_from_main(doc_id, None, &next_md);
+      popout_windows.sync_doc_content(doc_id, None, &next_md);
       if active_doc.get_untracked() == Some(doc_id) && br.export_markdown() != next_md {
         br.load_markdown(&next_md);
       }
@@ -1231,6 +1387,10 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
     on_toggle_split,
     on_swap_to_main,
     on_save_right_md,
+    on_open_in_new_window,
+    on_save_as_template,
+    on_save_active_as_template,
+    on_open_templates,
   }
 }
 
@@ -1244,7 +1404,9 @@ pub fn render_split_container(
   active_main_doc: Signal<Option<Uuid>>,
   dark_mode: Signal<bool>,
   vault: Rc<VaultStore>,
+  image_ctx: crate::image_blocks::ImageContext,
   on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
+  on_popout_window: Rc<dyn Fn(Uuid, String)>,
   on_save_markdown: Rc<dyn Fn(Uuid, String)>,
   primary_pane: impl IntoElement,
 ) -> impl IntoElement {
@@ -1319,7 +1481,9 @@ pub fn render_split_container(
             active_main_doc,
             dark_mode,
             vault: vault.clone(),
+            image_ctx: image_ctx.clone(),
             on_swap_to_main: on_swap_to_main.clone(),
+            on_popout_window: on_popout_window.clone(),
             on_save_markdown: on_save_markdown.clone(),
           }))
       },

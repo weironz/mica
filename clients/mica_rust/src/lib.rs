@@ -69,11 +69,13 @@ pub mod overview_controls;
 mod page_title_selection;
 pub mod page_width;
 mod peer_cursors;
+pub mod popout_windows;
 pub mod preview_render;
 pub mod property_panel;
 pub mod responsive_shell;
 pub mod right_sidebar;
 pub mod search_view;
+pub mod secondary_editor;
 mod settings_cloud_ops;
 pub mod settings_view;
 pub mod share_dialog;
@@ -83,6 +85,7 @@ pub mod single_instance;
 pub mod split_view;
 pub mod startup_prefs;
 pub mod table_view;
+pub mod templates;
 pub mod text_geometry;
 pub mod toast;
 pub mod tooltip;
@@ -734,6 +737,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   let doc_save_gen = signal(0u64);
   let doc_dirty_gen = signal(0u64);
   let split_pane = split_view::SplitPaneState::new(&vault);
+  let popout_windows = popout_windows::PopoutWindowsState::new();
+  let template_lib = templates::TemplateLibraryState::new(&vault);
   extension_access::mount(
     move || {
       let server = server_url.get();
@@ -997,6 +1002,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             );
           }
           split_pane.sync_from_main(doc_id, Some(&active_title.get_untracked()), &md);
+          popout_windows.sync_doc_content(doc_id, Some(&active_title.get_untracked()), &md);
           let next_bl = compute_backlinks_for(
             &tree_s.borrow(),
             &docs_s.borrow(),
@@ -1389,10 +1395,13 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   };
   let split_handlers = split_view::build_split_handlers(split_view::SplitHandlersCtx {
     state: split_pane,
+    popout_windows,
+    template_lib,
     vault: vault.clone(),
     bridge: bridge.clone(),
     docs_store: docs_store.clone(),
     e2ee_state: e2ee_state.clone(),
+    toast_host,
     active_origin,
     active_workspace_id,
     active_doc,
@@ -1939,6 +1948,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           active_title.set(next_name.clone());
         }
         split_pane.sync_title(row.object_id, &next_name);
+        popout_windows.sync_title(row.object_id, &next_name);
         let mut tabs = open_tabs.get_untracked();
         for tab in &mut tabs {
           if tab.doc_id == row.object_id {
@@ -1964,6 +1974,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         return;
       }
       split_pane.close_if_doc(vid);
+      popout_windows.close_doc(vid);
       reload(true);
       cs.spawn_cloud_op("云端移入回收站", move |c| async move {
         c.delete_view(cur_ws, vid).await
@@ -2608,6 +2619,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_remove_favorite,
     on_open_in_new_tab: on_open_in_new_tab.clone(),
     on_open_in_split_pane: split_handlers.on_open_in_split.clone(),
+    on_open_in_new_window: split_handlers.on_open_in_new_window.clone(),
+    on_save_as_template: split_handlers.on_save_as_template.clone(),
+    on_open_templates: split_handlers.on_open_templates.clone(),
     on_new_child_page: {
       let create = create_page_in_parent.clone();
       let tree_ref = tree.clone();
@@ -2882,6 +2896,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_export_markdown: on_export_markdown.clone(),
     on_export_html: on_export_html.clone(),
     on_save_snapshot: on_save_snapshot.clone(),
+    on_save_as_template: split_handlers.on_save_active_as_template.clone(),
     on_share: {
       let cc = cloud_connector.clone();
       let e2_share = e2ee_state_for_share.clone();
@@ -3301,6 +3316,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
   );
   let e2ee_on_unlock_recovery = e2ee_callbacks.on_unlock_recovery.clone();
   let e2ee_on_start_pairing = e2ee_callbacks.on_start_pairing.clone();
+  let e2ee_on_rotate_epoch = e2ee_callbacks.settings_hooks.on_rotate_epoch.clone();
+  let e2ee_state_for_rot_banner = e2ee_state.clone();
 
   let ws_settings_state = WorkspaceSettingsState {
     open: workspace_settings_open,
@@ -3541,6 +3558,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let on_nav_forward = on_nav_forward.clone();
       let sel_for_tabs = sel_for_tabs.clone();
       let close_tab_ui = close_tab_ui.clone();
+      let on_split_tab = split_handlers.on_open_in_split.clone();
+      let on_win_tab = split_handlers.on_open_in_new_window.clone();
       move || {
         app_chrome::render_top_bar(TopBarProps {
           dark_mode,
@@ -3565,7 +3584,8 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           on_select_tab: sel_for_tabs.clone(),
           on_close_tab: close_tab_ui.clone(),
           split_pane,
-          on_open_in_split: split_handlers.on_open_in_split.clone(),
+          on_open_in_split: on_split_tab.clone(),
+          on_open_in_new_window: on_win_tab.clone(),
         })
       }
     }))
@@ -3645,13 +3665,23 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                 )
               },
             ))
+            .child(e2ee_views::e2ee_workspace_rotation_banner(
+              e2ee_state_for_rot_banner,
+              active_origin,
+              active_workspace_id,
+              dark_mode,
+              e2ee_on_rotate_epoch,
+              Rc::new(move || workspace_settings_open.set(true)),
+            ))
             .child(split_view::render_split_container(
               split_pane,
               is_narrow,
               active_doc,
               dark_mode,
               vault.clone(),
+              image_ctx.clone(),
               split_handlers.on_swap_to_main.clone(),
+              split_handlers.on_open_in_new_window.clone(),
               split_handlers.on_save_right_md.clone(),
               view()
                 .flex_1()
@@ -3667,35 +3697,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
                       && (is_narrow.get() || !sidebar_open.get())
                       && (active_mode.get() != MODE_DOC || active_doc.get().is_none())
                   },
-                  move || {
-                    view()
-                      .absolute()
-                      .top(px(8.0))
-                      .left(px(10.0))
-                      .z_index(12)
-                      .child(tooltip::with_tooltip(
-                        nsh_base::button()
-                          .test_id("toggle-sidebar-btn")
-                          .accessibility_label("展开侧边栏")
-                          .w(px(30.0))
-                          .h(px(30.0))
-                          .items_center()
-                          .justify_center()
-                          .rounded(px(6.0))
-                          .bg(move || palette(dark_mode.get()).surface_overlay)
-                          .border_1()
-                          .border_color(move || palette(dark_mode.get()).border_subtle)
-                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                          .on_press(move || {
-                            tooltip::hide_tooltip();
-                            sidebar_open.set(!sidebar_open.get_untracked());
-                          })
-                          .child(dynamic(move || {
-                            mica_icons::sidebar_toggle(palette(dark_mode.get()).text_muted_hex)
-                          })),
-                        "展开侧边栏",
-                      ))
-                  },
+                  move || app_chrome::render_web_sidebar_toggle(sidebar_open, dark_mode),
                 ))
                 .child(when(
                   {
@@ -3925,7 +3927,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       allow_local,
       dark_mode,
       vault,
-      tree,
+      tree: tree.clone(),
       docs_store,
       bridge,
       cloud_connector,
@@ -3966,6 +3968,32 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       e2ee_fast_kdf,
       on_commit_create_e2ee: e2ee_callbacks.on_commit_create,
       on_approve_e2ee_pairing: e2ee_callbacks.on_approve_pairing,
+      template_lib,
+      popout_windows,
+      image_ctx,
+      on_create_from_template: {
+        let create = create_page_in_parent.clone();
+        let tree_t = tree;
+        Rc::new(move |title: String, md: String, folder_id: Option<Uuid>| {
+          let p = folder_id.map_or(
+            tree_dnd::CreatePlacement {
+              parent_id: None,
+              after_view_id: None,
+            },
+            |fid| {
+              tree_dnd::placement_in_folder(
+                &tree_t.borrow().all_live_rows(),
+                fid,
+                focused_nav_id.get_untracked(),
+                root_focused.get_untracked(),
+                active_doc.get_untracked(),
+              )
+            },
+          );
+          create(p, title, md, false);
+        })
+      },
+      on_save_secondary_md: split_handlers.on_save_right_md.clone(),
     },
   )
 }

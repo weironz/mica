@@ -1712,6 +1712,26 @@ pub fn e2ee_workspace_settings_section(
           .text_color(p.text_muted),
       );
     } else {
+      let missing_identity_count = members_list.iter().filter(|m| !m.has_identity_key).count();
+      if missing_identity_count > 0 {
+        member_card = member_card.child(
+          view()
+            .test_id("e2ee-missing-identity-hint")
+            .w_full()
+            .p(px(8.0))
+            .rounded(px(6.0))
+            .bg(p.surface_sunken)
+            .border_1()
+            .border_color(p.border_normal)
+            .child(
+              text(format!(
+                "提示：有 {missing_identity_count} 位成员尚未注册混合后量子身份公钥，暂无法分发密钥包裹。请点击右侧「复制激活提醒」通知对方打开最新版 Mica 登录一次，再点击「刷新成员」。"
+              ))
+              .text_size(px(11.0))
+              .text_color(p.text_muted),
+            ),
+        );
+      }
       for (idx, m) in members_list.iter().enumerate() {
         let m_grant = m.clone();
         let grant_cb = on_grant_m.clone();
@@ -1723,7 +1743,7 @@ pub fn e2ee_workspace_settings_section(
         } else if m.has_identity_key {
           "待分发密钥包裹".to_string()
         } else {
-          "未上传身份公钥".to_string()
+          "尚未登录激活加密身份（无公钥）".to_string()
         };
         let mut row = view()
           .w_full()
@@ -1748,10 +1768,48 @@ pub fn e2ee_workspace_settings_section(
               .child(
                 text(format!("{} · {status_label}", m.email))
                   .text_size(px(11.0))
-                  .text_color(p.text_muted),
+                  .text_color(if !m.has_identity_key {
+                    p.accent
+                  } else {
+                    p.text_muted
+                  }),
               ),
           );
         let mut acts = view().flex_row().items_center().gap(px(4.0));
+        if !m.has_identity_key {
+          let hint_txt = format_member_identity_activation_hint(
+            &ws_name_cur,
+            &m.display_name,
+            &m.email,
+          );
+          let st_fb = hooks.state.clone();
+          let target_name = m.display_name.clone();
+          acts = acts.child(
+            button()
+              .test_id(&format!("e2ee-member-copy-invite-hint-{idx}"))
+              .px_2()
+              .h(px(24.0))
+              .items_center()
+              .justify_center()
+              .rounded(px(5.0))
+              .border_1()
+              .border_color(p.accent)
+              .bg(p.surface_base)
+              .on_press(move || {
+                let txt = hint_txt.clone();
+                let name = target_name.clone();
+                let st = st_fb.clone();
+                st.settings_feedback.set(Some((
+                  format!("已复制加密身份激活提醒（{name}），对方登录最新版 Mica 后点击「刷新成员」即可分发密钥"),
+                  false,
+                )));
+                spawn(async move {
+                  let _ = set_clipboard_text(&txt).await;
+                });
+              })
+              .child(text("复制激活提醒").text_size(px(11.0)).text_color(p.accent)),
+          );
+        }
         if m.has_identity_key && !m.has_current_epoch_wrap && !member_busy {
           acts = acts.child(
             button()
@@ -1813,6 +1871,149 @@ pub fn e2ee_workspace_settings_section(
 
     col
   }))
+}
+
+/// Format a ready-to-send Chinese reminder prompting a collaborator without a
+/// registered `X25519 + ML-KEM-768` identity bundle to open Mica once so the
+/// owner can distribute their per-member wrapped workspace key.
+pub fn format_member_identity_activation_hint(
+  workspace_name: &str,
+  display_name: &str,
+  email: &str,
+) -> String {
+  let ws = if workspace_name.trim().is_empty() {
+    "端到端加密工作区"
+  } else {
+    workspace_name.trim()
+  };
+  let who = if display_name.trim().is_empty() {
+    email.trim()
+  } else {
+    display_name.trim()
+  };
+  format!(
+    "你好 {who}，已邀请你加入端到端加密工作区「{ws}」。请先打开最新版 Mica 并登录你的账号（{email}），客户端会自动生成并上传你的混合后量子身份公钥；完成后告诉我，我将为你分发加密密钥，届时你无需恢复码即可自动解锁。"
+  )
+}
+
+/// Top-of-workspace warning banner rendered when an unlocked `e2ee_v1` workspace
+/// has `e2ee_rotation_required = true` (e.g. after a member leaves or is removed).
+pub fn e2ee_workspace_rotation_banner(
+  e2ee_state: E2eeAppState,
+  active_origin: Signal<String>,
+  active_workspace_id: Signal<Uuid>,
+  dark_mode: Signal<bool>,
+  on_rotate_now: Rc<dyn Fn(Uuid, Option<Uuid>)>,
+  on_open_workspace_settings: Rc<dyn Fn()>,
+) -> impl IntoElement {
+  when(
+    {
+      let e2 = e2ee_state.clone();
+      move || {
+        let _ = e2.unlock_rev.get();
+        let orig = active_origin.get();
+        let ws_id = active_workspace_id.get();
+        e2.e2ee_rotation_required.get()
+          && e2.is_workspace_encrypted(ws_id)
+          && !e2.is_workspace_locked(&orig, ws_id)
+      }
+    },
+    move || {
+      let e2_inner = e2ee_state.clone();
+      let on_rot = on_rotate_now.clone();
+      let on_set = on_open_workspace_settings.clone();
+      view()
+        .test_id("e2ee-workspace-rotation-banner")
+        .w_full()
+        .px(px(14.0))
+        .py(px(8.0))
+        .border_b_1()
+        .border_color(move || palette(dark_mode.get()).danger)
+        .bg(move || palette(dark_mode.get()).surface_sunken)
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(dynamic(move || {
+          let p = palette(dark_mode.get());
+          let ws_id = active_workspace_id.get();
+          let cur_epoch = e2_inner
+            .workspace_meta(ws_id)
+            .map(|m| m.key_epoch)
+            .unwrap_or(1);
+          let busy = e2_inner.member_action_busy.get();
+          let rot_cb = on_rot.clone();
+          let set_cb = on_set.clone();
+          view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+              text(format!(
+                "⚠ 检测到加密工作区成员变动，建议立即轮换主密钥（Epoch v{cur_epoch} → v{}），防止旧密钥继续解密新内容。",
+                cur_epoch + 1
+              ))
+              .flex_1()
+              .min_w(px(0.0))
+              .text_size(px(12.0))
+              .font_weight(FontWeight::MEDIUM)
+              .text_color(p.danger),
+            )
+            .child(
+              view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .flex_shrink_0()
+                .child(
+                  button()
+                    .test_id("e2ee-banner-open-settings-btn")
+                    .px(px(10.0))
+                    .h(px(26.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(p.border_normal)
+                    .bg(p.surface_base)
+                    .on_press(move || set_cb())
+                    .child(
+                      text("查看成员密钥")
+                        .text_size(px(11.5))
+                        .text_color(p.text_primary),
+                    ),
+                )
+                .child(
+                  button()
+                    .test_id("e2ee-banner-rotate-now-btn")
+                    .px(px(10.0))
+                    .h(px(26.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .bg(p.danger)
+                    .on_press(move || {
+                      if !busy {
+                        rot_cb(ws_id, None);
+                      }
+                    })
+                    .child(
+                      text(if busy {
+                        "轮换中…".to_string()
+                      } else {
+                        format!("立即轮换至 v{}", cur_epoch + 1)
+                      })
+                      .text_size(px(11.5))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(p.on_primary),
+                    ),
+                ),
+            )
+        }))
+    },
+  )
 }
 
 /// Group a 6-digit SAS code as `"123 - 456"` for clear phone-to-desktop comparison.

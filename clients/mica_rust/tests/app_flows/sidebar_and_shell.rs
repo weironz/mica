@@ -2476,7 +2476,11 @@ fn regression_split_view_open_toggle_swap_and_close() {
   app.wait_for("id:split-view-divider").unwrap();
   app.wait_for("id:split-pane-same-doc-badge").unwrap();
 
-  // 2. Toggle quick-edit mode inside right pane and back to preview.
+  // 2. Toggle Phase 3 full WYSIWYG rich block editor inside right pane, then quick-edit, then back to preview.
+  app.press("id:split-pane-rich-toggle-btn").unwrap();
+  app.wait_for("id:split-ed-root").unwrap();
+  app.wait_for("id:split-ed-toolbar").unwrap();
+  app.wait_for("id:split-ed-ime-sink").unwrap();
   app.press("id:split-pane-edit-toggle-btn").unwrap();
   app.wait_for("id:split-pane-md-editor").unwrap();
   app.press("id:split-pane-edit-toggle-btn").unwrap();
@@ -2488,6 +2492,7 @@ fn regression_split_view_open_toggle_swap_and_close() {
   // Right pane still open with tab 0; right-click top tab 0 -> `在右侧分屏打开` appends tab 1 in right pane.
   app.right_click("id:doc-tab-0").unwrap();
   app.wait_for("id:doc-tab-ctx-menu").unwrap();
+  app.wait_for("id:doc-tab-ctx-new-window").unwrap();
   app.press("id:doc-tab-ctx-split").unwrap();
   app.wait_for("id:split-tab-1").unwrap();
 
@@ -2509,4 +2514,49 @@ fn regression_split_view_open_toggle_swap_and_close() {
   app
     .wait_for_gone("id:split-right-pane", Duration::from_millis(600))
     .unwrap();
+}
+
+#[test]
+fn regression_page_templates_gallery_apply_save_custom_and_multi_window_menu() {
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:open-templates-btn").unwrap();
+
+  // 1. Open template gallery, verify built-in `会议纪要`, and apply it to create a page.
+  app.press("id:open-templates-btn").unwrap();
+  app.wait_for("id:template-picker-modal").unwrap();
+  app.wait_for("会议纪要").unwrap();
+  app.press("id:template-apply-btn").unwrap();
+  app
+    .wait_for_gone("id:template-picker-modal", Duration::from_millis(600))
+    .unwrap();
+  app.wait_for("行动项（Action Items）").unwrap();
+
+  // 2. Save active page as a custom template via page `⋯` menu, then verify & delete it in gallery.
+  app.press("id:ed-more").unwrap();
+  app.wait_for("id:page-menu-save-template").unwrap();
+  app.press("id:page-menu-save-template").unwrap();
+  app.wait_for("已将「会议纪要」存为页面模板").unwrap();
+
+  app.press("id:open-templates-btn").unwrap();
+  app.wait_for("id:template-picker-modal").unwrap();
+  app.wait_for("id:template-delete-0").unwrap();
+  app.press("id:template-delete-0").unwrap();
+  app
+    .wait_for_gone("id:template-delete-0", Duration::from_millis(600))
+    .unwrap();
+  app.press("id:template-picker-close-btn").unwrap();
+  app
+    .wait_for_gone("id:template-picker-modal", Duration::from_millis(600))
+    .unwrap();
+
+  // 3. Multi-window host is mounted and top-tab right-click exposes `在新窗口中打开`.
+  app.right_click("id:doc-tab-0").unwrap();
+  app.wait_for("id:doc-tab-ctx-new-window").unwrap();
+  app.press("id:doc-tab-ctx-new-window").unwrap();
+  app.settle();
 }

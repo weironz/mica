@@ -246,6 +246,11 @@ pub(crate) struct AppOverlaysProps {
     ),
   >,
   pub on_approve_e2ee_pairing: Rc<dyn Fn(mica_api_types::e2ee::PairingRecord)>,
+  pub template_lib: crate::templates::TemplateLibraryState,
+  pub popout_windows: crate::popout_windows::PopoutWindowsState,
+  pub image_ctx: crate::image_blocks::ImageContext,
+  pub on_create_from_template: Rc<dyn Fn(String, String, Option<Uuid>)>,
+  pub on_save_secondary_md: Rc<dyn Fn(Uuid, String)>,
 }
 
 /// Attach all root popovers, modals, and floating feedback layers directly to
@@ -454,7 +459,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       let cs_s = p.cloud_session.clone();
       let origin_sig = p.active_origin;
       let signed_in_sig = p.is_cloud_signed_in;
-      let od = p.on_select_doc;
+      let od = p.on_select_doc.clone();
       let od_new = p.on_open_in_new_tab;
       let sw = p.on_switch_workspace;
       move || {
@@ -671,6 +676,20 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       let br_m = p.bridge;
       move || app_chrome::render_embedded_board_modal(embedded_board_edit, br_m.clone(), dark_mode)
     }))
+    // 11B. Page Template Library modal & Native Multi-Window Document Host
+    .child(crate::templates::template_picker_modal(
+      p.template_lib,
+      p.vault.clone(),
+      dark_mode,
+      p.on_create_from_template,
+    ))
+    .child(crate::popout_windows::render_popout_windows_host(
+      p.popout_windows,
+      dark_mode,
+      p.image_ctx,
+      p.on_select_doc,
+      p.on_save_secondary_md,
+    ))
     // 12. Global dark-pill hover tooltip, unified toast, and zoom badge overlays
     .child(tooltip::tooltip_overlay(p.tooltip_host, dark_mode))
     .child(toast::toast_overlay(p.toast_host, dark_mode))

@@ -63,6 +63,7 @@ pub(crate) struct TopBarProps {
   pub(crate) on_close_tab: Rc<dyn Fn(usize)>,
   pub(crate) split_pane: SplitPaneState,
   pub(crate) on_open_in_split: Rc<dyn Fn(Uuid, String)>,
+  pub(crate) on_open_in_new_window: Rc<dyn Fn(Uuid, String)>,
 }
 
 /// 1. Unified 34px frameless top bar (`TitleBarStyle::Hidden` + `window_drag`).
@@ -91,10 +92,12 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
     on_close_tab,
     split_pane,
     on_open_in_split,
+    on_open_in_new_window,
   } = props;
 
   let tab_ctx_menu: Signal<Option<(usize, Uuid, String, f32)>> = signal(None);
   let on_split_for_menu = on_open_in_split.clone();
+  let on_win_for_menu = on_open_in_new_window;
   let on_close_for_menu = on_close_tab.clone();
 
   view()
@@ -451,6 +454,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
           move || {
             let split_a = on_split_for_menu.clone();
             let split_b = on_split_for_menu.clone();
+            let win_a = on_win_for_menu.clone();
             let close_a = on_close_for_menu.clone();
             let close_b = on_close_for_menu.clone();
             overlay().child(dynamic(move || {
@@ -462,10 +466,12 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
               let left_x = page_x.max(12.0);
               let s1 = split_a.clone();
               let s2 = split_b.clone();
+              let w1 = win_a.clone();
               let c1 = close_a.clone();
               let c2 = close_b.clone();
               let t1 = title.clone();
-              let t2 = title;
+              let t2 = title.clone();
+              let t3 = title;
 
               let mut panel = view()
                 .test_id("doc-tab-ctx-menu")
@@ -497,6 +503,26 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                     })
                     .child(
                       text("◫ 在右侧分屏打开")
+                        .text_size(px(12.5))
+                        .text_color(p.text_primary),
+                    ),
+                )
+                .child(
+                  button()
+                    .test_id("doc-tab-ctx-new-window")
+                    .w_full()
+                    .h(px(30.0))
+                    .px_2()
+                    .rounded(px(6.0))
+                    .items_center()
+                    .justify_start()
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                    .on_press(move || {
+                      tab_ctx_menu.set(None);
+                      w1(did, t3.clone());
+                    })
+                    .child(
+                      text("↗ 在新窗口中打开")
                         .text_size(px(12.5))
                         .text_color(p.text_primary),
                     ),
@@ -962,4 +988,38 @@ pub(crate) fn render_embedded_board_modal(
       })),
     ))
     .into_element()
+}
+
+/// Floating top-left sidebar toggle shown on Web / narrow viewports when no doc header owns it.
+pub(crate) fn render_web_sidebar_toggle(
+  sidebar_open: Signal<bool>,
+  dark_mode: Signal<bool>,
+) -> impl IntoElement {
+  view()
+    .absolute()
+    .top(px(8.0))
+    .left(px(10.0))
+    .z_index(12)
+    .child(tooltip::with_tooltip(
+      button()
+        .test_id("toggle-sidebar-btn")
+        .accessibility_label("展开侧边栏")
+        .w(px(30.0))
+        .h(px(30.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .bg(move || palette(dark_mode.get()).surface_overlay)
+        .border_1()
+        .border_color(move || palette(dark_mode.get()).border_subtle)
+        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+        .on_press(move || {
+          tooltip::hide_tooltip();
+          sidebar_open.set(!sidebar_open.get_untracked());
+        })
+        .child(dynamic(move || {
+          mica_icons::sidebar_toggle(palette(dark_mode.get()).text_muted_hex)
+        })),
+      "展开侧边栏",
+    ))
 }

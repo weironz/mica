@@ -1058,6 +1058,24 @@ impl CloudSessionHandles {
             }
           }
         }
+        // Proactively refresh member status & `e2ee_rotation_required` for the active
+        // unlocked `e2ee_v1` workspace so the top rotation warning banner appears immediately.
+        let cur_ws = h.active_workspace_id.get_untracked();
+        if h.active_origin.get_untracked() == cache_origin
+          && h.e2ee_state.is_workspace_encrypted(cur_ws)
+          && !h.e2ee_state.is_workspace_locked(&cache_origin, cur_ws)
+          && let Ok((resp, _)) = with_auto_refresh(&mut conn, move |c| async move {
+            c.list_e2ee_members(cur_ws).await
+          })
+          .await
+          && shared_conn.borrow().claims().is_current(&claim)
+          && h.active_workspace_id.get_untracked() == cur_ws
+        {
+          h.e2ee_state.e2ee_members.set(resp.members);
+          h.e2ee_state
+            .e2ee_rotation_required
+            .set(resp.rotation_required);
+        }
       });
     });
   }

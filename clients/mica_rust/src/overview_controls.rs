@@ -365,6 +365,20 @@ pub fn overview_item_menu_overlay(
             },
           ))
           .child(ov_menu_item(
+            "ov-ctx-new-from-template",
+            "从模板新建子页面…",
+            false,
+            dark_mode,
+            p,
+            {
+              let cb = cb_outer.clone();
+              move || {
+                menu_state.set(None);
+                (cb.on_open_templates)(Some(vid));
+              }
+            },
+          ))
+          .child(ov_menu_item(
             "ov-ctx-new-folder",
             "新建子文件夹",
             false,
@@ -528,6 +542,36 @@ pub fn overview_item_menu_overlay(
               move || {
                 menu_state.set(None);
                 (cb.on_open_in_split_pane)(oid, name_c.clone());
+              }
+            },
+          ))
+          .child(ov_menu_item(
+            "ov-ctx-open-new-window",
+            "在新窗口中打开",
+            false,
+            dark_mode,
+            p,
+            {
+              let cb = cb_outer.clone();
+              let name_c = name.clone();
+              move || {
+                menu_state.set(None);
+                (cb.on_open_in_new_window)(oid, name_c.clone());
+              }
+            },
+          ))
+          .child(ov_menu_item(
+            "ov-ctx-save-template",
+            "存为模板",
+            false,
+            dark_mode,
+            p,
+            {
+              let cb = cb_outer.clone();
+              let name_c = name.clone();
+              move || {
+                menu_state.set(None);
+                (cb.on_save_as_template)(oid, name_c.clone());
               }
             },
           ))

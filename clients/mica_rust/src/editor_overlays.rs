@@ -190,6 +190,7 @@ pub(crate) fn page_more_menu_view(
   let on_import = header.on_import_markdown_picker.clone();
   let on_ver = header.on_open_version_history.clone();
   let on_snap = header.on_save_snapshot.clone();
+  let on_save_tpl = header.on_save_as_template.clone();
   let on_trash = header.on_trash_page.clone();
   let page_link_view_id = header.page_link_view_id;
   let ws_name_sig = header.workspace_name;
@@ -407,6 +408,15 @@ pub(crate) fn page_more_menu_view(
           dark_mode,
           move || {
             on_snap();
+            page_menu_open.set(false);
+          },
+        ))
+        .child(menu_row(
+          "page-menu-save-template",
+          "存为页面模板",
+          dark_mode,
+          move || {
+            on_save_tpl();
             page_menu_open.set(false);
           },
         ))
