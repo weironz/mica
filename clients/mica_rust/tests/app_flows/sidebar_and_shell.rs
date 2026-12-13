@@ -2524,10 +2524,13 @@ fn regression_page_templates_gallery_apply_save_custom_and_multi_window_menu() {
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
   let mut app = Headless::start(config).unwrap();
-  app.wait_for("id:open-templates-btn").unwrap();
+  app.wait_for("id:app-menu-btn").unwrap();
 
-  // 1. Open template gallery, verify built-in `会议纪要`, and apply it to create a page.
-  app.press("id:open-templates-btn").unwrap();
+  // 1. Open template gallery from Application Menu (`文件 -> 从模板新建页面…`),
+  //    verify built-in `会议纪要`, and apply it to create a page.
+  app.press("id:app-menu-btn").unwrap();
+  app.wait_for("id:app-menu-templates").unwrap();
+  app.press("id:app-menu-templates").unwrap();
   app.wait_for("id:template-picker-modal").unwrap();
   app.wait_for("会议纪要").unwrap();
   app.press("id:template-apply-btn").unwrap();
@@ -2536,13 +2539,16 @@ fn regression_page_templates_gallery_apply_save_custom_and_multi_window_menu() {
     .unwrap();
   app.wait_for("行动项（Action Items）").unwrap();
 
-  // 2. Save active page as a custom template via page `⋯` menu, then verify & delete it in gallery.
+  // 2. Save active page as a custom template via page `⋯` menu, then verify & delete it
+  //    opening the gallery via the Account Menu (`页面模板库`).
   app.press("id:ed-more").unwrap();
   app.wait_for("id:page-menu-save-template").unwrap();
   app.press("id:page-menu-save-template").unwrap();
   app.wait_for("已将「会议纪要」存为页面模板").unwrap();
 
-  app.press("id:open-templates-btn").unwrap();
+  app.press("id:account-menu-btn").unwrap();
+  app.wait_for("id:account-menu-templates-btn").unwrap();
+  app.press("id:account-menu-templates-btn").unwrap();
   app.wait_for("id:template-picker-modal").unwrap();
   app.wait_for("id:template-delete-0").unwrap();
   app.press("id:template-delete-0").unwrap();
@@ -2707,9 +2713,12 @@ fn regression_ai_weekly_summary_ollama_config_save_page_and_notifications_panel(
     .wait_for_gone("id:workspace-ai-qa-modal", Duration::from_millis(600))
     .unwrap();
 
-  // 4. Open Collaboration Notifications & Workspace Activity modal from sidebar bell.
-  app.wait_for("id:notifications-bell-btn").unwrap();
-  app.press("id:notifications-bell-btn").unwrap();
+  // 4. Open Collaboration Notifications & Workspace Activity modal from Application Menu (`视图`).
+  app.press("id:app-menu-btn").unwrap();
+  app.wait_for("id:app-menu-group-view").unwrap();
+  app.press("id:app-menu-group-view").unwrap();
+  app.wait_for("id:app-menu-notifications").unwrap();
+  app.press("id:app-menu-notifications").unwrap();
   app.wait_for("id:notifications-panel-modal").unwrap();
   app.wait_for("id:notif-tab-inbox").unwrap();
   app.wait_for("id:notif-tab-activity").unwrap();

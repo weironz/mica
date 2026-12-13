@@ -1597,6 +1597,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     on_open_doc: on_select_doc.clone(),
     on_save_doc_md: split_handlers.on_save_right_md.clone(),
   });
+  provide_context(templates::OpenTemplatesAction(
+    split_handlers.on_open_templates.clone(),
+  ));
   let comments_ctl = comments::CommentsController::new(cloud_session.clone());
 
   {

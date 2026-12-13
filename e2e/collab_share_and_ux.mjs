@@ -294,7 +294,8 @@ async function verifyMentionNotificationsAndActivity(browser, opts, aliceHeaders
     try {
       const page = await ctx.newPage();
       await signInOnPage(page, opts.base, opts.email, opts.password);
-      await page.getByTestId('notifications-bell-btn').click();
+      await page.getByTestId('account-menu-btn').click();
+      await page.getByTestId('account-menu-notifications-btn').click();
       await expect(page.getByTestId('notifications-panel-modal')).toBeVisible({ timeout: 10000 });
       await page.getByTestId('notif-tab-activity').click();
       await page.getByTestId('notif-close-btn').click();
@@ -405,7 +406,8 @@ async function verifyMentionNotificationsAndActivity(browser, opts, aliceHeaders
     }
 
     await expect(badge).toBeVisible({ timeout: 15000 });
-    await page.getByTestId('notifications-bell-btn').click();
+    await page.getByTestId('account-menu-btn').click();
+    await page.getByTestId('account-menu-notifications-btn').click();
     await expect(page.getByTestId('notifications-panel-modal')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('notif-item-0')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('notif-item-0')).toContainText(String(stamp));

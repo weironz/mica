@@ -21,6 +21,11 @@ use crate::mica_theme::palette;
 
 pub const USER_TEMPLATES_PREF_KEY: &str = "userPageTemplatesV1";
 
+/// Ambient callback to open the Page Template Library modal from menus without
+/// prop-drilling through `AppMenuCallbacks` or `AccountMenuState`.
+#[derive(Clone)]
+pub struct OpenTemplatesAction(pub Rc<dyn Fn(Option<Uuid>)>);
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageTemplate {
   pub id: String,

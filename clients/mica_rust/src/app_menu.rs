@@ -258,6 +258,24 @@ fn file_submenu(
       dark_mode,
       cb.on_new_page,
     ))
+    .child(dynamic(move || {
+      if let Some(crate::templates::OpenTemplatesAction(on_tpl)) =
+        use_context::<crate::templates::OpenTemplatesAction>()
+      {
+        menu_action_row(
+          "app-menu-templates",
+          "从模板新建页面…",
+          None,
+          None,
+          open,
+          dark_mode,
+          Rc::new(move || on_tpl(None)),
+        )
+        .into_element()
+      } else {
+        view().into_element()
+      }
+    }))
     .child(menu_action_row(
       "app-menu-new-tab",
       "新建标签页",
@@ -352,6 +370,26 @@ fn view_submenu(
           open,
           dark_mode,
           Rc::new(move || reading_mode.update(|locked| *locked = !*locked)),
+        )
+        .into_element()
+      } else {
+        view().into_element()
+      }
+    }))
+    .child(dynamic(move || {
+      if let Some(ctl) = use_context::<crate::notifications_panel::NotificationsController>() {
+        let ctl_press = ctl.clone();
+        menu_action_row(
+          "app-menu-notifications",
+          "协作通知与动态",
+          None,
+          None,
+          open,
+          dark_mode,
+          Rc::new(move || {
+            ctl_press.open.set(true);
+            ctl_press.refresh();
+          }),
         )
         .into_element()
       } else {
@@ -1147,6 +1185,54 @@ pub fn account_menu_popover(
                   dark_mode,
                   on_open_settings,
                 ))
+                .child(dynamic(move || {
+                  if let Some(crate::templates::OpenTemplatesAction(on_tpl)) =
+                    use_context::<crate::templates::OpenTemplatesAction>()
+                  {
+                    account_action_row(
+                      "account-menu-templates-btn",
+                      "页面模板库",
+                      String::new,
+                      templates_icon,
+                      open,
+                      dark_mode,
+                      Rc::new(move || on_tpl(None)),
+                    )
+                    .into_element()
+                  } else {
+                    view().into_element()
+                  }
+                }))
+                .child(dynamic(move || {
+                  if let Some(ctl) =
+                    use_context::<crate::notifications_panel::NotificationsController>()
+                  {
+                    let ctl_trail = ctl.clone();
+                    let ctl_open = ctl.clone();
+                    account_action_row(
+                      "account-menu-notifications-btn",
+                      "协作通知与动态",
+                      move || {
+                        let count = ctl_trail.unread_count.get();
+                        if count > 0 {
+                          format!("{count} 条未读")
+                        } else {
+                          String::new()
+                        }
+                      },
+                      bell_icon,
+                      open,
+                      dark_mode,
+                      Rc::new(move || {
+                        ctl_open.open.set(true);
+                        ctl_open.refresh();
+                      }),
+                    )
+                    .into_element()
+                  } else {
+                    view().into_element()
+                  }
+                }))
                 .child(when(
                   {
                     let has_stats = on_open_usage_stats.is_some();
@@ -1396,6 +1482,22 @@ fn login_icon(color: &str) -> Svg {
     18.0,
     color,
     r##"<path d="M12 4H14.8A1.5 1.5 0 0 1 16.3 5.5V14.5A1.5 1.5 0 0 1 14.8 16H12M8.5 7L11.8 10L8.5 13M4 10H11.5"/>"##,
+  )
+}
+
+fn templates_icon(color: &str) -> Svg {
+  stroked_icon(
+    18.0,
+    color,
+    r##"<rect x="3.5" y="3.5" width="13" height="13" rx="2"/><path d="M3.5 8H16.5M8.5 8V16.5"/>"##,
+  )
+}
+
+fn bell_icon(color: &str) -> Svg {
+  stroked_icon(
+    18.0,
+    color,
+    r##"<path d="M14.8 13.2H5.2C6.1 12.2 6.5 10.9 6.5 9.2A3.5 3.5 0 0 1 13.5 9.2C13.5 10.9 13.9 12.2 14.8 13.2Z"/><path d="M8.5 15.4A1.6 1.6 0 0 0 11.5 15.4"/>"##,
   )
 }
 

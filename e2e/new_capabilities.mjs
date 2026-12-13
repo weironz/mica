@@ -50,8 +50,10 @@ export async function verifyNewCapabilities(browser, opts, signInOnPage) {
     await page.getByTestId('split-tab-close-0').click();
     await expect(page.getByTestId('split-right-pane')).toHaveCount(0, { timeout: 10000 });
 
-    // 2. Page Templates gallery -> apply built-in `会议纪要`.
-    await page.getByTestId('open-templates-btn').click();
+    // 2. Page Templates gallery (from Account Menu) -> apply built-in `会议纪要`.
+    await page.getByTestId('account-menu-btn').click();
+    await expect(page.getByTestId('account-menu-templates-btn')).toBeVisible({ timeout: 10000 });
+    await page.getByTestId('account-menu-templates-btn').click();
     await expect(page.getByTestId('template-picker-modal')).toBeVisible({ timeout: 10000 });
     await page.getByTestId('template-apply-btn').click();
     await expect(page.getByTestId('template-picker-modal')).toHaveCount(0, { timeout: 10000 });

@@ -260,6 +260,7 @@ fn action_badge_label(action: &str) -> (&'static str, &'static str) {
 }
 
 /// Compact notification bell button with red unread count badge for the sidebar/header.
+#[allow(dead_code)]
 pub fn notifications_bell_button(
   ctl: NotificationsController,
   dark_mode: Signal<bool>,

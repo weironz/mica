@@ -1342,7 +1342,6 @@ fn pages_section_header(
   cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
   let cb_p = cb.clone();
-  let cb_t = cb.clone();
   let cb_f = cb;
   view()
     .h(px(28.0))
@@ -1387,34 +1386,6 @@ fn pages_section_header(
           sort_order,
           sort_menu_open,
           dark_mode,
-        ))
-        .child(dynamic(move || {
-          if let Some(ctl) = use_context::<crate::notifications_panel::NotificationsController>() {
-            crate::notifications_panel::notifications_bell_button(ctl, dark_mode).into_element()
-          } else {
-            view().into_element()
-          }
-        }))
-        .child(crate::tooltip::with_tooltip(
-          button()
-            .test_id("open-templates-btn")
-            .accessibility_label("从模板新建页面")
-            .w(px(24.0))
-            .h(px(24.0))
-            .items_center()
-            .justify_center()
-            .rounded(px(6.0))
-            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-            .on_press(move || {
-              crate::tooltip::hide_tooltip();
-              (cb_t.on_open_templates)(None);
-            })
-            .child(
-              text("✨")
-                .text_size(px(12.0))
-                .text_color(move || palette(dark_mode.get()).text_faint),
-            ),
-          "页面模板库",
         ))
         .child(crate::tooltip::with_tooltip(
           button()
@@ -3405,7 +3376,40 @@ fn account_footer(
             .font_weight(FontWeight::MEDIUM)
             .text_color(move || palette(dark_mode.get()).text_primary)
             .truncate(),
-        ),
+        )
+        .child(dynamic(move || {
+          let Some(ctl) = use_context::<crate::notifications_panel::NotificationsController>()
+          else {
+            return view().into_element();
+          };
+          let count = ctl.unread_count.get();
+          if count <= 0 {
+            return view().into_element();
+          }
+          let p = palette(dark_mode.get());
+          let label = if count > 99 {
+            "99+".to_string()
+          } else {
+            count.to_string()
+          };
+          view()
+            .test_id("notifications-unread-badge")
+            .px(px(5.0))
+            .h(px(16.0))
+            .min_w(px(16.0))
+            .flex_shrink_0()
+            .rounded(px(999.0))
+            .bg(p.danger)
+            .items_center()
+            .justify_center()
+            .child(
+              text(label)
+                .text_size(px(10.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.on_primary),
+            )
+            .into_element()
+        })),
     )
     .child(
       view()
