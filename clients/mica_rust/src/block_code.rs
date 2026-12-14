@@ -286,6 +286,7 @@ pub(crate) fn render_code_block_view(
 ) -> impl IntoElement {
   let dark_mode = env.dark_mode;
   let bridge = env.bridge.clone();
+  let reading_mode = bridge.reading_mode();
   let layouts = env.layouts.clone();
   let focused_code = env.focused_code_block;
   let title_drag_anchor = env.title_drag_anchor;
@@ -1121,9 +1122,7 @@ pub(crate) fn render_code_block_view(
             drag_anchor.get().is_none()
               && (hovered.get()
                 || is_caret_in_block.get()
-                || lang_open.get()
-                || ai_open.get()
-                || more_open.get()
+                || (!reading_mode.get() && (lang_open.get() || ai_open.get() || more_open.get()))
                 || copied.get())
           },
           move || {
@@ -1136,55 +1135,87 @@ pub(crate) fn render_code_block_view(
               .flex_row()
               .items_center()
               .gap(px(4.0))
-              .child(
-                button()
-                  .element_ref(&lang_btn_ref)
-                  .test_id("code-lang-btn")
-                  .accessibility_label("选择代码语言")
-                  .h(px(24.0))
-                  .px_2()
-                  .rounded(px(5.0))
-                  .flex_row()
-                  .items_center()
-                  .gap(px(3.0))
-                  .bg(move || palette(dark_mode.get()).surface_hover)
-                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).border_normal))
-                  .on_press(move || {
-                    ai_open.set(false);
-                    more_open.set(false);
-                    lang_query.set(String::new());
-                    lang_search_focused.set(false);
-                    lang_open.set(!lang_open.get_untracked());
-                  })
-                  .child(
-                    text(move || {
-                      let badge = live_lang.get().1;
-                      format!("{} ▾", code_language_badge_label(&badge))
+              .child(when(
+                move || !reading_mode.get(),
+                move || {
+                  button()
+                    .element_ref(&lang_btn_ref)
+                    .test_id("code-lang-btn")
+                    .accessibility_label("选择代码语言")
+                    .h(px(24.0))
+                    .px_2()
+                    .rounded(px(5.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(3.0))
+                    .bg(move || palette(dark_mode.get()).surface_hover)
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).border_normal))
+                    .on_press(move || {
+                      ai_open.set(false);
+                      more_open.set(false);
+                      lang_query.set(String::new());
+                      lang_search_focused.set(false);
+                      lang_open.set(!lang_open.get_untracked());
                     })
-                    .text_size(px(12.0))
-                    .text_color(move || palette(dark_mode.get()).text_muted),
-                  ),
-              )
-              .child(
-                button()
-                  .element_ref(&ai_btn_ref)
-                  .test_id("code-ai-btn")
-                  .accessibility_label("AI 代码助手")
-                  .w(px(24.0))
-                  .h(px(24.0))
-                  .rounded(px(5.0))
-                  .items_center()
-                  .justify_center()
-                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).border_normal))
-                  .on_press(move || {
-                    lang_open.set(false);
-                    more_open.set(false);
-                    ai_open.set(!ai_open.get_untracked());
-                  })
-                  .child(dynamic(move || {
-                    mica_icons::sparkles_icon(palette(dark_mode.get()).text_muted_hex)
-                  })),
-              )
+                    .child(
+                      text(move || {
+                        let badge = live_lang.get().1;
+                        format!("{} ▾", code_language_badge_label(&badge))
+                      })
+                      .text_size(px(12.0))
+                      .text_color(move || palette(dark_mode.get()).text_muted),
+                    )
+                },
+              ))
+              .child(when(
+                move || {
+                  reading_mode.get() && {
+                    let badge = live_lang.get().1;
+                    !badge.trim().is_empty() && !badge.eq_ignore_ascii_case("auto")
+                  }
+                },
+                move || {
+                  view()
+                    .test_id("code-lang-readonly")
+                    .h(px(24.0))
+                    .px_2()
+                    .rounded(px(5.0))
+                    .items_center()
+                    .justify_center()
+                    .bg(move || palette(dark_mode.get()).surface_hover)
+                    .child(
+                      text(move || {
+                        let badge = live_lang.get().1;
+                        code_language_badge_label(&badge).to_string()
+                      })
+                      .text_size(px(12.0))
+                      .text_color(move || palette(dark_mode.get()).text_muted),
+                    )
+                },
+              ))
+              .child(when(
+                move || !reading_mode.get(),
+                move || {
+                  button()
+                    .element_ref(&ai_btn_ref)
+                    .test_id("code-ai-btn")
+                    .accessibility_label("AI 代码助手")
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded(px(5.0))
+                    .items_center()
+                    .justify_center()
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).border_normal))
+                    .on_press(move || {
+                      lang_open.set(false);
+                      more_open.set(false);
+                      ai_open.set(!ai_open.get_untracked());
+                    })
+                    .child(dynamic(move || {
+                      mica_icons::sparkles_icon(palette(dark_mode.get()).text_muted_hex)
+                    }))
+                },
+              ))
               .child(
                 button()
                   .test_id("code-copy-btn")
@@ -1205,30 +1236,33 @@ pub(crate) fn render_code_block_view(
                     }
                   })),
               )
-              .child(
-                button()
-                  .element_ref(&more_btn_ref)
-                  .test_id("code-more-btn")
-                  .accessibility_label("代码块更多操作")
-                  .w(px(24.0))
-                  .h(px(24.0))
-                  .rounded(px(5.0))
-                  .items_center()
-                  .justify_center()
-                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).border_normal))
-                  .on_press(move || {
-                    lang_open.set(false);
-                    ai_open.set(false);
-                    more_open.set(!more_open.get_untracked());
-                  })
-                  .child(dynamic(move || {
-                    mica_icons::more_dots(palette(dark_mode.get()).text_muted_hex)
-                  })),
-              )
+              .child(when(
+                move || !reading_mode.get(),
+                move || {
+                  button()
+                    .element_ref(&more_btn_ref)
+                    .test_id("code-more-btn")
+                    .accessibility_label("代码块更多操作")
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded(px(5.0))
+                    .items_center()
+                    .justify_center()
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).border_normal))
+                    .on_press(move || {
+                      lang_open.set(false);
+                      ai_open.set(false);
+                      more_open.set(!more_open.get_untracked());
+                    })
+                    .child(dynamic(move || {
+                      mica_icons::more_dots(palette(dark_mode.get()).text_muted_hex)
+                    }))
+                },
+              ))
           },
         ))
         // Top-level `overlay()` Language Picker — NEVER occluded by boards below!
-        .child(when(move || lang_open.get(), {
+        .child(when(move || !reading_mode.get() && lang_open.get(), {
           let br_l = br_lang.clone();
           move || {
             let br_l2 = br_l.clone();
@@ -1363,7 +1397,7 @@ pub(crate) fn render_code_block_view(
           }
         }))
         // Top-level `overlay()` Ask AI menu
-        .child(when(move || ai_open.get(), {
+        .child(when(move || !reading_mode.get() && ai_open.get(), {
           let ai_cb_m = ai_cb.clone();
           move || {
             let ai_cb_i = ai_cb_m.clone();
@@ -1428,7 +1462,7 @@ pub(crate) fn render_code_block_view(
           }
         }))
         // Top-level `overlay()` More menu
-        .child(when(move || more_open.get(), {
+        .child(when(move || !reading_mode.get() && more_open.get(), {
           let bw = br_wrap.clone();
           let bl = br_ln.clone();
           let bd = br_del.clone();

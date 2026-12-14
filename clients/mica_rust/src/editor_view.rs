@@ -737,14 +737,31 @@ pub fn editor_view(
     });
   }
 
-  // In reading mode there is no body IME sink to own the copy shortcut.
+  // In reading mode there is no body IME sink to own copy / progressive select-all.
+  // Do NOT require `for_focus: true`: clicking/dragging inside prose or a code block
+  // in reading mode leaves the disabled IME sink blurred, so `When::Auto` yields to
+  // any focused modal/search input while still handling `Mod+C` / `Mod+A` on the page.
   {
     let b = bridge.clone();
     let images = header.image_ctx.clone();
     effect(move || {
+      if !reading_mode.get() {
+        return;
+      }
       let includes_title = selected_title.get().is_some();
-      if reading_mode.get() && (includes_title || has_text_selection.get()) {
-        let b = b.clone();
+      let b_sa = b.clone();
+      on_key_with(
+        "mod+a",
+        KeyOptions {
+          when: When::Auto,
+          ..KeyOptions::default()
+        },
+        move |_| {
+          crate::editor_keys::select_all_progressive(&b_sa);
+        },
+      );
+      if includes_title || has_text_selection.get() {
+        let b_cp = b.clone();
         let images = images.clone();
         on_key_with(
           "mod+c",
@@ -754,11 +771,12 @@ pub fn editor_view(
             } else {
               When::Auto
             },
-            for_focus: true,
             ..KeyOptions::default()
           },
           move |_| {
-            crate::editor_keys::copy_selection_to_clipboard(&b, &images);
+            if crate::editor_keys::copy_selection_to_clipboard(&b_cp, &images) {
+              b_cp.set_status_flash("已复制");
+            }
           },
         );
       }

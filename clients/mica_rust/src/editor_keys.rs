@@ -369,6 +369,29 @@ pub(crate) fn handle_clipboard_paste(
   }
 }
 
+/// Progressive `Mod+A`: when the caret/selection is inside a single code block
+/// and does not yet cover all of it, selects that code block first; otherwise
+/// selects the entire page body. Safe in both edit mode and reading mode.
+pub(crate) fn select_all_progressive(bridge: &MicaDocumentBridge) {
+  if let Some(sel) = bridge.selection()
+    && !sel.is_multi_node()
+    && let Some(blk) = bridge.block_at(sel.focus_pos().node)
+    && crate::editor_bridge::effective_block_kind(&blk) == "code_block"
+  {
+    let end = utf16_len(&blk.text);
+    let covers_all = sel.start_pos().offset == 0 && sel.end_pos().offset >= end;
+    if end > 0 && !covers_all {
+      let idx = sel.focus_pos().node;
+      bridge.set_selection(DocSelection::from_positions(
+        DocPosition::new(idx, 0),
+        DocPosition::new(idx, end),
+      ));
+      return;
+    }
+  }
+  bridge.select_all();
+}
+
 /// The single copy action behind `Mod+C`, the body context menu and the touch
 /// selection bar: a lone selected image copies the bitmap; otherwise the
 /// selection goes out as Markdown + HTML + plain text with image URLs resolved.
@@ -578,23 +601,7 @@ pub(crate) fn handle_editor_key(
       bridge.dispatch(EditorCommand::Indent { delta });
     }
     EditorKeyAction::SelectAll => {
-      if let Some(sel) = bridge.selection()
-        && !sel.is_multi_node()
-        && let Some(blk) = bridge.block_at(sel.focus_pos().node)
-        && crate::editor_bridge::effective_block_kind(&blk) == "code_block"
-      {
-        let end = utf16_len(&blk.text);
-        let covers_all = sel.start_pos().offset == 0 && sel.end_pos().offset >= end;
-        if end > 0 && !covers_all {
-          let idx = sel.focus_pos().node;
-          bridge.set_selection(DocSelection::from_positions(
-            DocPosition::new(idx, 0),
-            DocPosition::new(idx, end),
-          ));
-          return;
-        }
-      }
-      bridge.select_all();
+      select_all_progressive(bridge);
     }
     EditorKeyAction::Copy => {
       copy_selection_to_clipboard(bridge, image_ctx);

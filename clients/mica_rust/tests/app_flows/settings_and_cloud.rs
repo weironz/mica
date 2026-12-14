@@ -944,6 +944,56 @@ fn reading_mode_locks_and_unlocks_from_the_page_menu() {
 }
 
 #[test]
+fn reading_mode_allows_code_block_copy_button_and_keyboard_copy_while_staying_readonly() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:node-view-code-block").unwrap();
+
+  // Enter reading mode.
+  app.press("id:ed-reading-mode-btn").unwrap();
+  app.wait_for("id:exit-reading-mode").unwrap();
+
+  // 1. Clicking inside the starter Rust code block in reading mode must mount
+  //    the copy button (`code-copy-btn`) while hiding edit-only toolbar buttons
+  //    (`code-lang-btn`, `code-ai-btn`, `code-more-btn`), and clicking copy works.
+  app.press("id:code-block-editor").unwrap();
+  app.wait_for("id:code-copy-btn").unwrap();
+  assert!(
+    !app.shows("id:code-lang-btn"),
+    "reading mode must hide editable language picker button"
+  );
+  assert!(
+    !app.shows("id:code-ai-btn"),
+    "reading mode must hide AI rewrite button"
+  );
+  assert!(
+    !app.shows("id:code-more-btn"),
+    "reading mode must hide code block edit more menu"
+  );
+  app.press("id:code-copy-btn").unwrap();
+  app.settle();
+
+  // 2. Progressive Ctrl+A + Ctrl+C inside the code block works in reading mode,
+  //    while Backspace still cannot mutate the read-only code block.
+  app.press("id:code-block-editor").unwrap();
+  app.press_key("ctrl+a").unwrap();
+  app.press_key("ctrl+c").unwrap();
+  app.wait_for("已复制").unwrap();
+  app.press_key("backspace").unwrap();
+  app.settle();
+  assert!(
+    app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("Hello from Mica Pure Rust!")),
+    "code block content must remain unchanged in reading mode"
+  );
+}
+
+#[test]
 fn startup_preferences_remember_last_page_and_respect_default_page_settings() {
   let marker = "MICA_TEST_STARTUP_PREFS_PROFILE";
   if std::env::var_os(marker).is_none() {

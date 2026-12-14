@@ -1335,6 +1335,7 @@ pub(crate) fn editor_context_menu_overlay(
       let Some((raw_x, raw_y)) = menu_pos.get() else {
         return view().into_element();
       };
+      let is_reading = bridge.reading_mode().get();
       let has_sel = has_selection.get();
       let includes_title = bridge.title_selection_start().get().is_some();
       let show_comment = has_sel && !includes_title && is_cloud.get();
@@ -1405,7 +1406,7 @@ pub(crate) fn editor_context_menu_overlay(
         .child(ctx_btn(
           "ed-ctx-cut",
           "剪切",
-          has_sel && !includes_title,
+          !is_reading && has_sel && !includes_title,
           Rc::new(move || {
             if crate::editor_keys::cut_selection_to_clipboard(&b_ct, &img_ct) {
               b_ct.set_status_flash("已剪切");
@@ -1448,7 +1449,7 @@ pub(crate) fn editor_context_menu_overlay(
         .child(ctx_btn(
           "ed-ctx-paste",
           "粘贴",
-          true,
+          !is_reading,
           Rc::new(move || {
             menu_pos.set(None);
             let br = b_ps.clone();
@@ -1465,7 +1466,7 @@ pub(crate) fn editor_context_menu_overlay(
         .child(ctx_btn(
           "ed-ctx-paste-plain",
           "粘贴为纯文本",
-          true,
+          !is_reading,
           Rc::new(move || {
             menu_pos.set(None);
             let br = b_pp.clone();

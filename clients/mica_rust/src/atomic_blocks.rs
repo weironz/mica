@@ -43,9 +43,10 @@ pub(crate) fn render_atomic_block(
     _ => return prose(block),
   };
   let reading = env.bridge.reading_mode();
+  let allow_pointer_in_reading = kind == "code_block";
   view()
     .pointer_events(move || {
-      if reading.get() {
+      if reading.get() && !allow_pointer_in_reading {
         nsh_core::PointerEvents::None
       } else {
         nsh_core::PointerEvents::Auto
