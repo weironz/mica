@@ -22,7 +22,7 @@ unset MICA_ANDROID_KEYSTORE_BASE64
 : "${MICA_ANDROID_KEY_ALIAS:?missing release alias}" "${MICA_ANDROID_STORE_PASSWORD:?missing keystore password}" "${MICA_ANDROID_KEY_PASSWORD:?missing key password}"
 "$tools/apksigner" sign --ks "$store" --ks-type "${MICA_ANDROID_STORE_TYPE:-PKCS12}" \
   --ks-key-alias "$MICA_ANDROID_KEY_ALIAS" --ks-pass env:MICA_ANDROID_STORE_PASSWORD \
-  --key-pass env:MICA_ANDROID_KEY_PASSWORD --v2-signing-enabled true --v4-signing-enabled false \
+  --key-pass env:MICA_ANDROID_KEY_PASSWORD --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
   --out "$work/$name" "$out/Mica-$version-android-unsigned.apk"
 unset MICA_ANDROID_KEY_ALIAS MICA_ANDROID_STORE_PASSWORD MICA_ANDROID_KEY_PASSWORD
 bash "$here/verify.sh" "$version" "$work/$name"

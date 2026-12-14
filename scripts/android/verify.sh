@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify the delivered APK itself, including the public certificate of both 0.14.6 APKs.
+# Verify the delivered APK itself against the official Mica Android release certificate.
 set -euo pipefail
 version=${1:?usage: verify.sh VERSION APK}
 apk=${2:?usage: verify.sh VERSION APK}
@@ -11,9 +11,12 @@ signature=$("$tools/apksigner" verify --verbose --print-certs "$apk")
 grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$signature" || {
   echo "APK lacks a verified v2 signature" >&2; exit 1;
 }
-expected=d161850d4659a0fcaa638aa6f1f4f09ee11d4870e65c7daecb6bf1493e9346f7
+grep -Fxq 'Verified using v3 scheme (APK Signature Scheme v3): true' <<< "$signature" || {
+  echo "APK lacks a verified v3 signature" >&2; exit 1;
+}
+expected=02ab70b2956738a03a4e730e6470c656d4d86ce315fafa039eb2e3a4555e7f8a
 actual=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: (.*)$/\1/p' <<< "$signature")
-[[ $actual == "$expected" ]] || { echo "APK certificate differs from historical Mica releases" >&2; exit 1; }
+[[ $actual == "$expected" ]] || { echo "APK certificate differs from official Mica release certificate" >&2; exit 1; }
 "$tools/zipalign" -c -P 16 4 "$apk"
 badging=$("$tools/aapt" dump badging "$apk")
 for field in "package: name='io.github.weironz.mica' versionCode='$code' versionName='$version'" \

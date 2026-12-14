@@ -54,7 +54,7 @@ flowchart LR
   - **容器镜像（同版本不可变 tag `vX.Y.Z`）**：`mica-api`、`mica-web`（纯 Rust WASM + Nginx）、`mica-cli`（备份 sidecar）同时推送至阿里云 ACR 与 Docker Hub
   - **`mica-cli` 二进制**：`windows-x64.exe`、`linux-x64`（静态 musl）、可选 `macos-arm64`（各自附 `sha256-*.txt`）
   - **可选 Linux 桌面包**：`Mica-X.Y.Z-linux-amd64.deb`（手动勾选 `build_linux_deb` 或变量 `MICA_BUILD_LINUX_DEB=true` 时产出）
-  - **可选原生 Android APK**：在 Ship 勾选 `build_android`，生成 `Mica-X.Y.Z-android.apk` 和 `sha256-android.txt`。同一份 APK 支持 Android 8.0 及以上的 arm64、armv7 和 x86_64 设备，沿用旧版包名和签名。
+  - **可选原生 Android APK**：在 Ship 勾选 `build_android`，生成 `Mica-X.Y.Z-android.apk` 和 `sha256-android.txt`。同一份 APK 支持 Android 8.0 及以上的 arm64、armv7 和 x86_64 设备，使用正式发布证书（APK Signature Scheme v2 + v3）签名；从 `<= v0.15.13`（历史调试签名）升级至新正式签名版时需先卸载旧版一次，之后版本均支持直接覆盖升级。
 
 从 Flutter 版升级前，请先同步或导出需要保留的本地笔记和草稿。Rust 版使用新的本地数据库，重新登录后可读取已同步到服务端的文档。Android 7.x 用户可继续使用旧版。macOS 桌面安装包仍停更。
 
@@ -165,7 +165,7 @@ just release-publish X.Y.Z    # 逐项核对资产 digest 与 sha256-*.txt 一�
 
 ### 各端产物构建支持矩阵
 
-启用 Android 时，Ship 在打 tag 前构建、签名，并在 API 35 模拟器上从公开的 `v0.14.6` APK 覆盖升级。验收使用同一份待发布 APK，要求覆盖安装前后均运行手机的 `arm64-v8a` 程序。新建笔记后强制停止应用并重开，检查数据持久化。独立排查可手动运行 **Native Android APK**，该工作流只生成 Actions 产物。
+启用 Android 时，Ship 在打 tag 前构建、使用正式发布证书（v2 + v3）签名，并在 API 35 模拟器上通过 `scripts/android-smoke.sh` 验收：核对证书 SHA-256 指纹与 `arm64-v8a` 运行，新建笔记后强制停止应用验证冷启动数据持久化并执行同签名覆盖安装校验（首个新签名正式版发布后可经 `MICA_ANDROID_BASELINE_TAG` 钉死跨版本升级基线）。独立排查可手动运行 **Native Android APK**，该工作流只生成 Actions 产物。
 
 本地可在 x86_64 Linux 上使用 `MICA_BUILD_ANDROID=1 just release-artifacts X.Y.Z`，需要 JDK 17、Android SDK 36 / Build Tools 36.0.0、NDK 28.2.13676358、三个 Rust Android target 与已启动的空白 API 35 Google APIs 模拟器。签名使用历史 keystore 的 `MICA_ANDROID_KEYSTORE_PATH`（托管端使用 `MICA_ANDROID_KEYSTORE_BASE64`）及其 alias、密码。将生成的 APK 和 `sha256-android.txt` 随其他产物上传，在 `just release-publish` 设置相同的环境变量要求校验两者。
 

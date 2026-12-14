@@ -142,21 +142,33 @@ def verify(version, old, new, evidence):
     abis = shell("getprop", "ro.product.cpu.abilist").split(",")
     if "arm64-v8a" not in abis:
         raise RuntimeError(f"AVD does not support the published ARM64 APK: {abis}")
-    adb("install", old)
-    baseline = installed()
-    if baseline["version"] != "0.14.6" or baseline["abi"] != "arm64-v8a":
-        raise RuntimeError(f"Unexpected public baseline: {baseline}")
-    shell("input", "keyevent", "KEYCODE_WAKEUP")
-    shell("wm", "dismiss-keyguard")
-    launch(launcher())
-    # A universal APK otherwise silently switches to the emulator's native x86_64.
-    adb("install", "-r", "--abi", baseline["abi"], new)
-    candidate = installed()
-    if (candidate["version"] != version or candidate["abi"] != baseline["abi"]
-            or candidate["code"] <= baseline["code"]
-            or candidate["uid"] != baseline["uid"] or candidate["first_install"] != baseline["first_install"]):
-        raise RuntimeError(f"Package update mismatch: {baseline} -> {candidate}")
-    print(f"In-place upgrade verified: {baseline} -> {candidate}", flush=True)
+    if old == "clean":
+        # First release under the rotated official release certificate: verify clean ARM64
+        # install, cold-start persistence, and an in-place reinstall preserving UID & data.
+        adb("install", "--abi", "arm64-v8a", new)
+        baseline = installed()
+        if baseline["version"] != version or baseline["abi"] != "arm64-v8a":
+            raise RuntimeError(f"Unexpected clean release install: {baseline}")
+        shell("input", "keyevent", "KEYCODE_WAKEUP")
+        shell("wm", "dismiss-keyguard")
+        candidate = baseline
+        print(f"Clean release install verified: {candidate}", flush=True)
+    else:
+        adb("install", old)
+        baseline = installed()
+        if baseline["abi"] != "arm64-v8a":
+            raise RuntimeError(f"Unexpected public baseline ABI: {baseline}")
+        shell("input", "keyevent", "KEYCODE_WAKEUP")
+        shell("wm", "dismiss-keyguard")
+        launch(launcher())
+        # A universal APK otherwise silently switches to the emulator's native x86_64.
+        adb("install", "-r", "--abi", baseline["abi"], new)
+        candidate = installed()
+        if (candidate["version"] != version or candidate["abi"] != baseline["abi"]
+                or candidate["code"] <= baseline["code"]
+                or candidate["uid"] != baseline["uid"] or candidate["first_install"] != baseline["first_install"]):
+            raise RuntimeError(f"Package update mismatch: {baseline} -> {candidate}")
+        print(f"In-place upgrade verified: {baseline} -> {candidate}", flush=True)
     component = launcher()
     if component != f"{PACKAGE}/{ACTIVITY}":
         raise RuntimeError(f"Wrong Rust launcher: {component}")
@@ -209,12 +221,40 @@ def verify(version, old, new, evidence):
         tap(row)
     wait_for(evidence, "restored page title", has_title)
     wait_for(evidence, "restored note body", lambda n: by_text(n, body))
+    if old == "clean":
+        # Exercise in-place reinstall (`adb install -r`) with the same signed release APK
+        # and verify UID, firstInstallTime, ABI, and persisted note survive untouched.
+        shell("am", "force-stop", PACKAGE)
+        adb("install", "-r", "--abi", "arm64-v8a", new)
+        reinstalled = installed()
+        if (reinstalled["version"] != version or reinstalled["abi"] != "arm64-v8a"
+                or reinstalled["uid"] != baseline["uid"]
+                or reinstalled["first_install"] != baseline["first_install"]):
+            raise RuntimeError(f"In-place reinstall mismatch: {baseline} -> {reinstalled}")
+        launch(component)
+        nodes2 = wait_for(evidence, "post-reinstall Rust workspace", lambda n: n if first_visible(
+            n, "page-title-input", "new-page-btn", "toggle-sidebar-btn"
+        ) is not None else None)
+        if has_title(nodes2) is None:
+            if by_id(nodes2, "new-page-btn") is None:
+                tap(wait_for(evidence, "sidebar toggle after reinstall", lambda n: by_id(n, "toggle-sidebar-btn")))
+            def page_or_folder2(items):
+                row = by_label(items, "打开页面 " + title)
+                return row if row is not None else by_label(items, "展开或收起文件夹 知识库")
+            row2 = wait_for(evidence, "saved page after reinstall", page_or_folder2)
+            if row2.get("content-desc") != "打开页面 " + title:
+                tap(row2)
+                row2 = wait_for(evidence, "saved page row after reinstall", lambda n: by_label(n, "打开页面 " + title))
+            tap(row2)
+        wait_for(evidence, "restored page title after reinstall", has_title)
+        wait_for(evidence, "restored note body after reinstall", lambda n: by_text(n, body))
+        candidate = reinstalled
     new_pid = foreground()
     screenshot(evidence / "cold-start.png")
     receipt = dict(baseline=baseline, candidate=candidate, abis=abis, component=component,
                    title=title, body=body, editing_pid=old_pid, cold_start_pid=new_pid)
     (evidence / "receipt.json").write_text(json.dumps(receipt, indent=2))
-    print("Public APK upgraded in place; Rust note restored after force-stop.", receipt)
+    print("Signed release APK verified; Rust note restored after force-stop & reinstall.", receipt)
 
 
 if __name__ == "__main__":
