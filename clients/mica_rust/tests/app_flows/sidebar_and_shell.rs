@@ -2585,10 +2585,14 @@ fn regression_database_views_and_global_tags_with_graph_filtering() {
   app.wait_for("id:db-table-view").unwrap();
   app.wait_for("id:db-new-record-btn").unwrap();
 
-  // 2. Create a structured record (`status: 待办`, `priority: 中`, `tags: [任务]`).
+  // 2. Create a structured record (`status: 待办`, `priority: 中`, `tags: [任务]`),
+  //    and verify the left sidebar remains clean (no inline `# 标签` pill block).
   app.press("id:db-new-record-btn").unwrap();
-  app.wait_for("id:sidebar-tags-section").unwrap();
-  app.wait_for("id:sidebar-tag-0").unwrap();
+  app.wait_for("id:page-title-input").unwrap();
+  assert!(
+    !app.shows("id:sidebar-tags-section"),
+    "sidebar must stay clean without inline `# 标签` pill block"
+  );
 
   // 3. Return to root overview -> verify remembered Table view, inline Date editing, status cycle, Kanban Board, and Gallery views.
   app.press("id:ed-breadcrumb-root").unwrap();
@@ -2626,9 +2630,15 @@ fn regression_database_views_and_global_tags_with_graph_filtering() {
   app.wait_for("id:db-gallery-view").unwrap();
   app.wait_for("id:db-gallery-card-0").unwrap();
 
-  // 4. Click `#任务` in sidebar Tags panel -> opens Tag Aggregation view -> open Knowledge Graph filtered by `#任务`.
-  app.press("id:sidebar-tag-0").unwrap();
+  // 4. Open Tag Aggregation via Application Menu (`M -> 视图 -> 标签聚合`) -> open Knowledge Graph filtered by `#任务`.
+  app.press("id:app-menu-btn").unwrap();
+  app.wait_for("id:app-menu-group-view").unwrap();
+  app.press("id:app-menu-group-view").unwrap();
+  app.wait_for("id:app-menu-tags").unwrap();
+  app.press("id:app-menu-tags").unwrap();
   app.wait_for("id:tag-aggregate-pane").unwrap();
+  app.wait_for("id:tag-filter-chip-0").unwrap();
+  app.press("id:tag-filter-chip-0").unwrap();
   app.wait_for("id:tag-doc-row-0").unwrap();
   app.press("id:tag-open-graph-btn").unwrap();
   app.wait_for("id:graph-dialog").unwrap();

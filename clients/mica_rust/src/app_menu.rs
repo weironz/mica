@@ -69,6 +69,11 @@ const SHORTCUT_SETTINGS: &str = "⌘,";
 #[cfg(not(target_os = "macos"))]
 const SHORTCUT_SETTINGS: &str = "Ctrl+,";
 
+/// Ambient callback provided by `lib.rs` so the `视图` menu can open the
+/// workspace-wide `#标签` aggregation pane without cluttering the left sidebar.
+#[derive(Clone)]
+pub struct TagsMenuAction(pub Rc<dyn Fn()>);
+
 /// Callbacks and reactive state backing the top-left Application Menu popover.
 #[derive(Clone)]
 pub struct AppMenuCallbacks {
@@ -390,6 +395,22 @@ fn view_submenu(
             ctl_press.open.set(true);
             ctl_press.refresh();
           }),
+        )
+        .into_element()
+      } else {
+        view().into_element()
+      }
+    }))
+    .child(dynamic(move || {
+      if let Some(TagsMenuAction(open_tags)) = use_context::<TagsMenuAction>() {
+        menu_action_row(
+          "app-menu-tags",
+          "标签聚合",
+          None,
+          None,
+          open,
+          dark_mode,
+          open_tags,
         )
         .into_element()
       } else {

@@ -177,8 +177,9 @@ pub fn extract_tags_from_markdown(md: &str) -> Vec<String> {
           while j < n && is_tag_char(chars[j]) {
             j += 1;
           }
-          // Skip Markdown headings (`# Title`, `## Heading`) and empty `#`.
-          if j > i + 1 && chars[i + 1] != '#' {
+          // Skip Markdown headings (`# Title`, `## Heading`), empty `#`, and
+          // issue/PR-style digit-prefixed references (`#2仍草稿`, `#209`).
+          if j > i + 1 && chars[i + 1] != '#' && !chars[i + 1].is_ascii_digit() {
             let candidate: String = chars[i + 1..j].iter().collect();
             push_tag(&candidate);
             i = j;
@@ -735,7 +736,7 @@ mod tests {
       "---\n\n",
       "# 一级标题不是标签\n\n",
       "正文里提到了 #rust（重复大小写应去重）、#性能优化 和 #AI_Agent。\n\n",
-      "不要误伤行内代码 `#not_a_tag`、颜色 #3B82F6 / #fff、以及链接 [文档](https://mica.dev/docs#section)。\n\n",
+      "不要误伤行内代码 `#not_a_tag`、颜色 #3B82F6 / #fff、编号 #2仍草稿 / #209、以及链接 [文档](https://mica.dev/docs#section)。\n\n",
       "```rust\n",
       "// 代码块里的 #code_tag 必须忽略\n",
       "```\n"

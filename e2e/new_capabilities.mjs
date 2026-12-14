@@ -68,9 +68,9 @@ export async function verifyNewCapabilities(browser, opts, signInOnPage) {
     await expect(page.getByTestId('db-table-view')).toBeVisible({ timeout: 10000 });
     await page.getByTestId('db-new-record-btn').click();
 
-    // Newly created structured record seeds `#任务` -> sidebar `# 标签` section appears.
-    await expect(page.getByTestId('sidebar-tags-section')).toBeVisible({ timeout: 15000 });
-    await expect(page.getByTestId('sidebar-tag-0')).toBeVisible({ timeout: 15000 });
+    // Newly created structured record seeds `#任务`, while left sidebar stays clean (no inline tags cloud).
+    await expect(page.getByTestId('page-title-input')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('sidebar-tags-section')).toHaveCount(0);
 
     // Return to root overview -> remembered per-folder default view automatically opens Table!
     await page.getByTestId('ed-breadcrumb-root').click();
@@ -93,9 +93,15 @@ export async function verifyNewCapabilities(browser, opts, signInOnPage) {
     await expect(page.getByTestId('db-gallery-view')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('db-gallery-card-0')).toBeVisible();
 
-    // 4. Global `#Tags` Aggregation + Knowledge Graph Tag Filter & Coloring.
-    await page.getByTestId('sidebar-tag-0').click();
+    // 4. Global `#Tags` Aggregation (via Command Palette) + Knowledge Graph Tag Filter & Coloring.
+    await page.keyboard.press('Control+Shift+k');
+    await expect(page.getByTestId('command-palette-modal')).toBeVisible({ timeout: 10000 });
+    await fillNshInput(page, 'command-palette-input', '标签');
+    await expect(page.getByTestId('cmd-palette-item-cmd-tags')).toBeVisible({ timeout: 10000 });
+    await page.getByTestId('cmd-palette-item-cmd-tags').click();
     await expect(page.getByTestId('tag-aggregate-pane')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('tag-filter-chip-0')).toBeVisible();
+    await page.getByTestId('tag-filter-chip-0').click();
     await expect(page.getByTestId('tag-doc-row-0')).toBeVisible();
     await page.getByTestId('tag-open-graph-btn').click();
     await expect(page.getByTestId('graph-dialog')).toBeVisible({ timeout: 10000 });

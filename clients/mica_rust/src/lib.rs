@@ -2442,6 +2442,12 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     });
     active_mode.set(MODE_TAG);
   });
+  {
+    let open_tags = on_open_tag.clone();
+    provide_context(app_menu::TagsMenuAction(Rc::new(move || {
+      open_tags(String::new());
+    })));
+  }
 
   let on_open_graph_with_tag: Rc<dyn Fn(Option<String>)> = {
     let (tree_ref, docs) = (tree.clone(), docs_store.clone());
@@ -2748,8 +2754,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     },
     on_toggle_sidebar: (!allow_local)
       .then(|| Rc::new(move || sidebar_open.set(!sidebar_open.get_untracked())) as Rc<dyn Fn()>),
-    tag_index: Some(global_tag_index),
-    on_open_tag: on_open_tag.clone(),
     on_share_folder: Some({
       let os = open_share_for.clone();
       Rc::new(move |vid: Uuid| os(Some(vid)))
