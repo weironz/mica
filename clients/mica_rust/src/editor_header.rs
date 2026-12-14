@@ -878,6 +878,7 @@ pub(crate) fn editor_header_view(
                         .accessibility_label("点击重命名页面")
                         .flex_shrink(1.0)
                         .min_w(px(36.0))
+                        .max_w(px(220.0))
                         .overflow_hidden()
                         .h(px(26.0))
                         .px(px(4.0))

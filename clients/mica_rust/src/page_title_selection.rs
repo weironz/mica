@@ -1,6 +1,6 @@
 //! Joins the native, single-line page title to a mouse selection in the block editor.
 
-use mica_editor::{DocPosition, DocSelection, utf16::utf16_slice};
+use mica_editor::{DocPosition, DocSelection, utf16::utf16_len};
 use nsh_core::{
   element::{ElementRef, text_measurer},
   geometry::px,
@@ -10,11 +10,12 @@ use nsh_core::{
 use crate::{
   editor_bridge::MicaDocumentBridge,
   mica_theme::palette,
-  text_geometry::{offset_at_point, synthesize_wrapped_lines},
+  text_geometry::{offset_at_point, selection_rects_for_range, synthesize_wrapped_lines},
 };
 
-// Mirrors the single-line native field's 30px semibold system font.
+// Mirrors the auto-wrapping native page title's 30px semibold system font.
 pub(super) const TITLE_SIZE: f32 = 30.0;
+pub(super) const TITLE_LINE_HEIGHT: f32 = 40.0;
 
 fn title_font() -> String {
   format!(
@@ -46,11 +47,14 @@ impl TitleFieldDrag {
     }
   }
 
-  pub fn press(self, x: f32, body_anchor: Signal<Option<DocPosition>>) {
+  pub fn press(self, x: f32, y: f32, body_anchor: Signal<Option<DocPosition>>) {
     let title = crate::editor_view::page_title_input_value(&self.title.get_untracked());
     self.returning.set(false);
     if !title.is_empty() {
-      self.anchor.set(Some(offset_at_x(&title, x)));
+      let width = self.size.get_untracked().0;
+      self
+        .anchor
+        .set(Some(offset_in_wrapped_title(&title, x, y, width)));
       body_anchor.set(Some(DocPosition::new(0, 0)));
     }
   }
@@ -104,15 +108,16 @@ impl TitleFieldDrag {
       return 0;
     }
     let left = (self.header_width.get_untracked() - width) / 2.0;
-    offset_at_x(&self.title.get_untracked(), x - left)
+    offset_in_wrapped_title(&self.title.get_untracked(), x - left, y, width)
   }
 }
 
-fn offset_at_x(title: &str, x: f32) -> u32 {
+fn offset_in_wrapped_title(title: &str, x: f32, y: f32, width: f32) -> u32 {
   let measure = text_measurer();
   let font = title_font();
-  let lines = synthesize_wrapped_lines(title, f32::MAX, &font, 36.0, &measure);
-  offset_at_point(&lines, x, 0.0, &font, &measure)
+  let max_w = if width > 1.0 { width } else { f32::MAX };
+  let lines = synthesize_wrapped_lines(title, max_w, &font, TITLE_LINE_HEIGHT, &measure);
+  offset_at_point(&lines, x, y.max(0.0), &font, &measure)
 }
 
 pub(super) fn drag_into_body(
@@ -137,6 +142,7 @@ pub(super) fn drag_into_body(
 pub(super) fn highlight(
   title: Signal<String>,
   selected: Signal<Option<u32>>,
+  title_size: Signal<(f32, f32)>,
   dark: Signal<bool>,
 ) -> impl IntoElement {
   let measure = text_measurer();
@@ -146,17 +152,33 @@ pub(super) fn highlight(
     };
     let title = title.get();
     let font = title_font();
-    let left = measure(&font, utf16_slice(&title, 0, start)).0;
-    let end = measure(&font, &title).0;
-    view()
+    let width = title_size.get().0;
+    let max_w = if width > 1.0 { width } else { f32::MAX };
+    let lines = synthesize_wrapped_lines(&title, max_w, &font, TITLE_LINE_HEIGHT, &measure);
+    let rects = selection_rects_for_range(
+      &lines,
+      start,
+      utf16_len(&title),
+      &font,
+      TITLE_LINE_HEIGHT,
+      &measure,
+    );
+    let mut overlay = view()
       .test_id("page-title-selection")
       .absolute()
-      .pointer_events(nsh_core::PointerEvents::None)
-      .top(px(0.0))
-      .bottom(px(4.0))
-      .left(px(left))
-      .w(px((end - left).max(0.0)))
-      .bg(move || palette(dark.get()).selection_bg)
-      .into_element()
+      .inset_0()
+      .pointer_events(nsh_core::PointerEvents::None);
+    for (x, y, w, h) in rects {
+      overlay = overlay.child(
+        view()
+          .absolute()
+          .top(px(y))
+          .left(px(x))
+          .w(px(w.max(0.0)))
+          .h(px((h - 4.0).max(0.0)))
+          .bg(move || palette(dark.get()).selection_bg),
+      );
+    }
+    overlay.into_element()
   })
 }

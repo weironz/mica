@@ -2029,7 +2029,7 @@ pub fn editor_view(
                           input()
                             .on_press_down(move |e: &PressEvent| {
                               if !last_pointer_is_touch.get_untracked() {
-                                title_drag.press(e.position.x.0, drag_anchor);
+                                title_drag.press(e.position.x.0, e.position.y.0, drag_anchor);
                                 if let Some(off) = title_drag.anchor.get_untracked() {
                                   title_selection.set(Some((off, off)));
                                 }
@@ -2039,10 +2039,13 @@ pub fn editor_view(
                             .test_id("page-title-input")
                             .readonly(move || reading_mode.get())
                             .placeholder("新页面")
+                            .multiline(true)
+                            .scrollbar(false)
                             .submit_behavior(SubmitBehavior::Submit)
                             .w_full()
                             .pb_1()
                             .text_size(px(crate::page_title_selection::TITLE_SIZE))
+                            .line_height(px(crate::page_title_selection::TITLE_LINE_HEIGHT))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(move || palette(dark_mode.get()).text_primary)
                             .bg(move || palette(dark_mode.get()).surface_base)
@@ -2071,7 +2074,12 @@ pub fn editor_view(
                             .on_change(move |v: &str| {
                               title_selection.set(None);
                               if !reading_mode.get_untracked() {
-                                (h_chg.on_rename_title)(v.to_owned());
+                                let clean = if v.contains(['\r', '\n']) {
+                                  v.replace(['\r', '\n'], " ")
+                                } else {
+                                  v.to_owned()
+                                };
+                                (h_chg.on_rename_title)(clean);
                               }
                             })
                             .on_submit(move |submitted: &str| {
@@ -2104,6 +2112,7 @@ pub fn editor_view(
                         .child(crate::page_title_selection::highlight(
                           title_text,
                           selected_title,
+                          title_drag.size,
                           dark_mode,
                         ))
                     },

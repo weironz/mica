@@ -219,3 +219,67 @@ fn first_line_backspace_appends_to_title_and_title_enter_splits_back_as_plain_te
     app.screen().texts()
   );
 }
+
+#[test]
+fn long_first_line_backspace_wraps_multiline_title_without_horizontal_clipping() {
+  let mut app = blank_page();
+
+  app
+    .type_text("id:page-title-input", "details 折叠自测")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .type_text(
+      "id:mica-editor-ime-sink",
+      "这一页是给 <details> 折叠渲染做真机验证用的，可以随时删。",
+    )
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "一、紧凑形态（本次支持折叠）")
+    .unwrap();
+  app.settle();
+
+  let title_before_h = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("page-title-input"))
+    .expect("page-title-input")
+    .bounds
+    .size
+    .height
+    .0;
+
+  // Backspace at start of line 1 merges the long paragraph into the title.
+  let start = nsh_core::geometry::point(px(1.0), px(4.0));
+  app.press_at("id:block-text-0", start).unwrap();
+  app.press_key("home").unwrap();
+  app.press_key("backspace").unwrap();
+  app.settle();
+
+  let merged = "details 折叠自测这一页是给 <details> 折叠渲染做真机验证用的，可以随时删。";
+  app.wait_for(merged).unwrap();
+  let title_after_h = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("page-title-input"))
+    .expect("page-title-input")
+    .bounds
+    .size
+    .height
+    .0;
+  assert!(
+    title_after_h > title_before_h + 10.0,
+    "multiline title must grow vertically to wrap merged text instead of scrolling `details ` off-screen (before={title_before_h}, after={title_after_h})"
+  );
+
+  // Pressing Enter at the join boundary must cleanly restore title and body line 1.
+  app.press_key("enter").unwrap();
+  app.settle();
+  app.wait_for("details 折叠自测").unwrap();
+  app
+    .wait_for("这一页是给 <details> 折叠渲染做真机验证用的，可以随时删。")
+    .unwrap();
+}
