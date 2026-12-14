@@ -161,9 +161,27 @@ pub fn compute_drag_fx_layout(
       level,
       allowed: true,
     }) => {
+      // Match `commit_tree_drop`: an `After` drop resolves to the ancestor at `level`
+      // and lands after that ancestor's entire visible subtree.
+      let resolved_idx = if target_idx < visible.len() {
+        let resolved_id =
+          crate::tree_dnd::TreeDropPlanner::resolve_after_target(target_idx, level, visible);
+        visible
+          .iter()
+          .position(|r| r.view_id == resolved_id)
+          .unwrap_or(target_idx)
+      } else {
+        target_idx
+      };
+      let mut subtree_end = (resolved_idx + 1).min(visible.len());
+      if let Some(resolved_row) = visible.get(resolved_idx) {
+        while subtree_end < visible.len() && visible[subtree_end].depth > resolved_row.depth {
+          subtree_end += 1;
+        }
+      }
       let slot = kept
         .iter()
-        .position(|&orig| orig > target_idx)
+        .position(|&orig| orig >= subtree_end)
         .unwrap_or(kept_len);
       (slot, true, level)
     }
@@ -801,5 +819,93 @@ mod tests {
     );
     assert!(!fx.show_slot_pill);
     assert!(fx.receiving_zone.is_none());
+  }
+
+  #[test]
+  fn after_expanded_folder_places_open_slot_after_its_entire_subtree() {
+    let visible = vec![
+      row(1, None, 0, true),     // expanded folder A (idx 0)
+      row(2, Some(1), 1, false), // child A1 (idx 1)
+      row(3, Some(1), 1, false), // child A2 (idx 2)
+      row(4, None, 0, false),    // page B (idx 3)
+      row(5, None, 0, false),    // page C (idx 4, dragged)
+    ];
+    let dragged = vec![Uuid::from_u128(5)];
+    let fx = compute_drag_fx_layout(
+      &visible,
+      &dragged,
+      Some(DragFxTarget::Row {
+        target_idx: 0,
+        mode: DropMode::After,
+        level: 0,
+        allowed: true,
+      }),
+      4,
+    );
+    // `commit_tree_drop` puts page C after folder A's subtree (after idx 2),
+    // so `open_slot` must sit at slot 3 (between A2 and B), never at slot 1.
+    assert_eq!(fx.open_slot, 3);
+    assert!(fx.show_slot_pill);
+  }
+
+  #[test]
+  fn multi_select_drag_shifts_kept_rows_and_hit_tests_each_target_accurately() {
+    let visible = vec![
+      row(1, None, 0, false), // P1 (selected)
+      row(2, None, 0, false), // P2 (selected)
+      row(3, None, 0, false), // P3
+      row(4, None, 0, false), // P4
+      row(5, None, 0, false), // P5
+    ];
+    let dragged = vec![Uuid::from_u128(1), Uuid::from_u128(2)];
+    let init = initial_open_slot(&visible, &dragged);
+    assert_eq!(init, 0);
+
+    // Dropping After P4 (orig_idx 3): kept = [2, 3, 4], open_slot = 2 (between P4 and P5).
+    let fx = compute_drag_fx_layout(
+      &visible,
+      &dragged,
+      Some(DragFxTarget::Row {
+        target_idx: 3,
+        mode: DropMode::After,
+        level: 0,
+        allowed: true,
+      }),
+      init,
+    );
+    assert_eq!(fx.kept, vec![2, 3, 4]);
+    assert_eq!(fx.open_slot, 2);
+    // P3 (orig 2 -> vis 0): -2*32; P4 (orig 3 -> vis 1): -2*32; P5 (orig 4 -> vis 3): -1*32.
+    assert_eq!(
+      fx.row_shifts,
+      vec![
+        0.0,
+        0.0,
+        -2.0 * TREE_ROW_PITCH,
+        -2.0 * TREE_ROW_PITCH,
+        -TREE_ROW_PITCH,
+      ]
+    );
+    assert_eq!(
+      hit_test_visual_tree(
+        2.0 * TREE_ROW_PITCH + 10.0,
+        &fx.kept,
+        fx.open_slot,
+        TREE_ROW_PITCH
+      ),
+      VisualTreeHit::InOpenSlot(2)
+    );
+    assert_eq!(
+      hit_test_visual_tree(
+        3.0 * TREE_ROW_PITCH + 10.0,
+        &fx.kept,
+        fx.open_slot,
+        TREE_ROW_PITCH
+      ),
+      VisualTreeHit::Row {
+        orig_idx: 4,
+        local_y: 10.0
+      }
+    );
   }
 }

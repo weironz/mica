@@ -402,6 +402,21 @@ impl TreeDropPlanner {
       DropMode::After
     }
   }
+
+  /// Maps vertical pointer offset within a tree row, respecting Mica's core
+  /// invariant that only folders can accept `DropMode::Into`:
+  /// - Folder rows: 0..30% `Before`, 30..70% `Into`, 70..100% `After`.
+  /// - Page rows (leaves): `< 50%` `Before`, `>= 50%` `After` (eliminates the
+  ///   40% blocked dead zone in the middle of every page row).
+  pub fn drop_zone_for_row(local_y: f32, row_height: f32, is_folder: bool) -> DropMode {
+    if is_folder {
+      Self::drop_zone_for_local_y(local_y, row_height)
+    } else if row_height <= 0.0 || local_y < row_height * 0.5 {
+      DropMode::Before
+    } else {
+      DropMode::After
+    }
+  }
 }
 
 /// Validates a rename input against `current_name` (matches Flutter's `renamedTo`).
@@ -996,6 +1011,21 @@ mod tests {
     assert_eq!(
       TreeDropPlanner::drop_zone_for_local_y(30.0, 30.0),
       DropMode::After
+    );
+
+    // Leaf page rows split cleanly at 50/50 (Before/After) with no blocked `Into` dead zone;
+    // folder rows retain the 30/40/30 Before/Into/After split.
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_row(14.0, 32.0, false),
+      DropMode::Before
+    );
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_row(16.0, 32.0, false),
+      DropMode::After
+    );
+    assert_eq!(
+      TreeDropPlanner::drop_zone_for_row(16.0, 32.0, true),
+      DropMode::Into
     );
 
     assert_eq!(renamed_to("   ", "Old"), None);

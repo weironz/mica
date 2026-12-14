@@ -96,10 +96,12 @@ pub(crate) fn overview_items_with_previews(
     .collect()
 }
 
-/// `全部页面 › … › folder`, root first; each entry carries the folder to open.
+/// `<workspace_name> › … › folder`, root first; each entry carries the folder to open.
+/// Falls back to [`ROOT_LABEL`] only when `workspace_name` is blank.
 pub(crate) fn breadcrumb(
   tree: &PageTreeModel,
   folder: Option<Uuid>,
+  workspace_name: &str,
 ) -> Vec<(Option<Uuid>, String)> {
   let mut chain = Vec::new();
   let mut cur = folder;
@@ -113,9 +115,55 @@ pub(crate) fn breadcrumb(
       break; // a cycle would be a data bug; never spin on it
     }
   }
-  chain.push((None, ROOT_LABEL.to_string()));
+  let root_label = {
+    let ws = workspace_name.trim();
+    if ws.is_empty() {
+      ROOT_LABEL.to_string()
+    } else {
+      ws.to_string()
+    }
+  };
+  chain.push((None, root_label));
   chain.reverse();
   chain
+}
+
+/// Format the canonical slash-separated path (`<workspace>/<folder>/...`) for a
+/// folder, page, or workspace root (`None`), matching `editor_header::format_page_path`.
+pub(crate) fn format_view_path(
+  tree: &PageTreeModel,
+  view_id: Option<Uuid>,
+  workspace_name: &str,
+) -> String {
+  let mut segs: Vec<String> = Vec::new();
+  let ws = workspace_name.trim();
+  if !ws.is_empty() {
+    segs.push(ws.to_string());
+  }
+  if let Some(id) = view_id {
+    let mut chain: Vec<String> = Vec::new();
+    let mut cur = Some(id);
+    while let Some(cid) = cur {
+      let Some(v) = tree.get(cid) else {
+        break;
+      };
+      let name = v.name.trim();
+      if !name.is_empty() {
+        chain.push(name.to_string());
+      } else if v.object_type == "folder" {
+        chain.push("新文件夹".to_string());
+      } else {
+        chain.push("新页面".to_string());
+      }
+      cur = v.parent_view_id;
+      if chain.len() > 64 {
+        break;
+      }
+    }
+    chain.reverse();
+    segs.extend(chain);
+  }
+  segs.join("/")
 }
 
 pub(crate) struct OverviewPaneWiring {
@@ -202,4 +250,69 @@ pub(crate) fn render_overview_pane(w: OverviewPaneWiring) -> impl nsh_core::prel
     Some(overview_folder),
     Some(vault),
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use mica_api_types::View;
+
+  fn mk_view(id: Uuid, parent: Option<Uuid>, name: &str, kind: &str) -> View {
+    let now = Utc::now();
+    View {
+      id,
+      workspace_id: Uuid::nil(),
+      parent_view_id: parent,
+      object_id: id,
+      object_type: kind.to_string(),
+      name: name.to_string(),
+      icon: None,
+      position: "a0".to_string(),
+      is_deleted: false,
+      created_by: Uuid::nil(),
+      state_bytes: None,
+      encrypted_meta: None,
+      created_at: now,
+      updated_at: now,
+    }
+  }
+
+  #[test]
+  fn breadcrumb_and_format_view_path_use_workspace_name_and_nested_folders() {
+    let root_folder = Uuid::new_v4();
+    let empty_sub = Uuid::new_v4();
+    let page = Uuid::new_v4();
+    let tree = PageTreeModel::new(vec![
+      mk_view(root_folder, None, "基础概念", "folder"),
+      mk_view(empty_sub, Some(root_folder), "空目录", "folder"),
+      mk_view(page, Some(root_folder), "通信指标", "page"),
+    ]);
+
+    let root_crumbs = breadcrumb(&tree, None, "network");
+    assert_eq!(root_crumbs, vec![(None, "network".to_string())]);
+    assert_eq!(
+      breadcrumb(&tree, None, "   "),
+      vec![(None, ROOT_LABEL.to_string())]
+    );
+
+    let sub_crumbs = breadcrumb(&tree, Some(empty_sub), "network");
+    assert_eq!(
+      sub_crumbs,
+      vec![
+        (None, "network".to_string()),
+        (Some(root_folder), "基础概念".to_string()),
+        (Some(empty_sub), "空目录".to_string()),
+      ]
+    );
+
+    assert_eq!(format_view_path(&tree, None, "network"), "network");
+    assert_eq!(
+      format_view_path(&tree, Some(empty_sub), "network"),
+      "network/基础概念/空目录"
+    );
+    assert_eq!(
+      format_view_path(&tree, Some(page), "network"),
+      "network/基础概念/通信指标"
+    );
+  }
 }

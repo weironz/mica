@@ -43,13 +43,14 @@ use crate::{
   mica_theme::palette,
   sidebar_drag_fx::{
     DWELL_EXPAND_MS, DWELL_TICK_MS, DragFxLayout, DragFxTarget, DragGhostData, VisualTreeHit,
-    compute_drag_fx_layout, drag_ghost_card, drag_slot_overlay, dwell_progress_eased,
-    dwell_wash_bar, hit_test_visual_tree, initial_open_slot, receiving_zone_overlay, slot_spring,
+    collect_dragged_indices, compute_drag_fx_layout, drag_ghost_card, drag_slot_overlay,
+    dwell_progress_eased, dwell_wash_bar, hit_test_visual_tree, initial_open_slot,
+    receiving_zone_overlay, slot_spring,
   },
   tree_dnd::{
     ClickIntent, DropIndicatorState, DropMode, TREE_ROW_HEIGHT, TREE_ROW_PITCH, TreeDropPlanner,
     TreeSelection, compute_next_scroll_y, drop_indicator_inset, independent_selection, renamed_to,
-    tree_click_intent, tree_drag_autoscroll_speed, tree_drag_row_at_y,
+    tree_click_intent, tree_drag_autoscroll_speed,
   },
 };
 
@@ -116,6 +117,8 @@ pub struct SidebarCallbacks {
   pub on_open_tag: Rc<dyn Fn(String)>,
   /// Optional folder public share callback (`view_id`).
   pub on_share_folder: Option<Rc<dyn Fn(Uuid)>>,
+  /// Copy canonical slash-separated path (`<workspace>/<folder>/...`) for a view or workspace root (`None`).
+  pub on_copy_path: Rc<dyn Fn(Option<Uuid>)>,
 }
 
 impl Default for SidebarCallbacks {
@@ -166,6 +169,7 @@ impl Default for SidebarCallbacks {
       tag_index: None,
       on_open_tag: Rc::new(|_| {}),
       on_share_folder: None,
+      on_copy_path: Rc::new(|_| {}),
     }
   }
 }
@@ -298,6 +302,7 @@ struct TreeRowContext {
   drag_page_pointer: Signal<(f32, f32)>,
   drag_autoscroll_speed: Signal<f32>,
   tree_list_ref: ElementRef,
+  tree_container_ref: ElementRef,
   tree_scroll_y: Signal<f32>,
   tree_content_h: Signal<f32>,
   tree_viewport_h: Signal<f32>,
@@ -314,6 +319,40 @@ struct TreeRowContext {
   emoji_modal_current: Signal<Option<String>>,
   inline_rename: SidebarInlineRenameSignal,
   cb: Rc<SidebarCallbacks>,
+}
+
+/// Ambient request signal asking the sidebar page tree to scroll a specific
+/// `view_id` into view (e.g., after jumping from global search, backlinks, or
+/// cross-workspace navigation).
+#[derive(Clone, Copy)]
+pub struct SidebarRevealSignal {
+  pub target: Signal<Option<(Uuid, u64)>>,
+}
+
+impl Default for SidebarRevealSignal {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
+impl SidebarRevealSignal {
+  pub fn new() -> Self {
+    Self {
+      target: signal(None),
+    }
+  }
+
+  /// Scroll the sidebar page tree to reveal `view_id` (monotonic generation ensures
+  /// repeated reveals of the same row still re-center if the user scrolled away).
+  pub fn request(&self, view_id: Uuid) {
+    let next_gen = self
+      .target
+      .try_get()
+      .flatten()
+      .map(|(_, g)| g.wrapping_add(1))
+      .unwrap_or(1);
+    let _ = self.target.try_set(Some((view_id, next_gen)));
+  }
 }
 
 /// Ambient controller identifying a sidebar tree row currently in inline rename
@@ -383,6 +422,7 @@ pub fn sidebar_view(
   let drag_page_pointer: Signal<(f32, f32)> = signal((0.0_f32, 0.0_f32));
   let drag_autoscroll_speed: Signal<f32> = signal(0.0_f32);
   let tree_list_ref = element_ref();
+  let tree_container_ref = element_ref();
   let sidebar_ref = element_ref();
   let tree_scroll_y: Signal<f32> = signal(0.0_f32);
   let tree_content_h: Signal<f32> = signal(0.0_f32);
@@ -398,6 +438,7 @@ pub fn sidebar_view(
     (signal(false), signal(None::<Uuid>), signal(None::<String>));
   let inline_rename = use_context::<SidebarInlineRenameSignal>().unwrap_or_default();
   let inline_rename_view = inline_rename.active_view;
+  let reveal_ctl = use_context::<SidebarRevealSignal>();
 
   {
     let tree_scroll = tree.clone();
@@ -413,6 +454,24 @@ pub fn sidebar_view(
         .position(|r| r.view_id == vid)
       {
         list_ref_scroll.scroll_to_index(idx as u32, Percentage(0.5), px(0.0), false);
+      }
+    });
+  }
+
+  if let Some(reveal_sig) = reveal_ctl {
+    let tree_rev_scroll = tree.clone();
+    let list_ref_reveal = tree_list_ref;
+    effect(move || {
+      let Some((vid, _)) = reveal_sig.target.get() else {
+        return;
+      };
+      if let Some(idx) = tree_rev_scroll
+        .borrow()
+        .visible_rows()
+        .iter()
+        .position(|r| r.view_id == vid)
+      {
+        list_ref_reveal.scroll_to_index(idx as u32, Percentage(0.5), px(0.0), false);
       }
     });
   }
@@ -467,6 +526,14 @@ pub fn sidebar_view(
       {
         focused_nav_id.set(None);
       }
+      // Clamp cached scroll offset whenever rows collapse or workspace switches
+      // so stale scroll_y never shifts subsequent drag hit-testing.
+      let vh = tree_viewport_h.get_untracked();
+      let max_scroll = ((visible.len() as f32) * TREE_ROW_PITCH - vh).max(0.0);
+      let cur_scroll = tree_scroll_y.get_untracked();
+      if cur_scroll > max_scroll {
+        tree_scroll_y.set(max_scroll);
+      }
     });
   }
 
@@ -489,6 +556,7 @@ pub fn sidebar_view(
     drag_page_pointer,
     drag_autoscroll_speed,
     tree_list_ref,
+    tree_container_ref,
     tree_scroll_y,
     tree_content_h,
     tree_viewport_h,
@@ -637,13 +705,13 @@ pub fn sidebar_view(
         }
         let row_count = ctx_tick.tree.borrow().visible_rows().len();
         let cur_y = ctx_tick.tree_scroll_y.get_untracked();
-        let ch = ctx_tick.tree_content_h.get_untracked();
+        let ch = (row_count as f32) * TREE_ROW_PITCH;
         let vh = ctx_tick.tree_viewport_h.get_untracked();
         let next_y = compute_next_scroll_y(cur_y, speed, ch, vh, row_count);
         if (next_y - cur_y).abs() >= 0.5 {
           ctx_tick.tree_scroll_y.set(next_y);
           ctx_tick.tree_list_ref.scroll_to_offset(px(next_y), false);
-          update_drag_target_after_autoscroll(&ctx_tick, next_y, ch, vh, row_count);
+          update_drag_target_after_autoscroll(&ctx_tick, next_y, vh);
         }
       });
       cleanup(move || task.cancel());
@@ -1441,7 +1509,6 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
   let scroll_ctx = ctx.clone();
   let layout_ctx = ctx.clone();
   let dark_mode = ctx.dark_mode;
-  let drag_state = ctx.drag_state;
 
   view()
     .flex_1()
@@ -1463,11 +1530,18 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
     })
     .child(
       view()
+        .element_ref(&ctx.tree_container_ref)
         .relative()
         .flex_1()
         .w_full()
         .min_h(px(0.0))
         .overflow_hidden()
+        .on_layout(move |b: &Bounds<Points>| {
+          if b.size.height.0 > 0.0 {
+            layout_ctx.tree_viewport_h.set(b.size.height.0);
+          }
+          refresh_tree_list_geometry(&layout_ctx);
+        })
         .child(receiving_zone_overlay(
           ctx.drag_fx,
           ctx.tree_scroll_y,
@@ -1492,7 +1566,7 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
               .collect::<Vec<_>>()
           })
           .element_ref(&ctx.tree_list_ref)
-          .estimated_item_size(px(TREE_ROW_HEIGHT))
+          .estimated_item_size(px(TREE_ROW_PITCH))
           .on_scroll(move |e: &ScrollEvent| {
             scroll_ctx.tree_scroll_y.set(e.offset.y.0);
             if e.content_size.height.0 > 0.0 {
@@ -1502,21 +1576,12 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
               scroll_ctx.tree_viewport_h.set(e.size.height.0);
             }
             if scroll_ctx.drag_state.get_untracked().active.is_some() {
-              let row_count = scroll_ctx.tree.borrow().visible_rows().len();
               update_drag_target_after_autoscroll(
                 &scroll_ctx,
                 e.offset.y.0,
-                scroll_ctx.tree_content_h.get_untracked(),
                 scroll_ctx.tree_viewport_h.get_untracked(),
-                row_count,
               );
             }
-          })
-          .on_layout(move |b: &Bounds<Points>| {
-            if b.size.height.0 > 0.0 {
-              layout_ctx.tree_viewport_h.set(b.size.height.0);
-            }
-            refresh_tree_list_geometry(&layout_ctx);
           })
           .size_full(),
         ),
@@ -1554,58 +1619,7 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
               root_ctx.drag_state.set(st);
             }
           }
-        })
-        .child(dynamic(move || {
-          if drag_state
-            .get()
-            .active
-            .as_ref()
-            .is_some_and(|a| a.target == Some(DragTarget::Root))
-          {
-            let dark = dark_mode.get();
-            view().w_full().px(px(2.0)).child(
-              view()
-                .test_id("sidebar-root-drop-slot")
-                .w_full()
-                .h(px(TREE_ROW_HEIGHT))
-                .rounded(px(6.0))
-                .border_curve(BorderCurve::Continuous)
-                .border_1()
-                .border_color(if dark {
-                  Rgba {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 0.08,
-                  }
-                } else {
-                  Rgba {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.06,
-                  }
-                })
-                .bg(if dark {
-                  Rgba {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 0.06,
-                  }
-                } else {
-                  Rgba {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.055,
-                  }
-                }),
-            )
-          } else {
-            view()
-          }
-        })),
+        }),
     )
 }
 
@@ -1804,6 +1818,7 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
         return;
       }
       ctx_down.inline_rename.request_commit();
+      refresh_tree_list_geometry(&ctx_down);
       if let Some(row) = row_info.get_untracked() {
         ctx_down.drag_state.set(DragState {
           pending: Some(PendingDrag {
@@ -1964,6 +1979,7 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
               if is_inline_renaming.get_untracked() {
                 return;
               }
+              refresh_tree_list_geometry(&ctx_row_down);
               if let Some(row) = row_info.get_untracked() {
                 ctx_row_down.drag_state.set(DragState {
                   pending: Some(PendingDrag {
@@ -2351,14 +2367,14 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
 // ── Drag-and-Drop Engine & Indicators ─────────────────────────────────────────
 
 fn refresh_tree_list_geometry(ctx: &TreeRowContext) {
-  let lref = ctx.tree_list_ref;
+  let cref = ctx.tree_container_ref;
   let origin_sig = ctx.tree_page_origin;
   let vh_sig = ctx.tree_viewport_h;
   let drag_state = ctx.drag_state;
   let drag_page_pointer = ctx.drag_page_pointer;
   let drag_autoscroll_speed = ctx.drag_autoscroll_speed;
   spawn(async move {
-    if let Some(m) = lref.measure().await {
+    if let Some(m) = cref.measure().await {
       origin_sig.set((m.page.x.0, m.page.y.0));
       if m.frame.size.height.0 > 0.0 {
         vh_sig.set(m.frame.size.height.0);
@@ -2403,50 +2419,75 @@ fn update_drag_target_for_row(
     return;
   };
   let row = &visible[cur_idx];
-  let mode = TreeDropPlanner::drop_zone_for_local_y(row_local_y, TREE_ROW_HEIGHT);
-  let (level, allowed) = match mode {
-    DropMode::Before => (
-      row.depth,
-      is_manual && TreeDropPlanner::can_drop(&active.dragged_ids, row, DropMode::Before, &visible),
-    ),
-    DropMode::Into => (
-      row.depth + 1,
-      TreeDropPlanner::can_drop(&active.dragged_ids, row, DropMode::Into, &visible),
-    ),
-    DropMode::After => {
-      let next_depth = visible.get(cur_idx + 1).map(|r| r.depth);
-      let lvl = TreeDropPlanner::reparent_level_for(row_local_x, row.depth, next_depth);
-      let resolved_id = TreeDropPlanner::resolve_after_target(cur_idx, lvl, &visible);
-      let resolved_row = visible
-        .iter()
-        .find(|r| r.view_id == resolved_id)
-        .unwrap_or(row);
-      (
-        lvl,
+  let mode = TreeDropPlanner::drop_zone_for_row(row_local_y, TREE_ROW_PITCH, row.is_folder);
+  let dragged_set = collect_dragged_indices(&visible, &active.dragged_ids);
+  let next_kept_idx = ((cur_idx + 1)..visible.len()).find(|i| !dragged_set.contains(i));
+
+  // Hovering the bottom edge of an expanded folder that has a visible kept child
+  // visually sits directly above that first child, so redirect to `Before` that
+  // child (inside the folder) rather than jumping past the folder's entire subtree.
+  let next_target = if mode == DropMode::After
+    && row.is_folder
+    && row.expanded
+    && let Some(first_child_idx) = next_kept_idx
+    && visible[first_child_idx].parent_view_id == Some(row.view_id)
+  {
+    let child = &visible[first_child_idx];
+    let allowed = is_manual
+      && TreeDropPlanner::can_drop(&active.dragged_ids, child, DropMode::Before, &visible);
+    Some(DragTarget::Row {
+      target_idx: first_child_idx,
+      target_view_id: child.view_id,
+      mode: DropMode::Before,
+      level: child.depth,
+      allowed,
+    })
+  } else {
+    let (level, allowed) = match mode {
+      DropMode::Before => (
+        row.depth,
         is_manual
-          && TreeDropPlanner::can_drop(
-            &active.dragged_ids,
-            resolved_row,
-            DropMode::After,
-            &visible,
-          ),
-      )
-    }
+          && TreeDropPlanner::can_drop(&active.dragged_ids, row, DropMode::Before, &visible),
+      ),
+      DropMode::Into => (
+        row.depth + 1,
+        TreeDropPlanner::can_drop(&active.dragged_ids, row, DropMode::Into, &visible),
+      ),
+      DropMode::After => {
+        let next_depth = next_kept_idx.map(|i| visible[i].depth);
+        let lvl = TreeDropPlanner::reparent_level_for(row_local_x, row.depth, next_depth);
+        let resolved_id = TreeDropPlanner::resolve_after_target(cur_idx, lvl, &visible);
+        let resolved_row = visible
+          .iter()
+          .find(|r| r.view_id == resolved_id)
+          .unwrap_or(row);
+        (
+          lvl,
+          is_manual
+            && TreeDropPlanner::can_drop(
+              &active.dragged_ids,
+              resolved_row,
+              DropMode::After,
+              &visible,
+            ),
+        )
+      }
+    };
+    Some(DragTarget::Row {
+      target_idx: cur_idx,
+      target_view_id,
+      mode,
+      level,
+      allowed,
+    })
   };
-  let next_target = Some(DragTarget::Row {
-    target_idx: cur_idx,
-    target_view_id,
-    mode,
-    level,
-    allowed,
-  });
   if active.target != next_target {
     active.target = next_target;
     ctx.drag_state.set(st);
   }
 }
 
-/// Resolves the drag drop target in unshifted visual list coordinates (with open-slot
+/// Resolves the drag drop target in visual list coordinates (with open-slot
 /// hysteresis so spring-translated rows never oscillate under the pointer).
 ///
 /// Returns `true` when tree viewport geometry was measured and handled the pointer.
@@ -2467,14 +2508,13 @@ fn update_drag_target_from_pointer(ctx: &TreeRowContext, page_x: f32, page_y: f3
   if visible.is_empty() {
     return false;
   }
-  let content_h = ctx.tree_content_h.get_untracked();
-  let row_pitch = if content_h > 0.0 {
-    content_h / (visible.len() as f32)
-  } else {
-    TREE_ROW_PITCH
-  };
-  let content_y = ctx.tree_scroll_y.get_untracked() + local_y;
-  match hit_test_visual_tree(content_y, &fx.kept, fx.open_slot, row_pitch) {
+  // Every tree row has fixed height `TREE_ROW_HEIGHT + 2px margin = TREE_ROW_PITCH`.
+  // Never divide cached `tree_content_h / visible.len()` because `tree_content_h`
+  // only updates on scroll and goes stale whenever folders expand or collapse.
+  let max_scroll = ((visible.len() as f32) * TREE_ROW_PITCH - vh).max(0.0);
+  let scroll_y = ctx.tree_scroll_y.get_untracked().clamp(0.0, max_scroll);
+  let content_y = scroll_y + local_y;
+  match hit_test_visual_tree(content_y, &fx.kept, fx.open_slot, TREE_ROW_PITCH) {
     VisualTreeHit::InOpenSlot(_) => true,
     VisualTreeHit::Row { orig_idx, local_y } => {
       if let Some(row) = visible.get(orig_idx) {
@@ -2496,14 +2536,8 @@ fn update_drag_target_from_pointer(ctx: &TreeRowContext, page_x: f32, page_y: f3
   }
 }
 
-fn update_drag_target_after_autoscroll(
-  ctx: &TreeRowContext,
-  next_scroll_y: f32,
-  content_h: f32,
-  viewport_h: f32,
-  row_count: usize,
-) {
-  if row_count == 0 || viewport_h <= 1.0 {
+fn update_drag_target_after_autoscroll(ctx: &TreeRowContext, next_scroll_y: f32, viewport_h: f32) {
+  if viewport_h <= 1.0 {
     return;
   }
   let (page_x, page_y) = ctx.drag_page_pointer.get_untracked();
@@ -2512,22 +2546,32 @@ fn update_drag_target_after_autoscroll(
   if local_y < 0.0 || local_y > viewport_h {
     return;
   }
-  let row_pitch = if content_h > 0.0 {
-    content_h / (row_count as f32)
-  } else {
-    TREE_ROW_PITCH
-  };
-  let Some((idx, row_local_y)) = tree_drag_row_at_y(next_scroll_y + local_y, row_pitch, row_count)
-  else {
+  let Some(fx) = ctx.drag_fx.get_untracked() else {
     return;
   };
-  let target_view_id = {
-    let visible = ctx.tree.borrow().visible_rows();
-    visible.get(idx).map(|r| r.view_id)
-  };
-  if let Some(vid) = target_view_id {
-    let row_local_x = (page_x - origin_x).max(0.0);
-    update_drag_target_for_row(ctx, vid, row_local_x, row_local_y);
+  let visible = ctx.tree.borrow().visible_rows();
+  if visible.is_empty() {
+    return;
+  }
+  let max_scroll = ((visible.len() as f32) * TREE_ROW_PITCH - viewport_h).max(0.0);
+  let content_y = next_scroll_y.clamp(0.0, max_scroll) + local_y;
+  match hit_test_visual_tree(content_y, &fx.kept, fx.open_slot, TREE_ROW_PITCH) {
+    VisualTreeHit::InOpenSlot(_) => {}
+    VisualTreeHit::Row { orig_idx, local_y } => {
+      if let Some(row) = visible.get(orig_idx) {
+        let row_local_x = (page_x - origin_x).max(0.0);
+        update_drag_target_for_row(ctx, row.view_id, row_local_x, local_y);
+      }
+    }
+    VisualTreeHit::Root => {
+      let mut st = ctx.drag_state.get_untracked();
+      if let Some(active) = st.active.as_mut()
+        && active.target != Some(DragTarget::Root)
+      {
+        active.target = Some(DragTarget::Root);
+        ctx.drag_state.set(st);
+      }
+    }
   }
 }
 
@@ -2560,7 +2604,9 @@ fn start_active_drag(
 
   refresh_tree_list_geometry(ctx);
   let init_slot = initial_open_slot(&visible, &dragged_ids);
+  let init_fx = compute_drag_fx_layout(&visible, &dragged_ids, None, init_slot);
   ctx.drag_fallback_slot.set(init_slot);
+  ctx.drag_fx.set(Some(init_fx));
   ctx.drag_dwell.set(None);
   ctx.context_menu.set(None);
   ctx.drag_pointer.set((local_x, local_y));
@@ -2665,7 +2711,7 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
             return;
           };
           let pid = row.parent_view_id;
-          let sibs: Vec<Uuid> = visible
+          let sibs: Vec<Uuid> = all_manual
             .iter()
             .filter(|r| r.parent_view_id == pid)
             .map(|r| r.view_id)
@@ -2694,7 +2740,7 @@ fn commit_tree_drop(ctx: &TreeRowContext, active: ActiveDrag) {
             return;
           };
           let pid = row.parent_view_id;
-          let sibs: Vec<Uuid> = visible
+          let sibs: Vec<Uuid> = all_manual
             .iter()
             .filter(|r| r.parent_view_id == pid)
             .map(|r| r.view_id)
@@ -3054,7 +3100,18 @@ fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement {
             }
           }
 
+          let cb_copy_path = ctx_in.cb.on_copy_path.clone();
           panel = panel
+            .child(menu_item_row(
+              "ctx-copy-path",
+              "复制路径",
+              dark_mode,
+              false,
+              move || {
+                context_menu.set(None);
+                cb_copy_path(Some(view_id));
+              },
+            ))
             .child(menu_item_row(
               "ctx-rename",
               "重命名",

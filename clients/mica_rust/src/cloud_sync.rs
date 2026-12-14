@@ -1436,8 +1436,14 @@ impl CloudSessionHandles {
       }
     }
 
-    // Every workspace open / switch starts with all folders collapsed by default.
-    let next_tree = PageTreeModel::new(views.clone());
+    // Every workspace open / switch starts with all folders collapsed by default,
+    // except when explicitly jumping to a target page (e.g., cross-workspace search).
+    let mut next_tree = PageTreeModel::new(views.clone());
+    if explicit_doc_id.is_some()
+      && let Some(page) = opening_page
+    {
+      next_tree.reveal(page.id);
+    }
     // Derive breadcrumb folder strictly from `opening_page`'s real parent chain;
     // never fall back to `ws_name` (which produced `compute > compute > 暂无页面`).
     let (fid, fname) = if let Some(page) = opening_page {

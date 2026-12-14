@@ -393,6 +393,20 @@ pub fn overview_item_menu_overlay(
             },
           ))
           .child(ov_menu_item(
+            "ov-ctx-copy-path",
+            "复制路径",
+            false,
+            dark_mode,
+            p,
+            {
+              let cb = cb_outer.clone();
+              move || {
+                menu_state.set(None);
+                (cb.on_copy_path)(Some(vid));
+              }
+            },
+          ))
+          .child(ov_menu_item(
             "ov-ctx-duplicate",
             "创建副本",
             false,
@@ -572,6 +586,20 @@ pub fn overview_item_menu_overlay(
               move || {
                 menu_state.set(None);
                 (cb.on_save_as_template)(oid, name_c.clone());
+              }
+            },
+          ))
+          .child(ov_menu_item(
+            "ov-ctx-copy-path",
+            "复制路径",
+            false,
+            dark_mode,
+            p,
+            {
+              let cb = cb_outer.clone();
+              move || {
+                menu_state.set(None);
+                (cb.on_copy_path)(Some(vid));
               }
             },
           ))

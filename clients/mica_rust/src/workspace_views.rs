@@ -1210,6 +1210,7 @@ pub fn overview_pane_view_with_db(
       dark_mode,
       on_nav_folder,
       sidebar_cb.on_rename_view.clone(),
+      sidebar_cb.on_copy_path.clone(),
     ))
     .child(
       scroll().flex_1().min_h(px(0.0)).child(
@@ -1310,11 +1311,14 @@ fn overview_breadcrumb(
   dark_mode: Signal<bool>,
   on_nav_folder: Rc<dyn Fn(Option<Uuid>)>,
   on_rename_folder: Rc<dyn Fn(Uuid, String)>,
+  on_copy_path: Rc<dyn Fn(Option<Uuid>)>,
 ) -> impl IntoElement {
   let editing_folder: Signal<Option<Uuid>> = signal(None);
   let draft_sig = signal(String::new());
   let draft_buf: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
   let committed = Rc::new(Cell::new(false));
+  let copied_path = signal(false);
+  let copied_path_gen = signal(0u64);
 
   view()
     .test_id("overview-breadcrumb")
@@ -1328,10 +1332,11 @@ fn overview_breadcrumb(
       let active_edit = editing_folder.get();
       let mut trail: Vec<(Option<Uuid>, String)> = Vec::with_capacity(raw.len() + 1);
       if raw.first().is_none_or(|(id, _)| id.is_some()) {
-        trail.push((None, "全部页面".to_string()));
+        trail.push((None, crate::folder_overview::ROOT_LABEL.to_string()));
       }
       trail.extend(raw);
 
+      let current_target_id = trail.last().and_then(|(id, _)| *id);
       let last_idx = trail.len().saturating_sub(1);
       let mut row = view().flex_row().flex_wrap().items_center().gap(px(4.0));
       for (i, (folder_id, label)) in trail.into_iter().enumerate() {
@@ -1475,6 +1480,41 @@ fn overview_breadcrumb(
           );
         }
       }
+      let on_copy_btn = on_copy_path.clone();
+      row = row.child(crate::tooltip::with_tooltip(
+        button()
+          .test_id("overview-copy-path-btn")
+          .accessibility_label("复制文件夹路径")
+          .w(px(26.0))
+          .h(px(26.0))
+          .flex_shrink_0()
+          .items_center()
+          .justify_center()
+          .rounded(px(5.0))
+          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+          .on_press(move || {
+            crate::tooltip::hide_tooltip();
+            on_copy_btn(current_target_id);
+            copied_path.set(true);
+            let next_gen = copied_path_gen.get_untracked().wrapping_add(1);
+            copied_path_gen.set(next_gen);
+            spawn(async move {
+              timer(std::time::Duration::from_millis(1600)).await;
+              if copied_path_gen.try_get() == Some(next_gen) {
+                let _ = copied_path.try_set(false);
+              }
+            });
+          })
+          .child(dynamic(move || {
+            let pal = palette(dark_mode.get());
+            if copied_path.get() {
+              mica_icons::check_icon("#16A34A")
+            } else {
+              mica_icons::copy_icon(pal.text_muted_hex)
+            }
+          })),
+        "复制路径",
+      ));
       row
     }))
 }

@@ -1186,6 +1186,9 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     new_tab_menu_open.set(false);
   });
 
+  let sidebar_reveal_ctl = sidebar::SidebarRevealSignal::new();
+  provide_context(sidebar_reveal_ctl);
+
   // Load doc into active tab (or new tab)
   let open_doc_internal: Rc<dyn Fn(Uuid, String, bool, bool)> = {
     let docs = docs_store.clone();
@@ -1244,6 +1247,16 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         };
         root_focused.set(false);
         if let Some(vid) = nav_vid {
+          let was_visible = tree_ref
+            .borrow()
+            .visible_rows()
+            .iter()
+            .any(|r| r.view_id == vid);
+          if !was_visible {
+            tree_ref.borrow_mut().reveal(vid);
+            tree_rev.set(tree_rev.get_untracked() + 1);
+            sidebar_reveal_ctl.request(vid);
+          }
           focused_nav_id.set(Some(vid));
           let now_ms = Utc::now().timestamp_millis();
           tree_ref.borrow_mut().record_visited(vid, now_ms);
@@ -2488,6 +2501,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       tree_rev.get();
       let folder = overview_folder.get();
       let orig = active_origin.get();
+      let ws_name = workspace_name.get();
       if active_mode.get() != MODE_FOLDER {
         return;
       }
@@ -2504,7 +2518,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       overview_items.set(folder_overview::overview_items_with_previews(
         &t, folder, &orig, &vault_o, &mut cache,
       ));
-      overview_crumbs.set(folder_overview::breadcrumb(&t, folder));
+      overview_crumbs.set(folder_overview::breadcrumb(&t, folder, &ws_name));
     });
   }
   // Empty-tab start pane (`home_screen_view`): recently edited pages.
@@ -2740,6 +2754,25 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
       let os = open_share_for.clone();
       Rc::new(move |vid: Uuid| os(Some(vid)))
     }),
+    on_copy_path: {
+      let tree_cp = tree.clone();
+      let br_cp = bridge.clone();
+      Rc::new(move |target_view_id: Option<Uuid>| {
+        let ws = workspace_name.get_untracked();
+        let t = tree_cp.borrow();
+        let path = folder_overview::format_view_path(&t, target_view_id, &ws);
+        if path.is_empty() {
+          return;
+        }
+        drop(set_clipboard_text(path));
+        let label = match target_view_id.and_then(|id| t.get(id)) {
+          Some(v) if v.object_type == "folder" => "已复制文件夹路径",
+          Some(_) => "已复制页面路径",
+          None => "已复制工作区路径",
+        };
+        br_cp.set_status_flash(label);
+      })
+    },
   });
 
   // Editor header props (1:1 with PropertyPanel + BacklinksPanel + PageWidthFrame + VersionHistory + Share + Inline AI)

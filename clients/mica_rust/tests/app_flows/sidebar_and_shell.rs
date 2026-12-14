@@ -1600,7 +1600,10 @@ fn regression_folder_double_click_opens_overview_pane() {
   }
   app.wait_for("id:overview-pane").unwrap();
   app.wait_for("id:overview-crumb-0").unwrap();
-  app.wait_for("全部页面").unwrap();
+  app
+    .wait_for("id:overview-crumb-0 >> text:Mica 本地工作区")
+    .unwrap();
+  app.wait_for("id:overview-copy-path-btn").unwrap();
   app.wait_for("id:overview-card-0").unwrap();
   app.press("id:overview-card-0").unwrap();
   app
@@ -2781,4 +2784,382 @@ fn regression_embedded_database_block_relation_and_rollup() {
   app.wait_for("id:embedded-db-gallery").unwrap();
   app.press("id:embedded-db-mode-table").unwrap();
   app.wait_for("id:embedded-db-table").unwrap();
+}
+
+// Regression for #209: empty folder overview shows active workspace name as root
+// crumb (not "全部页面"), mounts a working copy-path button in the overview
+// breadcrumb, and exposes "复制路径" in the sidebar folder right-click menu.
+#[test]
+fn regression_issue_209_empty_folder_copy_path_and_workspace_root_crumb() {
+  use nsh_core::{EventKind, EventPayload, PressEvent, geometry::point, keymap::Modifiers};
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:sidebar-row-0").unwrap();
+
+  // 1. Focus root and create an empty folder, then rename it inline to `空目录`.
+  app.press("id:sidebar-root-drop-zone").unwrap();
+  app.settle();
+  app.press("id:new-folder-btn").unwrap();
+  app.wait_for("id:sidebar-inline-rename-input").unwrap();
+  app.press_key("ctrl+a").unwrap();
+  app
+    .type_text("id:sidebar-inline-rename-input", "空目录")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.settle();
+  app.wait_for("id:sidebar-row-1 >> text:空目录").unwrap();
+
+  // 2. Right-click the empty folder in sidebar -> `ctx-copy-path` ("复制路径") is available and clickable.
+  app.right_click("id:sidebar-row-1").unwrap();
+  app.wait_for("id:sidebar-context-menu").unwrap();
+  app.wait_for("id:ctx-copy-path").unwrap();
+  app.press("id:ctx-copy-path").unwrap();
+  app.settle();
+
+  // 3. Double-click the empty folder to open its overview pane ->
+  //    root crumb shows workspace name (`Mica 本地工作区`), NOT `全部页面`,
+  //    and `overview-copy-path-btn` is mounted and works even when folder is empty.
+  let empty_row = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("sidebar-row-1"))
+    .expect("sidebar-row-1");
+  let local = point(px(40.0), px(14.0));
+  let page = point(
+    empty_row.bounds.origin.x + local.x,
+    empty_row.bounds.origin.y + local.y,
+  );
+  for clicks in [1u32, 2u32] {
+    app.engine().control().dispatch_event(
+      empty_row.id,
+      EventKind::Press,
+      EventPayload::Press(PressEvent {
+        position: local,
+        page_position: page,
+        modifiers: Modifiers::default(),
+        clicks,
+      }),
+    );
+    app.settle();
+  }
+  app.wait_for("id:overview-pane").unwrap();
+  app.wait_for("id:overview-empty").unwrap();
+  app
+    .wait_for("id:overview-crumb-0 >> text:Mica 本地工作区")
+    .unwrap();
+  app
+    .wait_for("id:overview-breadcrumb-current >> text:空目录")
+    .unwrap();
+  app.wait_for("id:overview-copy-path-btn").unwrap();
+  app.press("id:overview-copy-path-btn").unwrap();
+  app.settle();
+}
+
+// Regression for #210: clicking a search result whose page lives inside a
+// collapsed folder automatically expands its ancestor folder(s) in the left
+// sidebar tree so the active page becomes visible.
+#[test]
+fn regression_issue_210_search_result_click_auto_expands_sidebar_tree() {
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:sidebar-row-0").unwrap();
+
+  // At startup `知识库` folder is collapsed, so its child page `欢迎使用 Mica`
+  // is NOT yet a visible sidebar row (`sidebar-row-1` does not exist).
+  assert!(
+    !app.shows("id:sidebar-row-1"),
+    "child page inside collapsed folder should start hidden in sidebar"
+  );
+
+  // Open global search, search for `欢迎使用 Mica`, and click the hit.
+  app.press("id:open-search-btn").unwrap();
+  app.wait_for("id:search-panel").unwrap();
+  app
+    .type_text("id:search-query-input", "欢迎使用 Mica")
+    .unwrap();
+  app.wait_for("id:search-hit-0").unwrap();
+  app.press("id:search-hit-0").unwrap();
+  app
+    .wait_for_gone("id:search-panel", Duration::from_millis(600))
+    .unwrap();
+
+  // Clicking the search hit must expand `知识库` so `欢迎使用 Mica` appears at `sidebar-row-1`.
+  app
+    .wait_for("id:sidebar-row-1 >> text:欢迎使用 Mica")
+    .unwrap();
+}
+
+// Regression for #211: dragging a single page OR multiple selected pages across
+// sibling page rows must smoothly target the exact pointer position (no blocked
+// `Into` dead zone on pages, no stale pitch mismatch) and commit at the exact
+// visual open-slot position.
+#[test]
+fn regression_issue_211_single_and_multi_select_sidebar_drag_matches_drop_position() {
+  use nsh_core::{
+    EventKind, EventPayload, MouseButton, MouseEvent, PressEvent, geometry::point,
+    keymap::Modifiers,
+  };
+  use std::time::Duration;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:sidebar-row-0").unwrap();
+
+  // Create 4 root pages: P1, P2, P3, P4 (rows 1..=4 below collapsed folder `知识库` at row 0).
+  for title in ["拖拽页A", "拖拽页B", "拖拽页C", "拖拽页D"] {
+    app.press("id:sidebar-root-drop-zone").unwrap();
+    app.settle();
+    app.press("id:new-page-btn").unwrap();
+    app.wait_for("id:page-title-input").unwrap();
+    app.press_key("ctrl+a").unwrap();
+    app.type_text("id:page-title-input", title).unwrap();
+    app.press_key("enter").unwrap();
+    app.settle();
+  }
+  app.wait_for("id:sidebar-row-1 >> text:拖拽页A").unwrap();
+  app.wait_for("id:sidebar-row-2 >> text:拖拽页B").unwrap();
+  app.wait_for("id:sidebar-row-3 >> text:拖拽页C").unwrap();
+  app.wait_for("id:sidebar-row-4 >> text:拖拽页D").unwrap();
+
+  let sorted_tree_rows = |app: &Headless| {
+    let mut rows: Vec<_> = app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .filter(|n| {
+        n.test_id
+          .as_deref()
+          .is_some_and(|tid| tid.starts_with("tree-row-"))
+      })
+      .collect();
+    rows.sort_by(|a, b| a.bounds.origin.y.0.total_cmp(&b.bounds.origin.y.0));
+    rows
+  };
+
+  // 1. Single-page drag: drag `拖拽页A` (row 1) onto the bottom half of `拖拽页C` (row 3)
+  //    (at 68% height — well inside the old blocked 30%-70% `Into` dead zone on pages!).
+  let rows = sorted_tree_rows(&app);
+  assert_eq!(rows.len(), 5, "expected folder + 4 root pages");
+  let row1 = rows[1].clone();
+  let row3 = rows[3].clone();
+  let find_layout_node = |app: &Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("expected layout node `{tid}`"))
+  };
+  let sidebar_root = find_layout_node(&app, "mica-sidebar");
+  let p1_local = point(px(50.0), px(15.0));
+  let p1_page = point(
+    row1.bounds.origin.x + p1_local.x,
+    row1.bounds.origin.y + p1_local.y,
+  );
+  let lift_page = point(p1_page.x, p1_page.y + px(8.0));
+  let target_after_c_page = point(
+    row3.bounds.origin.x + px(50.0),
+    row3.bounds.origin.y + px(20.0),
+  );
+  let sidebar_local = |p: nsh_core::geometry::Point<nsh_core::geometry::Points>| {
+    point(
+      p.x - sidebar_root.bounds.origin.x,
+      p.y - sidebar_root.bounds.origin.y,
+    )
+  };
+
+  let control = app.engine().control();
+  control.dispatch_event(
+    row1.id,
+    EventKind::PressDown,
+    EventPayload::Press(PressEvent {
+      position: p1_local,
+      page_position: p1_page,
+      modifiers: Modifiers::default(),
+      clicks: 1,
+    }),
+  );
+  control.dispatch_event(
+    sidebar_root.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      sidebar_local(lift_page),
+      lift_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  app.settle();
+  app.wait_for("id:tree-drag-ghost").unwrap();
+  app.wait_for("id:sidebar-drag-slot").unwrap();
+
+  control.dispatch_event(
+    sidebar_root.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      sidebar_local(target_after_c_page),
+      target_after_c_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  app.settle();
+  // Slot pill must remain visible (NOT hidden by a blocked `Into` state on leaf page).
+  app.wait_for("id:sidebar-drag-slot").unwrap();
+
+  control.dispatch_event(
+    sidebar_root.id,
+    EventKind::MouseUp,
+    EventPayload::Mouse(MouseEvent::released(
+      sidebar_local(target_after_c_page),
+      target_after_c_page,
+      Modifiers::default(),
+      MouseButton::Left,
+    )),
+  );
+  app.settle();
+  app
+    .wait_for_gone("id:tree-drag-ghost", Duration::from_millis(600))
+    .unwrap();
+  // Order must now be: [知识库, 拖拽页B, 拖拽页C, 拖拽页A, 拖拽页D]
+  let visible_tree_order = |app: &Headless| -> Vec<String> {
+    let sb = find_layout_node(app, "mica-sidebar");
+    let sb_right = sb.bounds.origin.x.0 + sb.bounds.size.width.0;
+    let mut items: Vec<(f32, String)> = app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .filter(|n| n.bounds.origin.x.0 < sb_right)
+      .filter_map(|n| {
+        let t = n.text.as_ref()?.text.text.as_str();
+        if t == "知识库" || t.starts_with("拖拽页") {
+          Some((n.bounds.origin.y.0, t.to_string()))
+        } else {
+          None
+        }
+      })
+      .collect();
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+    items.into_iter().map(|(_, s)| s).collect()
+  };
+  assert_eq!(
+    visible_tree_order(&app),
+    vec!["知识库", "拖拽页B", "拖拽页C", "拖拽页A", "拖拽页D"]
+  );
+
+  // 2. Multi-select drag: Ctrl+Click `拖拽页B` and `拖拽页C` (now visual rows 1 and 2,
+  //    whose keyed `sidebar-row-*` ids are still 2 and 3), then drag both together to
+  //    the bottom half of `拖拽页D` (visual slot 3 after B & C lift).
+  let click_b = find_layout_node(&app, "sidebar-row-2");
+  let click_c = find_layout_node(&app, "sidebar-row-3");
+  let ctrl_mods = Modifiers {
+    ctrl: true,
+    ..Modifiers::default()
+  };
+  for r in [&click_b, &click_c] {
+    let loc = point(px(50.0), px(15.0));
+    let pg = point(r.bounds.origin.x + loc.x, r.bounds.origin.y + loc.y);
+    control.dispatch_event(
+      r.id,
+      EventKind::PressDown,
+      EventPayload::Press(PressEvent {
+        position: loc,
+        page_position: pg,
+        modifiers: ctrl_mods,
+        clicks: 1,
+      }),
+    );
+    control.dispatch_event(
+      r.id,
+      EventKind::Press,
+      EventPayload::Press(PressEvent {
+        position: loc,
+        page_position: pg,
+        modifiers: ctrl_mods,
+        clicks: 1,
+      }),
+    );
+    app.settle();
+  }
+
+  let rows_after = sorted_tree_rows(&app);
+  let drag_row_b = rows_after[1].clone();
+  let vis3_band = rows_after[3].clone();
+  let start_b_page = point(
+    drag_row_b.bounds.origin.x + px(50.0),
+    drag_row_b.bounds.origin.y + px(15.0),
+  );
+  let lift_b_page = point(start_b_page.x, start_b_page.y + px(8.0));
+  // Kept rows are [知识库(vis 0), 拖拽页A(vis 2), 拖拽页D(vis 3)] with open_slot=1 at init.
+  // Moving to vis 3's bottom half (rows_after[3]'s Y band + 20px) targets `拖拽页D` After!
+  let target_after_d_page = point(
+    vis3_band.bounds.origin.x + px(50.0),
+    vis3_band.bounds.origin.y + px(20.0),
+  );
+
+  control.dispatch_event(
+    drag_row_b.id,
+    EventKind::PressDown,
+    EventPayload::Press(PressEvent {
+      position: point(px(50.0), px(15.0)),
+      page_position: start_b_page,
+      modifiers: Modifiers::default(),
+      clicks: 1,
+    }),
+  );
+  control.dispatch_event(
+    sidebar_root.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      sidebar_local(lift_b_page),
+      lift_b_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  app.settle();
+  app.wait_for("id:tree-drag-ghost-deck").unwrap();
+
+  control.dispatch_event(
+    sidebar_root.id,
+    EventKind::MouseMove,
+    EventPayload::Mouse(MouseEvent::new(
+      sidebar_local(target_after_d_page),
+      target_after_d_page,
+      Modifiers::default(),
+      Some(MouseButton::Left),
+    )),
+  );
+  app.settle();
+  app.wait_for("id:sidebar-drag-slot").unwrap();
+
+  control.dispatch_event(
+    sidebar_root.id,
+    EventKind::MouseUp,
+    EventPayload::Mouse(MouseEvent::released(
+      sidebar_local(target_after_d_page),
+      target_after_d_page,
+      Modifiers::default(),
+      MouseButton::Left,
+    )),
+  );
+  app.settle();
+  app
+    .wait_for_gone("id:tree-drag-ghost-deck", Duration::from_millis(600))
+    .unwrap();
+  // Order must now be: [知识库, 拖拽页A, 拖拽页D, 拖拽页B, 拖拽页C]
+  assert_eq!(
+    visible_tree_order(&app),
+    vec!["知识库", "拖拽页A", "拖拽页D", "拖拽页B", "拖拽页C"]
+  );
 }

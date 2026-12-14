@@ -137,6 +137,7 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
   }
 
   let dark_mode = props.dark_mode;
+  let reveal_ctl = use_context::<crate::sidebar::SidebarRevealSignal>();
   let tree_q = props.tree.clone();
   let docs_q = props.docs.clone();
   let ws_name_q = props.current_workspace_name.clone();
@@ -249,7 +250,7 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
         return;
       }
       let hit = &cur_hits[idx - cur_ws.len()];
-      activate_hit(&p, hit, in_new_tab);
+      activate_hit(&p, hit, in_new_tab, reveal_ctl);
     })
   };
 
@@ -499,7 +500,12 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
     )
 }
 
-fn activate_hit(props: &SearchViewProps, hit: &RichSearchHit, in_new_tab: bool) {
+fn activate_hit(
+  props: &SearchViewProps,
+  hit: &RichSearchHit,
+  in_new_tab: bool,
+  reveal_ctl: Option<crate::sidebar::SidebarRevealSignal>,
+) {
   let is_other_ws = hit
     .workspace_id
     .is_some_and(|wid| props.current_workspace_id.is_some_and(|cur| cur != wid));
@@ -510,11 +516,17 @@ fn activate_hit(props: &SearchViewProps, hit: &RichSearchHit, in_new_tab: bool) 
       } else if let Some(cb) = &props.on_switch_workspace {
         cb(target_ws);
       }
+      if let Some(rev) = reveal_ctl {
+        rev.request(hit.view_id);
+      }
       (props.on_close)();
       return;
     }
     if let Some(cb) = &props.on_open_doc_in_workspace {
       cb(target_ws, hit.document_id, hit.title.clone(), in_new_tab);
+      if let Some(rev) = reveal_ctl {
+        rev.request(hit.view_id);
+      }
       (props.on_close)();
       return;
     }
@@ -524,15 +536,24 @@ fn activate_hit(props: &SearchViewProps, hit: &RichSearchHit, in_new_tab: bool) 
     if let Some(cb) = &props.on_reveal_folder {
       cb(hit.view_id);
     }
+    if let Some(rev) = reveal_ctl {
+      rev.request(hit.view_id);
+    }
     (props.on_close)();
     return;
   }
   if in_new_tab && let Some(cb) = &props.on_open_doc_new_tab {
     cb(hit.document_id, hit.title.clone());
+    if let Some(rev) = reveal_ctl {
+      rev.request(hit.view_id);
+    }
     (props.on_close)();
     return;
   }
   (props.on_open_doc)(hit.document_id, hit.title.clone());
+  if let Some(rev) = reveal_ctl {
+    rev.request(hit.view_id);
+  }
   (props.on_close)();
 }
 
@@ -563,6 +584,7 @@ fn render_search_body(
   recents: Vec<SearchRecentItem>,
 ) -> impl IntoElement {
   let dark_mode = props.dark_mode;
+  let reveal_ctl = use_context::<crate::sidebar::SidebarRevealSignal>();
 
   scroll().flex_1().w_full().p_3().child(dynamic(move || {
     let q = query.get();
@@ -798,7 +820,7 @@ fn render_search_body(
           .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
           .on_press(move || {
             selected_idx.set(combined_idx);
-            activate_hit(&props_click, &hit_click, false);
+            activate_hit(&props_click, &hit_click, false, reveal_ctl);
           })
           .child(
             view()
