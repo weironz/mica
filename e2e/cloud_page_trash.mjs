@@ -28,7 +28,7 @@ export async function verifyCloudPageTrash(browser, opts, headers, signInOnPage)
   const row = name => page.getByTestId(/^sidebar-row-\d+$/).filter({ hasText: name });
   const tabs = page.getByTestId(/^doc-tab-\d+$/);
   const breadcrumb = page.getByTestId('ed-breadcrumb-selectable');
-  const title = page.getByTestId('page-title-input').locator('input');
+  const title = page.getByTestId('page-title-input').locator('input, textarea').first();
   const body = page.getByTestId('block-text-0');
   async function openMenu(name) {
     const node = row(name);

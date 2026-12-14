@@ -163,6 +163,19 @@ pub(super) fn highlight(
       TITLE_LINE_HEIGHT,
       &measure,
     );
+    if rects.len() == 1 {
+      let (x, y, w, h) = rects[0];
+      return view()
+        .test_id("page-title-selection")
+        .absolute()
+        .pointer_events(nsh_core::PointerEvents::None)
+        .top(px(y))
+        .left(px(x))
+        .w(px(w.max(0.0)))
+        .h(px((h - 4.0).max(0.0)))
+        .bg(move || palette(dark.get()).selection_bg)
+        .into_element();
+    }
     let mut overlay = view()
       .test_id("page-title-selection")
       .absolute()

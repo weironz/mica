@@ -5,7 +5,7 @@ import { expect } from '@playwright/test';
 // positioned spans, while the editable page name is a native input.
 async function caretPoint(host, value, offset) {
   return host.evaluate((el, { value, offset }) => {
-    const input = el.matches('input') ? el : el.querySelector('input');
+    const input = el.matches('input, textarea') ? el : el.querySelector('input, textarea');
     if (input) {
       if (input.value !== value) throw new Error('unexpected title in fixture');
       const style = getComputedStyle(input);
