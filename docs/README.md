@@ -27,7 +27,7 @@
 新增文档时放进对应文件夹并在这里补一行;文件名带日期的是某一时刻的快照(评审、实测、事件定位),
 不随代码更新,结论以后续文档或代码为准。
 
-项目规则已统一到根 `AGENTS.md`；历史文档中的根 `CLAUDE.md` 及旧条款编号仅作追溯，当前规则以上述入口为准。原设计稿目录 `docs/design/` 已于 2026-11-30 移除（采纳记录见 `docs/features/design-adoption.md`，原稿可在 Git 历史中找回）。
+项目规则已统一到根 `AGENTS.md`；历史文档中的根 `CLAUDE.md` 及旧条款编号仅作追溯，当前规则以上述入口为准。原设计稿目录 `docs/design/`（2026-11-30）及旧 Flutter 时期 UI 刷新截图 `docs/plans/assets/ui-refresh/`（2026-12-20）已从工作树移除，原稿均可在 Git 历史中找回。
 
 ## capabilities — 产品功能与交互能力权威清单
 
@@ -107,11 +107,7 @@
 | [插件系统 v1 开发任务](plans/plugin-system-v1-tasks.md) | 从清单协议到跨端验收的任务依赖、代码模块、测试入口与完成标准 |
 | [插件运行时选型实验](plans/plugin-runtime-evaluation.md) | Windows 上的 Wasm 执行、取消、内存限制与冷启动测量 |
 | [rust-parity-checklist.md](plans/rust-parity-checklist.md) | 纯 Rust 客户端（`clients/mica_rust`）1:1 功能对齐与验收清单 |
-| [notion-gap-analysis.md](plans/notion-gap-analysis.md) | Notion 对标分析 |
-| [ui-visual-refresh.md](plans/ui-visual-refresh.md) | 界面与字体观感改造施工说明(Windows 桌面优先,待实施) |
-| [desktop-plan.md](plans/desktop-plan.md) | 桌面端技术方案与开发计划 |
-| [mvp-plan.md](plans/mvp-plan.md) | MVP 开发计划 |
-| [window-manager-migration.md](plans/window-manager-migration.md) | window_manager 迁移评估(结论:不迁) |
+| [`plans/archive/`](plans/archive/) | 历史已结案规划归档：`notion-gap-analysis.md`、`ui-visual-refresh.md`（v0.14.6 已上线）、`desktop-plan.md`、`mvp-plan.md`、`window-manager-migration.md`（结论：不迁） |
 
 ## ops — 部署、发版与运维
 

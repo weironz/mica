@@ -64,8 +64,15 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1.11", features = ["serde", "v4", "v7"] }
 
-# G2: optimize the shipped binding for throughput. LTO is enabled only by
-# scripts/build-md-wasm.sh, so server release builds retain their own settings.
+# Release binaries (mica-api-server, mica-cli, mica-mcp-server): ThinLTO +
+# stripped symbols shrink shipped executables and Docker images without
+# sacrificing incremental release build throughput.
+# G2: mica-md-wasm overrides codegen-units=1, and scripts/build-md-npm.sh sets
+# CARGO_PROFILE_RELEASE_LTO=true for full LTO on the npm WASM bundle.
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
 # Protocol time and fuel limits are also enforced by the integration tests.
 # Run the guest interpreter and its validator at a representative speed.
 [profile.test.package.wasmi]

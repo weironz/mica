@@ -5,7 +5,7 @@
 > **实际跑过并验证**的,不是照着别处抄的。
 >
 > 需要更深的背景时再去看:MCP/skills 细节与踩坑 → [`dev-environment.md`](dev-environment.md);
-> 桌面端里程碑 → [`desktop-plan.md`](../plans/desktop-plan.md);发版工具链 → [`release.md`](../ops/release.md)。
+> 桌面端历史里程碑 → [`desktop-plan.md`](../plans/archive/desktop-plan.md);发版工具链 → [`release.md`](../ops/release.md)。
 
 ## 0. 先看这一段
 

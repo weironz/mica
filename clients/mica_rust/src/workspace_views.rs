@@ -1,13 +1,6 @@
 //! Workspace Settings & Members/Invitations modal (`440px`),
 //! Workspace/Folder OverviewPane (`卡片视图` / `列表视图`), and
 //! HomeScreen empty-tab start pane (`max_w 440px`).
-//!
-//! 1:1 parity with:
-//! - `main:clients/mica_flutter/lib/main_workspace_view.dart` (`_openWorkspaceSettingsDialog`)
-//! - `main:clients/mica_flutter/lib/ui/workspace_invitations.dart`
-//! - `main:clients/mica_flutter/lib/ui/workspace_overview.dart`
-//! - `main:clients/mica_flutter/lib/ui/overview_pane.dart`
-//! - `main:clients/mica_flutter/lib/ui/home_screen.dart`
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -263,7 +256,7 @@ pub(crate) fn build_workspace_settings_state(w: WorkspaceSettingsWiring) -> Work
   }
 }
 
-/// Binary byte formatting matching Flutter `formatBytesBinary` (`B / KiB / MiB / GiB`).
+/// Binary byte formatting (`B / KiB / MiB / GiB`).
 pub fn format_bytes_binary(bytes: u64) -> String {
   const KIB: f64 = 1024.0;
   const MIB: f64 = 1024.0 * 1024.0;
@@ -460,7 +453,7 @@ fn ws_details_section(state: WorkspaceSettingsState, dark_mode: Signal<bool>) ->
         format_bytes_binary(u.used_bytes)
       };
       col = col.child(detail_row("存储", label, p));
-      // Mirror Flutter: nothing stored -> omit progress bar so empty track doesn't read as a stray rule.
+      // Omit progress bar when nothing is stored so an empty track doesn't read as a stray rule.
       if u.quota_bytes > 0 && u.used_bytes > 0 {
         let ratio = (u.used_bytes as f32 / u.quota_bytes as f32).clamp(0.0, 1.0);
         col = col.child(

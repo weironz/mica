@@ -7,7 +7,7 @@
 //!   ids). Tree order is the `children` arrays from a root.
 //! - `meta: Map` — `root` = the root block id.
 //!
-//! The Doc uses `OffsetKind::Utf16` so mark offsets equal Dart string indices.
+//! The Doc uses `OffsetKind::Utf16` for UTF-16 mark offsets (JS/IME/editor parity).
 //!
 //! NOTE: since P2-M4.7 `props` is a nested `MapRef` — concurrent edits to
 //! DIFFERENT props keys converge (field-level CRDT; see [`set_props`]). The

@@ -10,8 +10,7 @@ repository = "https://github.com/weironz/mica"
 documentation = "https://docs.rs/mica-md"
 keywords = ["markdown", "commonmark", "gfm", "editor", "blocks"]
 categories = ["parser-implementations", "text-processing"]
-# The four README examples ship; the stage/benchmark probes stay in the repo
-# (they are diagnostics, not documentation).
+# The four README examples ship in the published crate.
 include = [
   "src/**/*",
   "build.rs",

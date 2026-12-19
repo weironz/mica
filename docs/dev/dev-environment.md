@@ -4,7 +4,7 @@
 > 工具链、国内镜像、MCP、验收、实测耗时)。**本文是参考层**:同样的东西讲得更细,并记录每条规则的来历
 > 和踩过的坑。两份有出入时以 `bootstrap.md` 的命令为准(它是实测验证过的)。
 >
-> 另见:发版/构建工具链(Inno Setup、docker login)→ `docs/ops/release.md`;桌面端里程碑 → `docs/plans/desktop-plan.md`。
+> 另见:发版/构建工具链(Inno Setup、docker login)→ `docs/ops/release.md`;桌面端历史里程碑 → `docs/plans/archive/desktop-plan.md`。
 
 ## MCP 服务器
 

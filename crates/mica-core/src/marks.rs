@@ -1,11 +1,11 @@
 //! Inline marks ↔ yrs `Y.Text` formatting attributes.
 //!
 //! Mica stores inline rich text as "marks over plain text": the block text is
-//! clean and `data.marks` carries `{start,end,type[,href,title]}` ranges in Dart
-//! UTF-16 string offsets. In yrs we model the same text as a `TextRef` whose
+//! clean and `data.marks` carries `{start,end,type[,href,title]}` ranges in
+//! UTF-16 code-unit offsets. In yrs we model the same text as a `TextRef` whose
 //! formatting attributes ARE the marks — one attribute key per mark type. This
 //! module converts both ways. The owning [`crate::doc::MicaDoc`] uses
-//! `OffsetKind::Utf16`, so offsets line up with Dart string indices exactly.
+//! `OffsetKind::Utf16`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use yrs::Any;
 use yrs::types::Attrs;
 
-/// The inline mark types Mica supports (mirrors the Dart `marks.dart` set).
+/// The inline mark types Mica supports.
 /// Used to wipe a text range's formatting before re-applying a block's
 /// authoritative marks.
 pub const MARK_TYPES: [&str; 6] = ["bold", "italic", "code", "strike", "link", "footnote"];

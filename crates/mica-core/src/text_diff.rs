@@ -14,14 +14,9 @@
 //! the editor just never used it.
 //!
 //! **Offsets are UTF-16 code units**, because the doc runs
-//! `OffsetKind::Utf16` (so they equal Dart string indices). The boundaries are
-//! nudged off surrogate pairs: cutting between a high and a low surrogate would
-//! hand yrs half a character and corrupt any text outside the BMP — emoji, and
-//! plenty of CJK extension B.
-//!
-//! Mirrored in Dart at `clients/mica_flutter/lib/web/mica_ydoc.dart`
-//! (`textDiffUtf16`) for the web replica, which is yjs rather than yrs. Same
-//! table of cases on both sides — this is the shape red line #1 is about.
+//! `OffsetKind::Utf16`. The boundaries are nudged off surrogate pairs: cutting
+//! between a high and a low surrogate would hand yrs half a character and
+//! corrupt any text outside the BMP — emoji, and plenty of CJK extension B.
 
 /// A single splice: remove [`TextDiff::del`] units at [`TextDiff::at`], then
 /// insert [`TextDiff::ins`].

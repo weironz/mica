@@ -1,0 +1,1347 @@
+//! Unit & Postgres integration tests for auth routes.
+
+use super::*;
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn auth(scopes: Vec<Scope>) -> Auth {
+    Auth {
+      user_id: Uuid::nil(),
+      scopes,
+    }
+  }
+
+  #[test]
+  fn write_implies_read() {
+    let a = auth(vec![Scope::Write]);
+    assert!(a.grants(Scope::Read), "write must grant read");
+    assert!(a.grants(Scope::Write));
+  }
+
+  // The is_public table these used to probe is gone — the blob/avatar
+  // capability links and the "cannot sign in yet" mail endpoints are mounted
+  // in `routes::public_api_router`, and their probe coverage now runs as real
+  // requests through the assembled routers (`route_layer_tests` in
+  // routes/mod.rs).
+
+  #[test]
+  fn read_only_cannot_write() {
+    let a = auth(vec![Scope::Read]);
+    assert!(a.grants(Scope::Read));
+    assert!(!a.grants(Scope::Write), "read-only must not grant write");
+  }
+
+  #[test]
+  fn empty_scope_grants_nothing() {
+    let a = auth(vec![]);
+    assert!(!a.grants(Scope::Read));
+    assert!(!a.grants(Scope::Write));
+  }
+
+  #[test]
+  fn scope_parse_roundtrip() {
+    assert_eq!(Scope::parse("read"), Some(Scope::Read));
+    assert_eq!(Scope::parse("write"), Some(Scope::Write));
+    assert_eq!(Scope::parse("admin"), None);
+    assert_eq!(Scope::Read.as_str(), "read");
+    assert_eq!(Scope::Write.as_str(), "write");
+  }
+
+  #[test]
+  fn sha256_hex_is_64_lowercase_hex_and_deterministic() {
+    let h = sha256_hex("mica_pat_example");
+    assert_eq!(h.len(), 64);
+    assert!(
+      h.chars()
+        .all(|c| c.is_ascii_hexdigit() && !c.is_uppercase())
+    );
+    assert_eq!(h, sha256_hex("mica_pat_example"));
+    assert_ne!(h, sha256_hex("mica_pat_other"));
+  }
+
+  /// The first account on an empty instance is verified on the spot, but both
+  /// cases used to answer `204 No Content` — so the client could not tell them
+  /// apart, guessed "check your email", and sent the very first operator of a
+  /// fresh install to wait for a message that was never sent and was never
+  /// needed. The response has to carry the fact the server acted on.
+  #[test]
+  fn the_register_response_states_whether_the_account_can_sign_in_now() {
+    let first = serde_json::to_value(RegisterResponse { verified: true }).unwrap();
+    assert_eq!(first, serde_json::json!({"verified": true}));
+    let later = serde_json::to_value(RegisterResponse { verified: false }).unwrap();
+    assert_eq!(later, serde_json::json!({"verified": false}));
+  }
+
+  /// Tokens minted before #29 carry no `iat`; they must still decode, with the
+  /// absence visible so the PAT-mint epoch check can weigh them as "`iat` 0".
+  #[test]
+  fn claims_without_iat_still_decode() {
+    let legacy: Claims = serde_json::from_str(r#"{"sub":"u","exp":1}"#).unwrap();
+    assert_eq!(legacy.iat, None);
+    let current: Claims = serde_json::from_str(r#"{"sub":"u","exp":1,"iat":5}"#).unwrap();
+    assert_eq!(current.iat, Some(5));
+  }
+
+  // Refresh and resend-verification MUST stay reachable with no access token
+  // (the caller's is dead / does not exist yet — that is the whole point);
+  // both shipped broken under a router-wide guard before. They are covered
+  // now by `route_layer_tests::the_credential_and_mail_endpoints_are_throttled`
+  // in routes/mod.rs, which drives them through the real router.
+
+  /// #42: hash and verify now cross `spawn_blocking`, so the roundtrip has to
+  /// complete as a FUTURE on a runtime — the sync version's "works" said
+  /// nothing about the async wiring (a panic or JoinError inside the closure
+  /// surfaces here as an ApiError, not as a hang).
+  #[tokio::test]
+  async fn hashed_passwords_verify_across_the_blocking_boundary() {
+    let hash = hash_password("correct horse battery staple").await.unwrap();
+    assert!(
+      verify_password("correct horse battery staple", &hash)
+        .await
+        .is_ok()
+    );
+    assert!(matches!(
+      verify_password("Tr0ub4dor&3", &hash).await,
+      Err(ApiError::Unauthorized)
+    ));
+    // The unknown-email decoy must be a real, parseable Argon2 hash too.
+    assert!(PasswordHash::new(dummy_password_hash().await).is_ok());
+  }
+}
+
+/// The rotation's correctness IS its SQL — the conditional UPDATE is what makes
+/// spending a token atomic, and a mocked database would test nothing at all. So
+/// these run against a real Postgres, gated on `DATABASE_URL`: skipped (green)
+/// without one locally, but any failure to reach the database is a hard error,
+/// matching app-core/tests/sync_pg.rs. Skipping WITH a database set — or in CI,
+/// where one is always provisioned — would be a silent lie, not a convenience.
+///
+///   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
+///   cargo test -p mica-api-server refresh_pg
+#[cfg(test)]
+mod refresh_pg {
+  use super::*;
+  use sqlx::PgPool;
+
+  /// Skipping without a database is a local convenience; skipping WITH one is a
+  /// lie. A set-but-unusable `DATABASE_URL` panics, and in CI a MISSING one
+  /// panics too, because there the database is always provisioned: its absence
+  /// means the workflow regressed, not that these assertions may quietly stop
+  /// running. (See app-core/tests/sync_pg.rs, which learned this the hard way.)
+  async fn pool() -> Option<PgPool> {
+    let url = mica_infra::test_database_url()?;
+    Some(
+      PgPool::connect(&url)
+        .await
+        .expect("DATABASE_URL is set but the connection failed"),
+    )
+  }
+
+  async fn seed_user(db: &PgPool) -> Uuid {
+    let user = Uuid::new_v4();
+    sqlx::query("INSERT INTO users(id,email,display_name,password_hash) VALUES($1,$2,'T','x')")
+      .bind(user)
+      .bind(format!("{user}@refresh.test"))
+      .execute(db)
+      .await
+      .unwrap();
+    user
+  }
+
+  /// Run [revoke_user_sessions_in_tx] on its own transaction — the tests
+  /// exercise the revoke semantics the change-password/reset routes drive.
+  async fn revoke_now(db: &PgPool, user: Uuid) {
+    let mut tx = db.begin().await.unwrap();
+    revoke_user_sessions_in_tx(&mut tx, user).await.unwrap();
+    tx.commit().await.unwrap();
+  }
+
+  /// Run [ensure_pat_mint_allowed_in_tx] on its own transaction, so the epoch
+  /// rules below keep testing the same check the mint route performs under the
+  /// user-row lock.
+  async fn mint_allowed(db: &PgPool, user: Uuid, iat: Option<u64>) -> ApiResult<Uuid> {
+    let mut tx = db.begin().await.unwrap();
+    let verdict = ensure_pat_mint_allowed_in_tx(&mut tx, user, iat).await;
+    if verdict.is_ok() {
+      tx.commit().await.unwrap();
+    }
+    verdict
+  }
+
+  /// Settings storage semantics the client sync leans on: an account with no
+  /// row reads as `{}` (not an error), and a PUT REPLACES the blob — a merge
+  /// would resurrect keys a newer client deliberately dropped.
+  #[tokio::test]
+  async fn user_settings_default_empty_and_replace_whole() {
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+
+    let read = |db: sqlx::PgPool| async move {
+      let row: Option<(serde_json::Value,)> =
+        sqlx::query_as("SELECT settings FROM user_settings WHERE user_id = $1")
+          .bind(user)
+          .fetch_optional(&db)
+          .await
+          .unwrap();
+      row.map_or_else(|| serde_json::json!({}), |(s,)| s)
+    };
+    assert_eq!(
+      read(db.clone()).await,
+      serde_json::json!({}),
+      "no row reads as empty"
+    );
+
+    let upsert = |db: sqlx::PgPool, v: serde_json::Value| async move {
+      sqlx::query(
+        "INSERT INTO user_settings(user_id, settings, updated_at) VALUES ($1, $2, now())
+         ON CONFLICT (user_id) DO UPDATE SET settings = excluded.settings, updated_at = now()",
+      )
+      .bind(user)
+      .bind(v)
+      .execute(&db)
+      .await
+      .unwrap();
+    };
+    upsert(
+      db.clone(),
+      serde_json::json!({"showPageTitle": "true", "themeMode": "dark"}),
+    )
+    .await;
+    assert_eq!(
+      read(db.clone()).await,
+      serde_json::json!({"showPageTitle": "true", "themeMode": "dark"})
+    );
+
+    // Replace-whole: themeMode dropped by the client must be GONE after PUT.
+    upsert(db.clone(), serde_json::json!({"showPageTitle": "false"})).await;
+    assert_eq!(
+      read(db.clone()).await,
+      serde_json::json!({"showPageTitle": "false"}),
+      "PUT replaces the blob; a merge would have kept themeMode"
+    );
+  }
+
+  const DAY: i64 = 60 * 60 * 24;
+
+  #[tokio::test]
+  async fn delete_account_removes_the_user_and_everything_they_own() {
+    let Some(db) = pool().await else {
+      return;
+    };
+    let owner = seed_user(&db).await;
+    let bystander = seed_user(&db).await;
+
+    let ws = Uuid::new_v4();
+    sqlx::query("INSERT INTO workspaces(id,name,owner_id) VALUES($1,'W',$2)")
+      .bind(ws)
+      .bind(owner)
+      .execute(&db)
+      .await
+      .unwrap();
+    let owned_key = format!("workspaces/{ws}/{}.png", "d".repeat(64));
+    sqlx::query(
+      "INSERT INTO files(workspace_id,uploaded_by,object_key,original_name,mime_type,byte_size) \
+       VALUES($1,$2,$3,'x.png','image/png',3)",
+    )
+    .bind(ws)
+    .bind(owner)
+    .bind(&owned_key)
+    .execute(&db)
+    .await
+    .unwrap();
+    let doc = Uuid::new_v4();
+    sqlx::query(
+      "INSERT INTO documents(id,workspace_id,root_block_id,created_by) VALUES($1,$2,'root',$3)",
+    )
+    .bind(doc)
+    .bind(ws)
+    .bind(owner)
+    .execute(&db)
+    .await
+    .unwrap();
+    let other_ws = Uuid::new_v4();
+    sqlx::query("INSERT INTO workspaces(id,name,owner_id) VALUES($1,'O',$2)")
+      .bind(other_ws)
+      .bind(bystander)
+      .execute(&db)
+      .await
+      .unwrap();
+    let owned_ws2 = Uuid::new_v4();
+    sqlx::query("INSERT INTO workspaces(id,name,owner_id) VALUES($1,'W2',$2)")
+      .bind(owned_ws2)
+      .bind(owner)
+      .execute(&db)
+      .await
+      .unwrap();
+    let owned_key2 = format!("workspaces/{owned_ws2}/{}.png", "e".repeat(64));
+    sqlx::query(
+      "INSERT INTO files(workspace_id,uploaded_by,object_key,original_name,mime_type,byte_size) \
+       VALUES($1,$2,$3,'y.png','image/png',3)",
+    )
+    .bind(owned_ws2)
+    .bind(owner)
+    .bind(&owned_key2)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let deleted_keys = delete_user_and_owned(&db, owner, 900)
+      .await
+      .expect("deleting an account that owns only its own data must succeed");
+    assert_eq!(deleted_keys.len(), 2);
+    assert!(deleted_keys.contains(&(ws, owned_key.clone())));
+    assert!(deleted_keys.contains(&(owned_ws2, owned_key2.clone())));
+
+    let count = |sql: &'static str, id: Uuid| {
+      let db = db.clone();
+      async move {
+        sqlx::query_scalar::<_, i64>(sql)
+          .bind(id)
+          .fetch_one(&db)
+          .await
+          .unwrap()
+      }
+    };
+    // The owner (a tombstone now), their workspace, and its document (cascade)
+    // are all gone.
+    assert_eq!(
+      count(
+        "SELECT count(*) FROM users WHERE id=$1 AND deleted_at IS NULL",
+        owner
+      )
+      .await,
+      0
+    );
+    assert_eq!(
+      count("SELECT count(*) FROM workspaces WHERE id=$1", ws).await,
+      0
+    );
+    assert_eq!(
+      count("SELECT count(*) FROM documents WHERE id=$1", doc).await,
+      0,
+      "content in an owned workspace must cascade"
+    );
+    let pending_count: i64 = sqlx::query_scalar(
+      "SELECT count(*) FROM pending_file_uploads WHERE object_key = $1 AND workspace_id = $2",
+    )
+    .bind(&owned_key)
+    .bind(ws)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+      pending_count, 1,
+      "account deletion must leave S3 keys for GC"
+    );
+    let other_pending_count: i64 = sqlx::query_scalar(
+      "SELECT count(*) FROM pending_file_uploads WHERE object_key = $1 AND workspace_id = $2",
+    )
+    .bind(&owned_key2)
+    .bind(owned_ws2)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(other_pending_count, 1);
+    // A different user and their workspace are untouched.
+    assert_eq!(
+      count("SELECT count(*) FROM users WHERE id=$1", bystander).await,
+      1,
+      "a bystander's account must survive"
+    );
+    assert_eq!(
+      count("SELECT count(*) FROM workspaces WHERE id=$1", other_ws).await,
+      1
+    );
+
+    // Leave the table as we found it for repeat runs.
+    sqlx::query("DELETE FROM pending_file_uploads WHERE workspace_id=$1")
+      .bind(ws)
+      .execute(&db)
+      .await
+      .unwrap();
+    sqlx::query("DELETE FROM pending_file_uploads WHERE workspace_id=$1")
+      .bind(owned_ws2)
+      .execute(&db)
+      .await
+      .unwrap();
+    sqlx::query("DELETE FROM workspaces WHERE owner_id=$1")
+      .bind(bystander)
+      .execute(&db)
+      .await
+      .ok();
+    sqlx::query("DELETE FROM users WHERE id=$1")
+      .bind(bystander)
+      .execute(&db)
+      .await
+      .ok();
+  }
+
+  /// THE BUG (C4): anyone who had ever written a page or uploaded a file in a
+  /// workspace owned by someone else could not delete their account — those
+  /// rows hold `ON DELETE RESTRICT` references, and the delete answered 409
+  /// with advice the user could not act on. The account now becomes a
+  /// tombstone: the shared work stays in the other workspace, every trace of
+  /// the person goes, and the address can sign up again.
+  #[tokio::test]
+  async fn a_collaborator_can_delete_their_account_and_leaves_a_tombstone() {
+    let Some(db) = pool().await else { return };
+    let leaver = seed_user(&db).await;
+    let host = seed_user(&db).await;
+    let ws = Uuid::new_v4();
+    sqlx::query("INSERT INTO workspaces(id,name,owner_id) VALUES($1,'H',$2)")
+      .bind(ws)
+      .bind(host)
+      .execute(&db)
+      .await
+      .unwrap();
+    sqlx::query("INSERT INTO workspace_members(workspace_id,user_id,role) VALUES($1,$2,'editor')")
+      .bind(ws)
+      .bind(leaver)
+      .execute(&db)
+      .await
+      .unwrap();
+    let doc = Uuid::new_v4();
+    sqlx::query(
+      "INSERT INTO documents(id,workspace_id,root_block_id,created_by) VALUES($1,$2,'root',$3)",
+    )
+    .bind(doc)
+    .bind(ws)
+    .bind(leaver)
+    .execute(&db)
+    .await
+    .unwrap();
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
+      .bind(leaver)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+
+    delete_user_and_owned(&db, leaver, 900)
+      .await
+      .expect("authorship in someone else's workspace must not block deletion");
+
+    let (tomb_email, name, hash, deleted): (String, String, String, bool) = sqlx::query_as(
+      "SELECT email, display_name, password_hash, deleted_at IS NOT NULL FROM users WHERE id=$1",
+    )
+    .bind(leaver)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(deleted);
+    assert_eq!(tomb_email, format!("deleted+{leaver}@deleted.invalid"));
+    assert_eq!((name.as_str(), hash.as_str()), ("", ""));
+    let doc_kept: i64 = sqlx::query_scalar("SELECT count(*) FROM documents WHERE id=$1")
+      .bind(doc)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+    assert_eq!(doc_kept, 1, "the shared page stays in the host's workspace");
+    let memberships: i64 =
+      sqlx::query_scalar("SELECT count(*) FROM workspace_members WHERE user_id=$1")
+        .bind(leaver)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(memberships, 0);
+    assert!(
+      matches!(
+        ensure_user_exists(&db, leaver).await,
+        Err(ApiError::Unauthorized)
+      ),
+      "a still-valid access token must stop identifying anyone"
+    );
+    assert!(
+      matches!(
+        delete_user_and_owned(&db, leaver, 900).await,
+        Err(ApiError::NotFound)
+      ),
+      "a tombstone is not deleted twice"
+    );
+    // The address is free again.
+    let again = Uuid::new_v4();
+    sqlx::query("INSERT INTO users(id,email,display_name,password_hash) VALUES($1,$2,'T','x')")
+      .bind(again)
+      .bind(&email)
+      .execute(&db)
+      .await
+      .expect("the real address can register again");
+
+    sqlx::query("DELETE FROM workspaces WHERE id=$1")
+      .bind(ws)
+      .execute(&db)
+      .await
+      .ok();
+    for u in [leaver, host, again] {
+      sqlx::query("DELETE FROM users WHERE id=$1")
+        .bind(u)
+        .execute(&db)
+        .await
+        .ok();
+    }
+  }
+
+  #[tokio::test]
+  async fn account_deletion_rolls_back_if_a_file_key_cannot_be_tracked() {
+    let Some(db) = pool().await else { return };
+    let owner = seed_user(&db).await;
+    let ws = Uuid::new_v4();
+    sqlx::query("INSERT INTO workspaces(id,name,owner_id) VALUES($1,'W',$2)")
+      .bind(ws)
+      .bind(owner)
+      .execute(&db)
+      .await
+      .unwrap();
+    let legacy_key = format!("legacy/{}", Uuid::new_v4());
+    sqlx::query(
+      "INSERT INTO files(workspace_id,uploaded_by,object_key,original_name,mime_type,byte_size) \
+       VALUES($1,$2,$3,'x.png','image/png',3)",
+    )
+    .bind(ws)
+    .bind(owner)
+    .bind(&legacy_key)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    assert!(delete_user_and_owned(&db, owner, 900).await.is_err());
+    let user_count: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE id = $1")
+      .bind(owner)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+    let workspace_count: i64 = sqlx::query_scalar("SELECT count(*) FROM workspaces WHERE id = $1")
+      .bind(ws)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+    let file_count: i64 = sqlx::query_scalar("SELECT count(*) FROM files WHERE object_key = $1")
+      .bind(&legacy_key)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+    assert_eq!((user_count, workspace_count, file_count), (1, 1, 1));
+
+    sqlx::query("DELETE FROM workspaces WHERE id = $1")
+      .bind(ws)
+      .execute(&db)
+      .await
+      .unwrap();
+    sqlx::query("DELETE FROM users WHERE id = $1")
+      .bind(owner)
+      .execute(&db)
+      .await
+      .unwrap();
+  }
+
+  #[tokio::test]
+  async fn rotation_hands_back_the_same_family_and_burns_the_old_token() {
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+    let first = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+
+    let (got_user, got_family) = rotate_refresh_token(&db, &first).await.unwrap();
+    assert_eq!(got_user, user);
+    assert_eq!(
+      got_family, family,
+      "a rotation stays in its sign-in's family"
+    );
+
+    // The token just spent is dead — and spending it again is a replay.
+    assert!(rotate_refresh_token(&db, &first).await.is_err());
+  }
+
+  #[tokio::test]
+  async fn a_replay_burns_the_whole_family_including_the_live_token() {
+    // The theft case: an attacker copies a refresh token, the real client
+    // spends it first, then the attacker spends it too. We cannot tell the two
+    // apart, so the entire chain dies and the human signs in again.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+
+    let stolen = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+    rotate_refresh_token(&db, &stolen).await.unwrap();
+    let live = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+
+    // Attacker replays the old one.
+    assert!(rotate_refresh_token(&db, &stolen).await.is_err());
+
+    // The token the honest client is holding must ALSO be dead now — a reuse
+    // detection that leaves the chain usable protects nobody.
+    assert!(
+      rotate_refresh_token(&db, &live).await.is_err(),
+      "reuse detection must revoke the family, not just the replayed token"
+    );
+  }
+
+  #[tokio::test]
+  async fn one_family_dying_does_not_touch_another_sign_in() {
+    // Signing out one device must not sign out the rest.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+
+    let laptop = Uuid::new_v4();
+    let phone = Uuid::new_v4();
+    let laptop_token = mint_refresh_token(&db, DAY, user, laptop).await.unwrap();
+    let phone_token = mint_refresh_token(&db, DAY, user, phone).await.unwrap();
+
+    rotate_refresh_token(&db, &laptop_token).await.unwrap();
+    assert!(rotate_refresh_token(&db, &laptop_token).await.is_err()); // burns `laptop`
+
+    assert!(
+      rotate_refresh_token(&db, &phone_token).await.is_ok(),
+      "the other device's session is a separate family and must survive"
+    );
+  }
+
+  #[tokio::test]
+  async fn an_expired_token_is_refused_without_burning_anything() {
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+    let expired = mint_refresh_token(&db, -1, user, family).await.unwrap();
+    assert!(rotate_refresh_token(&db, &expired).await.is_err());
+
+    // Expiry is not evidence of theft: a token minted later in the same family
+    // still works. (In practice the client is long gone, but conflating "old"
+    // with "stolen" would sign people out for merely being idle.)
+    let fresh = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+    assert!(rotate_refresh_token(&db, &fresh).await.is_ok());
+  }
+
+  #[tokio::test]
+  async fn a_revoked_token_is_refused() {
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+    let token = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+
+    revoke_family(&db, family).await.unwrap();
+    assert!(rotate_refresh_token(&db, &token).await.is_err());
+  }
+
+  #[tokio::test]
+  async fn changing_the_password_kills_every_sign_in() {
+    // The reason people change a password is that they think someone else is
+    // in there. If the intruder's refresh token survives it, they keep the
+    // account for another 30 days and the password change achieved nothing.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let laptop = mint_refresh_token(&db, DAY, user, Uuid::new_v4())
+      .await
+      .unwrap();
+    let intruder = mint_refresh_token(&db, DAY, user, Uuid::new_v4())
+      .await
+      .unwrap();
+
+    revoke_now(&db, user).await;
+
+    assert!(rotate_refresh_token(&db, &laptop).await.is_err());
+    assert!(
+      rotate_refresh_token(&db, &intruder).await.is_err(),
+      "every family dies, not just the one that asked"
+    );
+  }
+
+  /// THE BUG: a password change revoked refresh tokens only, so a PAT an
+  /// intruder had minted kept full API access after the victim's reset.
+  #[tokio::test]
+  async fn changing_the_password_kills_personal_access_tokens_too() {
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let other = seed_user(&db).await;
+    for owner in [user, other] {
+      sqlx::query(
+        "INSERT INTO api_tokens (user_id, name, token_hash, scopes) VALUES ($1, 'x', $2, ARRAY['write'])",
+      )
+      .bind(owner)
+      .bind(Uuid::new_v4().to_string())
+      .execute(&db)
+      .await
+      .unwrap();
+    }
+
+    revoke_now(&db, user).await;
+
+    let count = |u: Uuid| {
+      let db = db.clone();
+      async move {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM api_tokens WHERE user_id = $1")
+          .bind(u)
+          .fetch_one(&db)
+          .await
+          .unwrap()
+      }
+    };
+    assert_eq!(
+      count(user).await,
+      0,
+      "the intruder's PAT dies with the password"
+    );
+    assert_eq!(count(other).await, 1, "other users' tokens are untouched");
+  }
+
+  /// #29: `resolve_pat` used to answer from `api_tokens` alone, so a tombstoned
+  /// account's surviving rows kept working. The join with a live `users` row is
+  /// what makes "deleted means done" hold at the credential edge.
+  #[tokio::test]
+  async fn a_pat_dies_with_its_account() {
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let token = mint_secret(PAT_PREFIX);
+    sqlx::query(
+      "INSERT INTO api_tokens (user_id, name, token_hash, scopes) VALUES ($1, 'x', $2, ARRAY['write'])",
+    )
+    .bind(user)
+    .bind(sha256_hex(&token))
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let auth = resolve_pat(&db, &token)
+      .await
+      .expect("a live account's PAT resolves");
+    assert_eq!(auth.user_id, user);
+
+    sqlx::query("UPDATE users SET deleted_at = now() WHERE id = $1")
+      .bind(user)
+      .execute(&db)
+      .await
+      .unwrap();
+
+    assert!(
+      matches!(resolve_pat(&db, &token).await, Err(ApiError::Unauthorized)),
+      "a tombstoned account's PAT must not resolve, even while its row exists"
+    );
+  }
+
+  /// #29: minting a PAT is refused to a JWT older than the account's
+  /// `credential_epoch` — a credential stolen before a password rotation can
+  /// otherwise turn a one-hour compromise into a permanent one.
+  #[tokio::test]
+  async fn a_jwt_older_than_the_credential_epoch_cannot_mint_a_pat() {
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+
+    // A fresh account has epoch 0: every JWT passes, including pre-#29 tokens
+    // with no `iat` at all — nothing has rotated yet.
+    assert!(mint_allowed(&db, user, Some(100)).await.is_ok());
+    assert!(mint_allowed(&db, user, None).await.is_ok());
+
+    sqlx::query("UPDATE users SET credential_epoch = 200 WHERE id = $1")
+      .bind(user)
+      .execute(&db)
+      .await
+      .unwrap();
+
+    assert!(
+      mint_allowed(&db, user, Some(199)).await.is_err(),
+      "issued before the rotation"
+    );
+    assert!(
+      mint_allowed(&db, user, None).await.is_err(),
+      "a token without `iat` predates every rotation"
+    );
+    assert!(
+      mint_allowed(&db, user, Some(200)).await.is_ok(),
+      "issued AT the rotation counts as fresh"
+    );
+
+    // No live row at all — a tombstone cannot mint, whatever the token says.
+    sqlx::query("UPDATE users SET deleted_at = now() WHERE id = $1")
+      .bind(user)
+      .execute(&db)
+      .await
+      .unwrap();
+    assert!(matches!(
+      mint_allowed(&db, user, Some(u64::MAX)).await,
+      Err(ApiError::Unauthorized)
+    ));
+  }
+
+  #[tokio::test]
+  async fn revoking_one_user_leaves_other_users_alone() {
+    let Some(db) = pool().await else { return };
+    let alice = seed_user(&db).await;
+    let bob = seed_user(&db).await;
+    let bob_token = mint_refresh_token(&db, DAY, bob, Uuid::new_v4())
+      .await
+      .unwrap();
+
+    revoke_now(&db, alice).await;
+
+    assert!(
+      rotate_refresh_token(&db, &bob_token).await.is_ok(),
+      "one user changing their password must not sign out everyone else"
+    );
+  }
+
+  #[tokio::test]
+  async fn a_revoked_family_can_never_be_minted_back_into() {
+    // `refresh` spends the old token and THEN mints the new one. A replay
+    // burning the family in between would otherwise leave a live token in a
+    // family that was just declared compromised — resurrecting it.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+    mint_refresh_token(&db, DAY, user, family).await.unwrap();
+
+    revoke_family(&db, family).await.unwrap();
+
+    assert!(
+      mint_refresh_token(&db, DAY, user, family).await.is_err(),
+      "a dead family must stay dead"
+    );
+  }
+
+  #[tokio::test]
+  async fn spending_is_refused_the_moment_the_family_dies() {
+    // Spending checks `revoked_at` in the UPDATE's WHERE, not in an earlier
+    // SELECT: a snapshot read is a check-then-act, and a revoke landing between
+    // the two would let one more rotation slip through.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+    let token = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+
+    revoke_family(&db, family).await.unwrap();
+    assert!(rotate_refresh_token(&db, &token).await.is_err());
+
+    // Still unspent: refused, not consumed — the row is evidence, not a
+    // casualty.
+    let used: Option<Option<DateTime<Utc>>> =
+      sqlx::query_scalar("SELECT used_at FROM refresh_tokens WHERE token_hash = $1")
+        .bind(sha256_hex(&token))
+        .fetch_optional(&db)
+        .await
+        .unwrap();
+    assert!(used.unwrap().is_none());
+  }
+
+  #[tokio::test]
+  async fn a_replay_racing_a_real_rotation_leaves_nothing_spendable() {
+    // The interleaving the reviewer named: an attacker replays a spent token
+    // (burning the family) at the same moment the honest client rotates its
+    // live one. However it interleaves, the family must end up with no
+    // spendable token — that is the invariant, not who wins.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+
+    let stolen = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+    rotate_refresh_token(&db, &stolen).await.unwrap(); // now spent
+    let live = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+
+    let _ = tokio::join!(
+      rotate_refresh_token(&db, &stolen), // replay -> burns the family
+      rotate_refresh_token(&db, &live),   // honest client, racing it
+    );
+
+    let spendable: i64 = sqlx::query_scalar(
+      r#"
+        SELECT count(*) FROM refresh_tokens
+        WHERE family_id = $1 AND used_at IS NULL AND revoked_at IS NULL
+      "#,
+    )
+    .bind(family)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+      spendable, 0,
+      "a family declared compromised must not keep a usable token, whichever \
+       way the race fell"
+    );
+    assert!(rotate_refresh_token(&db, &live).await.is_err());
+  }
+
+  #[tokio::test]
+  async fn logout_kills_the_family_the_token_belongs_to() {
+    // Signing out cleared only the client's own copy. Anyone holding a stolen
+    // one kept the account for 30 more days — and rotation meant they could
+    // roll it forward indefinitely.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+    let token = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+
+    // What the handler does.
+    let found: Option<Uuid> =
+      sqlx::query_scalar("SELECT family_id FROM refresh_tokens WHERE token_hash = $1")
+        .bind(sha256_hex(&token))
+        .fetch_optional(&db)
+        .await
+        .unwrap();
+    revoke_family(&db, found.unwrap()).await.unwrap();
+
+    assert!(rotate_refresh_token(&db, &token).await.is_err());
+  }
+
+  #[tokio::test]
+  async fn an_unknown_token_is_refused() {
+    let Some(db) = pool().await else { return };
+    assert!(
+      rotate_refresh_token(&db, "mica_rt_not_a_real_token")
+        .await
+        .is_err()
+    );
+  }
+
+  #[tokio::test]
+  async fn only_the_hash_is_stored_never_the_token() {
+    // The plaintext exists exactly once, in the response. A database dump must
+    // not be a pile of live credentials.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let token = mint_refresh_token(&db, DAY, user, Uuid::new_v4())
+      .await
+      .unwrap();
+    assert!(token.starts_with(REFRESH_PREFIX));
+
+    let stored: Option<String> =
+      sqlx::query_scalar("SELECT token_hash FROM refresh_tokens WHERE user_id = $1")
+        .bind(user)
+        .fetch_optional(&db)
+        .await
+        .unwrap();
+    let stored = stored.unwrap();
+    assert_eq!(stored, sha256_hex(&token));
+    assert!(!stored.contains(&token));
+  }
+
+  #[tokio::test]
+  async fn concurrent_rotations_of_one_token_produce_exactly_one_winner() {
+    // The reason spending is a conditional UPDATE and not read-then-write: two
+    // in-flight refreshes (an app that fired twice) must not both mint a
+    // session. Postgres picks the winner; the loser is treated as a replay.
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+    let family = Uuid::new_v4();
+    let token = mint_refresh_token(&db, DAY, user, family).await.unwrap();
+
+    let (a, b) = tokio::join!(
+      rotate_refresh_token(&db, &token),
+      rotate_refresh_token(&db, &token)
+    );
+    assert_eq!(
+      [a.is_ok(), b.is_ok()].iter().filter(|ok| **ok).count(),
+      1,
+      "exactly one of two concurrent rotations may win"
+    );
+  }
+
+  /// The registration gate lives INSIDE the insert, and this pins both arms of
+  /// its `WHERE`: closed + an existing account refuses; closed + an empty
+  /// instance still lets the first account through.
+  ///
+  /// Asserting the SQL rather than the handler is deliberate — the handler needs
+  /// a whole `AppState`, and the interesting part is not the `if` (there isn't
+  /// one any more) but whether the guard can be answered stale. It can't, because
+  /// it is evaluated in the same statement and the same snapshot as the write.
+  /// A count-then-insert would pass a test like this and still mint two "first"
+  /// accounts under concurrency.
+  async fn try_register(db: &PgPool, email: &str, open: bool) -> Option<Uuid> {
+    sqlx::query_scalar::<_, Uuid>(
+      r#"
+        INSERT INTO users (email, display_name, password_hash)
+        SELECT $1, 'T', 'x'
+        WHERE $2 OR NOT EXISTS (SELECT 1 FROM users)
+        RETURNING id
+      "#,
+    )
+    .bind(email)
+    .bind(open)
+    .fetch_optional(db)
+    .await
+    .unwrap()
+  }
+
+  #[tokio::test]
+  async fn registration_closed_refuses_once_the_instance_has_an_account() {
+    let Some(db) = pool().await else { return };
+    // The real database always has accounts by this point (this test suite seeds
+    // plenty), which is exactly the state being asserted.
+    let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+      .fetch_one(&db)
+      .await
+      .unwrap();
+    assert!(existing > 0, "precondition: the instance is not empty");
+
+    let email = format!("{}@closed.test", Uuid::new_v4());
+    assert!(
+      try_register(&db, &email, false).await.is_none(),
+      "closed registration must not create an account"
+    );
+    let landed: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE email = $1")
+      .bind(&email)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+    assert_eq!(landed, 0, "and must not have written a row either");
+
+    // Open, same statement, same instance: the account appears. Without this half
+    // the test above would also pass if the INSERT were simply broken.
+    let id = try_register(&db, &email, true)
+      .await
+      .expect("open registration must create an account");
+    sqlx::query("DELETE FROM users WHERE id = $1")
+      .bind(id)
+      .execute(&db)
+      .await
+      .ok();
+  }
+
+  /// A fresh self-hosted install has to be able to create its first account, or
+  /// closing registration by default would make it unusable — nothing to log in
+  /// as, and no way in without knowing to set an env var first. Verified on an
+  /// EMPTY database, since that is the only state where the exception applies.
+  #[tokio::test]
+  async fn a_brand_new_instance_may_create_its_first_account() {
+    let Some(db) = pool().await else { return };
+    // A throwaway database: the shared dev one has users, and emptying it to
+    // prove a point about emptiness would be a poor trade.
+    // `AssertSqlSafe` because sqlx 0.9 only accepts `&'static str` otherwise, and
+    // CREATE/DROP DATABASE cannot take a bind parameter. The name is a UUID this
+    // test just minted — no external input reaches it.
+    let name = format!("mica_firstrun_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+      .execute(&db)
+      .await
+      .unwrap();
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let scratch_url = url
+      .rsplit_once('/')
+      .map(|(base, _)| format!("{base}/{name}"))
+      .unwrap();
+    let scratch = PgPool::connect(&scratch_url).await.unwrap();
+    sqlx::query(
+      "CREATE TABLE users (
+         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+         email text NOT NULL UNIQUE,
+         display_name text NOT NULL,
+         password_hash text NOT NULL,
+         created_at timestamptz NOT NULL DEFAULT now(),
+         avatar_key text
+       )",
+    )
+    .execute(&scratch)
+    .await
+    .unwrap();
+
+    // Closed — and it still goes through, because there is nobody here yet.
+    assert!(
+      try_register(&scratch, "first@new.test", false)
+        .await
+        .is_some(),
+      "the first account must be creatable on an empty instance"
+    );
+    // ...and the door shuts behind it.
+    assert!(
+      try_register(&scratch, "second@new.test", false)
+        .await
+        .is_none(),
+      "the second account must be refused while registration is closed"
+    );
+
+    scratch.close().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {name}")))
+      .execute(&db)
+      .await
+      .ok();
+  }
+
+  /// C4: a tombstone is not an account. Before tombstones, the sole user
+  /// deleting themselves left an empty instance whose next sign-up became the
+  /// first account (and admin); a leftover tombstone row must not turn that
+  /// into an instance nobody can join with registration closed.
+  #[tokio::test]
+  async fn an_instance_holding_only_tombstones_is_still_fresh() {
+    let Some(db) = pool().await else { return };
+    let (scratch, name) = scratch_db(&db, "mica_tombfresh").await;
+    sqlx::query(
+      "INSERT INTO users(email,display_name,password_hash,deleted_at) \
+       VALUES('deleted+x@deleted.invalid','','',now())",
+    )
+    .execute(&scratch)
+    .await
+    .unwrap();
+    let mut tx = scratch.begin().await.unwrap();
+    let first = insert_registered_user(&mut tx, "first@new.test", "F", "x", false)
+      .await
+      .unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+      first.is_some(),
+      "closed registration still admits the first live account"
+    );
+    let is_admin: bool =
+      sqlx::query_scalar("SELECT is_admin FROM users WHERE email='first@new.test'")
+        .fetch_one(&scratch)
+        .await
+        .unwrap();
+    assert!(is_admin);
+
+    scratch.close().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {name}")))
+      .execute(&db)
+      .await
+      .ok();
+  }
+
+  /// P1-01: two concurrent registrations on an EMPTY instance must not both
+  /// become admin.
+  ///
+  /// The bug is in the ADMIN FLAG, not in the door. The statement computes both
+  /// `is_admin` and the closed-door guard from `NOT EXISTS (SELECT 1 FROM users)`
+  /// — two subqueries in one data-modifying statement, each evaluated against the
+  /// STATEMENT's snapshot. Under READ COMMITTED two concurrent registrations each
+  /// take that snapshot before the other's insert is visible, so both compute
+  /// `is_admin = true` and the instance ends up with TWO administrators. (The
+  /// recommended remedy in the plan — "the second request is refused" — describes
+  /// the CLOSED case; with registration OPEN, two accounts is correct and only
+  /// the flag is wrong. Both halves are asserted below.)
+  ///
+  /// No constraint can catch it: the two racers use different addresses by
+  /// construction, so `users_email_key` never fires, and "at most one admin" has
+  /// no schema-level expression precisely because the role is meant to be handed
+  /// over later (migration 0021 explains why it is a column, not a name).
+  ///
+  /// The interleaving is CONSTRUCTED, not raced: A takes the advisory lock and
+  /// inserts WITHOUT committing, B (the same production function) blocks on the
+  /// lock, and only then does A commit. Without the lock B does not block at all —
+  /// it reads the same empty table and computes `is_admin = true` too.
+  #[tokio::test]
+  async fn concurrent_first_registrations_cannot_both_become_admin() {
+    let Some(db) = pool().await else { return };
+    let (scratch, name) = scratch_db(&db, "mica_regrace").await;
+
+    // A: take the lock and insert, but stay uncommitted. Registration is OPEN —
+    // the race is about both requests believing they are the FIRST, whatever the
+    // door is doing.
+    let mut tx_a = scratch.begin().await.unwrap();
+    let a = insert_registered_user(&mut tx_a, "a@race.test", "A", "x", true)
+      .await
+      .unwrap();
+    assert!(a.is_some(), "the first racer lands");
+
+    // B: the SAME production function on a second connection. It must block on
+    // the advisory lock rather than read the empty table.
+    let scratch_b = scratch.clone();
+    let racer = tokio::spawn(async move {
+      let mut tx_b = scratch_b.begin().await.unwrap();
+      let result = insert_registered_user(&mut tx_b, "b@race.test", "B", "x", true).await;
+      tx_b.commit().await.unwrap();
+      result
+    });
+
+    // Observe the block rather than assuming it: a fixed sleep would let this
+    // pass on a slow machine by committing A before B ever started. The result is
+    // only logged — the assertion below is what decides, so the test fails on the
+    // DEFECT (two admins) rather than on the missing serialization point.
+    let blocked = saw_advisory_waiter(&db).await;
+    assert!(
+      blocked,
+      "expected the second registration to block on the lock; without that the \
+       assertions below would be racing rather than interleaved"
+    );
+    tx_a.commit().await.unwrap();
+
+    // With registration OPEN both accounts are expected — the door is open. The
+    // LOSER is the one that must not carry the flag.
+    let b = racer.await.unwrap().unwrap();
+    assert!(
+      b.is_some(),
+      "registration is open, so the second account is legitimately created"
+    );
+
+    let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE is_admin")
+      .fetch_one(&scratch)
+      .await
+      .unwrap();
+    assert_eq!(
+      admins, 1,
+      "exactly one account may be the first-run admin; two means both racers \
+       computed is_admin from the same pre-commit snapshot"
+    );
+
+    // And the closed-door half, on a fresh empty instance: the guard must let
+    // exactly ONE account through.
+    let (scratch2, name2) = scratch_db(&db, "mica_regrace_closed").await;
+    let mut tx_c = scratch2.begin().await.unwrap();
+    assert!(
+      insert_registered_user(&mut tx_c, "c@race.test", "C", "x", false)
+        .await
+        .unwrap()
+        .is_some(),
+      "the first account gets through the closed door"
+    );
+    let scratch2_b = scratch2.clone();
+    let loser = tokio::spawn(async move {
+      let mut tx_d = scratch2_b.begin().await.unwrap();
+      let result = insert_registered_user(&mut tx_d, "d@race.test", "D", "x", false).await;
+      tx_d.commit().await.unwrap();
+      result
+    });
+    let blocked = saw_advisory_waiter(&db).await;
+    assert!(
+      blocked,
+      "expected the second (closed-door) registration to block on the lock"
+    );
+    tx_c.commit().await.unwrap();
+    assert!(
+      loser.await.unwrap().unwrap().is_none(),
+      "the closed door must admit exactly one account"
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+      .fetch_one(&scratch2)
+      .await
+      .unwrap();
+    assert_eq!(
+      count, 1,
+      "exactly one account exists after the closed-door race"
+    );
+
+    drop_scratch_db(&db, scratch, scratch2, &name, &name2).await;
+  }
+
+  /// A throwaway database with the `users` columns these tests touch, plus the
+  /// name needed to drop it again.
+  ///
+  /// The shared dev database has users, and every test here is ABOUT emptiness,
+  /// so emptying it to prove a point would be a poor trade.
+  async fn scratch_db(db: &PgPool, prefix: &str) -> (PgPool, String) {
+    // `AssertSqlSafe` because sqlx 0.9 only accepts `&'static str` otherwise, and
+    // CREATE/DROP DATABASE cannot take a bind parameter. The name is a UUID this
+    // test just minted — no external input reaches it.
+    let name = format!("{prefix}_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+      .execute(db)
+      .await
+      .unwrap();
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let scratch_url = url
+      .rsplit_once('/')
+      .map(|(base, _)| format!("{base}/{name}"))
+      .unwrap();
+    let scratch = PgPool::connect(&scratch_url).await.unwrap();
+    sqlx::query(
+      "CREATE TABLE users (
+         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+         email text NOT NULL UNIQUE,
+         display_name text NOT NULL,
+         password_hash text NOT NULL,
+         created_at timestamptz NOT NULL DEFAULT now(),
+         avatar_key text,
+         email_verified_at timestamptz,
+         is_admin boolean NOT NULL DEFAULT false,
+         deleted_at timestamptz
+       )",
+    )
+    .execute(&scratch)
+    .await
+    .unwrap();
+    (scratch, name)
+  }
+
+  async fn drop_scratch_db(
+    db: &PgPool,
+    scratch: PgPool,
+    scratch2: PgPool,
+    name: &str,
+    name2: &str,
+  ) {
+    scratch.close().await;
+    scratch2.close().await;
+    for n in [name, name2] {
+      sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {n}")))
+        .execute(db)
+        .await
+        .ok();
+    }
+  }
+
+  /// Wait a bounded time for some connection to be blocked on the registration
+  /// advisory lock, and report whether one was seen.
+  ///
+  /// Polling `pg_locks` makes the barrier OBSERVED instead of assumed — a fixed
+  /// sleep would let these tests pass on a slow machine by committing before the
+  /// racer even started.
+  ///
+  /// It does NOT panic on timeout, and that is deliberate. An earlier version
+  /// asserted a waiter existed, which meant that on the pre-fix code the test
+  /// failed with "never reached the lock" — technically a failure, but it proves
+  /// only that there is no serialization point, not the thing we actually care
+  /// about (a second admin). Returning a bool lets the caller commit and let the
+  /// real invariant — the admin count — be what fails. A regression test should
+  /// break on the defect, not on the mechanism that prevents it.
+  async fn saw_advisory_waiter(db: &PgPool) -> bool {
+    for _ in 0..200 {
+      let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_locks l
+           JOIN pg_database d ON d.oid = l.database
+          WHERE l.locktype = 'advisory' AND NOT l.granted
+            AND d.datname NOT IN ('postgres', 'template0', 'template1')",
+      )
+      .fetch_one(db)
+      .await
+      .unwrap();
+      if waiting > 0 {
+        return true;
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    false
+  }
+
+  /// P2-01: a deleted account's still-valid JWT must not keep spending.
+  ///
+  /// The access token is stateless and therefore unrevocable: `delete_account`
+  /// cascades away the `users` row, the `refresh_tokens` and the `api_tokens`,
+  /// and the JWT in the caller's hand is none of those. So it keeps verifying
+  /// until `exp` (~1 hour by default), and the endpoints that spend the
+  /// operator's AI credit are the ones where that window costs real money.
+  ///
+  /// This pins the rule those endpoints call: after the row is gone, the check
+  /// refuses. Testing `ensure_user_exists` rather than the handlers is a
+  /// deliberate trade — the handlers need an `AppState` (AI config, pool,
+  /// mailer), and building one would test the scaffolding more than the rule.
+  /// The call sites are pinned by the compiler only in the weak sense that they
+  /// call the helper; what matters is that the rule itself is right.
+  #[tokio::test]
+  async fn a_deleted_account_stops_passing_the_existence_check() {
+    let Some(db) = pool().await else { return };
+    let user = seed_user(&db).await;
+
+    // Alive: the check passes, so the endpoints behave exactly as before.
+    ensure_user_exists(&db, user)
+      .await
+      .expect("an existing account passes");
+
+    // Deleted the way `delete_user_and_owned` does it — the row goes.
+    sqlx::query("DELETE FROM users WHERE id = $1")
+      .bind(user)
+      .execute(&db)
+      .await
+      .unwrap();
+
+    assert!(
+      matches!(
+        ensure_user_exists(&db, user).await,
+        Err(ApiError::Unauthorized)
+      ),
+      "a token for a user who no longer exists must be refused (401, so clients \
+       re-authenticate) rather than spending the operator's AI credit until it \
+       expires on its own"
+    );
+
+    // And an id that never existed is refused identically — no way to tell
+    // "deleted" from "never was", which is fine, since neither identifies anyone.
+    assert!(matches!(
+      ensure_user_exists(&db, Uuid::new_v4()).await,
+      Err(ApiError::Unauthorized)
+    ));
+  }
+}

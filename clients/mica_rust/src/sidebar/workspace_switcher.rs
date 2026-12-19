@@ -4,7 +4,7 @@ use super::*;
 
 // ── Exported 320px Workspace Switcher Popover ─────────────────────────────────
 
-/// 320px Workspace Switcher Popover (1:1 parity with Flutter `WorkspaceSelector`).
+/// 320px Workspace Switcher Popover.
 pub fn workspace_switcher_popover(
   open: Signal<bool>,
   items: Signal<Vec<WorkspaceSwitcherItem>>,

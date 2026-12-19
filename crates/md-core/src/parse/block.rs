@@ -1229,13 +1229,11 @@ pub(crate) fn strip_quote_markers(content: &str) -> (usize, &str) {
 }
 
 /// Upper bound on every nesting depth stored in block data — `data.quote`,
-/// `data.li`, `data.indent` — as READ by the renderers and exporters. Mirrors
-/// the Dart editor's `kMaxNestingDepth` (`clients/mica_flutter/lib/editor/
-/// model.dart`); change both together. Non-destructive: the stored value is
-/// untouched, only the depth the engines act on is bound — so both engines
-/// render the same data the same way, and a hostile value can't drive
-/// `render_quote_group`/`render_html_list` recursion (stack overflow) or a
-/// `" ".repeat(depth)` (multi-GB allocation). P1-6 / 10-19 #6a.
+/// `data.li`, `data.indent` — as READ by the renderers and exporters.
+/// Non-destructive: the stored value is untouched, only the depth acted on is
+/// bound so a hostile value can't drive `render_quote_group`/`render_html_list`
+/// recursion (stack overflow) or a `" ".repeat(depth)` (multi-GB allocation).
+/// Matches `mica_editor::model::MAX_NESTING_DEPTH`. P1-6 / 10-19 #6a.
 pub(crate) const MAX_NESTING_DEPTH: u64 = 8;
 
 /// A depth stored in `data[key]`, clamped to `MAX_NESTING_DEPTH`. `None` when

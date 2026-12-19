@@ -869,8 +869,6 @@ impl BracketMemo {
 
 /// Link / image labels nested deeper than this are not parsed as links or
 /// images: their brackets stay literal text (the content inside still parses).
-/// Mirrors Dart `kMaxInlineNesting` (`clients/mica_flutter/lib/editor/
-/// marks.dart`) — change both together.
 ///
 /// Each recognized link/image label is parsed by a recursive call, so nesting
 /// was recursion depth: `![![![…a](u)](u)](u)` 2000 deep (~10 KB) overflowed a
