@@ -2191,6 +2191,9 @@ fn has_semantic_html_tags(html: &str) -> bool {
     "<del",
     "<s>",
     "<s ",
+    "data-math-source",
+    "data-math",
+    "katex",
   ]
   .iter()
   .any(|t| lower.contains(t))
@@ -2365,7 +2368,7 @@ fn parse_html_fragment_to_node(raw: &str) -> HtmlNode {
         }
         break;
       }
-      if let Some(rel_close) = fragment[i + 1..].find('>') {
+      if let Some(rel_close) = find_html_tag_close(&fragment[i + 1..]) {
         let tag_inner = fragment[i + 1..i + 1 + rel_close].trim();
         i += rel_close + 2;
         if tag_inner.is_empty() || tag_inner.starts_with('!') || tag_inner.starts_with('?') {
@@ -2449,6 +2452,20 @@ fn parse_html_fragment_to_node(raw: &str) -> HtmlNode {
   }
   let (e, a, c) = stack.pop().unwrap();
   HtmlNode::Element { e, a, c }
+}
+
+fn find_html_tag_close(s: &str) -> Option<usize> {
+  let mut quote: Option<u8> = None;
+  for (idx, b) in s.bytes().enumerate() {
+    match quote {
+      Some(q) if b == q => quote = None,
+      Some(_) => {}
+      None if b == b'"' || b == b'\'' => quote = Some(b),
+      None if b == b'>' => return Some(idx),
+      None => {}
+    }
+  }
+  None
 }
 
 fn parse_tag_and_attrs(s: &str) -> (String, BTreeMap<String, String>) {
@@ -2934,6 +2951,50 @@ mod tests {
       assert!(
         block_marks(&blocks[1]).iter().any(|m| m.kind == "code"),
         "expected inline code mark in second paragraph"
+      );
+    });
+  }
+
+  #[test]
+  fn chatgpt_web_cf_html_math_source_pastes_as_math_block_and_renders_cjk_svg() {
+    with_runtime(|| {
+      let bridge = MicaDocumentBridge::from_markdown("");
+      let tex = "\\text{收入增长}\n\\approx\n\\text{技术稀缺性}\n\\times\n\\text{业务价值}\n\\times\n\\text{商业化能力}";
+      let frag = format!(
+        concat!(
+          "<p>我希望你记住一个公式：</p>",
+          "<div><span data-math-source=\"{tex}\" data-math-display=\"true\">\\[\n{tex}\n\\]</span></div>",
+          "<p>行内公式 <span data-math-source=\"x > 0\">\\(x &gt; 0\\)</span> 结束。</p>"
+        ),
+        tex = tex
+      );
+      let cf_html = nsh_core::platform::clipboard::cf_html(&frag);
+      let plain = "我希望你记住一个公式：\n\n\\\\[ \\text{收入增长} \\approx \\text{技术稀缺性} \\times \\text{业务价值} \\times \\text{商业化能力} \\\\]\n\n行内公式 x > 0 结束。";
+
+      assert!(bridge.paste_clipboard(plain, &cf_html, false));
+      let blocks = bridge.with_blocks(|bs| bs.to_vec());
+      assert_eq!(blocks.len(), 3, "expected 3 blocks, got {blocks:?}");
+      assert_eq!(blocks[0].kind, "paragraph");
+      assert_eq!(blocks[0].text, "我希望你记住一个公式：");
+      assert_eq!(blocks[1].kind, "math_block");
+      assert_eq!(blocks[1].text, tex);
+      assert_eq!(blocks[2].kind, "paragraph");
+      assert!(
+        block_marks(&blocks[2])
+          .iter()
+          .any(|m| { m.kind == "math" && utf16_slice(&blocks[2].text, m.start, m.end) == "x > 0" }),
+        "expected inline math mark with unsplit `>` attribute, got {:?} in {:?}",
+        block_marks(&blocks[2]),
+        blocks[2].text
+      );
+
+      // Verify RaTeX actually renders the pasted CJK display math into vector SVG.
+      let svg = crate::preview_render::render_math_cached(&blocks[1].text, true, "#18181b")
+        .expect("RaTeX must render pasted CJK display formula");
+      assert!(svg.width > 0.0 && svg.height > 0.0);
+      assert!(
+        svg.svg.contains("<path"),
+        "expected outlined SVG paths for CJK formula"
       );
     });
   }

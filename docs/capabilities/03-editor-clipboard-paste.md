@@ -44,6 +44,7 @@
 - **反例 2（复制写 `plain` 丢失 Markdown）**：`Copy` 时将剥离语法的 `payload.plain` 写入纯文本通道，遇到只读纯文本通道的场景就会把全部 Markdown 结构丢光。
 - **反例 3（忽略 `PasteEvent.files` / `uris`）**：只判断 `!p.text.is_empty() || !p.html.is_empty()`，导致纯图片截图 `Ctrl+V` 彻底无响应。
 - **反例 4（Gemini Web `CF_HTML` 内嵌 `<html><body><div>` 纯正文段落被拍成单段）**：Chrome 封包 Gemini Web “复制”按钮的 `text/html` 时，在 `<!--StartFragment-->` 内嵌套了完整 `<html><head></head><body><div class="markdown"><div dir="ltr">...</div><br>...` 且全文不含 `<p>`/标题/列表/代码块；`crates/md-core/src/html/paste.rs` 原未把 `"html"`/`"body"` 列为透明容器且 `_ =>` 的 `BLOCKS` 白名单漏掉 `"div"`，导致 `<html>` 退化为 `self.inline(node)` 将整篇所有段落压成单段、`<br>` 全部变成空格。已在 `md-core` 补齐 `"html" | "body"` 透明容器递归、`STRUCTURAL_BLOCKS`（含 `div`/`hr`/语义区块）与含块级子节点的行内包装解包。
+- **反例 5（ChatGPT Web `data-math-source` 公式粘贴退化为转义纯文本 `\\\[ ... \\\]`）**：ChatGPT Web 剪贴板 `CF_HTML` 使用 `<span data-math-source="..." data-math-display="true">\[...\]</span>` 承载块级/行内 LaTeX；`crates/md-core/src/html/paste.rs` 原仅识别 Gemini `data-math` 与 KaTeX/MathML `<annotation>`，导致 `\[ ... \]` 落入 `escape_md_inline` 被全部反斜杠转义成普通段落文本。已在 `md-core` 统一识别 `data-math-source` / `data-math-display` / `.katex-display` / `.math-block` 并区分块级 `$$...$$` 与行内 `\(...\)`，同时在 `editor_bridge.rs` 修复含 `>` 的带引号 HTML 属性切分。
 
 ---
 
@@ -55,7 +56,7 @@
 | `CAP-03-02` 整页复制 Markdown | P1 | 全端 | ✅ | `editor_view.rs::page-menu-copy-md` |
 | `CAP-03-03` 跨应用导出 HTML | P1 | 桌面/Web | ✅ | `mica-editor::paste_markdown_copy_cut_and_set_link` |
 | `CAP-03-04` Windows `CF_HTML` 字节偏移切片 | P0 | Windows | ✅ | `clipboard_platform::tests::extract_cf_html_fragment_slices_exact_utf8_byte_offsets` |
-| `CAP-03-05` v0.14.11 / 浏览器富文本粘贴 | P0 | 桌面/Web | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` + `mica-md::embedded_html_body_div_paragraphs_and_inline_block_wrappers_keep_breaks` + `editor_bridge::tests::gemini_web_cf_html_embedded_document_preserves_div_paragraph_breaks` |
+| `CAP-03-05` v0.14.11 / 浏览器富文本粘贴 | P0 | 桌面/Web | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` + `mica-md::embedded_html_body_div_paragraphs_and_inline_block_wrappers_keep_breaks` + `mica-md::chatgpt_data_math_source_and_katex_display_emit_math_blocks` + `editor_bridge::tests::gemini_web_cf_html_embedded_document_preserves_div_paragraph_breaks` + `editor_bridge::tests::chatgpt_web_cf_html_math_source_pastes_as_math_block_and_renders_cjk_svg` |
 | `CAP-03-06` 表格 vs 图片剪贴板仲裁 | P1 | 桌面/Web | ✅ | `clipboard_platform::tests::clipboard_html_table_vs_image_discrimination` |
 | `CAP-03-07` `Mod+Shift+V` 纯文本粘贴 | P1 | 桌面/Web | ✅ | `editor_view.rs::EditorKeyAction::PastePlain`（`mod+shift+v` 绑定 `paste_clipboard(..., true)`） |
 | `CAP-03-08` 剪贴板截图与图片文件粘贴 | P0 | 桌面/Web | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` + `clipboard_platform::tests` |
@@ -71,3 +72,4 @@
 - **2026-11-23（补齐迭代）**：在 `editor_view.rs` 补齐 `Mod+Shift+V` 纯文本字面粘贴快捷键绑定（`CAP-03-07`）。
 - **2026-11-27（单代码块复制去围栏修复）**：在 `crates/mica-editor/src/paste.rs` 的 `build_clipboard_payload` 中对单代码块内部文本选区仅写入 `plain` 通道（清空 `markdown`/`html`），避免复制代码时携带 ```` ```lang ... ``` ```` 围栏语法；跨块复制仍保留围栏与富文本（`CAP-03-01`）。
 - **2026-12-19（Gemini Web 富文本纯 `<div>` 段落粘贴保留换行，`CAP-03-05`）**：在 `crates/md-core/src/html/paste.rs` 中将 `"html"`/`"body"` 纳入透明容器递归、补齐 `STRUCTURAL_BLOCKS`（含 `div`/`hr`/`section`/`article` 等）并避免含块级子元素的 `<span>` 等行内包装退化为纯行内拍扁，根治 Gemini Web 复制纯正文（`CF_HTML` 内嵌 `<html><body><div dir="ltr">...</div><br>`）时所有段落合并为单行的问题。
+- **2026-12-19（ChatGPT Web `data-math-source` 块级/行内公式粘贴修复，`CAP-03-05`）**：在 `crates/md-core/src/html/paste.rs` 识别 `data-math-source`（含 `data-math-display="true"`）、`.math-block` 与 `.katex-display`/`<math display="block">`，按块级 `$$...$$` / 行内 `\(...\)` 准确还原并补齐 `editor_bridge.rs` 带引号属性内 `>` 的 HTML 标签闭合解析与 CJK RaTeX SVG 渲染回归测试。

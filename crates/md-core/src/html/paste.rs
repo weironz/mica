@@ -433,24 +433,44 @@ fn is_inline_node(n: &HtmlNode) -> bool {
   match n {
     HtmlNode::Text { .. } => true,
     HtmlNode::Element { e, .. } => {
+      if let Some((_, display)) = rendered_math(n) {
+        return !display;
+      }
       INLINE_TAGS.contains(&e.as_str())
-        && (rendered_math_source(n).is_some() || n.find_descendant(STRUCTURAL_BLOCKS).is_none())
+        && n.find_descendant(STRUCTURAL_BLOCKS).is_none()
+        && !has_display_math_descendant(n)
     }
     HtmlNode::Other => false,
   }
 }
 
-/// Only formula roots carry source TeX: Gemini's `data-math`, and KaTeX /
-/// MathML's `application/x-tex` annotation. Never a paragraph that merely
-/// contains a formula (that would swallow the prose around it).
-fn rendered_math_source(e: &HtmlNode) -> Option<String> {
-  if e.has_class("math-inline")
+fn has_display_math_descendant(n: &HtmlNode) -> bool {
+  n.children()
+    .any(|c| matches!(rendered_math(c), Some((_, true))) || has_display_math_descendant(c))
+}
+
+/// Only formula roots carry source TeX: ChatGPT's `data-math-source` (with
+/// optional `data-math-display="true"`), Gemini's `data-math`, and KaTeX /
+/// MathML's `application/x-tex` annotation. Returns `(source, is_display)`.
+/// Never matches a prose paragraph that merely contains a formula.
+fn rendered_math(e: &HtmlNode) -> Option<(String, bool)> {
+  if let Some(source) = e
+    .attr("data-math-source")
+    .map(|s| s.trim_matches(is_trim_ws))
+    && !source.is_empty()
+  {
+    let display = e
+      .attr("data-math-display")
+      .is_some_and(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1");
+    return Some((source.to_string(), display));
+  }
+  if (e.has_class("math-inline") || e.has_class("math-block"))
     && let Some(source) = e.attr("data-math").map(|s| s.trim_matches(is_trim_ws))
     && !source.is_empty()
   {
-    return Some(source.to_string());
+    return Some((source.to_string(), e.has_class("math-block")));
   }
-  if !e.has_class("katex") && e.tag() != "math" {
+  if !e.has_class("katex") && !e.has_class("katex-display") && e.tag() != "math" {
     return None;
   }
   let mut all = Vec::new();
@@ -465,7 +485,11 @@ fn rendered_math_source(e: &HtmlNode) -> Option<String> {
     let source = annotation.text();
     let source = source.trim_matches(is_trim_ws);
     if !source.is_empty() {
-      return Some(source.to_string());
+      let display = e.has_class("katex-display")
+        || e
+          .attr("display")
+          .is_some_and(|v| v.trim().eq_ignore_ascii_case("block"));
+      return Some((source.to_string(), display));
     }
   }
   None
@@ -796,6 +820,15 @@ impl Converter {
       }
       return;
     };
+    if let Some((source, true)) = rendered_math(node) {
+      writeln(out, "$$");
+      for line in source.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        writeln(out, line.trim_end());
+      }
+      writeln(out, "$$");
+      writeln(out, "");
+      return;
+    }
     match tag.as_str() {
       "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
         let level: usize = tag[1..].parse().unwrap_or(1);
@@ -815,6 +848,10 @@ impl Converter {
           return;
         }
         if self.mso_list_item(node, prev, next, out) {
+          return;
+        }
+        if has_display_math_descendant(node) {
+          self.emit_children(node.nodes(), out);
           return;
         }
         let text = self.inline(node);
@@ -870,6 +907,7 @@ impl Converter {
       _ => {
         if node.find_descendant(STRUCTURAL_BLOCKS).is_some()
           || node.find_descendant(&["img"]).is_some()
+          || has_display_math_descendant(node)
         {
           self.emit_children(node.nodes(), out);
           return;
@@ -1220,7 +1258,7 @@ impl Converter {
       sb.push_str(&child.text());
       return;
     }
-    if let Some(source) = rendered_math_source(child) {
+    if let Some((source, _)) = rendered_math(child) {
       // Paren delimiters also work beside digits and with `$` in the TeX.
       sb.push_str("\\(");
       sb.push_str(&source);
@@ -1552,5 +1590,59 @@ mod tests {
       html_to_markdown(&wrapped),
       "块一\n\n---\n\n块二\n\n段甲\n\n段乙"
     );
+  }
+
+  #[test]
+  fn chatgpt_data_math_source_and_katex_display_emit_math_blocks() {
+    let el = |tag: &str, attrs: &[(&str, &str)], children: Vec<HtmlNode>| HtmlNode::Element {
+      e: tag.into(),
+      a: attrs
+        .iter()
+        .map(|(k, v)| ((*k).into(), (*v).into()))
+        .collect(),
+      c: children,
+    };
+    let txt = |t: &str| HtmlNode::Text { t: t.into() };
+
+    let tex = "\\text{收入增长}\n\\approx\n\\text{技术稀缺性}\n\\times\n\\text{业务价值}\n\\times\n\\text{商业化能力}";
+    let body = el(
+      "body",
+      &[],
+      vec![
+        el("p", &[], vec![txt("我希望你记住一个公式：")]),
+        el(
+          "div",
+          &[],
+          vec![el(
+            "span",
+            &[("data-math-source", tex), ("data-math-display", "true")],
+            vec![txt(&format!("\\[\n{tex}\n\\]"))],
+          )],
+        ),
+        el(
+          "p",
+          &[],
+          vec![
+            txt("行内 "),
+            el(
+              "span",
+              &[("data-math-source", "a > b")],
+              vec![txt("\\(a > b\\)")],
+            ),
+            txt(" 结束。"),
+          ],
+        ),
+      ],
+    );
+
+    let md = html_to_markdown(&body);
+    assert_eq!(
+      md,
+      format!("我希望你记住一个公式：\n\n$$\n{tex}\n$$\n\n行内 \\(a > b\\) 结束。")
+    );
+    let blocks = crate::parse_body(&md, crate::ParseMode::Fragment);
+    assert_eq!(blocks.len(), 3, "{blocks:?}");
+    assert_eq!(blocks[1].kind, "math_block");
+    assert_eq!(blocks[1].text, tex);
   }
 }
