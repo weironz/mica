@@ -1,12 +1,12 @@
-//! Platform clipboard bridges for rich HTML (`CF_HTML` on Windows) and pasted
-//! images (`PastedFile` / local image file URIs).
+//! Platform clipboard bridges for rich HTML (`CF_HTML` fallback for context-menu
+//! paste on Windows) and pasted/copied images (`PastedFile` / local image file URIs).
 //!
-//! Why this exists:
-//! `nsh-platform-windows` v0.6.1 populates `PasteEvent.text`, `PasteEvent.files`
-//! (clipboard PNG/BMP), and `PasteEvent.uris` (`CF_HDROP`), but does **not** yet
-//! read Windows `HTML Format` (`CF_HTML`) into `PasteEvent.html`. Reading
-//! `CF_HTML` here via minimal `user32`/`kernel32` FFI restores 1:1 rich paste
-//! from v0.14.11 (Flutter Mica), browsers, Word, Feishu, and same-window copies.
+//! As of `nsh-platform-windows` v0.10.1:
+//! - `PasteEvent.html` is populated natively from Windows `HTML Format` (`CF_HTML`).
+//! - `nsh_core::element::set_clipboard_image` natively writes BOTH `"PNG"` and
+//!   white-composited 32bpp `CF_DIB` owned by the window HWND (#5538, #5998).
+//! - `read_windows_cf_html` stays only as a minimal fallback for context-menu
+//!   "粘贴" (which reads `clipboard_text().await` outside a `PasteEvent`).
 
 use std::path::Path;
 
@@ -623,31 +623,18 @@ pub fn decode_data_uri(uri: &str) -> Option<(String, Vec<u8>)> {
 }
 
 /// Write an encoded raster image onto the system clipboard across all platforms:
-/// - **Windows**: writes BOTH `"PNG"` (alpha-preserving, Chrome/Mica/Feishu)
-///   and `CF_DIB` (32-bit BGRA, WeChat/Paint/Word/PowerPoint) atomically.
-/// - **macOS / Linux**: ensures PNG and delegates to `nsh_core::element::set_clipboard_image`.
-/// - **WebAssembly**: delegates to `nsh_core::element::set_clipboard_image` (`ClipboardItem` + PNG transcode).
+/// - **Desktop (Windows / macOS / Linux)**: ensures PNG and delegates to
+///   `nsh_core::element::set_clipboard_image` (`nsh-platform-windows` v0.10.1+
+///   natively writes BOTH `"PNG"` and white-composited 32bpp `CF_DIB` owned by
+///   the app HWND, #5538/#5998).
+/// - **WebAssembly**: delegates to `nsh_core::element::set_clipboard_image`
+///   (`ClipboardItem` + PNG transcode).
 pub fn copy_image_bytes_to_clipboard(bytes: &[u8], mime: &str) -> bool {
   if bytes.is_empty() {
     return false;
   }
 
-  #[cfg(target_os = "windows")]
-  {
-    let (png_bytes, dib_bytes) = prepare_windows_clipboard_image(bytes);
-    if write_windows_clipboard_image(png_bytes.as_deref(), dib_bytes.as_deref()) {
-      return true;
-    }
-    if let Some(png) = png_bytes {
-      let uri = format!("data:image/png;base64,{}", encode_base64(&png));
-      nsh_core::element::set_clipboard_image(uri);
-      return true;
-    }
-    let _ = mime;
-    false
-  }
-
-  #[cfg(all(not(target_arch = "wasm32"), not(target_os = "windows")))]
+  #[cfg(not(target_arch = "wasm32"))]
   {
     let png = ensure_png_bytes(bytes).unwrap_or_else(|| bytes.to_vec());
     let resolved_mime = if png.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -682,114 +669,6 @@ fn ensure_png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
   let mut buf = std::io::Cursor::new(Vec::new());
   decoded.write_to(&mut buf, image::ImageFormat::Png).ok()?;
   Some(buf.into_inner())
-}
-
-#[cfg(target_os = "windows")]
-fn prepare_windows_clipboard_image(bytes: &[u8]) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
-  let png_out = ensure_png_bytes(bytes);
-  let dib_out = image::load_from_memory(bytes).ok().map(|img| {
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    let pixel_bytes = (w as usize) * (h as usize) * 4;
-    let mut dib = Vec::with_capacity(40 + pixel_bytes);
-    // BITMAPINFOHEADER (40 bytes)
-    dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
-    dib.extend_from_slice(&(w as i32).to_le_bytes()); // biWidth
-    dib.extend_from_slice(&(h as i32).to_le_bytes()); // biHeight (positive = bottom-up)
-    dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
-    dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount (BGRA)
-    dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression = BI_RGB
-    dib.extend_from_slice(&(pixel_bytes as u32).to_le_bytes()); // biSizeImage
-    dib.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
-    dib.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
-    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
-    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
-    for y in (0..h).rev() {
-      for x in 0..w {
-        let p = rgba.get_pixel(x, y).0;
-        // Composite semi-transparent pixels over opaque white for legacy `CF_DIB`
-        // consumers (MS Paint, older Word/Office, WeChat) that ignore or black-fill
-        // alpha in 32-bit `BI_RGB`, while the companion `"PNG"` format preserves alpha.
-        let a = u32::from(p[3]);
-        let inv = 255 - a;
-        let r = ((u32::from(p[0]) * a + 255 * inv + 127) / 255) as u8;
-        let g = ((u32::from(p[1]) * a + 255 * inv + 127) / 255) as u8;
-        let b = ((u32::from(p[2]) * a + 255 * inv + 127) / 255) as u8;
-        dib.extend_from_slice(&[b, g, r, 0xFF]);
-      }
-    }
-    dib
-  });
-  (png_out, dib_out)
-}
-
-#[cfg(target_os = "windows")]
-fn write_windows_clipboard_image(png: Option<&[u8]>, dib: Option<&[u8]>) -> bool {
-  use std::ffi::c_void;
-
-  const CF_DIB: u32 = 8;
-  const GMEM_MOVEABLE: u32 = 0x0002;
-
-  #[link(name = "user32")]
-  unsafe extern "system" {
-    fn RegisterClipboardFormatW(lpsz_format: *const u16) -> u32;
-    fn EmptyClipboard() -> i32;
-    fn SetClipboardData(u_format: u32, h_mem: *mut c_void) -> *mut c_void;
-  }
-
-  #[link(name = "kernel32")]
-  unsafe extern "system" {
-    fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> *mut c_void;
-    fn GlobalLock(h_mem: *mut c_void) -> *mut c_void;
-    fn GlobalUnlock(h_mem: *mut c_void) -> i32;
-    fn GlobalFree(h_mem: *mut c_void) -> *mut c_void;
-  }
-
-  if png.is_none() && dib.is_none() {
-    return false;
-  }
-
-  let png_name: Vec<u16> = "PNG".encode_utf16().chain(std::iter::once(0)).collect();
-  unsafe {
-    let png_fmt = RegisterClipboardFormatW(png_name.as_ptr());
-    let Some(_session) = windows_clipboard_lock::WindowsClipboardSession::open() else {
-      return false;
-    };
-    if EmptyClipboard() == 0 {
-      return false;
-    }
-
-    let put_fmt = |fmt: u32, data: &[u8]| -> bool {
-      if fmt == 0 || data.is_empty() {
-        return false;
-      }
-      let h = GlobalAlloc(GMEM_MOVEABLE, data.len());
-      if h.is_null() {
-        return false;
-      }
-      let ptr = GlobalLock(h) as *mut u8;
-      if ptr.is_null() {
-        let _ = GlobalFree(h);
-        return false;
-      }
-      std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
-      let _ = GlobalUnlock(h);
-      if SetClipboardData(fmt, h).is_null() {
-        let _ = GlobalFree(h);
-        return false;
-      }
-      true
-    };
-
-    let mut wrote_any = false;
-    if let Some(p) = png {
-      wrote_any |= put_fmt(png_fmt, p);
-    }
-    if let Some(d) = dib {
-      wrote_any |= put_fmt(CF_DIB, d);
-    }
-    wrote_any
-  }
 }
 
 #[cfg(test)]
@@ -857,35 +736,14 @@ mod tests {
     assert_eq!(decoded, raw);
   }
 
-  #[cfg(target_os = "windows")]
+  #[cfg(not(target_arch = "wasm32"))]
   #[test]
-  fn windows_clipboard_image_prepares_both_png_and_dib() {
+  fn clipboard_image_normalizes_non_png_rasters_to_png_for_nsh_v010() {
     let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([0x10, 0x20, 0x30, 0xFF]));
-    let mut png = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut png, image::ImageFormat::Png).unwrap();
-    let (out_png, out_dib) = prepare_windows_clipboard_image(png.get_ref());
-    assert!(
-      out_png
-        .as_ref()
-        .is_some_and(|b| b.starts_with(b"\x89PNG\r\n\x1a\n"))
-    );
-    let dib = out_dib.expect("CF_DIB bytes");
-    // 40-byte BITMAPINFOHEADER + 2*2*4 BGRA pixels
-    assert_eq!(dib.len(), 40 + 16);
-    assert_eq!(&dib[0..4], &40u32.to_le_bytes());
-    assert_eq!(&dib[40..44], &[0x30, 0x20, 0x10, 0xFF]);
-
-    // Transparent pixels must composite over white in CF_DIB (never black in Paint/Word),
-    // while PNG stays valid and alpha-preserving.
-    let transparent = image::RgbaImage::from_pixel(1, 1, image::Rgba([0x00, 0x00, 0x00, 0x00]));
-    let mut t_png = std::io::Cursor::new(Vec::new());
-    transparent
-      .write_to(&mut t_png, image::ImageFormat::Png)
-      .unwrap();
-    let (t_out_png, t_out_dib) = prepare_windows_clipboard_image(t_png.get_ref());
-    assert!(t_out_png.is_some());
-    let t_dib = t_out_dib.expect("transparent CF_DIB");
-    assert_eq!(&t_dib[40..44], &[0xFF, 0xFF, 0xFF, 0xFF]);
+    let mut bmp = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut bmp, image::ImageFormat::Bmp).unwrap();
+    let out_png = ensure_png_bytes(bmp.get_ref()).expect("BMP should transcode to PNG");
+    assert!(out_png.starts_with(b"\x89PNG\r\n\x1a\n"));
   }
 
   #[cfg(target_os = "windows")]

@@ -17,7 +17,7 @@ use mica_client::storage::VaultStore;
 use mica_md::{Block, ParseMode, SerializeOptions, parse_body, serialize_body};
 use nsh_base::{button, input};
 use nsh_core::{
-  PointerEvents, PressEvent,
+  DragEvent, DragValue, PointerEvents, PressEvent,
   color::Rgba,
   element::{ImageSrc, ResponderEvent, TouchClaim},
   geometry::{Bounds, Points, px},
@@ -62,6 +62,14 @@ pub fn split_ratio_from_drag(start_ratio: f32, delta_x: f32, container_width: f3
   clamp_split_ratio(start_ratio + delta_x / w)
 }
 
+/// Typed NSH `DragValue` payload carried while dragging a top-bar document tab
+/// onto the workspace container to open it in Split View.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabDragPayload {
+  pub doc_id: Uuid,
+  pub title: String,
+}
+
 /// Pure helper checking whether a dragged tab pointer `(page_x, page_y)` is
 /// inside the right-half split drop zone of the workspace container.
 pub fn is_pointer_in_split_drop_zone(
@@ -72,6 +80,12 @@ pub fn is_pointer_in_split_drop_zone(
 ) -> bool {
   let right_half_left = container_origin.0 + container_width * 0.48;
   page_x >= right_half_left && page_y >= container_origin.1 - 8.0
+}
+
+/// Pure helper checking whether a container-local `DragEvent` pointer
+/// `(local_x, local_y)` lies inside the right-half split drop zone.
+pub fn is_local_point_in_split_drop_zone(local_x: f32, local_y: f32, container_width: f32) -> bool {
+  container_width > 0.0 && local_x >= container_width * 0.48 && local_y >= -8.0
 }
 
 /// Toggle the `todo` checkbox at `block_idx` inside a Markdown document,
@@ -242,38 +256,6 @@ impl SplitPaneState {
     self.edit_mode.set(false);
     self.drag_tab.set(None);
     self.drag_over_right.set(false);
-  }
-
-  /// Begin dragging a top-bar tab toward the split drop zone.
-  pub fn begin_tab_drag(&self, doc_id: Uuid, title: String) {
-    self.drag_tab.set(Some((doc_id, title)));
-    self.drag_over_right.set(false);
-  }
-
-  /// Update hover state while dragging a top-bar tab.
-  pub fn update_tab_drag(&self, page_x: f32, page_y: f32) {
-    if self.drag_tab.get_untracked().is_none() {
-      return;
-    }
-    let over = is_pointer_in_split_drop_zone(
-      page_x,
-      page_y,
-      self.content_origin.get_untracked(),
-      self.content_width.get_untracked(),
-    );
-    if self.drag_over_right.get_untracked() != over {
-      self.drag_over_right.set(over);
-    }
-  }
-
-  /// Complete or cancel a top-bar tab drag, returning `Some((doc_id, title))`
-  /// when dropped inside the right split drop zone.
-  pub fn finish_tab_drag(&self) -> Option<(Uuid, String)> {
-    let should_open = self.drag_over_right.get_untracked();
-    let payload = self.drag_tab.get_untracked();
-    self.drag_tab.set(None);
-    self.drag_over_right.set(false);
-    if should_open { payload } else { None }
   }
 
   /// Persist and apply a new left/right ratio.
@@ -1422,6 +1404,7 @@ pub fn render_split_container(
   dark_mode: Signal<bool>,
   vault: Rc<VaultStore>,
   image_ctx: crate::image_blocks::ImageContext,
+  on_open_in_split: Rc<dyn Fn(Uuid, String)>,
   on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
   on_popout_window: Rc<dyn Fn(Uuid, String)>,
   on_save_markdown: Rc<dyn Fn(Uuid, String)>,
@@ -1438,6 +1421,64 @@ pub fn render_split_container(
     .w_full()
     .h_full()
     .overflow_hidden()
+    .can_drop(|v: &DragValue| v.downcast_ref::<TabDragPayload>().is_some())
+    .on_drag_enter(move |e: &DragEvent| {
+      if is_narrow.get_untracked() {
+        return;
+      }
+      if let Some(payload) = e.value.downcast_ref::<TabDragPayload>() {
+        state
+          .drag_tab
+          .set(Some((payload.doc_id, payload.title.clone())));
+        state.drag_over_right.set(false);
+      }
+    })
+    .on_drag_over(move |e: &DragEvent| {
+      if is_narrow.get_untracked() {
+        state.drag_tab.set(None);
+        state.drag_over_right.set(false);
+        return;
+      }
+      if let Some(payload) = e.value.downcast_ref::<TabDragPayload>() {
+        if state.drag_tab.get_untracked().is_none() {
+          state
+            .drag_tab
+            .set(Some((payload.doc_id, payload.title.clone())));
+        }
+        let w = if e.size.width.0 > 0.0 {
+          e.size.width.0
+        } else {
+          state.content_width.get_untracked()
+        };
+        let over = is_local_point_in_split_drop_zone(e.position.x.0, e.position.y.0, w);
+        if state.drag_over_right.get_untracked() != over {
+          state.drag_over_right.set(over);
+        }
+      }
+    })
+    .on_drag_leave(move |_: &DragEvent| {
+      state.drag_tab.set(None);
+      state.drag_over_right.set(false);
+    })
+    .on_drop(move |e: &DragEvent| {
+      let was_over = state.drag_over_right.get_untracked();
+      state.drag_tab.set(None);
+      state.drag_over_right.set(false);
+      if is_narrow.get_untracked() {
+        return;
+      }
+      if let Some(payload) = e.value.downcast_ref::<TabDragPayload>() {
+        let w = if e.size.width.0 > 0.0 {
+          e.size.width.0
+        } else {
+          state.content_width.get_untracked()
+        };
+        let over = was_over || is_local_point_in_split_drop_zone(e.position.x.0, e.position.y.0, w);
+        if over {
+          on_open_in_split(payload.doc_id, payload.title.clone());
+        }
+      }
+    })
     .on_layout(move |bounds: &Bounds<Points>| {
       let w = bounds.size.width.0;
       let ox = bounds.origin.x.0;
@@ -1598,6 +1639,18 @@ mod tests {
       (280.0, 34.0),
       1000.0
     ));
+    assert!(!is_local_point_in_split_drop_zone(200.0, 100.0, 1000.0));
+    assert!(is_local_point_in_split_drop_zone(600.0, 100.0, 1000.0));
+    let payload_id = Uuid::new_v4();
+    let dv = DragValue::new(TabDragPayload {
+      doc_id: payload_id,
+      title: "分屏页".to_string(),
+    });
+    let extracted = dv
+      .downcast_ref::<TabDragPayload>()
+      .expect("typed TabDragPayload round-trip");
+    assert_eq!(extracted.doc_id, payload_id);
+    assert_eq!(extracted.title, "分屏页");
 
     let md = "# 计划\n\n- [ ] 写单测\n- [x] 写代码\n";
     let toggled = toggle_todo_block_in_markdown(md, 1).expect("todo block toggled");

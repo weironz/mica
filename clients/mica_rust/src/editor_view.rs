@@ -1955,7 +1955,7 @@ pub fn editor_view(
           )
           .keys(move || {
             structure_rev.get();
-            br_keys.block_ids()
+            br_keys.session_block_keys()
           })
           .element_ref(&list_ref)
           .scroll_value(&editor_scroll_anim)

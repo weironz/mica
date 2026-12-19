@@ -347,6 +347,7 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
   let inner_drag_hit_row = env.inner_drag_hit.clone();
   let touch_sel_row = env.touch_selection_active;
   let structure_rev = bridge.structure_rev_signal();
+  let doc_epoch = bridge.doc_epoch_signal();
   let row_ref = element_ref();
   let row_width = signal(960.0_f32);
   let drag_measure: TextMeasureFn = Rc::new(text_measurer());
@@ -577,16 +578,23 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
           // per-block `rev_sig` rebuild path; kind or `li` changes still switch cleanly.
           let br_id_check = bridge.clone();
           let cell_render_key = computed(move || {
+            let epoch = doc_epoch.get();
             let block_id = cell_block_id.get()?;
             let rev_sig = br_id_check.block_rev_signal(&block_id);
             let rev = rev_sig.get();
             let block = br_id_check.block_by_id(&block_id)?;
             let is_code = effective_block_kind(&block) == "code_block";
             let li_bits = list_continuation_inset_px(&block).to_bits();
-            Some((block_id, is_code, li_bits, if is_code { 0 } else { rev }))
+            Some((
+              epoch,
+              block_id,
+              is_code,
+              li_bits,
+              if is_code { 0 } else { rev },
+            ))
           });
           dynamic(move || {
-            let Some((block_id, _, _, _)) = cell_render_key.get() else {
+            let Some((_, block_id, _, _, _)) = cell_render_key.get() else {
               return view().h(px(1.0)).into_element();
             };
             let idx_now = live_index(at);
@@ -1802,6 +1810,7 @@ pub(crate) struct InlineRun {
   code: bool,
   link: bool,
   math: bool,
+  footnote: bool,
   preedit: bool,
   /// True for keycap emoji (`1️⃣`..`9️⃣`, `#️⃣`, `*️⃣`) and Variation Selector-16
   /// (`U+FE0F`) emoji clusters that must be assigned an explicit color emoji font
@@ -1929,6 +1938,7 @@ pub(crate) fn build_inline_runs(
         code: false,
         link: false,
         math: false,
+        footnote: false,
         preedit: true,
         emoji: false,
       });
@@ -1950,6 +1960,7 @@ pub(crate) fn build_inline_runs(
       code: false,
       link: false,
       math: false,
+      footnote: false,
       preedit: false,
       emoji: false,
     };
@@ -1964,6 +1975,7 @@ pub(crate) fn build_inline_runs(
           "code" => base.code = true,
           "link" => base.link = true,
           "math" => base.math = true,
+          "footnote" => base.footnote = true,
           _ => {}
         }
       }
@@ -1989,6 +2001,7 @@ pub(crate) fn build_inline_runs(
       code: false,
       link: false,
       math: false,
+      footnote: false,
       preedit: true,
       emoji: false,
     });
@@ -2021,8 +2034,16 @@ pub(crate) fn render_inline_span(
   if run.underline || run.link || run.preedit {
     t = t.underline();
   }
+  if run.footnote {
+    t = t
+      .align_super()
+      .text_size(px((font_px * 0.72).max(10.0)))
+      .text_color(move || palette(dark_mode.get()).accent);
+  }
   if run.code {
     t = t
+      .px(px(3.0))
+      .rounded(px(3.0))
       .text_size(px((font_px - 1.0).max(12.5)))
       .text_color(move || palette(dark_mode.get()).inline_code_ink)
       .bg(move || palette(dark_mode.get()).inline_code_bg);
@@ -2038,7 +2059,10 @@ pub(crate) fn render_inline_span(
       t = t.text_color(move || palette(dark_mode.get()).link);
     }
     if run.highlight {
-      t = t.bg(move || palette(dark_mode.get()).highlight_bg);
+      t = t
+        .px(px(2.0))
+        .rounded(px(2.0))
+        .bg(move || palette(dark_mode.get()).highlight_bg);
     }
   }
   t
@@ -3397,5 +3421,21 @@ mod tests {
       compute_image_lightbox_fit(None, (1280.0, 820.0)),
       (720.0, 480.0)
     );
+  }
+
+  #[test]
+  fn build_inline_runs_marks_footnote_for_superscript_alignment() {
+    let marks = vec![EditorMark {
+      start: 4,
+      end: 7,
+      kind: "footnote".to_string(),
+      href: None,
+      title: None,
+    }];
+    let runs = build_inline_runs("Text[1] tail", &marks, None);
+    assert_eq!(runs.len(), 3);
+    assert!(!runs[0].footnote && runs[0].text == "Text");
+    assert!(runs[1].footnote && runs[1].text == "[1]");
+    assert!(!runs[2].footnote && runs[2].text == " tail");
   }
 }

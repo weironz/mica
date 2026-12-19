@@ -125,6 +125,10 @@ pub struct MicaDocumentBridge {
   status_flash: Signal<Option<(String, u64)>>,
   front_matter: Signal<String>,
   session_rev: Signal<u64>,
+  /// Bumped ONLY by [`replace_session`] (page switches / full doc reloads),
+  /// never by in-document edits. Used to isolate recycled `list()` cell keys
+  /// across documents without invalidating untouched sibling cells on keystrokes.
+  doc_epoch: Signal<u64>,
 }
 
 impl MicaDocumentBridge {
@@ -190,6 +194,7 @@ impl MicaDocumentBridge {
       status_flash: signal(None),
       front_matter: signal(fm),
       session_rev: signal(0u64),
+      doc_epoch: signal(0u64),
     })
   }
 
@@ -262,6 +267,11 @@ impl MicaDocumentBridge {
     self.structure_rev
   }
 
+  /// Signal bumped ONLY on [`replace_session`] (page switches / full reloads).
+  pub fn doc_epoch_signal(&self) -> Signal<u64> {
+    self.doc_epoch
+  }
+
   /// Fine-grained per-block revision signal (`Signal<u64>`) bumped ONLY when
   /// block `block_id` itself changes. Created under the bridge's root `Owner`
   /// so recycled `virtual_list` cells / `dynamic` reruns NEVER dispose it.
@@ -282,6 +292,20 @@ impl MicaDocumentBridge {
   /// Ordered block IDs for `virtual_list::keys`.
   pub fn block_ids(&self) -> Vec<String> {
     self.cached_ids.borrow().clone()
+  }
+
+  /// Session-scoped keys for `virtual_list.keys(...)`: stable across edits within
+  /// the same document (so untouched sibling cells are never rebuilt), yet distinct
+  /// across `replace_session` (so switching pages never reuses a stale cell whose
+  /// per-block `block_rev` signal was cleared).
+  pub fn session_block_keys(&self) -> Vec<String> {
+    let epoch = self.doc_epoch.get_untracked();
+    self
+      .cached_ids
+      .borrow()
+      .iter()
+      .map(|id| format!("{epoch}:{id}"))
+      .collect()
   }
 
   /// O(1) lookup of the block ID currently at `index`.
@@ -569,6 +593,9 @@ impl MicaDocumentBridge {
     self
       .session_rev
       .set(self.session_rev.get_untracked().wrapping_add(1));
+    self
+      .doc_epoch
+      .set(self.doc_epoch.get_untracked().wrapping_add(1));
     if scroll_to_top {
       self.request_scroll_to_block(0);
     }

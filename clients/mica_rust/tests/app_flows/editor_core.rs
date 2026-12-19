@@ -61,7 +61,7 @@ fn rich_editor_keyboard_enter_ctrl_a_and_editable_code_block() {
   app
     .type_text("id:mica-editor-ime-sink", "let y = 99;")
     .unwrap();
-  app.wait_for("let y = 99;").unwrap();
+  app.wait_for("let x = 42;\nlet y = 99;").unwrap();
 
   // 4. Right sidebar version history: save snapshot, then click Restore
   app.press("id:open-settings-btn").unwrap();

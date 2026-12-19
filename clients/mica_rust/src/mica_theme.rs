@@ -32,6 +32,8 @@ pub struct UiAppearance {
   pub editor_paragraph_spacing: Signal<f32>,
   /// `true` = 简体中文, `false` = English.
   pub locale_zh: Signal<bool>,
+  /// `true` = follow the OS accent color from `nsh_core::element::accent_color()`.
+  pub follow_system_accent: Signal<bool>,
 }
 
 impl UiAppearance {
@@ -321,15 +323,74 @@ pub fn dark_palette() -> MicaPalette {
   }
 }
 
+/// Per-engine global signal storing whether Mica should follow the OS accent
+/// color from `nsh_core::element::accent_color()`. Stored via `try_global` so
+/// pure unit tests and offline exports calling [`palette`] outside an NSH
+/// reactive runtime never panic.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct FollowSystemAccent(bool);
+
+/// Sync the app's persisted `follow_system_accent` preference into the
+/// engine-scoped global read by [`palette`].
+pub(crate) fn set_follow_system_accent(enabled: bool) {
+  nsh_core::element::global::<FollowSystemAccent>().set(FollowSystemAccent(enabled));
+}
+
+/// Override the built-in palette's accent tokens with an OS [`AdaptiveColor`].
+/// Preserves Mica's warm-gray surfaces and text contrast while deriving subtle
+/// hover and soft-wash shades directly in HSLA space.
+pub(crate) fn apply_system_accent(
+  mut base: MicaPalette,
+  adaptive: AdaptiveColor,
+  dark_mode: bool,
+) -> MicaPalette {
+  let primary_hsla = if dark_mode {
+    adaptive.dark
+  } else {
+    adaptive.light
+  };
+  let hover_hsla = Hsla {
+    l: if dark_mode {
+      (primary_hsla.l + 0.08).min(0.92)
+    } else {
+      (primary_hsla.l - 0.08).max(0.12)
+    },
+    ..primary_hsla
+  };
+  let accent = Rgba::from(primary_hsla);
+  let accent_hover = Rgba::from(hover_hsla);
+  let accent_soft = Rgba {
+    a: if dark_mode { 0.20 } else { 0.12 },
+    ..accent
+  };
+  let selection_bg = Rgba { a: 0.16, ..accent };
+  let selection_hsla = Hsla {
+    a: 0.16,
+    ..primary_hsla
+  };
+  base.accent = accent;
+  base.accent_hover = accent_hover;
+  base.accent_soft = accent_soft;
+  base.link = accent;
+  base.selection_bg = selection_bg;
+  base.selection_hsla = selection_hsla;
+  base
+}
+
 pub fn palette(dark_mode: bool) -> MicaPalette {
   if let Some(custom) = crate::extension_themes::active_palette(dark_mode) {
     return custom;
   }
-  if dark_mode {
+  let base = if dark_mode {
     dark_palette()
   } else {
     light_palette()
+  };
+  let follow_sys = nsh_core::element::try_global::<FollowSystemAccent>().is_some_and(|s| s.get().0);
+  if follow_sys && let Some(adaptive) = nsh_core::element::accent_color() {
+    return apply_system_accent(base, adaptive, dark_mode);
   }
+  base
 }
 
 const MICA_NSH_THEME_JSON: &str = r##"{
@@ -463,5 +524,25 @@ mod tests {
     assert!((tbl_px - 15.0).abs() < 0.01);
     assert!((tbl_lh - 23.0).abs() < 0.01);
     assert_eq!(tbl_fam, BODY_SANS_FONT_FAMILY);
+  }
+
+  #[test]
+  fn apply_system_accent_updates_light_and_dark_accent_tokens() {
+    let adaptive = AdaptiveColor {
+      light: hsla(142.0 / 360.0, 0.70, 0.38, 1.0),
+      dark: hsla(142.0 / 360.0, 0.72, 0.56, 1.0),
+    };
+    let light_base = light_palette();
+    let light_out = apply_system_accent(light_base, adaptive, false);
+    assert_ne!(light_out.accent, light_base.accent);
+    assert_eq!(light_out.link, light_out.accent);
+    assert!(light_out.accent.g > light_out.accent.r);
+    assert!((light_out.accent_soft.a - 0.12).abs() < 1e-4);
+
+    let dark_base = dark_palette();
+    let dark_out = apply_system_accent(dark_base, adaptive, true);
+    assert_ne!(dark_out.accent, dark_base.accent);
+    assert_eq!(dark_out.link, dark_out.accent);
+    assert!((dark_out.accent_soft.a - 0.20).abs() < 1e-4);
   }
 }

@@ -10,6 +10,7 @@ use std::{rc::Rc, time::Duration};
 
 use nsh_base::button;
 use nsh_core::{
+  FadingEdge,
   color::Rgba,
   geometry::{px, relative},
   prelude::*,
@@ -213,6 +214,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                         scroll()
                           .horizontal()
                           .scrollbar(false)
+                          .fading_edge_length(|| FadingEdge::both(px(12.0)))
                           .flex_1()
                           .min_w(px(0.0))
                           .child(

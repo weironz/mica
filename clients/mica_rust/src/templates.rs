@@ -300,7 +300,7 @@ pub fn template_picker_modal(
         .justify_center()
         .p(px(16.0))
         .on_key_down(move |e: &KeyEvent| {
-          if e.key == "Escape" {
+          if !e.is_composing && e.key == "Escape" {
             state.open.set(false);
           }
         })

@@ -4,16 +4,13 @@
 //! - New-Tab `+` 2-item popup menu
 //! - Embedded document board fullscreen modal with 3-way semantic merge
 
-use std::{
-  cell::{Cell, RefCell},
-  rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use mica_board::BoardSession;
 use nsh_base::button;
 use nsh_core::{
-  ContextMenuEvent,
-  element::{ResponderEvent, TouchClaim, desktop::title_bar, overlay},
+  ContextMenuEvent, DragValue,
+  element::{desktop::title_bar, overlay},
   geometry::px,
   prelude::*,
 };
@@ -21,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{
   MODE_DOC, OpenTab, atomic_blocks, board_view, editor_bridge::MicaDocumentBridge, mica_icons,
-  mica_theme::palette, responsive_shell, split_view::SplitPaneState, tooltip,
+  mica_theme::palette, responsive_shell, split_view, tooltip,
 };
 
 #[derive(Clone)]
@@ -61,7 +58,6 @@ pub(crate) struct TopBarProps {
   pub(crate) on_nav_forward: Rc<dyn Fn()>,
   pub(crate) on_select_tab: Rc<dyn Fn(Uuid, String)>,
   pub(crate) on_close_tab: Rc<dyn Fn(usize)>,
-  pub(crate) split_pane: SplitPaneState,
   pub(crate) on_open_in_split: Rc<dyn Fn(Uuid, String)>,
   pub(crate) on_open_in_new_window: Rc<dyn Fn(Uuid, String)>,
 }
@@ -90,7 +86,6 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
     on_nav_forward,
     on_select_tab,
     on_close_tab,
-    split_pane,
     on_open_in_split,
     on_open_in_new_window,
   } = props;
@@ -285,7 +280,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             let is_active = mode == MODE_DOC && idx == active_idx;
             let sel_cb = on_select_tab.clone();
             let close_cb = on_close_tab.clone();
-            let split_cb_drop = on_open_in_split.clone();
+            let close_cb_mid = on_close_tab.clone();
             let doc_id = tab.doc_id;
             let title_for_sel = tab.title.clone();
             let title_for_ctx = tab.title.clone();
@@ -296,15 +291,8 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
               tab.title.clone()
             };
             let title_for_tooltip = title_display.clone();
+            let title_for_preview = title_display.clone();
             let can_close = tabs.len() > 1;
-            let drag_start = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
-            let drag_started = Rc::new(Cell::new(false));
-            let ds_grant = drag_start.clone();
-            let df_grant = drag_started.clone();
-            let ds_move = drag_start;
-            let df_move = drag_started.clone();
-            let df_rel = drag_started.clone();
-            let df_term = drag_started;
 
             let mut tab_el = view()
               .h(px(28.0))
@@ -331,37 +319,32 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                   e.page_position.x.0,
                 )));
               })
-              .claim_touches(TouchClaim::on_move().block_native(true))
-              .keep_touches(true)
-              .on_responder_grant(move |e: &ResponderEvent| {
-                ds_grant.set((e.page.x.0, e.page.y.0));
-                df_grant.set(false);
-              })
-              .on_responder_move(move |e: &ResponderEvent| {
-                let (sx, sy) = ds_move.get();
-                let dist = (e.page.x.0 - sx).hypot(e.page.y.0 - sy);
-                if !df_move.get() && dist >= 12.0 {
-                  df_move.set(true);
+              .on_aux_click(move |e: &AuxClickEvent| {
+                if e.button == AuxClickButton::Middle && can_close {
                   tooltip::hide_tooltip();
                   tab_ctx_menu.set(None);
-                  split_pane.begin_tab_drag(doc_id, title_for_drag.clone());
-                }
-                if df_move.get() {
-                  split_pane.update_tab_drag(e.page.x.0, e.page.y.0);
+                  close_cb_mid(idx);
                 }
               })
-              .on_responder_release(move |_: &ResponderEvent| {
-                if df_rel.replace(false)
-                  && let Some((did, t)) = split_pane.finish_tab_drag()
-                {
-                  split_cb_drop(did, t);
-                }
-              })
-              .on_responder_terminate(move |_: &ResponderEvent| {
-                if df_term.replace(false) {
-                  let _ = split_pane.finish_tab_drag();
-                }
-              });
+              .drag_value(DragValue::new(split_view::TabDragPayload {
+                doc_id,
+                title: title_for_drag,
+              }))
+              .drag_preview(
+                view()
+                  .px_3()
+                  .py_1()
+                  .rounded(px(8.0))
+                  .border_1()
+                  .border_color(p.border_normal)
+                  .bg(p.surface_overlay)
+                  .child(
+                    text(title_for_preview)
+                      .text_size(px(12.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(p.text_primary),
+                  ),
+              );
 
             tab_el = tab_el.child(tooltip::with_shrinkable_tooltip(
               button()

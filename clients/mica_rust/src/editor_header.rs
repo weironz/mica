@@ -23,6 +23,7 @@ use crate::{
 use mica_editor::EditorCommand;
 use nsh_base::{button, input};
 use nsh_core::{
+  FadingEdge,
   element::{ElementRef, element_ref, set_clipboard_text},
   geometry::{Bounds, Point, Points, px},
   keymap::When,
@@ -1400,6 +1401,7 @@ pub(crate) fn editor_header_view(
                   .test_id("ed-format-bar-scroll")
                   .horizontal()
                   .scrollbar(false)
+                  .fading_edge_length(|| FadingEdge::both(px(16.0)))
                   .flex_1()
                   .min_w(px(0.0))
                   .h_full()

@@ -567,6 +567,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     default_page_sig,
     dark_mode,
     locale_zh,
+    follow_system_accent,
     ui_font_scale_sig,
     editor_font_px_sig,
     editor_font_family_sig,
@@ -3085,6 +3086,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
     cloud_session: cloud_session.clone(),
     dark_mode,
     locale_zh,
+    follow_system_accent,
     page_width_px: page_width_px_sig,
     editor_available_width_px,
     ui_font_scale: ui_font_scale_sig,
@@ -3396,12 +3398,35 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
 
   cloud_session.restore_startup_session();
 
+  #[cfg(target_os = "android")]
+  {
+    let create_shared = create_page_in_parent.clone();
+    android::spawn_open_text_receiver(Rc::new(move |title, markdown| {
+      create_shared(
+        tree_dnd::CreatePlacement {
+          parent_id: None,
+          after_view_id: None,
+        },
+        title,
+        markdown,
+        false,
+      );
+    }));
+  }
+
   let zoom_wheel = zoom_ctrl.clone();
   let inline_rename_up = sidebar_inline_rename_ctl.clone();
+  let nav_back_aux = on_nav_back.clone();
+  let nav_fwd_aux = on_nav_forward.clone();
   let root = view()
     .flex_1()
     .relative()
     .bg(move || palette(dark_mode.get()).surface_base)
+    .on_aux_click(move |e: &AuxClickEvent| match e.button {
+      AuxClickButton::Back => nav_back_aux(),
+      AuxClickButton::Forward => nav_fwd_aux(),
+      _ => {}
+    })
     .on_mouse_up(move |_: &nsh_core::MouseEvent| {
       if inline_rename_up.hit_inside.replace(false) {
         return;
@@ -3459,7 +3484,6 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
           on_nav_forward: on_nav_forward.clone(),
           on_select_tab: sel_for_tabs.clone(),
           on_close_tab: close_tab_ui.clone(),
-          split_pane,
           on_open_in_split: on_split_tab.clone(),
           on_open_in_new_window: on_win_tab.clone(),
         })
@@ -3556,6 +3580,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
               dark_mode,
               vault.clone(),
               image_ctx.clone(),
+              split_handlers.on_open_in_split.clone(),
               split_handlers.on_swap_to_main.clone(),
               split_handlers.on_open_in_new_window.clone(),
               split_handlers.on_save_right_md.clone(),

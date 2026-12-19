@@ -259,6 +259,9 @@ pub fn board_view_with_rev_and_close(
     .bg(move || bc::canvas(dark_mode.get()))
     .on_mouse_up(move |_: &MouseEvent| c_root_up.finish_gesture_if_active())
     .on_key_down(move |ev: &KeyEvent| {
+      if ev.is_composing {
+        return;
+      }
       if ev.key == " " || ev.code == "Space" {
         space_down.set(true);
       }

@@ -250,6 +250,59 @@ pub(crate) async fn save_document(
   Ok(Some(PathBuf::from(location)))
 }
 
+/// Convert an incoming OS share-sheet text payload (`subject`, `text`) into a
+/// `(page_title, markdown_body)` pair suitable for creating a Mica note.
+///
+/// Returns `None` when `text` contains only whitespace.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn format_shared_text_page(subject: &str, text: &str) -> Option<(String, String)> {
+  let body = text.trim();
+  if body.is_empty() {
+    return None;
+  }
+  let subj = subject.trim();
+  let raw_title = if !subj.is_empty() {
+    subj
+  } else {
+    body
+      .lines()
+      .map(str::trim)
+      .find(|line| !line.is_empty())
+      .unwrap_or("分享笔记")
+  };
+  let title: String = raw_title
+    .chars()
+    .take(60)
+    .collect::<String>()
+    .trim()
+    .to_owned();
+  let title = if title.is_empty() {
+    "分享笔记".to_string()
+  } else {
+    title
+  };
+  let markdown = if !subj.is_empty() && !body.starts_with(&format!("# {subj}")) {
+    format!("# {subj}\n\n{body}\n")
+  } else {
+    format!("{body}\n")
+  };
+  Some((title, markdown))
+}
+
+/// Listen for Android `ACTION_SEND` (`EXTRA_TEXT`) shares forwarded by
+/// `nsh v0.10.1`'s `next_open_text()` stream and save each share as a new note.
+#[cfg(target_os = "android")]
+pub(crate) fn spawn_open_text_receiver(on_receive: std::rc::Rc<dyn Fn(String, String)>) {
+  spawn(async move {
+    loop {
+      let shared = nsh_core::element::next_open_text().await;
+      if let Some((title, md)) = format_shared_text_page(&shared.subject, &shared.text) {
+        on_receive(title, md);
+      }
+    }
+  });
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -342,5 +395,19 @@ mod tests {
     assert!(profile_in(Path::new("relative")).is_err());
     assert!(open_vault(&legacy.join("store.db")).is_err());
     std::fs::remove_dir_all(files).unwrap();
+  }
+
+  #[test]
+  fn format_shared_text_page_handles_subject_fallback_and_blank_input() {
+    assert!(format_shared_text_page("ignored", "   \n\t ").is_none());
+
+    let (title, md) = format_shared_text_page("  今日摘录  ", "第一行\n第二行").unwrap();
+    assert_eq!(title, "今日摘录");
+    assert_eq!(md, "# 今日摘录\n\n第一行\n第二行\n");
+
+    let (fallback_title, fallback_md) =
+      format_shared_text_page("", "https://example.com/article\n备注").unwrap();
+    assert_eq!(fallback_title, "https://example.com/article");
+    assert_eq!(fallback_md, "https://example.com/article\n备注\n");
   }
 }

@@ -439,11 +439,16 @@ pub fn command_palette_modal(
                       active_idx.set(0);
                     })
                     .on_submit(move |_: &str| run_enter())
-                    .on_key_down(move |e: &KeyEvent| match e.key.as_str() {
-                      "Escape" => open.set(false),
-                      "ArrowDown" => active_idx.update(|i| *i = i.saturating_add(1)),
-                      "ArrowUp" => active_idx.update(|i| *i = i.saturating_sub(1)),
-                      _ => {}
+                    .on_key_down(move |e: &KeyEvent| {
+                      if e.is_composing {
+                        return;
+                      }
+                      match e.key.as_str() {
+                        "Escape" => open.set(false),
+                        "ArrowDown" => active_idx.update(|i| *i = i.saturating_add(1)),
+                        "ArrowUp" => active_idx.update(|i| *i = i.saturating_sub(1)),
+                        _ => {}
+                      }
                     }),
                 )
                 .child(

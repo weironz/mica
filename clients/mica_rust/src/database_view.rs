@@ -1147,7 +1147,7 @@ fn render_table_view(
         .value(move || edit_draft.get())
         .on_change(move |v: &str| edit_draft.set(v.to_owned()))
         .on_key_down(move |e: &KeyEvent| {
-          if e.key == "Escape" {
+          if !e.is_composing && e.key == "Escape" {
             editing_cell.set(None);
           }
         })
@@ -1217,7 +1217,7 @@ fn render_table_view(
         .value(move || edit_draft.get())
         .on_change(move |v: &str| edit_draft.set(v.to_owned()))
         .on_key_down(move |e: &KeyEvent| {
-          if e.key == "Escape" {
+          if !e.is_composing && e.key == "Escape" {
             editing_cell.set(None);
           }
         })
@@ -1409,6 +1409,9 @@ fn render_table_view(
             .value(move || edit_draft.get())
             .on_change(move |v: &str| edit_draft.set(v.to_owned()))
             .on_key_down(move |e: &KeyEvent| {
+              if e.is_composing {
+                return;
+              }
               if e.key == "Escape" {
                 editing_cell.set(None);
               }

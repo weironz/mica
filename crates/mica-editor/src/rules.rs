@@ -256,6 +256,16 @@ fn match_inline_rule(block: &EditorBlock, caret: u32) -> Option<InputRuleMatch> 
       if before[..open_byte].ends_with(ch) {
         continue;
       }
+      // CommonMark §6.2: intraword `_` (e.g. `foo_bar_baz`, `appended_bottom_line`)
+      // must not open emphasis when preceded by an alphanumeric character.
+      if ch == '_'
+        && before[..open_byte]
+          .chars()
+          .next_back()
+          .is_some_and(char::is_alphanumeric)
+      {
+        continue;
+      }
       if ch == '$' && before[..open_byte].ends_with('\\') {
         continue;
       }
@@ -368,4 +378,45 @@ pub fn detect_page_link_trigger(block: &EditorBlock, caret: u32) -> Option<(u32,
   }
   let start = utf16_len(&before[..open_byte]);
   Some((start, caret, query.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde_json::json;
+
+  fn para(text: &str) -> EditorBlock {
+    EditorBlock {
+      id: "b0".to_string(),
+      kind: "paragraph".to_string(),
+      text: text.to_string(),
+      data: json!({}),
+    }
+  }
+
+  #[test]
+  fn intraword_underscore_does_not_open_italic_emphasis() {
+    let snake = para("appended_bottom_");
+    assert!(
+      match_input_rule(&snake, utf16_len(&snake.text)).is_none(),
+      "intraword `_` must stay literal per CommonMark §6.2"
+    );
+
+    let emphasis = para("hello _world_");
+    let matched = match_input_rule(&emphasis, utf16_len(&emphasis.text))
+      .expect("space-delimited `_world_` should still convert to italic");
+    match matched {
+      InputRuleMatch::InlineMark {
+        text,
+        marks,
+        new_caret,
+      } => {
+        assert_eq!(text, "hello world");
+        assert_eq!(new_caret, utf16_len("hello world"));
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].kind, "italic");
+      }
+      other => panic!("expected InlineMark, got {other:?}"),
+    }
+  }
 }

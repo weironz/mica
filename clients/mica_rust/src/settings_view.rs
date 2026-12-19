@@ -14,8 +14,8 @@ use chrono::{DateTime, Utc};
 use mica_api_types::View as MicaView;
 use nsh_base::{button, input};
 use nsh_core::{
-  SubmitBehavior,
-  element::{KeyOptions, on_key_with},
+  FadingEdge, SubmitBehavior,
+  element::{KeyOptions, LinkedSignal, linked_signal, on_key_with},
   geometry::{Bounds, Points, px},
   keymap::When,
   prelude::*,
@@ -278,6 +278,7 @@ pub struct SettingsViewProps {
   pub allow_local: bool,
   pub dark_mode: Signal<bool>,
   pub locale_zh: Signal<bool>,
+  pub follow_system_accent: Signal<bool>,
   pub page_width_px: Signal<u32>,
   pub editor_available_width_px: Signal<u32>,
   pub editor_font_px: Signal<u32>,
@@ -389,6 +390,7 @@ impl SettingsViewProps {
       allow_local: !crate::web_runtime::is_web(),
       dark_mode,
       locale_zh,
+      follow_system_accent: signal(false),
       page_width_px: signal(PAGE_WIDTH_DEFAULT),
       editor_available_width_px: signal(0),
       editor_font_px: signal(EDITOR_FONT_PX_DEFAULT),
@@ -648,10 +650,16 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
     LanguageChoice::English
   });
 
-  // Tab-local signals
-  let email_draft = signal(props.account_email.get_untracked());
+  // Tab-local signals (linked drafts auto-resync when cloud account state updates)
+  let email_draft = linked_signal({
+    let account_email = props.account_email;
+    move || account_email.get()
+  });
   let password_draft = signal(String::new());
-  let display_name_draft = signal(props.account_name.get_untracked());
+  let display_name_draft = linked_signal({
+    let account_name = props.account_name;
+    move || account_name.get()
+  });
   let cur_pass_draft = signal(String::new());
   let new_pass_draft = signal(String::new());
   let account_msg = signal(String::new());
@@ -1107,7 +1115,14 @@ fn mobile_nav_tabs(
     .border_b_1()
     .border_color(move || palette(dm.get()).border_subtle)
     .bg(move || palette(dm.get()).surface_raised)
-    .child(scroll().horizontal().scrollbar(false).w_full().child(strip))
+    .child(
+      scroll()
+        .horizontal()
+        .scrollbar(false)
+        .fading_edge_length(|| FadingEdge::both(px(16.0)))
+        .w_full()
+        .child(strip),
+    )
 }
 
 fn left_nav_rail(
@@ -1662,6 +1677,13 @@ fn appearance_tab(
               .text_color(move || palette(dm.get()).text_primary),
             ),
         ),
+    ))
+    .child(switch_row(
+      "settings-switch-system-accent",
+      "跟随系统强调色",
+      "启用后自动同步操作系统强调色；关闭时使用 Mica 默认强调色。",
+      props.follow_system_accent,
+      dm,
     ))
     .child(pref_row(
       "界面字号",
@@ -2481,9 +2503,9 @@ fn shortcut_group(
 #[allow(clippy::too_many_arguments)]
 fn account_tab(
   props: Rc<SettingsViewProps>,
-  email_draft: Signal<String>,
+  email_draft: LinkedSignal<String>,
   password_draft: Signal<String>,
-  display_name_draft: Signal<String>,
+  display_name_draft: LinkedSignal<String>,
   cur_pass_draft: Signal<String>,
   new_pass_draft: Signal<String>,
   account_msg: Signal<String>,
@@ -2520,7 +2542,7 @@ fn account_tab(
 
 fn cloud_login_card(
   props: Rc<SettingsViewProps>,
-  email_draft: Signal<String>,
+  email_draft: LinkedSignal<String>,
   password_draft: Signal<String>,
 ) -> impl IntoElement {
   let dm = props.dark_mode;
@@ -2650,7 +2672,7 @@ fn cloud_login_card(
 fn cloud_signed_in_section(
   props: Rc<SettingsViewProps>,
   password_draft: Signal<String>,
-  display_name_draft: Signal<String>,
+  display_name_draft: LinkedSignal<String>,
   cur_pass_draft: Signal<String>,
   new_pass_draft: Signal<String>,
   account_msg: Signal<String>,

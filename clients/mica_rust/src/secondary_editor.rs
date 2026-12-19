@@ -565,7 +565,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
               }
             })
             .on_key_down(move |e: &KeyEvent| {
-              if st_key.borrow().composing {
+              if e.is_composing || st_key.borrow().composing {
                 return;
               }
               let mod_key = e.modifiers.ctrl || e.modifiers.cmd;
@@ -652,7 +652,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
           )
           .keys(move || {
             structure_rev.get();
-            br_keys.block_ids()
+            br_keys.session_block_keys()
           })
           .smooth_wheel(true)
           .wheel_line_height(px(EDITOR_WHEEL_LINE_HEIGHT_PX))

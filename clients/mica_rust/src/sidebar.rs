@@ -1177,6 +1177,8 @@ fn favorites_section(
                   })
                   .filter(|s| !s.trim().is_empty());
                 let open_name = raw_name;
+                let aux_name = open_name.clone();
+                let aux_cb = select_cb.clone();
                 list = list.child(
                   view()
                     .test_id(&format!("favorite-page-{idx}"))
@@ -1198,6 +1200,12 @@ fn favorites_section(
                     .on_press(move |_: &PressEvent| {
                       context_menu.set(None);
                       (select_cb.on_select_doc)(doc_id, open_name.clone());
+                    })
+                    .on_aux_click(move |e: &AuxClickEvent| {
+                      if e.button == AuxClickButton::Middle {
+                        context_menu.set(None);
+                        (aux_cb.on_open_in_new_tab)(doc_id, aux_name.clone());
+                      }
                     })
                     .on_context_menu(move |e: &ContextMenuEvent| {
                       let _ = page_to_local.get_untracked();
@@ -1660,6 +1668,7 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
   let ctx_touch_row = ctx.clone();
   let ctx_move = ctx.clone();
   let ctx_context = ctx.clone();
+  let ctx_aux = ctx.clone();
   let ctx_chevron = ctx.clone();
   let ctx_more = ctx.clone();
   let ctx_add_page = ctx.clone();
@@ -1753,6 +1762,15 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
           e.page_position.x.0.max(8.0),
           e.page_position.y.0.max(8.0),
         );
+      }
+    })
+    .on_aux_click(move |e: &AuxClickEvent| {
+      if e.button == AuxClickButton::Middle
+        && let Some(row) = row_info.get_untracked()
+        && !row.is_folder
+      {
+        ctx_aux.context_menu.set(None);
+        (ctx_aux.cb.on_open_in_new_tab)(row.object_id, row.name);
       }
     })
     // Before indicator (only rendered when drop is blocked; allowed drops open a spring gray slot)

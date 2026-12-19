@@ -47,6 +47,7 @@ pub(crate) struct AppUiPrefs {
   pub(crate) default_page_sig: Signal<DefaultPageChoice>,
   pub(crate) dark_mode: Signal<bool>,
   pub(crate) locale_zh: Signal<bool>,
+  pub(crate) follow_system_accent: Signal<bool>,
   pub(crate) ui_font_scale_sig: Signal<settings_view::UiFontScale>,
   pub(crate) editor_font_px_sig: Signal<u32>,
   pub(crate) editor_font_family_sig: Signal<settings_view::EditorFontFamily>,
@@ -96,6 +97,11 @@ pub(crate) fn init_app_ui_prefs(init: AppUiPrefsInit) -> AppUiPrefs {
   let default_page_sig = signal(startup_prefs::load_default_page(&vault));
   let dark_mode = signal(init_dark);
   let locale_zh = signal(init_locale_zh);
+  let follow_system_accent = signal(vault.bool_pref("followSystemAccent", false));
+  mica_theme::set_follow_system_accent(follow_system_accent.get_untracked());
+  effect(move || {
+    mica_theme::set_follow_system_accent(follow_system_accent.get());
+  });
 
   let init_ui_scale = match vault.get_pref("uiFontScale").as_deref() {
     Some("small") => settings_view::UiFontScale::Small,
@@ -153,6 +159,7 @@ pub(crate) fn init_app_ui_prefs(init: AppUiPrefsInit) -> AppUiPrefs {
     editor_line_height: editor_line_height_f32_sig,
     editor_paragraph_spacing: editor_para_spacing_f32_sig,
     locale_zh,
+    follow_system_accent,
   });
 
   {
@@ -266,6 +273,7 @@ pub(crate) fn init_app_ui_prefs(init: AppUiPrefsInit) -> AppUiPrefs {
     ("showDocInfo", show_doc_info),
     ("aiEnabled", ai_enabled),
     ("rehostImages", rehost_images_sig),
+    ("followSystemAccent", follow_system_accent),
   ] {
     let v = vault.clone();
     effect(move || {
@@ -304,6 +312,7 @@ pub(crate) fn init_app_ui_prefs(init: AppUiPrefsInit) -> AppUiPrefs {
     default_page_sig,
     dark_mode,
     locale_zh,
+    follow_system_accent,
     ui_font_scale_sig,
     editor_font_px_sig,
     editor_font_family_sig,
