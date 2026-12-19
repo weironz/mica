@@ -65,6 +65,10 @@ pub fn schedule_ime_sink_pos_update(
       .map(|b| b.text)
       .unwrap_or_default();
     let caret = cache.blocks.get(&bid).map(|info| {
+      if let Some(rect) = cache.inline_math_caret_rect(&bid, pos.offset, info.line_height.max(24.0))
+      {
+        return rect;
+      }
       let lines = cache.resolve_lines_cached(
         &bid,
         &block_text,
@@ -145,6 +149,10 @@ pub fn schedule_slash_anchor_update(
       .map(|b| b.text)
       .unwrap_or_default();
     let caret = cache.blocks.get(&bid).map(|info| {
+      if let Some(rect) = cache.inline_math_caret_rect(&bid, pos.offset, info.line_height.max(24.0))
+      {
+        return rect;
+      }
       let lines = resolve_lines_for_block(
         Some(info),
         &block_text,
@@ -361,9 +369,14 @@ pub fn schedule_touch_handles_update(
         info.font.as_str()
       };
       let lh = info.line_height.max(24.0);
-      let lines = cache.resolve_lines_cached(&bid, &block_text, fallback_w, font, lh, &measure);
       if collapsed || (start_p.node != end_p.node && !is_start && end_p.offset == 0) {
-        let (cx, cy, ch) = caret_rect_for_offset(&lines, pos.offset, font, lh, &measure);
+        let (cx, cy, ch) = cache
+          .inline_math_caret_rect(&bid, pos.offset, lh)
+          .unwrap_or_else(|| {
+            let lines =
+              cache.resolve_lines_cached(&bid, &block_text, fallback_w, font, lh, &measure);
+            caret_rect_for_offset(&lines, pos.offset, font, lh, &measure)
+          });
         return Some((cx, cy + ch));
       }
       let (s_u16, e_u16) = if start_p.node == end_p.node {
@@ -373,14 +386,25 @@ pub fn schedule_touch_handles_update(
       } else {
         (0, end_p.offset)
       };
-      let rects = selection_rects_for_range(&lines, s_u16, e_u16, font, lh, &measure);
+      let rects = cache
+        .inline_math_selection_rects(&bid, s_u16, e_u16)
+        .unwrap_or_else(|| {
+          let lines = cache.resolve_lines_cached(&bid, &block_text, fallback_w, font, lh, &measure);
+          selection_rects_for_range(&lines, s_u16, e_u16, font, lh, &measure)
+        });
       let from_rect = if is_start {
         rects.first().map(|&(rx, ry, _, rh)| (rx, ry + rh))
       } else {
         rects.last().map(|&(rx, ry, rw, rh)| (rx + rw, ry + rh))
       };
       from_rect.or_else(|| {
-        let (cx, cy, ch) = caret_rect_for_offset(&lines, pos.offset, font, lh, &measure);
+        let (cx, cy, ch) = cache
+          .inline_math_caret_rect(&bid, pos.offset, lh)
+          .unwrap_or_else(|| {
+            let lines =
+              cache.resolve_lines_cached(&bid, &block_text, fallback_w, font, lh, &measure);
+            caret_rect_for_offset(&lines, pos.offset, font, lh, &measure)
+          });
         Some((cx, cy + ch))
       })
     });

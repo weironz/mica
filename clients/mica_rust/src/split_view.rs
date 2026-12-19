@@ -876,6 +876,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                   .into_element();
               }
 
+              let _ = crate::preview_render::preview_rev().get();
               let blocks = parse_body(&md, ParseMode::Document);
               let mut col = view()
                 .test_id("split-pane-preview-body")
@@ -941,11 +942,9 @@ fn render_split_block(
         3 => 16.0,
         _ => 14.5,
       };
-      text(b.text.clone())
-        .text_size(px(fs))
+      render_split_inline_text(b, fs, dark, false, p)
         .font_weight(FontWeight::SEMIBOLD)
         .pt(px(if level <= 2 { 10.0 } else { 6.0 }))
-        .text_color(p.text_primary)
         .into_element()
     }
     "divider" => view()
@@ -1030,11 +1029,7 @@ fn render_split_block(
       .py(px(4.0))
       .border_l_1()
       .border_color(p.quote_bar)
-      .child(
-        text(b.text.clone())
-          .text_size(px(14.5))
-          .text_color(p.text_muted),
-      )
+      .child(render_split_inline_text(b, 14.5, dark, true, p))
       .into_element(),
     "callout" => view()
       .w_full()
@@ -1043,11 +1038,7 @@ fn render_split_block(
       .border_1()
       .border_color(p.border_subtle)
       .bg(p.surface_raised)
-      .child(
-        text(b.text.clone())
-          .text_size(px(14.0))
-          .text_color(p.text_primary),
-      )
+      .child(render_split_inline_text(b, 14.0, dark, false, p))
       .into_element(),
     "bulleted_list" | "bullet_list" => view()
       .w_full()
@@ -1055,12 +1046,7 @@ fn render_split_block(
       .flex_row()
       .gap(px(8.0))
       .child(text("•").text_size(px(14.5)).text_color(p.text_muted))
-      .child(
-        text(b.text.clone())
-          .flex_1()
-          .text_size(px(14.5))
-          .text_color(p.text_primary),
-      )
+      .child(render_split_inline_text(b, 14.5, dark, false, p).flex_1())
       .into_element(),
     "numbered_list" | "number_list" => {
       let n = b.data.get("start").and_then(|v| v.as_u64()).unwrap_or(1);
@@ -1074,12 +1060,7 @@ fn render_split_block(
             .text_size(px(14.5))
             .text_color(p.text_muted),
         )
-        .child(
-          text(b.text.clone())
-            .flex_1()
-            .text_size(px(14.5))
-            .text_color(p.text_primary),
-        )
+        .child(render_split_inline_text(b, 14.5, dark, false, p).flex_1())
         .into_element()
     }
     "todo" => {
@@ -1119,16 +1100,7 @@ fn render_split_block(
                 .text_color(if checked { p.accent } else { p.text_muted }),
             ),
         )
-        .child(
-          text(b.text.clone())
-            .flex_1()
-            .text_size(px(14.5))
-            .text_color(if checked {
-              p.text_muted
-            } else {
-              p.text_primary
-            }),
-        )
+        .child(render_split_inline_text(b, 14.5, dark, checked, p).flex_1())
         .into_element()
     }
     "table" => {
@@ -1197,17 +1169,83 @@ fn render_split_block(
     _ => view()
       .w_full()
       .pl(px(indent_px))
-      .child(
-        text(if b.text.is_empty() {
-          " ".to_string()
-        } else {
-          b.text.clone()
-        })
-        .text_size(px(14.5))
-        .text_color(p.text_primary),
-      )
+      .child(render_split_inline_text(b, 14.5, dark, false, p))
       .into_element(),
   }
+}
+
+fn render_split_inline_text(
+  b: &Block,
+  font_px: f32,
+  dark: bool,
+  is_muted: bool,
+  p: MicaPalette,
+) -> nsh_core::element::Text {
+  let color = if is_muted {
+    p.text_muted
+  } else {
+    p.text_primary
+  };
+  let total = mica_editor::utf16_len(&b.text);
+  let mut math_spans: Vec<(u32, u32)> = b
+    .data
+    .get("marks")
+    .and_then(|v| v.as_array())
+    .map(|arr| {
+      arr
+        .iter()
+        .filter(|m| m.get("type").and_then(|t| t.as_str()) == Some("math"))
+        .filter_map(|m| {
+          let s = (m.get("start")?.as_u64()? as u32).min(total);
+          let e = (m.get("end")?.as_u64()? as u32).min(total);
+          (s < e).then_some((s, e))
+        })
+        .collect()
+    })
+    .unwrap_or_default();
+  if math_spans.is_empty() {
+    return text(if b.text.is_empty() {
+      " ".to_string()
+    } else {
+      b.text.clone()
+    })
+    .text_size(px(font_px))
+    .text_color(color);
+  }
+  math_spans.sort_unstable();
+  let mut t = text("").text_size(px(font_px)).text_color(color);
+  let mut cur = 0u32;
+  for (s, e) in math_spans {
+    if s < cur {
+      continue;
+    }
+    if s > cur {
+      let plain = mica_editor::utf16_slice(&b.text, cur, s);
+      if !plain.is_empty() {
+        t = t.child(text(plain.to_owned()));
+      }
+    }
+    let latex = mica_editor::utf16_slice(&b.text, s, e);
+    if let Some(el) =
+      crate::inline_math::render_inline_math_attachment(latex, font_px, dark, is_muted)
+    {
+      t = t.child(el);
+    } else if !latex.is_empty() {
+      t = t.child(
+        text(latex.to_owned())
+          .text_color(p.accent)
+          .bg(p.accent_soft),
+      );
+    }
+    cur = e;
+  }
+  if cur < total {
+    let tail = mica_editor::utf16_slice(&b.text, cur, total);
+    if !tail.is_empty() {
+      t = t.child(text(tail.to_owned()));
+    }
+  }
+  t
 }
 
 pub struct SplitHandlersCtx {

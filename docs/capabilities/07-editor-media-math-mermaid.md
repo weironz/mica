@@ -19,7 +19,7 @@
 
 ### 数学公式（LaTeX / RaTeX）
 - **`CAP-07-04` 块级数学公式（`math_block`）**：使用 `mica_md::render::render_math_svg` 渲染高清矢量公式，正文按卡片可用宽度等比显示。点击公式展开 LaTeX 源码输入框，回车收起。点击常驻的「放大」可进入与 Mermaid 相同的缩放灯箱。浅/深色主题自动切换前景色与柔和底色。
-- **`CAP-07-05` 行内数学公式与原子选区保护**：行内 `$...$` 公式作为原子 run 渲染；左右方向键跨过整个公式，禁止光标落入公式隐藏源码内部盲打；光标紧贴公式右侧按 `Backspace` 删除整段公式。
+- **`CAP-07-05` 行内数学公式与原子选区保护**：行内 `$...$` 公式在正文段落、标题、列表与分屏预览中直接以 RaTeX 矢量 SVG 内联附件渲染（与周边文字基线对齐，自动跟随字号、浅/深色主题与扩展主题前景色，Web 端按需懒加载 `math.wasm` 前及非法 LaTeX 语法时优雅降级为可编辑蓝色源码胶囊）；点击公式弹出实时预览与源码编辑浮层（`inline-math-popover`），左右方向键跨过整个公式，禁止光标落入公式隐藏源码内部盲打；光标紧贴公式右侧按 `Backspace` 删除整段公式；选区高亮、页内查找高亮与光标定位按模型↔视觉 UTF-16 偏移精确映射。
 
 ### Mermaid 图表
 - **`CAP-07-06` 主题同步矢量渲染**：语言为 `mermaid` 的代码块渲染为 Mermaid SVG 预览卡片，实时注入当前宿主机浅/深色 `MermaidHostTheme`；语法错误时优雅降级显示源码而不崩溃。
@@ -50,7 +50,7 @@
 | `CAP-07-02` `file_id` 解析、自然宽高比、紧凑浮条、对齐与拖拽缩放 | P0 | 全端 | ✅ | `image_blocks::tests::{resolve_cloud_file_id_builds_permanent_blob_url,resolve_server_relative_blob_path_prepends_origin_and_recognizes_file_id,set_image_source_by_id_preserves_width_align_and_caption}` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` |
 | `CAP-07-03` 选中/右侧光标换行/无框灯箱/位图复制/选区复制与菜单 | P0 | 全端 | ✅ | `block_views::tests::compute_image_lightbox_fit_preserves_small_images_and_fits_large_without_card_margin` + `image_blocks::tests::build_document_image_urls_maps_file_ids_for_selection_copy` + `clipboard_platform::tests::windows_clipboard_image_prepares_both_png_and_dib` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_image_context_menu_actions_survive_menu_close` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` |
 | `CAP-07-04` 块级公式渲染与点击编辑 | P1 | 全端 | ✅ | `app_flows::formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone` |
-| `CAP-07-05` 行内公式原子渲染与光标保护 | P1 | 全端 | ✅ | L2 内核 `math_atom_run_detection_and_caret_snapping` + L3 点击行内 `$...$` 弹出 `editor_positioning::inline_math_popover_view` 实时 RaTeX SVG 预览与 `SetInlineMath` 编辑/删除（正文行内流式胶囊展示） |
+| `CAP-07-05` 行内公式原子渲染与光标保护 | P1 | 全端 | ✅ | L2 内核 `math_atom_run_detection_and_caret_snapping` + `inline_math::tests::*` + `app_flows::regression_inline_math_renders_ratex_svg_and_opens_popover_on_click`（正文/标题/列表/分屏预览行内直出基线对齐 RaTeX SVG，点击弹出 `inline-math-popover`） |
 | `CAP-07-06` / `07` / `08` Mermaid 主题渲染、灯箱缩放与源码编辑 | P0 | 全端 | ✅ | `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` |
 
 ---
@@ -67,3 +67,4 @@
 - **2026-12-02**（`CAP-07-04/07`）宽图和长公式按手机或桌面正文栏宽等比排版。公式增加独立放大入口，两个灯箱共用缩放、平移和恢复适配。
 - **2026-12-12（图片放大灯箱底部快捷工具栏 `CAP-07-03`）**：`LightboxContent::Image` 携带 `block_id` 与 `ResolvedImage`，图片无框放大灯箱底部悬浮工具栏（`lightbox-bottom-bar`）在缩放/重置控制右侧新增**下载图片**（`lightbox-download-btn`，直连桌面另存为/Web 下载）、**复制图片**（`lightbox-copy-btn`，直连位图剪贴板并闪烁绿色对勾确认）与**删除图片**（`lightbox-delete-btn`，删除对应图片块并自动关闭灯箱；阅读模式下自动隐藏删除按钮以坚守只读契约），由 `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` 回归验证。
 - **2026-12-13（端到端加密工作区 `MCEF` 密文图片上传与内存解密渲染 `CAP-07-01/03`）**：在 `e2ee_v1` 工作区中插入、替换或转存图片时，客户端生成随机 `file_id` 与 `FileDek` 本地执行 `MCEF` 分块加密后经 `/files/presign` → PUT → `/files/complete(file_id, is_encrypted=true)` 上传密文（服务端零明文与零文件名/MIME 泄露，桌面 CAS 仅落 `MCEF` 密文）；展示与灯箱/复制/下载通过鉴权接口 `/files/{file_id}/encrypted-blob` 或 CAS 密文在内存中即时解密渲染并显示 `🔒 端到端加密` 徽标，工作区锁定时自动清空内存图片缓存（由 `e2ee_flows::e2ee_mcef_image_block_pipeline_stores_only_ciphertext_in_cas_and_purges_on_lock` 回归验证）。
+- **2026-12-19（行内 `$...$` 数学公式正文直出 RaTeX SVG 渲染 `CAP-07-05`）**：新增 `clients/mica_rust/src/inline_math.rs`，将正文段落、标题、列表、引用及右侧分屏预览中的行内 `$...$` 公式由原先的蓝色文本胶囊升级为基于 `nsh_core` 内联附件与 `MathSvg` 精确基线对齐的 RaTeX 矢量 SVG（`id:inline-math-svg`）；结合 `Text::on_text_layout` (`TextGeometry`) 与 `InlineMathLayoutMap` 维护模型 UTF-16 ↔ 视觉 `U+FFFC` 偏移映射，保证点击公式弹出 `inline-math-popover`、悬停手型指针、拖拽选区、页内查找高亮、光标及协作者光标全部精准对齐，并将 `preview_render` 公式缓存上限提升至 512 项以覆盖长篇技术文档（由 `inline_math::tests::*` 与 `app_flows::regression_inline_math_renders_ratex_svg_and_opens_popover_on_click` 回归验证）。

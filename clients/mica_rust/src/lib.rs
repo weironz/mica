@@ -67,6 +67,7 @@ mod folder_overview;
 pub mod graph_dialog;
 pub mod image_blocks;
 pub mod import_progress;
+pub mod inline_math;
 pub mod mica_icons;
 pub mod mica_theme;
 pub mod notifications_panel;

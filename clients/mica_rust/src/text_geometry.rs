@@ -87,6 +87,15 @@ pub struct VisibleLayoutCache {
   /// Wrapped in `RefCell` so read-only callers holding `layouts.borrow()` can
   /// resolve lines without colliding with re-entrant reactive signal observers.
   synth_cache: RefCell<HashMap<String, SynthesizedLinesCache>>,
+  /// Per-block native `TextGeometry` + model↔visual UTF-16 offset map for prose
+  /// blocks containing rendered inline RaTeX SVG attachments.
+  inline_math: HashMap<
+    String,
+    (
+      nsh_core::TextGeometry,
+      Rc<crate::inline_math::InlineMathLayoutMap>,
+    ),
+  >,
 }
 
 impl VisibleLayoutCache {
@@ -157,6 +166,65 @@ impl VisibleLayoutCache {
       .collect()
   }
 
+  pub fn set_inline_math(
+    &mut self,
+    block_id: &str,
+    geom: nsh_core::TextGeometry,
+    map: Rc<crate::inline_math::InlineMathLayoutMap>,
+  ) {
+    self.inline_math.insert(block_id.to_owned(), (geom, map));
+  }
+
+  pub fn clear_inline_math(&mut self, block_id: &str) {
+    self.inline_math.remove(block_id);
+  }
+
+  pub fn has_inline_math(&self, block_id: &str) -> bool {
+    self.inline_math.contains_key(block_id)
+  }
+
+  pub fn inline_math_is_rendered(&self, block_id: &str, start: u32, end: u32) -> bool {
+    self
+      .inline_math
+      .get(block_id)
+      .is_some_and(|(_, map)| map.has_rendered_range(start, end))
+  }
+
+  pub fn inline_math_hit_offset(&self, block_id: &str, lx: f32, ly: f32) -> Option<u32> {
+    let (geom, map) = self.inline_math.get(block_id)?;
+    Some(map.hit_offset(geom, lx, ly))
+  }
+
+  pub fn inline_math_hit_entry(
+    &self,
+    block_id: &str,
+    lx: f32,
+    ly: f32,
+  ) -> Option<crate::inline_math::InlineMathReplacement> {
+    let (geom, map) = self.inline_math.get(block_id)?;
+    map.hit_entry_at_point(geom, lx, ly)
+  }
+
+  pub fn inline_math_caret_rect(
+    &self,
+    block_id: &str,
+    model_off: u32,
+    fallback_line_h: f32,
+  ) -> Option<(f32, f32, f32)> {
+    let (geom, map) = self.inline_math.get(block_id)?;
+    map.caret_rect(geom, model_off, fallback_line_h)
+  }
+
+  pub fn inline_math_selection_rects(
+    &self,
+    block_id: &str,
+    start: u32,
+    end: u32,
+  ) -> Option<Vec<(f32, f32, f32, f32)>> {
+    let (geom, map) = self.inline_math.get(block_id)?;
+    Some(map.selection_rects(geom, start, end))
+  }
+
   pub fn prune_to_live(&mut self, live_ids: &std::collections::HashSet<&str>) {
     self.blocks.retain(|id, _| live_ids.contains(id.as_str()));
     self.row_refs.retain(|id, _| live_ids.contains(id.as_str()));
@@ -166,6 +234,9 @@ impl VisibleLayoutCache {
     self
       .synth_cache
       .get_mut()
+      .retain(|id, _| live_ids.contains(id.as_str()));
+    self
+      .inline_math
       .retain(|id, _| live_ids.contains(id.as_str()));
   }
 
@@ -178,6 +249,7 @@ impl VisibleLayoutCache {
     self.row_refs.clear();
     self.text_refs.clear();
     self.synth_cache.get_mut().clear();
+    self.inline_math.clear();
   }
 
   /// Resolves visual `TextLine`s for `block_id`, using:

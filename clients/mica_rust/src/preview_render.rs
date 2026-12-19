@@ -17,6 +17,7 @@ use mica_md::render::MathSvg;
 use nsh_core::prelude::{Owner, Signal, signal};
 
 const MAX_CACHE_ENTRIES: usize = 64;
+const MAX_MATH_CACHE_ENTRIES: usize = 512;
 
 thread_local! {
   static PREVIEW_OWNER: RefCell<Option<Owner>> = const { RefCell::new(None) };
@@ -192,7 +193,7 @@ fn insert_mermaid_cache(key: (String, String), val: Option<String>) {
 fn insert_math_cache(key: (bool, String, String), val: Option<MathSvg>) {
   MATH_CACHE.with(|c| {
     let mut map = c.borrow_mut();
-    if map.len() >= MAX_CACHE_ENTRIES {
+    if map.len() >= MAX_MATH_CACHE_ENTRIES {
       map.clear();
     }
     map.insert(key, val);

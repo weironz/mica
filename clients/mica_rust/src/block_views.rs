@@ -528,26 +528,27 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
             .map(|i| i.line_height)
             .filter(|&h| h > 1.0)
             .unwrap_or(fallback_lh);
-          let lines = resolve_lines_for_block(
-            info_opt,
-            &block.text,
-            fallback_w,
-            eff_font,
-            eff_lh,
-            &|f, t| drag_measure(f, t),
-          );
           let local_x = e.position.x.0 - text_left;
           let local_y = (e.position.y.0 - text_top).max(0.0);
-          if e.position.x.0 <= text_left {
-            offset_at_point(&lines, 0.0, local_y, eff_font, &|f, t| drag_measure(f, t))
-              .min(block_u16_len)
+          let target_x = if e.position.x.0 <= text_left {
+            0.0
           } else if e.position.x.0 >= content_right {
-            offset_at_point(&lines, f32::MAX * 0.25, local_y, eff_font, &|f, t| {
-              drag_measure(f, t)
-            })
-            .min(block_u16_len)
+            f32::MAX * 0.25
           } else {
-            offset_at_point(&lines, local_x, local_y, eff_font, &|f, t| {
+            local_x
+          };
+          if let Some(off) = cache.inline_math_hit_offset(&block.id, target_x, local_y) {
+            off.min(block_u16_len)
+          } else {
+            let lines = resolve_lines_for_block(
+              info_opt,
+              &block.text,
+              fallback_w,
+              eff_font,
+              eff_lh,
+              &|f, t| drag_measure(f, t),
+            );
+            offset_at_point(&lines, target_x, local_y, eff_font, &|f, t| {
               drag_measure(f, t)
             })
             .min(block_u16_len)
@@ -585,16 +586,26 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
             let block = br_id_check.block_by_id(&block_id)?;
             let is_code = effective_block_kind(&block) == "code_block";
             let li_bits = list_continuation_inset_px(&block).to_bits();
+            let has_inline_math = !is_code
+              && block_marks(&block)
+                .iter()
+                .any(|m| m.kind == "math" && m.end > m.start);
+            let math_theme_rev = if has_inline_math {
+              (dark_mode.get(), crate::preview_render::preview_rev().get())
+            } else {
+              (false, 0)
+            };
             Some((
               epoch,
               block_id,
               is_code,
               li_bits,
               if is_code { 0 } else { rev },
+              math_theme_rev,
             ))
           });
           dynamic(move || {
-            let Some((_, block_id, _, _, _)) = cell_render_key.get() else {
+            let Some((_, block_id, _, _, _, _)) = cell_render_key.get() else {
               return view().h(px(1.0)).into_element();
             };
             let idx_now = live_index(at);
@@ -744,11 +755,50 @@ fn render_prose_block_view(
 
   let marks = block_marks(&block);
   let text_str = block.text.clone();
+  let is_muted_ink =
+    (kind == "quote" && callout.is_none()) || (kind == "heading" && heading_level == 6);
+  let (span_children, math_map) = {
+    let dark_now = dark_mode.get_untracked();
+    let runs = build_inline_runs(&text_str, &marks, None);
+    let mut children: Vec<AnyElement> = Vec::with_capacity(runs.len());
+    let mut math_entries: Vec<crate::inline_math::InlineMathReplacement> = Vec::new();
+    let mut visual_pos = 0u32;
+    for run in runs {
+      if run.math
+        && !run.code
+        && let Some(el) = crate::inline_math::render_inline_math_attachment(
+          &run.text,
+          font_px,
+          dark_now,
+          is_muted_ink,
+        )
+      {
+        math_entries.push(crate::inline_math::InlineMathReplacement {
+          model_start: run.model_start,
+          model_end: run.model_end,
+          visual_pos,
+        });
+        visual_pos = visual_pos.saturating_add(1);
+        children.push(el);
+      } else {
+        visual_pos = visual_pos.saturating_add(utf16_len(&run.text));
+        children.push(render_inline_span(run, font_px, dark_mode).into_element());
+      }
+    }
+    (
+      children,
+      Rc::new(crate::inline_math::InlineMathLayoutMap::new(math_entries)),
+    )
+  };
+  let has_rendered_math = !math_map.is_empty();
   let text_ref = element_ref();
   {
     let mut cache = layouts.borrow_mut();
     cache.register_text_ref(&block_id, text_ref);
     cache.update_typography(&block_id, &css_font, line_h);
+    if !has_rendered_math {
+      cache.clear_inline_math(&block_id);
+    }
   }
 
   // Text container with exact `EventKind::TextLayout` + scoped selection/caret overlay
@@ -861,6 +911,9 @@ fn render_prose_block_view(
                            ly: f32|
           -> u32 {
       let cache = layouts_ref.borrow();
+      if let Some(off) = cache.inline_math_hit_offset(bid, lx, ly) {
+        return off;
+      }
       let eff = hit_page_w.get_untracked();
       let fallback_w = if crate::page_width::is_full_width(eff) {
         820.0
@@ -1012,9 +1065,26 @@ fn render_prose_block_view(
             *pending_link_down.borrow_mut() =
               Some((href, e.page_position.x.0, e.page_position.y.0));
           }
-          if let Some(m) = marks_click.iter().find(|m| {
+          let hit_math = layouts_click.borrow().inline_math_hit_entry(
+            &bid_click,
+            e.position.x.0,
+            e.position.y.0,
+          );
+          let mut caret_off = off;
+          if let Some(entry) = hit_math {
+            inline_math_edit.set(Some(crate::editor_positioning::InlineMathEdit {
+              block_index: idx,
+              start: entry.model_start,
+              end: entry.model_end,
+              draft: utf16_slice(&text_click, entry.model_start, entry.model_end).to_owned(),
+            }));
+            caret_off = entry.model_end;
+          } else if let Some(m) = marks_click.iter().find(|m| {
             m.kind == "math"
               && m.end > m.start
+              && !layouts_click
+                .borrow()
+                .inline_math_is_rendered(&bid_click, m.start, m.end)
               && ((off > m.start && off < m.end) || (m.end - m.start == 1 && off == m.start))
           }) {
             inline_math_edit.set(Some(crate::editor_positioning::InlineMathEdit {
@@ -1026,10 +1096,10 @@ fn render_prose_block_view(
           } else {
             inline_math_edit.set(None);
           }
-          let pos = DocPosition::new(idx, off);
+          let pos = DocPosition::new(idx, caret_off);
           drag_anchor_d.set(Some(pos));
           touch_sel_down.set(false);
-          br_click.set_selection(DocSelection::caret(idx, off));
+          br_click.set_selection(DocSelection::caret(idx, caret_off));
         }
         br_click.request_focus();
       })
@@ -1095,9 +1165,29 @@ fn render_prose_block_view(
               opened_link = open_editor_link(&href, open_page_touch_press.as_ref());
             }
             if !opened_link {
-              if let Some(m) = marks_touch_press.iter().find(|m| {
+              let hit_math = layouts_touch_press.borrow().inline_math_hit_entry(
+                &bid_touch_press,
+                tap.local_x,
+                tap.local_y,
+              );
+              let mut caret_off = off;
+              if let Some(entry) = hit_math {
+                inline_math_edit.set(Some(crate::editor_positioning::InlineMathEdit {
+                  block_index: idx,
+                  start: entry.model_start,
+                  end: entry.model_end,
+                  draft: utf16_slice(&text_touch_press, entry.model_start, entry.model_end)
+                    .to_owned(),
+                }));
+                caret_off = entry.model_end;
+              } else if let Some(m) = marks_touch_press.iter().find(|m| {
                 m.kind == "math"
                   && m.end > m.start
+                  && !layouts_touch_press.borrow().inline_math_is_rendered(
+                    &bid_touch_press,
+                    m.start,
+                    m.end,
+                  )
                   && ((off > m.start && off < m.end) || (m.end - m.start == 1 && off == m.start))
               }) {
                 inline_math_edit.set(Some(crate::editor_positioning::InlineMathEdit {
@@ -1110,7 +1200,7 @@ fn render_prose_block_view(
                 inline_math_edit.set(None);
               }
               touch_sel_press.set(false);
-              br_touch_press.set_selection(DocSelection::caret(idx, off));
+              br_touch_press.set_selection(DocSelection::caret(idx, caret_off));
             }
           }
           if crate::touch_selection::should_focus_keyboard_after_touch(
@@ -1170,18 +1260,25 @@ fn render_prose_block_view(
       })
       .on_mouse_move(move |e: &MouseEvent| {
         if e.pressed_button != Some(MouseButton::Left) {
-          if has_links && e.pressed_button.is_none() {
-            let over = hit_link(
-              &layouts_move,
-              &bid_move,
-              &text_move,
-              &marks_move,
-              &font_move,
-              &measure_move,
-              e.position.x.0,
-              e.position.y.0,
-            )
-            .is_some();
+          if (has_links || has_rendered_math) && e.pressed_button.is_none() {
+            let over_link = has_links
+              && hit_link(
+                &layouts_move,
+                &bid_move,
+                &text_move,
+                &marks_move,
+                &font_move,
+                &measure_move,
+                e.position.x.0,
+                e.position.y.0,
+              )
+              .is_some();
+            let over_math = has_rendered_math
+              && layouts_move
+                .borrow()
+                .inline_math_hit_entry(&bid_move, e.position.x.0, e.position.y.0)
+                .is_some();
+            let over = over_link || over_math;
             if hovering_link.get_untracked() != over {
               hovering_link.set(over);
             }
@@ -1340,9 +1437,12 @@ fn render_prose_block_view(
                   a: 0.28,
                 }
               };
-              for (rx, ry, rw, rh) in
-                selection_rects_for_range(lines, fm.start, fm.end, &font_sel, line_h, &|f, t| {
-                  measure_sel(f, t)
+              for (rx, ry, rw, rh) in cache
+                .inline_math_selection_rects(&bid_sel, fm.start, fm.end)
+                .unwrap_or_else(|| {
+                  selection_rects_for_range(lines, fm.start, fm.end, &font_sel, line_h, &|f, t| {
+                    measure_sel(f, t)
+                  })
                 })
               {
                 layer = layer.child(
@@ -1379,9 +1479,12 @@ fn render_prose_block_view(
               } else {
                 b_len.max(1)
               };
-              for (rx, ry, rw, rh) in
-                selection_rects_for_range(lines, s_u16, e_u16, &font_sel, line_h, &|f, t| {
-                  measure_sel(f, t)
+              for (rx, ry, rw, rh) in cache
+                .inline_math_selection_rects(&bid_sel, s_u16, e_u16)
+                .unwrap_or_else(|| {
+                  selection_rects_for_range(lines, s_u16, e_u16, &font_sel, line_h, &|f, t| {
+                    measure_sel(f, t)
+                  })
                 })
               {
                 layer = layer.child(
@@ -1397,9 +1500,12 @@ fn render_prose_block_view(
               }
             }
             if sel.is_collapsed() && focus_p.node == idx && focused {
-              let (cx, cy, ch) =
-                caret_rect_for_offset(lines, focus_p.offset, &font_sel, line_h, &|f, t| {
-                  measure_sel(f, t)
+              let (cx, cy, ch) = cache
+                .inline_math_caret_rect(&bid_sel, focus_p.offset, line_h)
+                .unwrap_or_else(|| {
+                  caret_rect_for_offset(lines, focus_p.offset, &font_sel, line_h, &|f, t| {
+                    measure_sel(f, t)
+                  })
                 });
               if let Some((_, _, comp)) = active_preedit {
                 layer = layer.child(
@@ -1446,7 +1552,7 @@ fn render_prose_block_view(
           layer
         })
       })
-      // 2. Native rich inline spans with `EventKind::TextLayout`
+      // 2. Native rich inline spans with `EventKind::TextLayout` (or `TextGeometry` for inline math)
       .child({
         let base_color_kind = kind_color;
         let mut t = text("")
@@ -1463,8 +1569,17 @@ fn render_prose_block_view(
             } else {
               p.text_primary
             }
-          })
-          .on(EventKind::TextLayout, move |p: &EventPayload| {
+          });
+        if has_rendered_math {
+          let math_map_l = math_map.clone();
+          t = t.on_text_layout(move |geom: &nsh_core::TextGeometry| {
+            layouts_l
+              .borrow_mut()
+              .set_inline_math(&bid_l, geom.clone(), math_map_l.clone());
+            layout_rev.update(|v| *v = v.wrapping_add(1));
+          });
+        } else {
+          t = t.on(EventKind::TextLayout, move |p: &EventPayload| {
             if let EventPayload::TextLayout(lines) = p
               && layouts_l
                 .borrow_mut()
@@ -1473,17 +1588,18 @@ fn render_prose_block_view(
               layout_rev.update(|v| *v = v.wrapping_add(1));
             }
           });
+        }
 
         if !font_family.is_empty() {
           t = t.font_family(font_family.to_owned());
         }
-        let runs = build_inline_runs(&text_spans, &marks, None);
-        if runs.is_empty() {
+        let _ = &text_spans;
+        if span_children.is_empty() {
           // Keep 1 line height even on blank paragraphs (no placeholder hint text)
           t = t.child(text("\u{200B}"));
         } else {
-          for run in runs {
-            t = t.child(render_inline_span(run, font_px, dark_mode));
+          for child in span_children {
+            t = t.child(child);
           }
         }
         t
@@ -1494,13 +1610,17 @@ fn render_prose_block_view(
         dark_mode,
         move |offset, _| {
           layout_rev.get();
+          let clamped = offset.min(utf16_len(&peer_text));
+          let cache = peer_layouts.borrow();
+          if let Some(rect) = cache.inline_math_caret_rect(&peer_block, clamped, line_h) {
+            return rect;
+          }
           let page_w = peer_page_w.get();
           let fallback_w = if crate::page_width::is_full_width(page_w) {
             820.0
           } else {
             (page_w - 48.0).max(200.0)
           };
-          let cache = peer_layouts.borrow();
           let lines = cache.resolve_lines_cached(
             &peer_block,
             &peer_text,
@@ -1509,13 +1629,9 @@ fn render_prose_block_view(
             line_h,
             &|f, t| measure_peer(f, t),
           );
-          caret_rect_for_offset(
-            &lines,
-            offset.min(utf16_len(&peer_text)),
-            &peer_font,
-            line_h,
-            &|f, t| measure_peer(f, t),
-          )
+          caret_rect_for_offset(&lines, clamped, &peer_font, line_h, &|f, t| {
+            measure_peer(f, t)
+          })
         },
       ))
   };
@@ -1802,6 +1918,8 @@ fn quote_edges_at(bridge: &MicaDocumentBridge, idx: usize) -> (bool, bool) {
 #[derive(Clone)]
 pub(crate) struct InlineRun {
   text: String,
+  model_start: u32,
+  model_end: u32,
   bold: bool,
   italic: bool,
   strike: bool,
@@ -1907,12 +2025,27 @@ pub(crate) fn build_inline_runs(
     return Vec::new();
   }
   let mut cuts = vec![0u32, total];
+  let math_ranges: Vec<(u32, u32)> = marks
+    .iter()
+    .filter(|m| m.kind == "math" && m.end > m.start)
+    .map(|m| (m.start.min(total), m.end.min(total)))
+    .filter(|(s, e)| s < e)
+    .collect();
   for m in marks {
     let s = m.start.min(total);
     let e = m.end.min(total);
     if s < e {
-      cuts.push(s);
-      cuts.push(e);
+      let allow = |pt: u32| {
+        m.kind == "math"
+          || m.kind == "code"
+          || !math_ranges.iter().any(|&(ms, me)| pt > ms && pt < me)
+      };
+      if allow(s) {
+        cuts.push(s);
+      }
+      if allow(e) {
+        cuts.push(e);
+      }
     }
   }
   if let Some((_, poff, _)) = preedit {
@@ -1930,6 +2063,8 @@ pub(crate) fn build_inline_runs(
     {
       runs.push(InlineRun {
         text: ptxt.clone(),
+        model_start: a,
+        model_end: a,
         bold: false,
         italic: false,
         strike: false,
@@ -1952,6 +2087,8 @@ pub(crate) fn build_inline_runs(
     }
     let mut base = InlineRun {
       text: String::new(),
+      model_start: a,
+      model_end: b,
       bold: false,
       italic: false,
       strike: false,
@@ -1980,11 +2117,22 @@ pub(crate) fn build_inline_runs(
         }
       }
     }
-    for (seg, is_emoji) in split_emoji_font_segments(slice) {
-      let mut r = base.clone();
-      r.text = seg.to_owned();
-      r.emoji = is_emoji;
+    if base.math && !base.code {
+      let mut r = base;
+      r.text = slice.to_owned();
       runs.push(r);
+    } else {
+      let mut cur = a;
+      for (seg, is_emoji) in split_emoji_font_segments(slice) {
+        let next = cur.saturating_add(utf16_len(seg));
+        let mut r = base.clone();
+        r.text = seg.to_owned();
+        r.model_start = cur;
+        r.model_end = next;
+        r.emoji = is_emoji;
+        runs.push(r);
+        cur = next;
+      }
     }
   }
   if let Some((_, poff, ptxt)) = preedit
@@ -1993,6 +2141,8 @@ pub(crate) fn build_inline_runs(
   {
     runs.push(InlineRun {
       text: ptxt.clone(),
+      model_start: total,
+      model_end: total,
       bold: false,
       italic: false,
       strike: false,

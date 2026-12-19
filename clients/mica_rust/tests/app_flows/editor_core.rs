@@ -1908,3 +1908,79 @@ fn regression_document_typography_line_height_spacing_doc_info_and_outline_dock(
   app.settle();
   assert!(!app.shows("id:outline-left-dock"));
 }
+
+#[test]
+fn regression_inline_math_renders_ratex_svg_and_opens_popover_on_click() {
+  use nsh_core::geometry::point;
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "### 2.3 $N(N-1)/2$ 全互联扩展瓶颈的数学推导\n\n\
+- 当 $N = 10$ 台时，需维护 $45$ 条会话（尚可人工维护）；\n\
+- 当 $N = 100$ 台时，飙升至 **$4,950$ 条会话**；"
+    .to_owned();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+
+  app.wait_for("id:inline-math-svg").unwrap();
+  app.settle();
+
+  // 1. All 5 inline formulas render as sized RaTeX SVG attachments directly inside prose.
+  let math_nodes: Vec<_> = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .filter(|n| n.test_id.as_deref() == Some("inline-math-svg"))
+    .collect();
+  assert_eq!(
+    math_nodes.len(),
+    5,
+    "expected 5 inline RaTeX SVG attachments (heading + 2 bullets), got {}",
+    math_nodes.len()
+  );
+  for node in &math_nodes {
+    assert!(
+      node.bounds.size.width.0 > 6.0 && node.bounds.size.height.0 > 8.0,
+      "inline math SVG attachment must have non-zero laid-out dimensions: {:?}",
+      node.bounds
+    );
+  }
+
+  // 2. Clicking on the `$N = 10$` inline SVG in `block-text-1` opens `inline-math-popover`.
+  let b1 = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("block-text-1"))
+    .expect("block-text-1 must exist");
+  let n10_node = math_nodes
+    .iter()
+    .find(|n| {
+      n.bounds.origin.y.0 >= b1.bounds.origin.y.0 - 4.0
+        && n.bounds.origin.y.0 <= b1.bounds.origin.y.0 + b1.bounds.size.height.0 + 4.0
+    })
+    .expect("first bullet must contain an inline-math-svg node");
+  let click_local = point(
+    px((n10_node.bounds.origin.x.0 - b1.bounds.origin.x.0) + n10_node.bounds.size.width.0 * 0.5),
+    px((n10_node.bounds.origin.y.0 - b1.bounds.origin.y.0) + n10_node.bounds.size.height.0 * 0.5),
+  );
+  app.press_at("id:block-text-1", click_local).unwrap();
+  app.wait_for("id:inline-math-popover").unwrap();
+
+  // 3. Clicking plain text away from the formula dismisses the popover cleanly.
+  app
+    .press_at("id:block-text-1", point(px(4.0), px(12.0)))
+    .unwrap();
+  app.settle();
+  assert!(
+    !app.shows("id:inline-math-popover"),
+    "clicking plain text before an inline math SVG must close the popover"
+  );
+}
