@@ -555,6 +555,15 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           )
         };
         let is_e2ee_ws = !cur_ws.is_nil() && cs_s.is_workspace_e2ee(cur_ws);
+        // Warm stale SQLite search projections asynchronously on modal open so
+        // the first typed query does not pay yrs decode latency on the UI thread.
+        if !is_e2ee_ws {
+          let vault_warm = vault_s.clone();
+          let orig_warm = cur_origin.clone();
+          spawn(async move {
+            vault_warm.warm_origin_projections_async(orig_warm).await;
+          });
+        }
         let supplemental_local_search: Option<search_view::SupplementalLocalSearchFn> = {
           let vault_q = vault_s.clone();
           let orig_q = cur_origin.clone();
@@ -582,6 +591,35 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
               })
               .collect()
           }))
+        };
+        let async_local_search: Option<search_view::AsyncLocalSearchFn> = if !is_e2ee_ws {
+          let vault_a = vault_s.clone();
+          let orig_a = cur_origin.clone();
+          let path_a = resolve_hit_path.clone();
+          Some(Rc::new(move |q: String, on_done| {
+            let v = vault_a.clone();
+            let o = orig_a.clone();
+            let path_cb = path_a.clone();
+            spawn(async move {
+              let hits = v.search_origin_async(o, Some(cur_ws), q, 50).await;
+              let mapped = hits
+                .into_iter()
+                .map(|h| RichSearchHit {
+                  view_id: h.view_id,
+                  document_id: h.object_id,
+                  workspace_id: Some(h.workspace_id),
+                  title: h.name,
+                  is_folder: h.is_folder,
+                  title_match: h.title_match,
+                  snippet: h.snippet,
+                  ancestor_path: path_cb(h.workspace_id, h.view_id, h.parent_view_id),
+                })
+                .collect();
+              on_done(mapped);
+            });
+          }))
+        } else {
+          None
         };
         // Never send secret search queries to the cloud server for `e2ee_v1` workspaces;
         // search executes strictly locally over decrypted memory/cache.
@@ -670,6 +708,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
             }
           })),
           supplemental_local_search,
+          async_local_search,
           remote_search,
           on_close: Rc::new(move || search_modal_open.set(false)),
         }))

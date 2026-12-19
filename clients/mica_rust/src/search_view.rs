@@ -19,7 +19,13 @@ use chrono::Utc;
 use mica_client::{PageTreeModel, search_cached_documents};
 use mica_md::{ParseMode, parse_body};
 use nsh_base::{button, input};
-use nsh_core::{SubmitBehavior, color::rgba, geometry::px, prelude::*};
+use nsh_core::{
+  SubmitBehavior,
+  color::rgba,
+  element::{ElementRef, Position, element_ref},
+  geometry::{Percentage, px},
+  prelude::*,
+};
 use uuid::Uuid;
 
 use crate::{mica_icons, mica_theme::palette, settings_view::format_relative_time};
@@ -28,11 +34,16 @@ const MAX_WORKSPACE_CHIPS: usize = 8;
 const MAX_WORKSPACE_HITS: usize = 5;
 const MAX_RECENT_ITEMS: usize = 6;
 const SEARCH_ROW_HEIGHT: f32 = 82.0;
-const SEARCH_DEBOUNCE_MS: u64 = 180;
+const LOCAL_SEARCH_DEBOUNCE_MS: u64 = 90;
+const REMOTE_SEARCH_DEBOUNCE_MS: u64 = 180;
+const SEARCH_CACHE_MAX_ENTRIES: usize = 32;
 
 /// Async remote search callback: `(trimmed_query, on_results)`.
 pub type RemoteSearchFn = Rc<dyn Fn(String, Rc<dyn Fn(Result<Vec<RichSearchHit>, String>)>)>;
-/// Synchronous supplemental search callback (e.g. local SQLite vault across workspaces).
+/// Async supplemental local search callback (e.g. background-thread SQLite vault search):
+/// `(trimmed_query, on_results)`.
+pub type AsyncLocalSearchFn = Rc<dyn Fn(String, Rc<dyn Fn(Vec<RichSearchHit>)>)>;
+/// Synchronous supplemental search callback (e.g. E2EE in-memory search, WASM, or Enter flush).
 pub type SupplementalLocalSearchFn = Rc<dyn Fn(&str) -> Vec<RichSearchHit>>;
 /// Cross-workspace page open callback: `(workspace_id, document_id, title, in_new_tab)`.
 pub type OpenDocInWorkspaceFn = Rc<dyn Fn(Uuid, Uuid, String, bool)>;
@@ -90,8 +101,35 @@ pub struct SearchViewProps {
   pub on_reveal_folder_in_workspace: Option<Rc<dyn Fn(Uuid, Uuid)>>,
   pub on_switch_workspace: Option<Rc<dyn Fn(Uuid)>>,
   pub supplemental_local_search: Option<SupplementalLocalSearchFn>,
+  pub async_local_search: Option<AsyncLocalSearchFn>,
   pub remote_search: Option<RemoteSearchFn>,
   pub on_close: Rc<dyn Fn()>,
+}
+
+#[derive(Clone)]
+struct LocalSearchCacheEntry {
+  ws_hits: Vec<SearchWorkspaceChip>,
+  live_hits: Vec<RichSearchHit>,
+  merged_local_hits: Vec<RichSearchHit>,
+}
+
+fn cache_insert<V>(map: &mut HashMap<String, V>, key: String, val: V) {
+  if map.len() >= SEARCH_CACHE_MAX_ENTRIES && !map.contains_key(&key) {
+    map.clear();
+  }
+  map.insert(key, val);
+}
+
+fn set_hits_if_changed(
+  hits: Signal<Vec<RichSearchHit>>,
+  hits_rev: Signal<u64>,
+  next: Vec<RichSearchHit>,
+) {
+  let same = hits.with_untracked(|cur| *cur == next);
+  if !same {
+    hits.set(next);
+    hits_rev.set(hits_rev.get_untracked().wrapping_add(1));
+  }
 }
 
 /// Full 1:1 `600×440` Search dialog supporting workspaces, recents, folders, highlights,
@@ -125,17 +163,36 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
 
   let query = signal(initial_q.clone());
   let executed_query = signal(initial_q.clone());
-  let hits: Signal<Vec<RichSearchHit>> = signal(initial_hits);
-  let ws_hits: Signal<Vec<SearchWorkspaceChip>> = signal(initial_ws_hits);
+  let hits: Signal<Vec<RichSearchHit>> = signal(initial_hits.clone());
+  let hits_rev: Signal<u64> = signal(0u64);
+  let ws_hits: Signal<Vec<SearchWorkspaceChip>> = signal(initial_ws_hits.clone());
   let selected_idx: Signal<usize> = signal(0);
+  let local_searching = signal(false);
   let remote_searching = signal(!initial_q.trim().is_empty() && props.remote_search.is_some());
   let remote_error: Signal<Option<String>> = signal(None);
   let req_seq = signal(0u64);
+  let remote_settled_seq = Rc::new(Cell::new(u64::MAX));
   let is_composing = Rc::new(Cell::new(false));
+  let hit_list_ref = element_ref();
   let alive = Rc::new(Cell::new(true));
   {
     let alive_cleanup = alive.clone();
     cleanup(move || alive_cleanup.set(false));
+  }
+
+  let local_cache: Rc<RefCell<HashMap<String, LocalSearchCacheEntry>>> =
+    Rc::new(RefCell::new(HashMap::new()));
+  let remote_cache: Rc<RefCell<HashMap<String, Vec<RichSearchHit>>>> =
+    Rc::new(RefCell::new(HashMap::new()));
+  if !initial_q.trim().is_empty() {
+    local_cache.borrow_mut().insert(
+      initial_q.trim().to_lowercase(),
+      LocalSearchCacheEntry {
+        ws_hits: initial_ws_hits,
+        live_hits: initial_live_hits.clone(),
+        merged_local_hits: initial_hits,
+      },
+    );
   }
 
   let dark_mode = props.dark_mode;
@@ -147,12 +204,15 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
   let current_ws_id = props.current_workspace_id;
   let has_ws_switch = props.on_switch_workspace.is_some();
   let supplemental_q = props.supplemental_local_search.clone();
+  let async_local_q = props.async_local_search.clone();
   let remote_q = props.remote_search.clone();
   let alive_q = alive.clone();
 
   let dispatch_remote_search: Rc<dyn Fn(String, u64, Vec<RichSearchHit>)> = {
     let remote_fn_opt = remote_q.clone();
     let alive_r = alive_q.clone();
+    let remote_cache_r = remote_cache.clone();
+    let settled_r = remote_settled_seq.clone();
     Rc::new(
       move |trimmed_q: String, seq: u64, live_hits: Vec<RichSearchHit>| {
         let Some(remote_fn) = remote_fn_opt.clone() else {
@@ -165,9 +225,26 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
           remote_error.set(None);
           return;
         }
+        let cache_key = trimmed_q.to_lowercase();
+        if let Some(cached_remote) = remote_cache_r.borrow().get(&cache_key).cloned() {
+          settled_r.set(seq);
+          remote_searching.set(false);
+          remote_error.set(None);
+          let merged = merge_search_hits(cached_remote, live_hits);
+          let total = ws_hits.get_untracked().len() + merged.len();
+          set_hits_if_changed(hits, hits_rev, merged);
+          if total == 0 {
+            selected_idx.set(0);
+          } else if selected_idx.get_untracked() >= total {
+            selected_idx.set(total - 1);
+          }
+          return;
+        }
         remote_searching.set(true);
         remote_error.set(None);
         let alive_cb = alive_r.clone();
+        let rc_cb = remote_cache_r.clone();
+        let settled_cb = settled_r.clone();
         remote_fn(
           trimmed_q,
           Rc::new(move |res| {
@@ -177,10 +254,16 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
             remote_searching.set(false);
             match res {
               Ok(remote_hits) => {
+                settled_cb.set(seq);
+                cache_insert(
+                  &mut rc_cb.borrow_mut(),
+                  cache_key.clone(),
+                  remote_hits.clone(),
+                );
                 remote_error.set(None);
                 let merged = merge_search_hits(remote_hits, live_hits.clone());
                 let total = ws_hits.get_untracked().len() + merged.len();
-                hits.set(merged);
+                set_hits_if_changed(hits, hits_rev, merged);
                 if total == 0 {
                   selected_idx.set(0);
                 } else if selected_idx.get_untracked() >= total {
@@ -197,28 +280,41 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
     )
   };
 
-  let execute_search: Rc<dyn Fn(String, u64)> = {
+  let execute_local_search: Rc<dyn Fn(String, u64, bool) -> Vec<RichSearchHit>> = {
     let tree_e = tree_q.clone();
     let docs_e = docs_q.clone();
     let ws_name_e = ws_name_q.clone();
     let workspaces_e = workspaces_q.clone();
     let supplemental_e = supplemental_q.clone();
-    let dispatch_remote_e = dispatch_remote_search.clone();
+    let async_local_e = async_local_q.clone();
+    let local_cache_e = local_cache.clone();
+    let settled_e = remote_settled_seq.clone();
     let alive_e = alive_q.clone();
-    Rc::new(move |raw_q: String, seq: u64| {
+    Rc::new(move |raw_q: String, seq: u64, sync_only: bool| {
       if !alive_e.get() || req_seq.get_untracked() != seq {
-        return;
+        return Vec::new();
       }
       let trimmed = raw_q.trim();
       if trimmed.is_empty() {
         executed_query.set(String::new());
         ws_hits.set(Vec::new());
-        hits.set(Vec::new());
+        set_hits_if_changed(hits, hits_rev, Vec::new());
         selected_idx.set(0);
+        local_searching.set(false);
         remote_searching.set(false);
         remote_error.set(None);
-        return;
+        return Vec::new();
       }
+      let cache_key = trimmed.to_lowercase();
+      if let Some(cached) = local_cache_e.borrow().get(&cache_key).cloned() {
+        executed_query.set(raw_q);
+        selected_idx.set(0);
+        local_searching.set(false);
+        ws_hits.set(cached.ws_hits);
+        set_hits_if_changed(hits, hits_rev, cached.merged_local_hits);
+        return cached.live_hits;
+      }
+
       let w_hits = matching_workspaces(&workspaces_e, current_ws_id, &raw_q, has_ws_switch);
       let live_hits = run_rich_workspace_search_in(
         &tree_e.borrow(),
@@ -227,44 +323,152 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
         ws_name_e.as_deref(),
         &raw_q,
       );
+
+      if !sync_only && let Some(async_fn) = async_local_e.clone() {
+        let trimmed_owned = trimmed.to_owned();
+        executed_query.set(raw_q);
+        selected_idx.set(0);
+        ws_hits.set(w_hits.clone());
+        set_hits_if_changed(hits, hits_rev, live_hits.clone());
+        local_searching.set(true);
+        let live_for_cb = live_hits.clone();
+        let ws_for_cb = w_hits;
+        let lc_cb = local_cache_e.clone();
+        let settled_cb = settled_e.clone();
+        let alive_cb = alive_e.clone();
+        async_fn(
+          trimmed_owned,
+          Rc::new(move |extra_hits| {
+            if !alive_cb.get() {
+              return;
+            }
+            let merged = merge_search_hits(live_for_cb.clone(), extra_hits);
+            cache_insert(
+              &mut lc_cb.borrow_mut(),
+              cache_key.clone(),
+              LocalSearchCacheEntry {
+                ws_hits: ws_for_cb.clone(),
+                live_hits: live_for_cb.clone(),
+                merged_local_hits: merged.clone(),
+              },
+            );
+            if req_seq.get_untracked() != seq {
+              return;
+            }
+            local_searching.set(false);
+            if settled_cb.get() == seq {
+              return;
+            }
+            let total = ws_hits.get_untracked().len() + merged.len();
+            set_hits_if_changed(hits, hits_rev, merged);
+            if total == 0 {
+              selected_idx.set(0);
+            } else if selected_idx.get_untracked() >= total {
+              selected_idx.set(total - 1);
+            }
+          }),
+        );
+        return live_hits;
+      }
+
       let sync_hits = if let Some(extra) = &supplemental_e {
         merge_search_hits(live_hits.clone(), extra(trimmed))
       } else {
         live_hits.clone()
       };
-      let trimmed_owned = trimmed.to_owned();
+      cache_insert(
+        &mut local_cache_e.borrow_mut(),
+        cache_key,
+        LocalSearchCacheEntry {
+          ws_hits: w_hits.clone(),
+          live_hits: live_hits.clone(),
+          merged_local_hits: sync_hits.clone(),
+        },
+      );
       executed_query.set(raw_q);
       selected_idx.set(0);
+      local_searching.set(false);
       ws_hits.set(w_hits);
-      hits.set(sync_hits);
-      dispatch_remote_e(trimmed_owned, seq, live_hits);
+      set_hits_if_changed(hits, hits_rev, sync_hits);
+      live_hits
     })
   };
 
   let schedule_search: Rc<dyn Fn(String)> = {
-    let exec_s = execute_search.clone();
+    let exec_local_s = execute_local_search.clone();
+    let dispatch_remote_s = dispatch_remote_search.clone();
+    let local_cache_s = local_cache.clone();
+    let remote_cache_s = remote_cache.clone();
+    let has_remote = remote_q.is_some();
     let alive_s = alive_q.clone();
     let composing_s = is_composing.clone();
     Rc::new(move |raw_q: String| {
       let next_seq = req_seq.get_untracked().wrapping_add(1);
       req_seq.set(next_seq);
-      if raw_q.trim().is_empty() {
-        exec_s(raw_q, next_seq);
+      let trimmed = raw_q.trim();
+      if trimmed.is_empty() {
+        let _ = exec_local_s(raw_q, next_seq, true);
         return;
       }
       if composing_s.get() {
         return;
       }
-      let exec_t = exec_s.clone();
-      let alive_t = alive_s.clone();
-      let composing_t = composing_s.clone();
-      spawn(async move {
-        timer(Duration::from_millis(SEARCH_DEBOUNCE_MS)).await;
-        if !alive_t.get() || req_seq.get_untracked() != next_seq || composing_t.get() {
-          return;
+      let cache_key = trimmed.to_lowercase();
+      let has_local_cached = local_cache_s.borrow().contains_key(&cache_key);
+      let has_remote_cached = remote_cache_s.borrow().contains_key(&cache_key);
+      if has_local_cached {
+        let live_hits = exec_local_s(raw_q.clone(), next_seq, false);
+        if has_remote {
+          if has_remote_cached {
+            dispatch_remote_s(trimmed.to_owned(), next_seq, live_hits);
+          } else {
+            let dr_t = dispatch_remote_s.clone();
+            let alive_t = alive_s.clone();
+            let composing_t = composing_s.clone();
+            let trimmed_owned = trimmed.to_owned();
+            spawn(async move {
+              timer(Duration::from_millis(REMOTE_SEARCH_DEBOUNCE_MS)).await;
+              if !alive_t.get() || req_seq.get_untracked() != next_seq || composing_t.get() {
+                return;
+              }
+              dr_t(trimmed_owned, next_seq, live_hits);
+            });
+          }
         }
-        exec_t(raw_q, next_seq);
-      });
+        return;
+      }
+
+      // Two-tier debounce: fast local tier (90ms) + gentler cloud tier (180ms).
+      let live_shared: Rc<RefCell<Option<Vec<RichSearchHit>>>> = Rc::new(RefCell::new(None));
+      {
+        let exec_t = exec_local_s.clone();
+        let alive_t = alive_s.clone();
+        let composing_t = composing_s.clone();
+        let raw_local = raw_q.clone();
+        let live_out = live_shared.clone();
+        spawn(async move {
+          timer(Duration::from_millis(LOCAL_SEARCH_DEBOUNCE_MS)).await;
+          if !alive_t.get() || req_seq.get_untracked() != next_seq || composing_t.get() {
+            return;
+          }
+          let live = exec_t(raw_local, next_seq, false);
+          *live_out.borrow_mut() = Some(live);
+        });
+      }
+      if has_remote {
+        let dr_t = dispatch_remote_s.clone();
+        let alive_t = alive_s.clone();
+        let composing_t = composing_s.clone();
+        let trimmed_owned = trimmed.to_owned();
+        spawn(async move {
+          timer(Duration::from_millis(REMOTE_SEARCH_DEBOUNCE_MS)).await;
+          if !alive_t.get() || req_seq.get_untracked() != next_seq || composing_t.get() {
+            return;
+          }
+          let live = live_shared.borrow().clone().unwrap_or_default();
+          dr_t(trimmed_owned, next_seq, live);
+        });
+      }
     })
   };
 
@@ -298,13 +502,13 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
   // Unified activation helper (works for Enter, Ctrl+Enter, and row click)
   let activate_selected: Rc<dyn Fn(bool)> = {
     let p = props.clone();
-    let exec_act = execute_search.clone();
+    let exec_act = execute_local_search.clone();
     Rc::new(move |in_new_tab: bool| {
       let raw = query.get_untracked();
       if raw.trim() != executed_query.get_untracked().trim() {
         let next_seq = req_seq.get_untracked().wrapping_add(1);
         req_seq.set(next_seq);
-        exec_act(raw, next_seq);
+        let _ = exec_act(raw, next_seq, true);
       }
       let cur_ws = ws_hits.get_untracked();
       let cur_hits = hits.get_untracked();
@@ -412,17 +616,35 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                 })
                 .on_key_press(move |k: &str| match k {
                   "ArrowDown" => {
-                    let count = ws_hits.get_untracked().len() + hits.get_untracked().len();
+                    let ws_len = ws_hits.get_untracked().len();
+                    let count = ws_len + hits.get_untracked().len();
                     if let Some(next) = move_selection_wrap(selected_idx.get_untracked(), count, 1)
                     {
                       selected_idx.set(next);
+                      if next >= ws_len {
+                        hit_list_ref.scroll_to_index(
+                          (next - ws_len) as u32,
+                          Percentage(0.5),
+                          px(0.0),
+                          false,
+                        );
+                      }
                     }
                   }
                   "ArrowUp" => {
-                    let count = ws_hits.get_untracked().len() + hits.get_untracked().len();
+                    let ws_len = ws_hits.get_untracked().len();
+                    let count = ws_len + hits.get_untracked().len();
                     if let Some(next) = move_selection_wrap(selected_idx.get_untracked(), count, -1)
                     {
                       selected_idx.set(next);
+                      if next >= ws_len {
+                        hit_list_ref.scroll_to_index(
+                          (next - ws_len) as u32,
+                          Percentage(0.5),
+                          px(0.0),
+                          false,
+                        );
+                      }
                     }
                   }
                   "Escape" => close_key(),
@@ -462,11 +684,12 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                 let raw_q = query.get();
                 let exec_q = executed_query.get();
                 let count = hits.get().len();
+                let searching_local = local_searching.get();
                 let searching = remote_searching.get();
                 let err = remote_error.get();
                 if raw_q.trim().is_empty() {
                   "输入关键词实时检索当前工作区全部文档".to_string()
-                } else if raw_q.trim() != exec_q.trim() {
+                } else if raw_q.trim() != exec_q.trim() || (searching_local && count == 0) {
                   format!("正在搜索与 \"{}\" 相关的结果…", raw_q.trim())
                 } else if searching && count == 0 {
                   format!("正在搜索与 \"{exec_q}\" 相关的云端内容…")
@@ -488,9 +711,12 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
           executed_query,
           ws_hits,
           hits,
+          hits_rev,
+          local_searching,
           remote_searching,
           remote_error,
           selected_idx,
+          hit_list_ref,
           other_workspaces,
           recents,
         ))
@@ -642,321 +868,410 @@ fn render_search_body(
   executed_query: Signal<String>,
   ws_hits: Signal<Vec<SearchWorkspaceChip>>,
   hits: Signal<Vec<RichSearchHit>>,
+  hits_rev: Signal<u64>,
+  local_searching: Signal<bool>,
   remote_searching: Signal<bool>,
   remote_error: Signal<Option<String>>,
   selected_idx: Signal<usize>,
+  hit_list_ref: ElementRef,
   other_workspaces: Vec<SearchWorkspaceChip>,
   recents: Vec<SearchRecentItem>,
 ) -> impl IntoElement {
   let dark_mode = props.dark_mode;
   let reveal_ctl = use_context::<crate::sidebar::SidebarRevealSignal>();
 
-  scroll().flex_1().w_full().p_3().child(dynamic(move || {
-    let raw_q = query.get();
-    let exec_q = executed_query.get();
-    let p = palette(dark_mode.get());
+  let body_mode = computed(move || {
+    let raw_empty = query.with(|q| q.trim().is_empty());
+    if raw_empty {
+      0u8
+    } else if executed_query.with(|q| q.trim().is_empty()) {
+      1u8
+    } else {
+      2u8
+    }
+  });
 
-    if raw_q.trim().is_empty() {
-      let mut empty_view = view().w_full().gap_3();
+  view()
+    .flex_1()
+    .w_full()
+    .min_h(px(0.0))
+    .overflow_hidden()
+    .child(dynamic(move || {
+      match body_mode.get() {
+        0 => {
+          let p = palette(dark_mode.get());
+          let mut empty_view = view().w_full().gap_3();
 
-      // Up to 8 other-workspace quick-switch chips
-      if !other_workspaces.is_empty() {
-        let mut chips = view().flex_row().flex_wrap().gap_2();
-        for w in &other_workspaces {
-          let wid = w.id;
-          let on_ws = props.on_switch_workspace.clone();
-          let on_close = props.on_close.clone();
-          chips = chips.child(
-            button()
-              .test_id(&format!("search-ws-chip-{}", w.id))
-              .accessibility_label(format!("切换到工作区 {}", w.name))
-              .px_3()
-              .py_1()
-              .rounded(px(6.0))
-              .border_1()
-              .border_color(p.border_normal)
-              .bg(p.surface_base)
-              .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-              .on_press(move || {
-                if let Some(cb) = &on_ws {
-                  cb(wid);
-                }
-                on_close();
-              })
-              .child(
-                text(w.name.clone())
-                  .text_size(px(12.5))
-                  .text_color(p.text_primary),
-              ),
-          );
-        }
-        empty_view = empty_view.child(
-          view()
-            .w_full()
-            .gap_2()
-            .child(text("工作区").text_size(px(11.5)).text_color(p.text_faint))
-            .child(chips),
-        );
-      }
+          // Up to 8 other-workspace quick-switch chips
+          if !other_workspaces.is_empty() {
+            let mut chips = view().flex_row().flex_wrap().gap_2();
+            for w in &other_workspaces {
+              let wid = w.id;
+              let on_ws = props.on_switch_workspace.clone();
+              let on_close = props.on_close.clone();
+              chips = chips.child(
+                button()
+                  .test_id(&format!("search-ws-chip-{}", w.id))
+                  .accessibility_label(format!("切换到工作区 {}", w.name))
+                  .px_3()
+                  .py_1()
+                  .rounded(px(6.0))
+                  .border_1()
+                  .border_color(p.border_normal)
+                  .bg(p.surface_base)
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    if let Some(cb) = &on_ws {
+                      cb(wid);
+                    }
+                    on_close();
+                  })
+                  .child(
+                    text(w.name.clone())
+                      .text_size(px(12.5))
+                      .text_color(p.text_primary),
+                  ),
+              );
+            }
+            empty_view = empty_view.child(
+              view()
+                .w_full()
+                .gap_2()
+                .child(text("工作区").text_size(px(11.5)).text_color(p.text_faint))
+                .child(chips),
+            );
+          }
 
-      // Up to 6 recently edited pages
-      if !recents.is_empty() {
-        let mut rec_col = view().w_full().gap_1().child(
-          text("最近编辑")
-            .text_size(px(11.5))
-            .text_color(p.text_faint),
-        );
-        for (i, item) in recents.iter().enumerate() {
-          let doc_id = item.document_id;
-          let title = item.title.clone();
-          let open = props.on_open_doc.clone();
-          let close = props.on_close.clone();
-          rec_col = rec_col.child(
-            button()
-              .test_id(&format!("search-recent-{i}"))
-              .accessibility_label(format!("打开最近编辑 {}", item.title))
-              .w_full()
-              .h(px(36.0))
-              .px_2()
-              .flex_row()
-              .items_center()
-              .justify_between()
-              .gap_2()
-              .rounded(px(6.0))
-              .bg(p.surface_overlay)
-              .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-              .on_press(move || {
-                open(doc_id, title.clone());
-                close();
-              })
-              .child(
-                view()
-                  .flex_1()
+          // Up to 6 recently edited pages
+          if !recents.is_empty() {
+            let mut rec_col = view().w_full().gap_1().child(
+              text("最近编辑")
+                .text_size(px(11.5))
+                .text_color(p.text_faint),
+            );
+            for (i, item) in recents.iter().enumerate() {
+              let doc_id = item.document_id;
+              let title = item.title.clone();
+              let open = props.on_open_doc.clone();
+              let close = props.on_close.clone();
+              rec_col = rec_col.child(
+                button()
+                  .test_id(&format!("search-recent-{i}"))
+                  .accessibility_label(format!("打开最近编辑 {}", item.title))
+                  .w_full()
+                  .h(px(36.0))
+                  .px_2()
                   .flex_row()
                   .items_center()
+                  .justify_between()
                   .gap_2()
-                  .child(mica_icons::file_doc(p.text_muted_hex))
+                  .rounded(px(6.0))
+                  .bg(p.surface_overlay)
+                  .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                  .on_press(move || {
+                    open(doc_id, title.clone());
+                    close();
+                  })
                   .child(
-                    text(item.title.clone())
+                    view()
                       .flex_1()
-                      .text_size(px(13.0))
-                      .text_color(p.text_primary)
-                      .truncate(),
+                      .flex_row()
+                      .items_center()
+                      .gap_2()
+                      .child(mica_icons::file_doc(p.text_muted_hex))
+                      .child(
+                        text(item.title.clone())
+                          .flex_1()
+                          .text_size(px(13.0))
+                          .text_color(p.text_primary)
+                          .truncate(),
+                      ),
+                  )
+                  .child(
+                    text(item.relative_time.clone())
+                      .text_size(px(11.5))
+                      .text_color(p.text_faint),
                   ),
-              )
-              .child(
-                text(item.relative_time.clone())
-                  .text_size(px(11.5))
-                  .text_color(p.text_faint),
+              );
+            }
+            empty_view = empty_view.child(rec_col);
+          } else if other_workspaces.is_empty() {
+            empty_view = empty_view.child(
+              view().py_8().items_center().justify_center().gap_1().child(
+                text("按标题或内容查找页面。")
+                  .text_size(px(13.0))
+                  .text_color(p.text_ghost),
               ),
-          );
-        }
-        empty_view = empty_view.child(rec_col);
-      } else if other_workspaces.is_empty() {
-        empty_view = empty_view.child(
-          view().py_8().items_center().justify_center().gap_1().child(
-            text("按标题或内容查找页面。")
-              .text_size(px(13.0))
-              .text_color(p.text_ghost),
-          ),
-        );
-      }
-      return empty_view;
-    }
-
-    // Active query state: while debouncing a brand-new query with no committed
-    // results yet, show a quiet searching indicator instead of flashing empty recents.
-    let debouncing = raw_q.trim() != exec_q.trim();
-    if debouncing && exec_q.trim().is_empty() {
-      return view()
-        .w_full()
-        .py_8()
-        .items_center()
-        .justify_center()
-        .child(
-          text(format!("正在搜索“{}”…", raw_q.trim()))
-            .text_size(px(13.0))
-            .text_color(p.text_ghost),
-        );
-    }
-    let q = exec_q;
-    let current_ws_hits = ws_hits.get();
-    let current_hits = hits.get();
-    let total = current_ws_hits.len() + current_hits.len();
-    let active_idx = selected_idx.get().min(total.saturating_sub(1));
-    let transparent = rgba(0x0000_0000);
-    let mut list = view().w_full().gap_1();
-
-    // 1. Synchronous workspace matches above page/folder hits
-    if !current_ws_hits.is_empty() {
-      list = list.child(
-        view()
-          .px_1()
-          .pb_1()
-          .child(text("工作区").text_size(px(11.5)).text_color(p.text_faint)),
-      );
-      for (wi, ws) in current_ws_hits.iter().enumerate() {
-        let is_selected = wi == active_idx;
-        let wid = ws.id;
-        let on_ws = props.on_switch_workspace.clone();
-        let on_close = props.on_close.clone();
-        list = list.child(
-          button()
-            .test_id(&format!("search-ws-hit-{wi}"))
-            .accessibility_label(format!("切换到工作区 {}", ws.name))
+            );
+          }
+          scroll()
+            .flex_1()
             .w_full()
-            .h(px(36.0))
-            .px_2()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .rounded(px(6.0))
-            .bg(if is_selected {
-              p.surface_hover
-            } else {
-              p.surface_overlay
-            })
-            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-            .on_press(move || {
-              selected_idx.set(wi);
-              if let Some(cb) = &on_ws {
-                cb(wid);
-              }
-              on_close();
-            })
-            .child(
-              view()
-                .flex_1()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(mica_icons::folder(p.text_muted_hex))
-                .child(
-                  text(ws.name.clone())
-                    .flex_1()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_primary)
-                    .truncate(),
-                ),
-            )
-            .child(text("切换").text_size(px(11.5)).text_color(p.text_faint)),
-        );
-      }
-    }
-
-    // 2. Page + Folder hits (fixed 82px 3-line rows)
-    if current_hits.is_empty() && current_ws_hits.is_empty() {
-      let empty_msg = if remote_searching.get() {
-        format!("正在云端搜索“{}”…", q.trim())
-      } else if remote_error.get().is_some() {
-        format!(
-          "云端搜索暂不可用，本地缓存中未找到与“{}”匹配的内容。",
-          q.trim()
-        )
-      } else {
-        format!("没有找到与“{}”匹配的内容。", q.trim())
-      };
-      return list.child(
-        view()
+            .p_3()
+            .child(empty_view)
+            .into_element()
+        }
+        1 => view()
+          .flex_1()
+          .w_full()
           .py_8()
           .items_center()
           .justify_center()
-          .gap_1()
-          .child(text(empty_msg).text_size(px(13.0)).text_color(p.text_ghost)),
-      );
-    }
-
-    let ws_offset = current_ws_hits.len();
-    for (i, hit) in current_hits.into_iter().enumerate() {
-      let combined_idx = ws_offset + i;
-      let is_selected = combined_idx == active_idx;
-      let props_click = props.clone();
-      let hit_click = hit.clone();
-      let row_bg = if is_selected {
-        p.surface_hover
-      } else {
-        p.surface_overlay
-      };
-      let accent_bar_bg = if is_selected { p.accent } else { transparent };
-      let icon_hex = if is_selected {
-        p.accent_hex
-      } else {
-        p.text_faint_hex
-      };
-      let path_str = hit.ancestor_path.join(" / ");
-      let line3 = render_match_line(&hit, &q, dark_mode);
-
-      list = list.child(
-        button()
-          .test_id(&format!("search-hit-{i}"))
-          .accessibility_label(format!("打开搜索结果 {}", hit.title))
-          .w_full()
-          .h(px(SEARCH_ROW_HEIGHT))
-          .px_2()
-          .py_2()
-          .rounded(px(8.0))
-          .bg(row_bg)
-          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-          .on_press(move || {
-            selected_idx.set(combined_idx);
-            activate_hit(&props_click, &hit_click, false, reveal_ctl);
-          })
           .child(
-            view()
-              .w_full()
-              .h_full()
-              .flex_row()
-              .items_center()
-              .gap_2()
-              .child(
+            text(move || format!("正在搜索“{}”…", query.get().trim()))
+              .text_size(px(13.0))
+              .text_color(move || palette(dark_mode.get()).text_ghost),
+          )
+          .into_element(),
+        _ => {
+          let props_ws = props.clone();
+          let props_list = props.clone();
+          let transparent = rgba(0x0000_0000);
+          view()
+            .flex_1()
+            .w_full()
+            .min_h(px(0.0))
+            .px_3()
+            .py_2()
+            .gap_1()
+            // 1. Synchronous workspace matches (max 5 rows; fine-grained selected_idx bg)
+            .child(when(
+              move || !ws_hits.with(Vec::is_empty),
+              move || {
+                let props_w = props_ws.clone();
                 view()
-                  .w(px(3.0))
-                  .h(px(44.0))
-                  .rounded(px(2.0))
-                  .bg(accent_bar_bg),
-              )
-              .child(if hit.is_folder {
-                mica_icons::folder(icon_hex)
-              } else {
-                mica_icons::file_doc(icon_hex)
-              })
-              .child(
+                  .w_full()
+                  .flex_shrink_0()
+                  .gap_1()
+                  .child(dynamic(move || {
+                    let p = palette(dark_mode.get());
+                    let current_ws = ws_hits.get();
+                    let mut col = view().w_full().gap_1().child(
+                      view()
+                        .px_1()
+                        .pb_1()
+                        .child(text("工作区").text_size(px(11.5)).text_color(p.text_faint)),
+                    );
+                    for (wi, ws) in current_ws.iter().enumerate() {
+                      let wid = ws.id;
+                      let on_ws = props_w.on_switch_workspace.clone();
+                      let on_close = props_w.on_close.clone();
+                      col = col.child(
+                        button()
+                          .test_id(&format!("search-ws-hit-{wi}"))
+                          .accessibility_label(format!("切换到工作区 {}", ws.name))
+                          .w_full()
+                          .h(px(36.0))
+                          .px_2()
+                          .flex_row()
+                          .items_center()
+                          .justify_between()
+                          .gap_2()
+                          .rounded(px(6.0))
+                          .bg(move || {
+                            let pal = palette(dark_mode.get());
+                            if selected_idx.get() == wi {
+                              pal.surface_hover
+                            } else {
+                              pal.surface_overlay
+                            }
+                          })
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || {
+                            selected_idx.set(wi);
+                            if let Some(cb) = &on_ws {
+                              cb(wid);
+                            }
+                            on_close();
+                          })
+                          .child(
+                            view()
+                              .flex_1()
+                              .flex_row()
+                              .items_center()
+                              .gap_2()
+                              .child(mica_icons::folder(p.text_muted_hex))
+                              .child(
+                                text(ws.name.clone())
+                                  .flex_1()
+                                  .text_size(px(13.0))
+                                  .font_weight(FontWeight::MEDIUM)
+                                  .text_color(p.text_primary)
+                                  .truncate(),
+                              ),
+                          )
+                          .child(text("切换").text_size(px(11.5)).text_color(p.text_faint)),
+                      );
+                    }
+                    col
+                  }))
+              },
+            ))
+            // 2. Empty / loading message when both workspace and page hits are empty
+            .child(when(
+              move || ws_hits.with(Vec::is_empty) && hits.with(Vec::is_empty),
+              move || {
                 view()
                   .flex_1()
+                  .w_full()
+                  .py_8()
+                  .items_center()
                   .justify_center()
                   .gap_1()
                   .child(
-                    // Line 1: Title
-                    text(hit.title)
-                      .text_size(px(13.5))
-                      .font_weight(FontWeight::MEDIUM)
-                      .text_color(p.text_primary)
-                      .truncate(),
-                  )
-                  .child(
-                    // Line 2: Full ancestor path (Workspace / Folder A / Folder B)
-                    text(if path_str.is_empty() {
-                      "工作区根目录".to_string()
-                    } else {
-                      path_str
+                    text(move || {
+                      let q = executed_query.get();
+                      if local_searching.get() {
+                        format!("正在搜索“{}”…", q.trim())
+                      } else if remote_searching.get() {
+                        format!("正在云端搜索“{}”…", q.trim())
+                      } else if remote_error.get().is_some() {
+                        format!(
+                          "云端搜索暂不可用，本地缓存中未找到与“{}”匹配的内容。",
+                          q.trim()
+                        )
+                      } else {
+                        format!("没有找到与“{}”匹配的内容。", q.trim())
+                      }
                     })
-                    .text_size(px(11.0))
-                    .text_color(p.text_faint)
-                    .truncate(),
+                    .text_size(px(13.0))
+                    .text_color(move || palette(dark_mode.get()).text_ghost),
                   )
-                  .child(
-                    // Line 3: Highlighted snippet / folder match / title match
-                    line3,
-                  ),
-              ),
-          ),
-      );
-    }
+              },
+            ))
+            // 3. Virtualized page & folder hit list (mounts only ~5 visible rows,
+            //    and `selected_idx` updates only the 2 affected rows in place!)
+            .child(when(
+              move || !hits.with(Vec::is_empty),
+              move || {
+                let props_row = props_list.clone();
+                list(
+                  move || hits.with(Vec::len),
+                  move |at: Position| {
+                    let idx = at.index();
+                    let Some(hit) = hits.with_untracked(|items| items.get(idx).cloned()) else {
+                      return view().h(px(SEARCH_ROW_HEIGHT)).into_element();
+                    };
+                    let q = executed_query.get_untracked();
+                    let p = palette(dark_mode.get_untracked());
+                    let props_click = props_row.clone();
+                    let hit_click = hit.clone();
+                    let path_str = hit.ancestor_path.join(" / ");
+                    let line3 = render_match_line(&hit, &q, dark_mode);
+                    let is_folder = hit.is_folder;
 
-    list
-  }))
+                    view()
+                      .w_full()
+                      .pb(px(4.0))
+                      .child(
+                        button()
+                          .test_id(&format!("search-hit-{idx}"))
+                          .accessibility_label(format!("打开搜索结果 {}", hit.title))
+                          .w_full()
+                          .h(px(SEARCH_ROW_HEIGHT))
+                          .px_2()
+                          .py_2()
+                          .rounded(px(8.0))
+                          .bg(move || {
+                            let pal = palette(dark_mode.get());
+                            let cidx = ws_hits.with(Vec::len) + idx;
+                            if selected_idx.get() == cidx {
+                              pal.surface_hover
+                            } else {
+                              pal.surface_overlay
+                            }
+                          })
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || {
+                            let cidx = ws_hits.with_untracked(Vec::len) + idx;
+                            selected_idx.set(cidx);
+                            activate_hit(&props_click, &hit_click, false, reveal_ctl);
+                          })
+                          .child(
+                            view()
+                              .w_full()
+                              .h_full()
+                              .flex_row()
+                              .items_center()
+                              .gap_2()
+                              .child(view().w(px(3.0)).h(px(44.0)).rounded(px(2.0)).bg(move || {
+                                let cidx = ws_hits.with(Vec::len) + idx;
+                                if selected_idx.get() == cidx {
+                                  palette(dark_mode.get()).accent
+                                } else {
+                                  transparent
+                                }
+                              }))
+                              .child(dynamic(move || {
+                                let pal = palette(dark_mode.get());
+                                let cidx = ws_hits.with(Vec::len) + idx;
+                                let hex = if selected_idx.get() == cidx {
+                                  pal.accent_hex
+                                } else {
+                                  pal.text_faint_hex
+                                };
+                                if is_folder {
+                                  mica_icons::folder(hex).into_element()
+                                } else {
+                                  mica_icons::file_doc(hex).into_element()
+                                }
+                              }))
+                              .child(
+                                view()
+                                  .flex_1()
+                                  .justify_center()
+                                  .gap_1()
+                                  .child(
+                                    // Line 1: Title
+                                    text(hit.title)
+                                      .text_size(px(13.5))
+                                      .font_weight(FontWeight::MEDIUM)
+                                      .text_color(p.text_primary)
+                                      .truncate(),
+                                  )
+                                  .child(
+                                    // Line 2: Full ancestor path (Workspace / Folder A / Folder B)
+                                    text(if path_str.is_empty() {
+                                      "工作区根目录".to_string()
+                                    } else {
+                                      path_str
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(p.text_faint)
+                                    .truncate(),
+                                  )
+                                  .child(
+                                    // Line 3: Highlighted snippet / folder match / title match
+                                    line3,
+                                  ),
+                              ),
+                          ),
+                      )
+                      .into_element()
+                  },
+                )
+                .element_ref(&hit_list_ref)
+                .flex_1()
+                .w_full()
+                .min_h(px(0.0))
+                .estimated_item_size(px(SEARCH_ROW_HEIGHT + 4.0))
+                .keys(move || {
+                  let rev = hits_rev.get();
+                  let dark = dark_mode.get() as u8;
+                  hits.with(|items| {
+                    items
+                      .iter()
+                      .enumerate()
+                      .map(|(i, h)| format!("{rev}:{dark}:{i}:{}", h.view_id))
+                      .collect::<Vec<_>>()
+                  })
+                })
+              },
+            ))
+            .into_element()
+        }
+      }
+    }))
 }
 
 fn render_match_line(hit: &RichSearchHit, query: &str, dark_mode: Signal<bool>) -> View {

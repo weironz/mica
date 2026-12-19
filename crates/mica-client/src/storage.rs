@@ -2025,6 +2025,80 @@ impl VaultStore {
     }
   }
 
+  /// Refresh any stale SQLite search projections under `origin` so the first
+  /// search query after edits does not stall decoding yrs snapshots.
+  pub fn warm_origin_projections(&self, origin: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      if let Ok(store) = self.lock_store() {
+        let _ = store.warm_origin_projections(origin);
+      }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      let _ = origin;
+    }
+  }
+
+  /// Run [`Self::warm_origin_projections`] on a background OS thread (native)
+  /// so opening the search modal never blocks the UI thread.
+  pub async fn warm_origin_projections_async(&self, origin: String) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let vault = self.clone();
+      let (tx, rx) = futures_channel::oneshot::channel();
+      if std::thread::Builder::new()
+        .name("mica-search-warm".into())
+        .spawn(move || {
+          vault.warm_origin_projections(&origin);
+          let _ = tx.send(());
+        })
+        .is_ok()
+      {
+        let _ = rx.await;
+      }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      let _ = origin;
+    }
+  }
+
+  /// Run [`Self::search_origin`] on a background OS thread (native) so SQLite
+  /// full-text scans never block the UI thread; executes directly in-memory on
+  /// `wasm32`.
+  pub async fn search_origin_async(
+    &self,
+    origin: String,
+    prefer_workspace: Option<Uuid>,
+    query: String,
+    limit: usize,
+  ) -> Vec<VaultSearchHit> {
+    if query.trim().is_empty() || limit == 0 {
+      return Vec::new();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let vault = self.clone();
+      let orig_bg = origin.clone();
+      let query_bg = query.clone();
+      let (tx, rx) = futures_channel::oneshot::channel();
+      match std::thread::Builder::new()
+        .name("mica-local-search".into())
+        .spawn(move || {
+          let hits = vault.search_origin(&orig_bg, prefer_workspace, &query_bg, limit);
+          let _ = tx.send(hits);
+        }) {
+        Ok(_) => rx.await.unwrap_or_default(),
+        Err(_) => self.search_origin(&origin, prefer_workspace, &query, limit),
+      }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      self.search_origin(&origin, prefer_workspace, &query, limit)
+    }
+  }
+
   /// Persist whiteboard JSON inside a dedicated [`MicaDoc`] (single `"board"`
   /// block) under a namespaced key so it survives restarts cleanly.
   pub fn save_board_json(&self, origin: &str, board_id: &str, json: &str) -> Result<(), String> {

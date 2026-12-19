@@ -684,6 +684,7 @@ fn regression_search_modal_discards_stale_out_of_order_remote_results() {
           on_reveal_folder_in_workspace: None,
           on_switch_workspace: None,
           supplemental_local_search: None,
+          async_local_search: None,
           remote_search: Some(remote),
           on_close: Rc::new(|| {}),
         })))
@@ -826,6 +827,7 @@ fn regression_search_typing_word_coalesces_into_single_debounced_query() {
           on_reveal_folder_in_workspace: None,
           on_switch_workspace: None,
           supplemental_local_search: Some(supplemental),
+          async_local_search: None,
           remote_search: Some(remote),
           on_close: Rc::new(|| {}),
         })))
@@ -856,5 +858,23 @@ fn regression_search_typing_word_coalesces_into_single_debounced_query() {
     ran_remote,
     vec!["netbird".to_string()],
     "remote search must coalesce rapid typing instead of running per-letter"
+  );
+
+  // Clearing and re-typing the same query inside the open search modal must hit
+  // the in-modal cache immediately without firing duplicate local or remote queries.
+  app.clear("id:search-query-input").unwrap();
+  app.wait_for("按标题或内容查找页面。").unwrap();
+  app.type_text("id:search-query-input", "netbird").unwrap();
+  app.wait_for("Hit-netbird").unwrap();
+  app.wait_for("找到 1 条与 \"netbird\" 相关的结果").unwrap();
+  assert_eq!(
+    LOCAL_QUERIES.get().unwrap().lock().unwrap().len(),
+    1,
+    "re-typing a cached query in the same modal must not re-run local search"
+  );
+  assert_eq!(
+    REMOTE_QUERIES.get().unwrap().lock().unwrap().len(),
+    1,
+    "re-typing a cached query in the same modal must not re-run remote search"
   );
 }

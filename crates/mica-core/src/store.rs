@@ -1140,6 +1140,13 @@ impl LocalStore {
     Ok(hits)
   }
 
+  /// Re-index any stale `content_text` / `link_targets` projections under
+  /// `origin` ahead of time (e.g. asynchronously when opening the search modal)
+  /// so the first keystroke query does not pay yrs decode latency.
+  pub fn warm_origin_projections(&self, origin: &str) -> Result<(), StoreError> {
+    self.refresh_origin_projections(origin)
+  }
+
   /// Full-text search across ALL workspaces under `origin` (`"local"` or a
   /// cloud cache origin), preferring hits from `prefer_workspace` inside each
   /// relevance tier.
