@@ -735,3 +735,126 @@ fn regression_search_modal_discards_stale_out_of_order_remote_results() {
     app.screen().texts()
   );
 }
+
+#[test]
+fn regression_search_typing_word_coalesces_into_single_debounced_query() {
+  use mica_client::PageTreeModel;
+  use mica_rust::search_view::{RichSearchHit, SearchViewProps, search_modal_view_with_props};
+  use nsh_core::{element::Scope, prelude::*};
+  use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    sync::{Mutex, OnceLock},
+  };
+  use uuid::Uuid;
+
+  static LOCAL_QUERIES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+  static REMOTE_QUERIES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+  LOCAL_QUERIES
+    .get_or_init(|| Mutex::new(Vec::new()))
+    .lock()
+    .unwrap()
+    .clear();
+  REMOTE_QUERIES
+    .get_or_init(|| Mutex::new(Vec::new()))
+    .lock()
+    .unwrap()
+    .clear();
+
+  struct CoalesceSearchHost;
+  impl Component for CoalesceSearchHost {
+    type Props = ();
+    type Event = NoEvent;
+
+    fn view(_: (), _: Scope<Self::Event>) -> impl IntoElement {
+      let dark_mode = signal(false);
+      let tree = Rc::new(RefCell::new(PageTreeModel::new(Vec::new())));
+      let docs = Rc::new(RefCell::new(HashMap::new()));
+      let supplemental: mica_rust::search_view::SupplementalLocalSearchFn = Rc::new(|q| {
+        LOCAL_QUERIES
+          .get_or_init(|| Mutex::new(Vec::new()))
+          .lock()
+          .unwrap()
+          .push(q.to_owned());
+        let vid = Uuid::new_v4();
+        vec![RichSearchHit {
+          view_id: vid,
+          document_id: vid,
+          workspace_id: None,
+          title: format!("Hit-{q}"),
+          is_folder: false,
+          title_match: true,
+          snippet: String::new(),
+          ancestor_path: vec!["notes".into()],
+        }]
+      });
+      let remote: mica_rust::search_view::RemoteSearchFn = Rc::new(|q, cb| {
+        REMOTE_QUERIES
+          .get_or_init(|| Mutex::new(Vec::new()))
+          .lock()
+          .unwrap()
+          .push(q.clone());
+        let vid = Uuid::new_v4();
+        cb(Ok(vec![RichSearchHit {
+          view_id: vid,
+          document_id: vid,
+          workspace_id: None,
+          title: format!("Hit-{q}"),
+          is_folder: false,
+          title_match: true,
+          snippet: String::new(),
+          ancestor_path: vec!["notes".into()],
+        }]));
+      });
+      view()
+        .w_full()
+        .h_full()
+        .child(search_modal_view_with_props(Rc::new(SearchViewProps {
+          tree,
+          docs,
+          dark_mode,
+          current_workspace_id: None,
+          current_workspace_name: Some("notes".into()),
+          workspaces: Vec::new(),
+          recents: Vec::new(),
+          initial_query: None,
+          on_open_doc: Rc::new(|_, _| {}),
+          on_open_doc_new_tab: None,
+          on_open_doc_in_workspace: None,
+          on_reveal_folder: None,
+          on_reveal_folder_in_workspace: None,
+          on_switch_workspace: None,
+          supplemental_local_search: Some(supplemental),
+          remote_search: Some(remote),
+          on_close: Rc::new(|| {}),
+        })))
+    }
+  }
+
+  let mut config = EngineConfig::new(windowed_root::<CoalesceSearchHost>());
+  config.viewport = size(px(900.0), px(640.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:search-query-input").unwrap();
+
+  // Type a full word (`netbird`) char-by-char as a real user does; intermediate
+  // prefixes (`n`, `ne`, `net`, `netb`, `netbi`, `netbir`) must coalesce instead
+  // of firing 7 separate searches one letter at a time.
+  app.type_text("id:search-query-input", "netbird").unwrap();
+  app.wait_for("Hit-netbird").unwrap();
+  app.wait_for("找到 1 条与 \"netbird\" 相关的结果").unwrap();
+
+  let ran_local = LOCAL_QUERIES.get().unwrap().lock().unwrap().clone();
+  let ran_remote = REMOTE_QUERIES.get().unwrap().lock().unwrap().clone();
+  assert_eq!(
+    ran_local,
+    vec!["netbird".to_string()],
+    "local search must coalesce rapid typing instead of running per-letter"
+  );
+  assert_eq!(
+    ran_remote,
+    vec!["netbird".to_string()],
+    "remote search must coalesce rapid typing instead of running per-letter"
+  );
+}

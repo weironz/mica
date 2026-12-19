@@ -506,6 +506,8 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           let vault_p = vault_s.clone();
           let orig_p = cur_origin.clone();
           let ws_names_p = ws_name_by_id.clone();
+          let other_trees_cache: RefCell<HashMap<Uuid, PageTreeModel>> =
+            RefCell::new(HashMap::new());
           Rc::new(
             move |hit_ws_id: Uuid, view_id: Uuid, parent_view_id: Option<Uuid>| -> Vec<String> {
               let mut segs = Vec::new();
@@ -532,20 +534,20 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
                 }
                 return segs;
               }
-              let cached_views = vault_p.list_workspace_views(&orig_p, hit_ws_id);
-              if !cached_views.is_empty() {
-                let other_tree = PageTreeModel::new(cached_views);
-                let crumbs = other_tree.breadcrumbs(view_id);
-                if !crumbs.is_empty() {
-                  for crumb in crumbs {
-                    if crumb.id != view_id {
-                      segs.push(crumb.name.clone());
-                    }
-                  }
-                } else if let Some(pid) = parent_view_id {
-                  for crumb in other_tree.breadcrumbs(pid) {
+              let mut cache = other_trees_cache.borrow_mut();
+              let other_tree = cache.entry(hit_ws_id).or_insert_with(|| {
+                PageTreeModel::new(vault_p.list_workspace_views(&orig_p, hit_ws_id))
+              });
+              let crumbs = other_tree.breadcrumbs(view_id);
+              if !crumbs.is_empty() {
+                for crumb in crumbs {
+                  if crumb.id != view_id {
                     segs.push(crumb.name.clone());
                   }
+                }
+              } else if let Some(pid) = parent_view_id {
+                for crumb in other_tree.breadcrumbs(pid) {
+                  segs.push(crumb.name.clone());
                 }
               }
               segs
