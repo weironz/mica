@@ -2882,6 +2882,63 @@ mod tests {
   }
 
   #[test]
+  fn gemini_web_cf_html_embedded_document_preserves_div_paragraph_breaks() {
+    with_runtime(|| {
+      let bridge = MicaDocumentBridge::from_markdown("");
+      // Mirrors Gemini web Copy button CF_HTML: Chrome wraps Gemini's own
+      // `<html><head></head><body><div class="markdown"><div dir="ltr">...</div><br>...`
+      // inside `<!--StartFragment-->...<!--EndFragment-->` with no `<p>` tags.
+      let frag = concat!(
+        "<html><head></head><body>",
+        "<div class=\"markdown markdown-main-panel\" dir=\"ltr\">",
+        "<div dir=\"ltr\"><span class=\"citation-21\">第一段集齐了</span>",
+        "<b><span class=\"citation-21\">网络与GPU</span></b>",
+        "<span class=\"citation-21\">闭环。</span></div><br>",
+        "<div dir=\"ltr\">第二段使用 <code>nccl-tests</code> 定位瓶颈。</div><br>",
+        "<div dir=\"ltr\"><b>第三段结论</b></div>",
+        "</div></body></html>"
+      );
+      let prefix = "<html><body><!--StartFragment-->";
+      let suffix = "<!--EndFragment--></body></html>";
+      let body_html = format!("{prefix}{frag}{suffix}");
+      let header_stub = format!(
+        "Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{:010}\r\nStartFragment:{:010}\r\nEndFragment:{:010}\r\n",
+        0, 0, 0, 0
+      );
+      let start_html = header_stub.len();
+      let end_html = start_html + body_html.len();
+      let start_frag = start_html + prefix.len();
+      let end_frag = start_frag + frag.len();
+      let cf_html = format!(
+        "Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\nStartFragment:{start_frag:010}\r\nEndFragment:{end_frag:010}\r\n{body_html}"
+      );
+      let plain =
+        "第一段集齐了**网络与GPU**闭环。\n\n第二段使用 `nccl-tests` 定位瓶颈。\n\n**第三段结论**";
+
+      assert!(bridge.paste_clipboard(plain, &cf_html, false));
+      let blocks = bridge.with_blocks(|bs| bs.to_vec());
+      let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+      assert_eq!(
+        texts,
+        vec![
+          "第一段集齐了网络与GPU闭环。",
+          "第二段使用 nccl-tests 定位瓶颈。",
+          "第三段结论",
+        ],
+        "Gemini CF_HTML div paragraphs must not collapse into a single paragraph: {blocks:?}"
+      );
+      assert!(
+        block_marks(&blocks[0]).iter().any(|m| m.kind == "bold"),
+        "expected bold mark in first paragraph"
+      );
+      assert!(
+        block_marks(&blocks[1]).iter().any(|m| m.kind == "code"),
+        "expected inline code mark in second paragraph"
+      );
+    });
+  }
+
+  #[test]
   fn incremental_word_count_outline_and_offthread_export_match_full_recompute() {
     with_runtime(|| {
       let bridge =

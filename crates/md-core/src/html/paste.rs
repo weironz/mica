@@ -400,10 +400,42 @@ const INLINE_TAGS: &[&str] = &[
   "ins", "big", "tt",
 ];
 
+/// Structural block elements that must break out of an inline wrapper or
+/// generic/custom container rather than being flattened into a single line by
+/// [`Converter::inline`].
+const STRUCTURAL_BLOCKS: &[&str] = &[
+  "table",
+  "ul",
+  "ol",
+  "pre",
+  "blockquote",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "p",
+  "div",
+  "section",
+  "article",
+  "main",
+  "header",
+  "footer",
+  "aside",
+  "nav",
+  "figure",
+  "hr",
+  "dl",
+];
+
 fn is_inline_node(n: &HtmlNode) -> bool {
   match n {
     HtmlNode::Text { .. } => true,
-    HtmlNode::Element { e, .. } => INLINE_TAGS.contains(&e.as_str()),
+    HtmlNode::Element { e, .. } => {
+      INLINE_TAGS.contains(&e.as_str())
+        && (rendered_math_source(n).is_some() || n.find_descendant(STRUCTURAL_BLOCKS).is_none())
+    }
     HtmlNode::Other => false,
   }
 }
@@ -833,25 +865,12 @@ impl Converter {
           writeln(out, "");
         }
       }
-      "div" | "section" | "article" | "main" | "header" | "footer" | "aside" | "nav" | "figure"
-      | "picture" | "span" => self.emit_children(node.nodes(), out),
+      "html" | "body" | "div" | "section" | "article" | "main" | "header" | "footer" | "aside"
+      | "nav" | "figure" | "picture" | "span" => self.emit_children(node.nodes(), out),
       _ => {
-        const BLOCKS: &[&str] = &[
-          "table",
-          "ul",
-          "ol",
-          "pre",
-          "blockquote",
-          "h1",
-          "h2",
-          "h3",
-          "h4",
-          "h5",
-          "h6",
-          "p",
-          "img",
-        ];
-        if node.find_descendant(BLOCKS).is_some() {
+        if node.find_descendant(STRUCTURAL_BLOCKS).is_some()
+          || node.find_descendant(&["img"]).is_some()
+        {
           self.emit_children(node.nodes(), out);
           return;
         }
@@ -1457,5 +1476,81 @@ mod tests {
       Some("python")
     );
     assert_eq!(blocks[4].data.get("li").and_then(|v| v.as_u64()), Some(1));
+  }
+
+  #[test]
+  fn embedded_html_body_div_paragraphs_and_inline_block_wrappers_keep_breaks() {
+    // Mirrors Gemini web clipboard `text/html`: a full `<html><head></head><body>`
+    // document inside `CF_HTML` whose paragraphs are `<div dir="ltr">` + `<br>`
+    // with no `<p>` / heading / list / pre descendants.
+    let el = |tag: &str, children: Vec<HtmlNode>| HtmlNode::Element {
+      e: tag.into(),
+      a: BTreeMap::new(),
+      c: children,
+    };
+    let txt = |t: &str| HtmlNode::Text { t: t.into() };
+
+    let gemini_body = el(
+      "body",
+      vec![el(
+        "html",
+        vec![el(
+          "body",
+          vec![el(
+            "div",
+            vec![
+              el(
+                "div",
+                vec![
+                  el("span", vec![txt("第一段含")]),
+                  el("b", vec![el("span", vec![txt("加粗")])]),
+                  el("span", vec![txt("内容。")]),
+                ],
+              ),
+              el("br", vec![]),
+              el(
+                "div",
+                vec![
+                  txt("第二段含 "),
+                  el("code", vec![txt("nccl-tests")]),
+                  txt(" 诊断。"),
+                ],
+              ),
+              el("br", vec![]),
+              el("div", vec![el("b", vec![txt("第三段标题句")])]),
+            ],
+          )],
+        )],
+      )],
+    );
+    let md = html_to_markdown(&gemini_body);
+    assert_eq!(
+      md,
+      "第一段含**加粗**内容。\n\n第二段含 `nccl-tests` 诊断。\n\n**第三段标题句**"
+    );
+
+    // Custom Angular/web component or `<span>` wrapping `<div>` / `<hr>` must
+    // also recurse rather than flattening everything into one inline paragraph.
+    let wrapped = el(
+      "body",
+      vec![
+        el(
+          "response-element",
+          vec![
+            el("div", vec![txt("块一")]),
+            el("hr", vec![]),
+            el("div", vec![txt("块二")]),
+          ],
+        ),
+        el(
+          "span",
+          vec![el("p", vec![txt("段甲")]), el("p", vec![txt("段乙")])],
+        ),
+      ],
+    );
+    assert_eq!(
+      html_to_markdown(&wrapped),
+      "块一\n\n---\n\n块二\n\n段甲\n\n段乙"
+    );
   }
 }

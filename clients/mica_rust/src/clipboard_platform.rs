@@ -67,9 +67,10 @@ mod windows_clipboard_lock {
 /// down to the selected HTML fragment. Returns `None` on non-Windows platforms
 /// or when no valid `CF_HTML` payload is on the clipboard.
 #[cfg(target_os = "windows")]
-/// Reads the Windows `CF_HTML` fragment only when the OS clipboard matches the
-/// incoming `PasteEvent`'s plain text (or when `expected_text` is empty), so
-/// synthetic/headless paste events are never hijacked by unrelated host HTML.
+/// Reads the Windows `CF_HTML` fragment only when the OS clipboard's
+/// `CF_UNICODETEXT` matches the incoming `PasteEvent`'s plain text (including
+/// both being empty/absent), so synthetic/headless image-only paste events are
+/// never hijacked by unrelated host HTML on the developer's clipboard.
 pub fn read_windows_cf_html(expected_text: &str) -> Option<String> {
   use std::ffi::c_void;
 
@@ -101,15 +102,13 @@ pub fn read_windows_cf_html(expected_text: &str) -> Option<String> {
     }
     let _session = windows_clipboard_lock::WindowsClipboardSession::open()?;
 
-    let text_matches = if expected_text.is_empty() {
-      true
-    } else {
+    let os_text = {
       let handle = GetClipboardData(CF_UNICODETEXT);
       if handle.is_null() {
-        false
+        None
       } else {
         let ptr = GlobalLock(handle) as *const u8;
-        let os_text = if ptr.is_null() {
+        if ptr.is_null() {
           None
         } else {
           let size = GlobalSize(handle);
@@ -123,9 +122,13 @@ pub fn read_windows_cf_html(expected_text: &str) -> Option<String> {
             .collect();
           let _ = GlobalUnlock(handle);
           Some(String::from_utf16_lossy(&u16s))
-        };
-        os_text.is_some_and(|t| t.replace("\r\n", "\n") == expected_text.replace("\r\n", "\n"))
+        }
       }
+    };
+    let text_matches = if expected_text.is_empty() {
+      os_text.as_deref().is_none_or(str::is_empty)
+    } else {
+      os_text.is_some_and(|t| t.replace("\r\n", "\n") == expected_text.replace("\r\n", "\n"))
     };
 
     let raw_bytes: Option<Vec<u8>> = if !text_matches {
