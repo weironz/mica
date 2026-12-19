@@ -740,10 +740,17 @@ impl DocSyncController {
             {
               self.bridge.replay_pending_markdown(&pending_md);
             }
-            self
-              .docs_store
-              .borrow_mut()
-              .insert(did, self.bridge.export_markdown());
+            let md = self.bridge.export_markdown();
+            if let Some(orig) = self
+              .inner
+              .borrow()
+              .target
+              .as_ref()
+              .map(|t| t.cache_origin.clone())
+            {
+              cloud_sync::remember_cloud_markdown(&orig, did, &md);
+            }
+            self.docs_store.borrow_mut().insert(did, md);
             self.update_badge(
               self.sync_phase.get_untracked(),
               self.presence_users.get_untracked().len(),
@@ -798,10 +805,17 @@ impl DocSyncController {
             && self.bridge.apply_remote_update(&diff).is_ok()
             && let Some(did) = doc_id
           {
-            self
-              .docs_store
-              .borrow_mut()
-              .insert(did, self.bridge.export_markdown());
+            let md = self.bridge.export_markdown();
+            if let Some(orig) = self
+              .inner
+              .borrow()
+              .target
+              .as_ref()
+              .map(|t| t.cache_origin.clone())
+            {
+              cloud_sync::remember_cloud_markdown(&orig, did, &md);
+            }
+            self.docs_store.borrow_mut().insert(did, md);
           }
         }
         SyncEffect::SyncPhaseChanged(phase) => {
@@ -1270,11 +1284,46 @@ impl DocSyncController {
         {
           return;
         }
-        if let Err(err) = res
-          && cloud_sync::is_session_expired_error(&err)
-          && let Some(cb) = ctrl.on_session_expired.borrow().clone()
-        {
-          cb(server_url);
+        match res {
+          Ok(_) => {
+            // Reconnect immediately with the freshly rotated Bearer token
+            // instead of stalling on the exponential reconnect backoff timer.
+            let reconnect_action = {
+              let mut inner = ctrl.inner.borrow_mut();
+              if inner.session_gen != sgen {
+                None
+              } else if inner.e2ee_engine.is_some() {
+                inner.e2ee_reconnect_attempt = 0;
+                let next_epoch = inner.ws_epoch.wrapping_add(1).max(1);
+                Some((true, next_epoch))
+              } else if inner.engine.is_some() {
+                let entry = inner.timer_gens.entry(TimerKind::Reconnect).or_insert(0);
+                *entry = entry.wrapping_add(1);
+                Some((false, inner.ws_epoch))
+              } else {
+                None
+              }
+            };
+            match reconnect_action {
+              Some((true, next_epoch)) => ctrl.open_socket(sgen, next_epoch),
+              Some((false, ws_epoch)) => ctrl.dispatch_engine_event(
+                sgen,
+                SyncEvent::Tick {
+                  now_ms: now_ms(),
+                  timer_kind: TimerKind::Reconnect,
+                  epoch: ws_epoch,
+                },
+              ),
+              None => {}
+            }
+          }
+          Err(err) => {
+            if cloud_sync::is_session_expired_error(&err)
+              && let Some(cb) = ctrl.on_session_expired.borrow().clone()
+            {
+              cb(server_url);
+            }
+          }
         }
       });
     });

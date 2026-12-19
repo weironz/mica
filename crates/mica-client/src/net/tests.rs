@@ -536,6 +536,33 @@ fn run_blocking_executes_off_calling_thread_and_wakes() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn stale_keepalive_and_timeout_errors_retry_with_zero_initial_delay() {
+  let eof = ureq::Error::Io(std::io::Error::new(
+    std::io::ErrorKind::UnexpectedEof,
+    "closed keep-alive",
+  ));
+  assert!(is_stale_keepalive_error(&eof));
+  assert!(is_retryable_get_error(&eof));
+  assert_eq!(get_retry_delay(&eof, 0), Duration::ZERO);
+  assert!(get_retry_delay(&eof, 1) > Duration::ZERO);
+
+  let conn_failed = ureq::Error::ConnectionFailed;
+  assert!(is_stale_keepalive_error(&conn_failed));
+  assert!(is_retryable_get_error(&conn_failed));
+  assert_eq!(get_retry_delay(&conn_failed, 0), Duration::ZERO);
+
+  let timeout = ureq::Error::Timeout(ureq::Timeout::RecvResponse);
+  assert!(is_retryable_get_error(&timeout));
+  assert_eq!(get_retry_delay(&timeout, 0), Duration::ZERO);
+
+  let dns = ureq::Error::HostNotFound;
+  assert!(!is_stale_keepalive_error(&dns));
+  assert!(is_retryable_get_error(&dns));
+  assert!(get_retry_delay(&dns, 0) > Duration::ZERO);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn shared_http_agent_reuses_keep_alive_tcp_connection() {
   use std::io::{BufRead, BufReader, Write};
   use std::net::TcpListener;

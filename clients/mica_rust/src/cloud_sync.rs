@@ -522,6 +522,80 @@ fn merge_live_and_trash(mut live: Vec<View>, trash: Vec<View>, ws_id: Uuid) -> V
   live
 }
 
+const MAX_CLOUD_MD_CACHE_ENTRIES: usize = 256;
+
+thread_local! {
+  /// Bounded account-origin-scoped in-memory Markdown preview cache for non-E2EE
+  /// cloud documents. Survives workspace switches for instant 0ms revisit
+  /// without ever writing synthetic non-CRDT snapshots into SQLite.
+  static CLOUD_MD_CACHE: RefCell<HashMap<(String, Uuid), String>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn cached_cloud_markdown(origin: &str, doc_id: Uuid) -> Option<String> {
+  if !is_cloud_origin(origin) {
+    return None;
+  }
+  CLOUD_MD_CACHE.with(|c| c.borrow().get(&(origin.to_owned(), doc_id)).cloned())
+}
+
+pub(crate) fn remember_cloud_markdown(origin: &str, doc_id: Uuid, md: &str) {
+  if !is_cloud_origin(origin) {
+    return;
+  }
+  CLOUD_MD_CACHE.with(|c| {
+    let mut map = c.borrow_mut();
+    if map.len() >= MAX_CLOUD_MD_CACHE_ENTRIES && !map.contains_key(&(origin.to_owned(), doc_id)) {
+      map.clear();
+    }
+    map.insert((origin.to_owned(), doc_id), md.to_owned());
+  });
+}
+
+pub(crate) fn clear_cloud_markdown_cache() {
+  CLOUD_MD_CACHE.with(|c| c.borrow_mut().clear());
+}
+
+/// Poll two futures concurrently without pulling in an extra crate.
+async fn join2<A, B>(fa: A, fb: B) -> (A::Output, B::Output)
+where
+  A: Future,
+  B: Future,
+{
+  let mut fa = std::pin::pin!(fa);
+  let mut fb = std::pin::pin!(fb);
+  let mut out_a = None;
+  let mut out_b = None;
+  std::future::poll_fn(|cx| {
+    if out_a.is_none()
+      && let std::task::Poll::Ready(v) = fa.as_mut().poll(cx)
+    {
+      out_a = Some(v);
+    }
+    if out_b.is_none()
+      && let std::task::Poll::Ready(v) = fb.as_mut().poll(cx)
+    {
+      out_b = Some(v);
+    }
+    if out_a.is_some() && out_b.is_some() {
+      std::task::Poll::Ready((out_a.take().unwrap(), out_b.take().unwrap()))
+    } else {
+      std::task::Poll::Pending
+    }
+  })
+  .await
+}
+
+/// Poll three futures concurrently without pulling in an extra crate.
+async fn join3<A, B, C>(fa: A, fb: B, fc: C) -> (A::Output, B::Output, C::Output)
+where
+  A: Future,
+  B: Future,
+  C: Future,
+{
+  let (a, (b, c)) = join2(fa, join2(fb, fc)).await;
+  (a, b, c)
+}
+
 type ViewsAndOpeningDoc = (Vec<View>, Option<(Uuid, String)>);
 
 async fn fetch_views_and_first_doc(
@@ -529,8 +603,9 @@ async fn fetch_views_and_first_doc(
   ws_id: Uuid,
   preferred_doc: crate::startup_prefs::BootstrapDocHint,
 ) -> Result<ViewsAndOpeningDoc, String> {
-  let live = conn.list_views(ws_id).await?;
-  let trash = conn.list_trash(ws_id).await.unwrap_or_default();
+  let (live_res, trash_res) = join2(conn.list_views(ws_id), conn.list_trash(ws_id)).await;
+  let live = live_res?;
+  let trash = trash_res.unwrap_or_default();
   let merged = merge_live_and_trash(live, trash, ws_id);
 
   let target_doc_id = match preferred_doc {
@@ -1192,6 +1267,7 @@ impl CloudSessionHandles {
       self.world_busy.set(false);
     }
     self.active_auth_epoch.set(None);
+    clear_cloud_markdown_cache();
     *self.cloud_connector.borrow_mut() = CloudConnector::new(CloudConfig {
       server_url: origin_to_clear,
       access_token: None,
@@ -1419,7 +1495,13 @@ impl CloudSessionHandles {
       }
       if let Some(page) = opening_page
         && !next_docs.contains_key(&page.object_id)
-        && let Some(md) = self.load_doc_markdown_for_workspace(&origin, ws_id, page.object_id)
+        && let Some(md) = self
+          .load_doc_markdown_for_workspace(&origin, ws_id, page.object_id)
+          .or_else(|| {
+            (!self.is_workspace_e2ee(ws_id))
+              .then(|| cached_cloud_markdown(&origin, page.object_id))
+              .flatten()
+          })
       {
         next_docs.insert(page.object_id, md);
       }
@@ -1460,6 +1542,9 @@ impl CloudSessionHandles {
         && self.is_cloud_signed_in.get_untracked()
         && !ws_id.is_nil()
         && self.doc_sync.is_active_for(&origin, ws_id, page.object_id)
+        && (self.doc_sync.is_ready_for(&origin, ws_id, page.object_id)
+          || self.bridge.is_crdt_synced()
+          || !self.bridge.is_effectively_empty())
     });
     if opening_already_synced && let Some(page) = opening_page {
       next_docs.insert(page.object_id, self.bridge.export_markdown());
@@ -1537,12 +1622,58 @@ impl CloudSessionHandles {
       if is_cloud_signed {
         let srv_url = self.server_url.get_untracked();
         self.doc_sync.open_cloud_doc(
-          srv_url,
+          srv_url.clone(),
           origin.clone(),
           ws_id,
           doc_id,
           self.account_name.get_untracked(),
         );
+        // Race pooled HTTP `GET /markdown` against cold WebSocket CRDT bootstrap
+        // for uncached non-E2EE pages so cross-workspace jumps / workspace
+        // switches never stall behind a cold TCP+TLS+WS handshake or WS 401.
+        if !opening_already_synced && cached_md.is_none() && !self.is_workspace_e2ee(ws_id) {
+          let auth_epoch = self.active_auth_epoch.get_untracked();
+          let fetch_epoch = self.doc_fetch_gen.get_untracked().wrapping_add(1);
+          self.doc_fetch_gen.set(fetch_epoch);
+          let mut conn = self.cloud_connector.borrow().clone();
+          let h = self.clone();
+          let orig_req = origin.clone();
+          self.spawn_on_app(async move {
+            let res = fetch_cloud_document(&mut conn, ws_id, doc_id).await;
+            if h.active_auth_epoch.get_untracked() != auth_epoch
+              || h.doc_fetch_gen.get_untracked() != fetch_epoch
+              || h.active_origin.get_untracked() != orig_req
+              || h.active_workspace_id.get_untracked() != ws_id
+              || h.active_doc.get_untracked() != Some(doc_id)
+            {
+              return;
+            }
+            h.doc_loading.set(false);
+            match res {
+              Ok((remote_md, _)) => {
+                h.doc_load_error.set(None);
+                remember_cloud_markdown(&orig_req, doc_id, &remote_md);
+                h.docs_store.borrow_mut().insert(doc_id, remote_md.clone());
+                if !h.doc_sync.is_ready_for(&orig_req, ws_id, doc_id)
+                  && !h.bridge.is_crdt_synced()
+                  && h.bridge.is_effectively_empty()
+                {
+                  h.bridge.load_markdown(&remote_md);
+                }
+              }
+              Err(err) => {
+                if is_session_expired_error(&err) {
+                  h.mark_cloud_session_expired(&srv_url, false);
+                } else if !h.doc_sync.is_ready_for(&orig_req, ws_id, doc_id)
+                  && h.bridge.is_effectively_empty()
+                {
+                  h.doc_load_error
+                    .set(Some(format!("无法从云端加载页面：{err}")));
+                }
+              }
+            }
+          });
+        }
       } else {
         self.doc_sync.close();
       }
@@ -1658,8 +1789,9 @@ impl CloudSessionHandles {
     self.spawn_on_app(async move {
       let res = async {
         let ((live, trash), _) = with_auto_refresh(&mut conn, move |c| async move {
-          let live = c.list_views(ws_id).await?;
-          let trash = c.list_trash(ws_id).await.unwrap_or_default();
+          let (live_res, trash_res) = join2(c.list_views(ws_id), c.list_trash(ws_id)).await;
+          let live = live_res?;
+          let trash = trash_res.unwrap_or_default();
           Ok((live, trash))
         })
         .await?;
@@ -1806,12 +1938,31 @@ impl CloudSessionHandles {
     let srv_url = self.server_url.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
     let auth_epoch = self.active_auth_epoch.get_untracked();
+    let prefetch_doc_id = preferred_doc.filter(|&did| {
+      !self.is_workspace_e2ee(ws_id)
+        && self
+          .load_doc_markdown_for_workspace(&origin, ws_id, did)
+          .is_none()
+        && cached_cloud_markdown(&origin, did).is_none()
+    });
     let h = self.clone();
     self.spawn_on_app(async move {
       let res = with_auto_refresh(&mut conn, move |c| async move {
-        let live = c.list_views(ws_id).await?;
-        let trash = c.list_trash(ws_id).await.unwrap_or_default();
-        Ok(merge_live_and_trash(live, trash, ws_id))
+        let doc_fut = async {
+          if let Some(did) = prefetch_doc_id {
+            c.fetch_document_markdown(ws_id, did)
+              .await
+              .ok()
+              .map(|md| (did, md))
+          } else {
+            None
+          }
+        };
+        let (live_res, trash_res, prefetched_doc) =
+          join3(c.list_views(ws_id), c.list_trash(ws_id), doc_fut).await;
+        let live = live_res?;
+        let trash = trash_res.unwrap_or_default();
+        Ok((merge_live_and_trash(live, trash, ws_id), prefetched_doc))
       })
       .await;
       if h.active_auth_epoch.get_untracked() != auth_epoch
@@ -1822,7 +1973,10 @@ impl CloudSessionHandles {
         return;
       }
       match res {
-        Ok((merged, _)) => {
+        Ok(((merged, prefetched_doc), _)) => {
+          if let Some((did, ref md)) = prefetched_doc {
+            remember_cloud_markdown(&origin, did, md);
+          }
           let page_cnt = merged
             .iter()
             .filter(|v| is_page_view(v) && !v.is_deleted)
@@ -1834,9 +1988,16 @@ impl CloudSessionHandles {
             }
           }
           h.workspaces.set(all);
-          let initial_hint = preferred_doc.and_then(|did| {
-            h.load_doc_markdown_for_workspace(&origin, ws_id, did)
-              .map(|md| (did, md))
+          let initial_hint = prefetched_doc.or_else(|| {
+            preferred_doc.and_then(|did| {
+              h.load_doc_markdown_for_workspace(&origin, ws_id, did)
+                .or_else(|| {
+                  (!h.is_workspace_e2ee(ws_id))
+                    .then(|| cached_cloud_markdown(&origin, did))
+                    .flatten()
+                })
+                .map(|md| (did, md))
+            })
           });
           h.apply_workspace_views_with_options(
             origin,
@@ -1886,6 +2047,11 @@ impl CloudSessionHandles {
     let ws_views = self.load_workspace_views(&entry.origin, entry.id);
     let initial_hint = self
       .load_doc_markdown_for_workspace(&entry.origin, entry.id, doc_id)
+      .or_else(|| {
+        (!self.is_workspace_e2ee(entry.id))
+          .then(|| cached_cloud_markdown(&entry.origin, doc_id))
+          .flatten()
+      })
       .map(|md| (doc_id, md));
     if is_cloud_origin(&entry.origin) {
       if ws_views.is_empty() {
@@ -2431,6 +2597,7 @@ impl CloudSessionHandles {
   /// clear cloud session & return to the full-screen Cloud Sign-In gate on Web.
   pub(crate) fn logout_to_local(&self) {
     self.active_auth_epoch.set(None);
+    clear_cloud_markdown_cache();
     self.doc_sync.close();
     self.views_watcher.stop();
     self

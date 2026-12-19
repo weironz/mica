@@ -692,3 +692,50 @@ fn cached_cloud_bootstrap_preserves_crdt_session_and_never_fires_replace_all_pat
   drop(app);
   drop(server_handle);
 }
+
+#[test]
+fn cloud_md_cache_isolates_origins_and_clears_on_logout() {
+  clear_cloud_markdown_cache();
+  let doc_id = Uuid::new_v4();
+  let orig_a = r#"["https://mica.example","acct-a"]"#;
+  let orig_b = r#"["https://mica.example","acct-b"]"#;
+
+  remember_cloud_markdown(orig_a, doc_id, "# ib_write_bw\n\nRDMA write test");
+  assert_eq!(
+    cached_cloud_markdown(orig_a, doc_id).as_deref(),
+    Some("# ib_write_bw\n\nRDMA write test")
+  );
+  assert_eq!(
+    cached_cloud_markdown(orig_b, doc_id),
+    None,
+    "account-scoped origins must stay strictly isolated"
+  );
+  assert_eq!(
+    cached_cloud_markdown("local", doc_id),
+    None,
+    "local origin must not use the cloud preview cache"
+  );
+
+  clear_cloud_markdown_cache();
+  assert_eq!(cached_cloud_markdown(orig_a, doc_id), None);
+}
+
+#[test]
+fn join2_and_join3_complete_concurrent_futures() {
+  use std::future::Future;
+  use std::task::{Context, Poll, Waker};
+
+  let waker = Waker::noop();
+  let mut cx = Context::from_waker(waker);
+  let mut f2 = std::pin::pin!(join2(async { 11u32 }, async { "views" }));
+  let Poll::Ready((a, b)) = f2.as_mut().poll(&mut cx) else {
+    panic!("join2 of ready futures must complete immediately");
+  };
+  assert_eq!((a, b), (11, "views"));
+
+  let mut f3 = std::pin::pin!(join3(async { 1 }, async { 2 }, async { 3 }));
+  let Poll::Ready((x, y, z)) = f3.as_mut().poll(&mut cx) else {
+    panic!("join3 of ready futures must complete immediately");
+  };
+  assert_eq!((x, y, z), (1, 2, 3));
+}

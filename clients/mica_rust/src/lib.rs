@@ -1208,9 +1208,18 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
         br.flush_pending_persist();
         let orig = active_origin.get_untracked();
         let ws_id = active_workspace_id.get_untracked();
-        let cached_md = docs.borrow().get(&doc_id).cloned().or_else(|| {
-          e2ee_runtime::load_local_doc_for_workspace(&v, &e2_open, &orig, ws_id, doc_id)
-        });
+        let cached_md = docs
+          .borrow()
+          .get(&doc_id)
+          .cloned()
+          .or_else(|| {
+            e2ee_runtime::load_local_doc_for_workspace(&v, &e2_open, &orig, ws_id, doc_id)
+          })
+          .or_else(|| {
+            (!e2_open.is_workspace_encrypted(ws_id))
+              .then(|| cloud_sync::cached_cloud_markdown(&orig, doc_id))
+              .flatten()
+          });
         let is_cloud_orig = cloud_sync::is_cloud_origin(&orig) && !ws_id.is_nil();
         let is_cloud_signed = is_cloud_orig && is_cloud_signed_in.get_untracked();
         let already_synced_here = is_cloud_signed && ds.is_active_for(&orig, ws_id, doc_id);
@@ -1360,6 +1369,7 @@ fn render_mica_app(vault: VaultStore) -> impl IntoElement {
             match res {
               Ok((remote_md, _)) => {
                 doc_load_error.set(None);
+                cloud_sync::remember_cloud_markdown(&orig, doc_id, &remote_md);
                 docs_a.borrow_mut().insert(doc_id, remote_md.clone());
                 if !ds_a.is_ready_for(&orig, ws_id, doc_id)
                   && !br_a.is_crdt_synced()

@@ -2729,6 +2729,11 @@ pub async fn probe_local_openai_models(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+const HTTP_CONNECT_TIMEOUT_SECS: u64 = 5;
+#[cfg(not(target_arch = "wasm32"))]
+const HTTP_MAX_IDLE_AGE_SECS: u64 = 25;
+
+#[cfg(not(target_arch = "wasm32"))]
 static SHARED_HTTP_AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2737,6 +2742,8 @@ fn shared_http_agent() -> &'static ureq::Agent {
     ureq::Agent::config_builder()
       .max_idle_connections(16)
       .max_idle_connections_per_host(8)
+      .max_idle_age(Duration::from_secs(HTTP_MAX_IDLE_AGE_SECS))
+      .timeout_connect(Some(Duration::from_secs(HTTP_CONNECT_TIMEOUT_SECS)))
       .build()
       .into()
   })
@@ -2770,9 +2777,27 @@ async fn send_http(
 const GET_RETRY_DELAYS_MS: [u64; 2] = [250, 600];
 
 #[cfg(not(target_arch = "wasm32"))]
-fn is_retryable_get_error(err: &ureq::Error) -> bool {
+fn is_stale_keepalive_error(err: &ureq::Error) -> bool {
   match err {
-    ureq::Error::HostNotFound => true,
+    ureq::Error::ConnectionFailed => true,
+    ureq::Error::Io(io_err) => matches!(
+      io_err.kind(),
+      std::io::ErrorKind::ConnectionReset
+        | std::io::ErrorKind::ConnectionAborted
+        | std::io::ErrorKind::BrokenPipe
+        | std::io::ErrorKind::UnexpectedEof
+    ),
+    _ => false,
+  }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_retryable_get_error(err: &ureq::Error) -> bool {
+  if is_stale_keepalive_error(err) {
+    return true;
+  }
+  match err {
+    ureq::Error::HostNotFound | ureq::Error::Timeout(_) => true,
     ureq::Error::Io(io_err) => {
       // Windows Winsock WSATRY_AGAIN (11002): temporary DNS lookup failure
       // frequently hit after laptop wake or Wi-Fi/VPN handover.
@@ -2781,16 +2806,19 @@ fn is_retryable_get_error(err: &ureq::Error) -> bool {
       }
       matches!(
         io_err.kind(),
-        std::io::ErrorKind::ConnectionReset
-          | std::io::ErrorKind::ConnectionAborted
-          | std::io::ErrorKind::BrokenPipe
-          | std::io::ErrorKind::UnexpectedEof
-          | std::io::ErrorKind::Interrupted
-          | std::io::ErrorKind::TimedOut
+        std::io::ErrorKind::Interrupted | std::io::ErrorKind::TimedOut
       )
     }
     _ => false,
   }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn get_retry_delay(err: &ureq::Error, attempt: usize) -> Duration {
+  if attempt == 0 && (is_stale_keepalive_error(err) || matches!(err, ureq::Error::Timeout(_))) {
+    return Duration::ZERO;
+  }
+  Duration::from_millis(GET_RETRY_DELAYS_MS[attempt])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2824,11 +2852,20 @@ fn send_http_blocking(
       if remaining.is_zero() {
         return Err("timeout".to_string());
       }
-      let mut req = agent
+      let mut cfg = agent
         .get(url)
         .config()
         .timeout_global(Some(remaining))
-        .build();
+        .timeout_connect(Some(
+          remaining.min(Duration::from_secs(HTTP_CONNECT_TIMEOUT_SECS)),
+        ));
+      // On the first attempt of normal API GETs, cap response-header wait so a
+      // zombie half-open keep-alive socket fails fast and retries on a fresh
+      // connection instead of stalling for the full 15s deadline.
+      if attempt == 0 && timeout_secs <= 20 && remaining > Duration::from_secs(7) {
+        cfg = cfg.timeout_recv_response(Some(Duration::from_secs(6)));
+      }
+      let mut req = cfg.build();
       if let Some(h) = &auth_header {
         req = req.header("Authorization", h);
       }
@@ -2836,11 +2873,13 @@ fn send_http_blocking(
         Ok(mut resp) => return Ok(resp.body_mut().read_to_string().unwrap_or_default()),
         Err(err) => {
           if attempt < GET_RETRY_DELAYS_MS.len() && is_retryable_get_error(&err) {
-            let delay = Duration::from_millis(GET_RETRY_DELAYS_MS[attempt]);
+            let delay = get_retry_delay(&err, attempt);
             attempt += 1;
             let left = deadline.saturating_duration_since(Instant::now());
             if left > delay + Duration::from_millis(500) {
-              std::thread::sleep(delay);
+              if !delay.is_zero() {
+                std::thread::sleep(delay);
+              }
               continue;
             }
           }

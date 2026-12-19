@@ -89,12 +89,12 @@ pub fn views_ws_url(base_origin: &str, workspace_id: Uuid) -> String {
 mod imp {
   use std::collections::VecDeque;
   use std::future::Future;
-  use std::io::ErrorKind;
-  use std::net::TcpStream;
+  use std::io::{Error as IoError, ErrorKind};
+  use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
   use std::pin::Pin;
   use std::sync::{Arc, Mutex, OnceLock, mpsc};
   use std::task::{Context, Poll, Waker};
-  use std::time::Duration;
+  use std::time::{Duration, Instant};
 
   use tungstenite::client::IntoClientRequest;
   use tungstenite::http::HeaderValue;
@@ -102,6 +102,127 @@ mod imp {
   use tungstenite::{Connector, Error as WsErr, Message, WebSocket};
 
   use super::WsEvent;
+
+  const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+  const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(6);
+  const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+  const WS_IDLE_READ_TIMEOUT: Duration = Duration::from_millis(12);
+  const WS_FIRST_OUTBOUND_WAIT: Duration = Duration::from_millis(25);
+  const HAPPY_EYEBALLS_STAGGER: Duration = Duration::from_millis(150);
+  const MAX_HAPPY_EYEBALLS_ADDRS: usize = 6;
+
+  /// Interleave IPv4 and IPv6 addresses (IPv4 first, deduplicated, bounded)
+  /// so broken IPv6 routes never stall dual-stack desktop WebSocket connects.
+  pub(super) fn interleave_socket_addrs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let mut v4 = Vec::new();
+    let mut v6 = Vec::new();
+    for addr in addrs {
+      if addr.is_ipv4() {
+        if !v4.contains(&addr) {
+          v4.push(addr);
+        }
+      } else if !v6.contains(&addr) {
+        v6.push(addr);
+      }
+    }
+    let mut out = Vec::with_capacity((v4.len() + v6.len()).min(MAX_HAPPY_EYEBALLS_ADDRS));
+    let mut i4 = v4.into_iter();
+    let mut i6 = v6.into_iter();
+    while out.len() < MAX_HAPPY_EYEBALLS_ADDRS {
+      let mut pushed = false;
+      if let Some(a) = i4.next() {
+        out.push(a);
+        pushed = true;
+      }
+      if out.len() < MAX_HAPPY_EYEBALLS_ADDRS
+        && let Some(a) = i6.next()
+      {
+        out.push(a);
+        pushed = true;
+      }
+      if !pushed {
+        break;
+      }
+    }
+    out
+  }
+
+  /// Connect TCP with bounded timeout and RFC-8305-style staggered address
+  /// racing across IPv4/IPv6 candidates. Any losing dialers drop their sockets
+  /// immediately via RAII once the winning connection is returned.
+  pub(super) fn connect_tcp_happy_eyeballs(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+  ) -> std::io::Result<TcpStream> {
+    let raw_addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+    let addrs = interleave_socket_addrs(raw_addrs);
+    if addrs.is_empty() {
+      return Err(IoError::new(
+        ErrorKind::AddrNotAvailable,
+        "DNS resolved zero addresses",
+      ));
+    }
+    if addrs.len() == 1 {
+      return TcpStream::connect_timeout(&addrs[0], timeout);
+    }
+
+    let deadline = Instant::now() + timeout;
+    let (tx, rx) = mpsc::channel::<std::io::Result<TcpStream>>();
+    let mut in_flight = 0usize;
+    let mut last_err: Option<IoError> = None;
+
+    for (idx, addr) in addrs.iter().copied().enumerate() {
+      let rem = deadline.saturating_duration_since(Instant::now());
+      if rem.is_zero() {
+        break;
+      }
+      let tx_i = tx.clone();
+      let spawned = std::thread::Builder::new()
+        .name("mica-ws-dial".into())
+        .spawn(move || {
+          let _ = tx_i.send(TcpStream::connect_timeout(&addr, rem));
+        });
+      if spawned.is_ok() {
+        in_flight += 1;
+      } else if let Ok(stream) = TcpStream::connect_timeout(&addr, rem) {
+        return Ok(stream);
+      }
+
+      if idx + 1 < addrs.len() {
+        let wait = HAPPY_EYEBALLS_STAGGER.min(deadline.saturating_duration_since(Instant::now()));
+        match rx.recv_timeout(wait) {
+          Ok(Ok(stream)) => return Ok(stream),
+          Ok(Err(err)) => {
+            in_flight = in_flight.saturating_sub(1);
+            last_err = Some(err);
+          }
+          Err(mpsc::RecvTimeoutError::Timeout) => {}
+          Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+      }
+    }
+    drop(tx);
+
+    while in_flight > 0 {
+      let rem = deadline.saturating_duration_since(Instant::now());
+      if rem.is_zero() {
+        break;
+      }
+      match rx.recv_timeout(rem) {
+        Ok(Ok(stream)) => return Ok(stream),
+        Ok(Err(err)) => {
+          in_flight = in_flight.saturating_sub(1);
+          last_err = Some(err);
+        }
+        Err(_) => break,
+      }
+    }
+
+    Err(
+      last_err.unwrap_or_else(|| IoError::new(ErrorKind::TimedOut, "websocket connect timed out")),
+    )
+  }
 
   static SHARED_WS_TLS: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
 
@@ -194,13 +315,19 @@ mod imp {
     }
   }
 
-  fn set_stream_read_timeout(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>, timeout: Duration) {
+  fn set_stream_timeouts(
+    socket: &mut WebSocket<MaybeTlsStream<TcpStream>>,
+    read_timeout: Duration,
+    write_timeout: Duration,
+  ) {
     match socket.get_mut() {
       MaybeTlsStream::Plain(tcp) => {
-        let _ = tcp.set_read_timeout(Some(timeout));
+        let _ = tcp.set_read_timeout(Some(read_timeout));
+        let _ = tcp.set_write_timeout(Some(write_timeout));
       }
       MaybeTlsStream::Rustls(tls) => {
-        let _ = tls.get_mut().set_read_timeout(Some(timeout));
+        let _ = tls.get_mut().set_read_timeout(Some(read_timeout));
+        let _ = tls.get_mut().set_write_timeout(Some(write_timeout));
       }
       _ => {}
     }
@@ -248,9 +375,11 @@ mod imp {
           .uri()
           .port_u16()
           .unwrap_or(if is_tls { 443 } else { 80 });
-        let tcp = match TcpStream::connect((host.as_str(), port)) {
+        let tcp = match connect_tcp_happy_eyeballs(host.as_str(), port, WS_CONNECT_TIMEOUT) {
           Ok(stream) => {
             let _ = stream.set_nodelay(true);
+            let _ = stream.set_read_timeout(Some(WS_HANDSHAKE_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(WS_HANDSHAKE_TIMEOUT));
             stream
           }
           Err(err) => {
@@ -281,7 +410,7 @@ mod imp {
           }
         };
 
-        set_stream_read_timeout(&mut socket, Duration::from_millis(20));
+        set_stream_timeouts(&mut socket, WS_IDLE_READ_TIMEOUT, WS_WRITE_TIMEOUT);
         {
           let mut q = q_worker.lock().unwrap_or_else(|e| e.into_inner());
           q.push(WsEvent::Opened);
@@ -290,6 +419,28 @@ mod imp {
         let mut close_code = 1000u16;
         let mut close_reason = String::new();
         let mut closed_by_local = false;
+
+        // Immediately catch the client's opening handshake frame (`sync.hello` /
+        // `e2ee.hello`) triggered by `WsEvent::Opened` so it never stalls behind
+        // an initial idle `socket.read()` timeout.
+        match rx.recv_timeout(WS_FIRST_OUTBOUND_WAIT) {
+          Ok(OutboundCmd::Text(text)) => {
+            if let Err(err) = socket.send(Message::Text(text.into())) {
+              let mut q = q_worker.lock().unwrap_or_else(|e| e.into_inner());
+              q.push(WsEvent::Closed(1006, err.to_string()));
+              q.mark_closed();
+              return;
+            }
+          }
+          Ok(OutboundCmd::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            let mut q = q_worker.lock().unwrap_or_else(|e| e.into_inner());
+            q.mark_closed();
+            return;
+          }
+          Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
 
         'io: loop {
           // 1. Drain any pending outbound commands before blocking on read.
@@ -683,5 +834,37 @@ mod tests {
       std::sync::Arc::ptr_eq(&a, &b),
       "WebSocket connects must reuse a single shared rustls ClientConfig for TLS session resumption"
     );
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn interleave_socket_addrs_prefers_ipv4_interleaves_ipv6_and_deduplicates() {
+    use std::net::SocketAddr;
+
+    let v6_a: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+    let v6_b: SocketAddr = "[2001:db8::2]:443".parse().unwrap();
+    let v4_a: SocketAddr = "192.0.2.1:443".parse().unwrap();
+    let v4_b: SocketAddr = "192.0.2.2:443".parse().unwrap();
+
+    let ordered = imp::interleave_socket_addrs(vec![v6_a, v6_a, v4_a, v6_b, v4_b, v4_a]);
+    assert_eq!(ordered, vec![v4_a, v6_a, v4_b, v6_b]);
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn connect_tcp_happy_eyeballs_connects_to_local_listener() {
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
+    let port = listener.local_addr().unwrap().port();
+    let srv = std::thread::spawn(move || {
+      let _ = listener.accept();
+    });
+    let stream = imp::connect_tcp_happy_eyeballs("127.0.0.1", port, Duration::from_secs(2))
+      .expect("happy eyeballs must connect to loopback listener");
+    assert_eq!(stream.peer_addr().unwrap().port(), port);
+    drop(stream);
+    srv.join().unwrap();
   }
 }
