@@ -212,7 +212,9 @@ async fn actual_batch_partial_failure_returns_landed_ids_and_seq() {
   let inserted = json!({"update":{"seq":4,"payload":{"operations":[
     {"type":"insert_block","block":{"id":"block_inserted"},"parent_id":"root"}
   ]}}});
+  // First reply 404 for `POST /edits` (older API server) -> falls back to sequential PATCHes.
   let (base, seen) = api(vec![
+    (404, json!({"error":"not found"})),
     (200, inserted),
     (400, json!({"error":"no such block"})),
   ])
@@ -232,5 +234,101 @@ async fn actual_batch_partial_failure_returns_landed_ids_and_seq() {
   assert_eq!(result["failed_index"], 1);
   assert!(result["message"].as_str().unwrap().contains("applied 1/2"));
   let requests = seen.lock().unwrap();
-  assert_eq!(requests[0].1["expected_seq"], 3);
+  assert!(requests[0].0.starts_with("POST ") && requests[0].0.contains("/edits"));
+  assert_eq!(requests[1].1["expected_seq"], 3);
+}
+
+#[tokio::test]
+async fn atomic_batch_edits_uses_single_post_edits_call() {
+  let reply = json!({
+    "ok": true,
+    "atomic": true,
+    "document_id": Uuid::nil(),
+    "seq": 8,
+    "applied": 2,
+    "blocks": 5,
+    "last_block_id": "block_end",
+    "edits": [
+      {"mode": "replace_section", "anchor": "Setup", "block_ids": ["block_2"]},
+      {"mode": "find_replace", "block_ids": ["block_3"]}
+    ]
+  });
+  let (base, seen) = api(vec![(200, reply)]).await;
+  let server = MicaMcp::new(base, "test".into(), false);
+  let args = serde_json::from_value(json!({
+    "workspace_id": Uuid::nil(),
+    "document_id": Uuid::nil(),
+    "expected_seq": 7,
+    "edits": [
+      {"mode": "replace_section", "anchor": "Setup", "markdown": "Updated body"},
+      {"mode": "find_replace", "find": "old", "replace": "new", "unique": true}
+    ]
+  }))
+  .unwrap();
+  let result = server.mica_apply_edits(Parameters(args)).await.unwrap();
+  assert_ne!(result.is_error, Some(true));
+  let v = result_json(&result);
+  assert_eq!(v["ok"], true);
+  assert_eq!(v["atomic"], true);
+  assert_eq!(v["seq"], 8);
+  assert_eq!(v["applied"], 2);
+  let requests = seen.lock().unwrap();
+  assert_eq!(requests.len(), 1, "entire batch must be ONE HTTP call");
+  assert!(requests[0].0.starts_with("POST ") && requests[0].0.contains("/edits"));
+  assert_eq!(requests[0].1["expected_seq"], 7);
+  assert_eq!(requests[0].1["edits"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn find_replace_probes_outline_capability_only_once_per_session() {
+  let (base, seen) = api(vec![
+    (200, json!({"blocks": [], "seq": 3})),
+    (
+      200,
+      json!({"ok": true, "document_id": Uuid::nil(), "seq": 4, "blocks": 2, "block_ids": ["b1"]}),
+    ),
+    (
+      200,
+      json!({"ok": true, "document_id": Uuid::nil(), "seq": 5, "blocks": 2, "block_ids": ["b2"]}),
+    ),
+  ])
+  .await;
+  let server = MicaMcp::new(base, "test".into(), false);
+  server
+    .write_markdown(
+      Uuid::nil(),
+      Uuid::nil(),
+      "find_replace",
+      None,
+      None,
+      Some("a"),
+      Some("b"),
+      "markdown",
+      true,
+      Some(3),
+    )
+    .await
+    .unwrap();
+  server
+    .write_markdown(
+      Uuid::nil(),
+      Uuid::nil(),
+      "find_replace",
+      None,
+      None,
+      Some("c"),
+      Some("d"),
+      "markdown",
+      true,
+      Some(4),
+    )
+    .await
+    .unwrap();
+  let requests = seen.lock().unwrap();
+  assert_eq!(requests.len(), 3, "1 probe GET + 2 PATCHes, never 2 GETs");
+  assert!(requests[0].0.starts_with("GET "));
+  assert!(requests[1].0.starts_with("PATCH "));
+  assert!(requests[2].0.starts_with("PATCH "));
+  assert_eq!(requests[1].1["ack"], "slim");
+  assert_eq!(requests[2].1["ack"], "slim");
 }

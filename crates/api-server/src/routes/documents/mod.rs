@@ -788,6 +788,9 @@ mod transfer_guard_pg_tests;
 mod export_snapshot_pg_tests;
 
 #[cfg(test)]
+mod mcp_v2_pg_tests;
+
+#[cfg(test)]
 mod contract_gold_tests;
 
 mod creation;
@@ -796,7 +799,9 @@ mod creation_pg_tests;
 mod crud;
 mod export;
 mod images;
+mod path_ops;
 mod search;
+mod section_ops;
 mod share;
 mod summaries;
 pub use creation::create_for_extension;
@@ -809,7 +814,9 @@ mod trash;
 pub use crud::*;
 pub use export::*;
 pub use images::*;
+pub use path_ops::*;
 pub use search::*;
+pub use section_ops::*;
 pub use share::*;
 pub use transfer::*;
 pub use trash::*;

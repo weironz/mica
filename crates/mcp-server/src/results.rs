@@ -18,7 +18,9 @@ use serde_json::{Value, json};
 pub(crate) fn tool_result(result: Result<Value, McpError>) -> Result<CallToolResult, McpError> {
   match result {
     Ok(value) => {
-      let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+      // Compact single-line JSON cuts 25–40% whitespace tokens on large trees,
+      // outlines, search hits, and batch reads while remaining 100% valid JSON.
+      let text = serde_json::to_string(&value).unwrap_or_else(|_| value.to_string());
       Ok(CallToolResult::success(vec![Content::text(text)]))
     }
     // An API failure is a TOOL error, not a protocol error. The spec splits
@@ -49,6 +51,11 @@ pub(crate) fn tool_error(error: McpError) -> CallToolResult {
 /// Falls back to the whole payload when nothing is recognisable: if an endpoint
 /// changes shape, the caller should see too much rather than a silent "ok".
 pub(crate) fn write_ack(value: Value) -> Result<CallToolResult, McpError> {
+  // Server-side slim acks (`ack: "slim"`, `dry_run: true`, `/edits`, `/properties`)
+  // are ALREADY in the thrifty `{ ok: true, ... }` shape — pass through directly.
+  if value.get("ok").and_then(Value::as_bool) == Some(true) && value.get("snapshot").is_none() {
+    return tool_result(Ok(value));
+  }
   let mut ack = serde_json::Map::new();
   for (at, key) in [
     ("/document/id", "document_id"),
@@ -117,10 +124,16 @@ fn batch_summary(applied: usize, last: Option<Value>, steps: Vec<Value>) -> Valu
   ack.insert("applied".to_string(), json!(applied));
   ack.insert("edits".to_string(), Value::Array(steps));
   if let Some(value) = last {
-    if let Some(seq) = value.pointer("/update/seq").and_then(Value::as_i64) {
+    if let Some(seq) = value
+      .pointer("/update/seq")
+      .or_else(|| value.get("seq"))
+      .and_then(Value::as_i64)
+    {
       ack.insert("seq".to_string(), json!(seq));
     }
-    if let Some(last_block) = last_block_id(&value) {
+    if let Some(last_block) =
+      last_block_id(&value).or_else(|| value.get("last_block_id").and_then(Value::as_str))
+    {
       ack.insert("last_block_id".to_string(), json!(last_block));
     }
   }
@@ -133,6 +146,15 @@ fn batch_summary(applied: usize, last: Option<Value>, steps: Vec<Value>) -> Valu
 /// when the payload carries no operations, so the caller omits the field
 /// instead of inventing empty ids.
 pub(crate) fn update_block_ids(value: &Value) -> Option<Vec<String>> {
+  if let Some(ids) = value.get("block_ids").and_then(Value::as_array) {
+    return Some(
+      ids
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect(),
+    );
+  }
   let ops = value.pointer("/update/payload/operations")?.as_array()?;
   let ids: Vec<String> = ops
     .iter()

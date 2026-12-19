@@ -40,20 +40,23 @@ fn text(result: &rmcp::model::CallToolResult) -> String {
 /// this is the unit-level pin of the exact set, so the failure shows up in
 /// `cargo test`, not only in the conformance job.
 #[test]
-fn the_manifest_is_exactly_these_39_tools() {
+fn the_manifest_is_exactly_these_42_tools() {
   let mut expected: Vec<&str> = [
     // read_router
     "mica_list_workspaces",
     "mica_list_pages",
     "mica_search",
+    "mica_resolve_path",
     "mica_read_document",
     "mica_read_documents",
     "mica_get_outline",
     // write_router
     "mica_create_document",
+    "mica_create_documents",
     "mica_create_workspace",
     "mica_update_document",
     "mica_apply_edits",
+    "mica_set_properties",
     "mica_add_image",
     "mica_read_image",
     // organize_router
@@ -131,6 +134,7 @@ fn read_only_hints_flag_exactly_the_read_tools() {
     "mica_list_workspaces",
     "mica_list_pages",
     "mica_search",
+    "mica_resolve_path",
     "mica_read_document",
     "mica_read_documents",
     "mica_get_outline",
@@ -213,6 +217,7 @@ async fn an_empty_edit_batch_is_refused_before_any_network() {
       document_id: Uuid::nil(),
       edits: vec![],
       expected_seq: None,
+      dry_run: false,
     }))
     .await
     .expect("validation must be a tool error, not a protocol error");
@@ -319,6 +324,9 @@ async fn mangled_latex_is_refused_in_every_write_path_before_any_network() {
       replacement_format: "markdown".to_string(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
     }))
     .await
     .expect("validation must be a tool error, not a protocol error");
@@ -337,6 +345,9 @@ async fn mangled_latex_is_refused_in_every_write_path_before_any_network() {
       replacement_format: "markdown".to_string(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
     }))
     .await
     .expect("validation must be a tool error, not a protocol error");
@@ -360,8 +371,11 @@ async fn mangled_latex_is_refused_in_every_write_path_before_any_network() {
         replace: None,
         replacement_format: "markdown".to_string(),
         unique: false,
+        keep_heading: None,
+        properties: None,
       }],
       expected_seq: None,
+      dry_run: false,
     }))
     .await
     .expect("validation must be a tool error, not a protocol error");

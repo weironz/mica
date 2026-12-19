@@ -35,6 +35,8 @@ uuid.workspace = true
 # MCP carries image bytes as base64 in an ImageContent block — that IS the wire
 # format, so `mica_read_image` has to encode.
 base64 = "0.22"
+# Content-addressed SHA-256 for local image uploads (`mica_add_image` `file_path`).
+sha2.workspace = true
 
 [dev-dependencies]
 # The wire tests run a fake Mica API on a local TcpListener.

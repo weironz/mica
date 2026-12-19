@@ -77,16 +77,12 @@ impl MicaMcp {
   // index did not exist and fell back to reading whole pages to find a
   // phrase. Say what it actually does, and say what it costs.
   #[tool(
-    description = "Find pages AND FOLDERS by TITLE **and body text**. Returns each hit's \
-                       view_id, object_id, name, a snippet of the matching body text \
-                       (`title_match` tells you which side matched), `parent_view_id` (the \
-                       containing folder, null at the workspace root), and `is_folder`. Prefer \
-                       this over reading pages when looking for something: a hit costs a \
-                       fraction of a whole document, and the snippet is often answer enough on \
-                       its own. ALSO reach for it instead of mica_list_pages when you need to \
-                       FILE a page somewhere — search for anything already sitting in that spot \
-                       and reuse its `parent_view_id`, which costs one hit instead of a whole \
-                       workspace tree. Folders match by name only (they carry no body).",
+    description = "Find pages AND FOLDERS by TITLE **and body text**. OMIT `workspace_id` \
+                       to search across ALL accessible workspaces in ONE call (`GET /api/search`), \
+                       or pass `workspace_id` to restrict to one workspace. Returns each hit's \
+                       workspace_id, view_id, object_id, name, snippet (`title_match` tells you \
+                       which side matched), `parent_view_id`, and `is_folder`. Prefer this over \
+                       reading pages or listing full trees when looking for something.",
     annotations(read_only_hint = true)
   )]
   pub(crate) async fn mica_search(
@@ -94,19 +90,48 @@ impl MicaMcp {
     Parameters(SearchArgs {
       workspace_id,
       query,
+      prefer_workspace_id,
+      limit,
     }): Parameters<SearchArgs>,
   ) -> Result<CallToolResult, McpError> {
-    // Folders are opt-in server-side because the APP's search dialog opens a hit
-    // as a page. An agent is the caller that both wants them and can tell them
-    // apart (`is_folder`), so this layer is where the opt-in belongs.
-    tool_result(
-      self
-        .get_with_query(
-          &format!("/api/workspaces/{workspace_id}/search"),
-          &[("q", query), ("include_folders", "true".to_string())],
-        )
-        .await,
-    )
+    let mut pairs = vec![("q", query), ("include_folders", "true".to_string())];
+    let path = if let Some(ws) = workspace_id {
+      format!("/api/workspaces/{ws}/search")
+    } else {
+      if let Some(pref) = prefer_workspace_id {
+        pairs.push(("prefer_workspace", pref.to_string()));
+      }
+      "/api/search".to_string()
+    };
+    let res = self.get_with_query(&path, &pairs).await.map(|mut value| {
+      if let Some(cap) = limit
+        && let Some(results) = value.get_mut("results").and_then(Value::as_array_mut)
+      {
+        results.truncate(cap);
+      }
+      value
+    });
+    tool_result(res)
+  }
+
+  #[tool(
+    description = "Resolve a human-readable Mica path like `workspace/folder/page` (matching \
+                       the app's \"copy path\") into authoritative IDs (`workspace_id`, \
+                       `view_id`, `object_id`, `is_folder`, `parent_view_id`, `ancestors`) in \
+                       ONE call. Pass `workspace_id` if `path` starts inside a known workspace. \
+                       When a path does not exist yet, reports `matched_parent_view_id` and \
+                       `missing_segments` so you know exactly where to create.",
+    annotations(read_only_hint = true)
+  )]
+  pub(crate) async fn mica_resolve_path(
+    &self,
+    Parameters(ResolvePathArgs { path, workspace_id }): Parameters<ResolvePathArgs>,
+  ) -> Result<CallToolResult, McpError> {
+    let mut query = vec![("path", path)];
+    if let Some(ws) = workspace_id {
+      query.push(("workspace_id", ws.to_string()));
+    }
+    tool_result(self.get_with_query("/api/paths/resolve", &query).await)
   }
 
   #[tool(
@@ -171,9 +196,83 @@ impl MicaMcp {
     if !outline {
       return self.batch_read_full(workspace_id, &document_ids).await;
     }
-    // Outline has no server batch route, so it stays one fetch per doc — but
-    // joined in small waves rather than awaited one at a time, and still
-    // cheap: always fresh, carries seq.
+    self.batch_read_outline(workspace_id, &document_ids).await
+  }
+
+  /// The "outline" mode of [MicaMcp::mica_read_documents]: tries the server's
+  /// single-request `POST .../documents/batch-read` with `mode: "outline"` first
+  /// (1 HTTP RTT instead of N concurrent GETs), falling back gracefully to
+  /// concurrent `GET /outline` waves when talking to an older API server.
+  async fn batch_read_outline(
+    &self,
+    workspace_id: Uuid,
+    document_ids: &[Uuid],
+  ) -> Result<CallToolResult, McpError> {
+    let mut unique: Vec<Uuid> = Vec::with_capacity(document_ids.len());
+    let mut seen = std::collections::HashSet::with_capacity(document_ids.len());
+    for id in document_ids {
+      if seen.insert(*id) {
+        unique.push(*id);
+      }
+    }
+    let batch_reply = self
+      .post_with_status(
+        &format!("/api/workspaces/{workspace_id}/documents/batch-read"),
+        json!({ "document_ids": unique, "mode": "outline" }),
+      )
+      .await;
+    if let Ok(value) = batch_reply
+      && let Some(items) = value.get("documents").and_then(Value::as_array)
+    {
+      // Older API servers ignore unknown `mode` and return `markdown` instead of
+      // `outline`. Only accept the batch response if it actually returned outlines
+      // (or errors, with zero `markdown` fields).
+      let looks_like_outline = !items.iter().any(|item| item.get("markdown").is_some());
+      if looks_like_outline {
+        let mut by_id: std::collections::HashMap<Uuid, (Option<Value>, Option<String>)> =
+          std::collections::HashMap::with_capacity(unique.len());
+        for item in items {
+          let Some(id) = item
+            .get("document_id")
+            .and_then(|v| serde_json::from_value::<Uuid>(v.clone()).ok())
+          else {
+            continue;
+          };
+          let outline = item.get("outline").cloned();
+          if let Some(o) = &outline {
+            self.note_outline_capability(o);
+          }
+          let error = item
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+          by_id.insert(id, (outline, error));
+        }
+        let mut out = Vec::with_capacity(document_ids.len());
+        for id in document_ids {
+          let mut row = serde_json::Map::new();
+          row.insert("document_id".to_string(), json!(id));
+          match by_id.get(id) {
+            Some((Some(outline), _)) => {
+              row.insert("outline".to_string(), outline.clone());
+            }
+            Some((None, Some(error))) => {
+              row.insert("error".to_string(), json!(error));
+            }
+            _ => {
+              row.insert(
+                "error".to_string(),
+                json!("the server returned no outline for that id"),
+              );
+            }
+          }
+          out.push(Value::Object(row));
+        }
+        return tool_result(Ok(json!({ "documents": out })));
+      }
+    }
+
+    // Legacy server fallback: bounded concurrent GET /outline waves.
     const OUTLINE_CONCURRENCY: usize = 32;
     let mut out = Vec::with_capacity(document_ids.len());
     for chunk in document_ids.chunks(OUTLINE_CONCURRENCY) {
@@ -187,6 +286,7 @@ impl MicaMcp {
         row.insert("document_id".to_string(), json!(id));
         match fetched {
           Ok(v) => {
+            self.note_outline_capability(&v);
             row.insert("outline".to_string(), v);
           }
           Err(error) => {
@@ -289,12 +389,14 @@ impl MicaMcp {
       document_id,
     }): Parameters<DocArg>,
   ) -> Result<CallToolResult, McpError> {
-    tool_result(
-      self
-        .get(&format!(
-          "/api/workspaces/{workspace_id}/documents/{document_id}/outline"
-        ))
-        .await,
-    )
+    let fetched = self
+      .get(&format!(
+        "/api/workspaces/{workspace_id}/documents/{document_id}/outline"
+      ))
+      .await;
+    if let Ok(ref value) = fetched {
+      self.note_outline_capability(value);
+    }
+    tool_result(fetched)
   }
 }

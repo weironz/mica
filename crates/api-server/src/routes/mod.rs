@@ -375,6 +375,7 @@ pub fn api_router() -> Router<AppState> {
     // states the scope, and widening it by query parameter would make
     // `/workspaces/{id}/search` return things from other workspaces.
     .route("/search", get(documents::search_all_workspaces))
+    .route("/paths/resolve", get(documents::resolve_path))
     .route(
       "/workspaces/{workspace_id}/views/{view_id}",
       patch(documents::update_view).delete(documents::delete_view),
@@ -439,6 +440,10 @@ pub fn api_router() -> Router<AppState> {
       post(documents::batch_read_documents),
     )
     .route(
+      "/workspaces/{workspace_id}/documents/batch-create",
+      post(documents::batch_create_documents),
+    )
+    .route(
       "/workspaces/{workspace_id}/trash",
       // DELETE on the collection empties the bin; DELETE on a member (next
       // route) purges one subtree.
@@ -494,6 +499,14 @@ pub fn api_router() -> Router<AppState> {
       // finding it ran through 404s and `strings` on the binary. The old path
       // stays valid; this is a second door, not a move.
       get(documents::export_document_markdown).patch(documents::update_document_markdown),
+    )
+    .route(
+      "/workspaces/{workspace_id}/documents/{document_id}/edits",
+      post(documents::apply_document_edits),
+    )
+    .route(
+      "/workspaces/{workspace_id}/documents/{document_id}/properties",
+      axum::routing::patch(documents::update_document_properties),
     )
     .route(
       "/workspaces/{workspace_id}/documents/{document_id}/rehost-image",

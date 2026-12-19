@@ -499,14 +499,21 @@ pub async fn apply_document_update(
 #[derive(Debug, Deserialize)]
 pub struct BatchReadRequest {
   document_ids: Vec<Uuid>,
+  /// `"full"` (default — rendered Markdown) or `"outline"` (headings + block
+  /// summary + seq in ONE server round trip instead of N concurrent outline GETs).
+  #[serde(default)]
+  mode: Option<String>,
 }
 
-/// One document's result. Either `markdown` or `error` is present, never both.
+/// One document's result. Exactly one of `markdown`, `outline`, or `error` is
+/// present.
 #[derive(Debug, Serialize)]
 pub struct BatchReadItem {
   document_id: Uuid,
   #[serde(skip_serializing_if = "Option::is_none")]
   markdown: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  outline: Option<DocumentOutlineResponse>,
   /// Why this ONE document could not be read. Inlined rather than failing the
   /// request: a survey of a few hundred pages should not be lost because one of
   /// them was deleted between listing and reading.
@@ -521,13 +528,10 @@ pub struct BatchReadResponse {
 
 /// `POST /api/workspaces/{workspace_id}/documents/batch-read`
 ///
-/// Read many pages' Markdown in ONE request. Scanning a workspace — "which of
-/// these are empty?" — meant a request per page, thousands of them; this makes
-/// it one, and checks workspace membership once instead of per document.
-///
-/// It is one ROUND TRIP, not one query: the documents are still assembled one
-/// at a time, because each is a CRDT payload rendered to Markdown separately.
-/// The win is the network, which is where the cost actually was.
+/// Read many pages' Markdown (default) or outlines (`mode: "outline"`) in ONE
+/// request. Scanning a workspace — "which of these are empty?" or surveying
+/// headings across hundreds of docs — takes one HTTP round trip and one
+/// workspace membership check.
 pub async fn batch_read_documents(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -538,24 +542,66 @@ pub async fn batch_read_documents(
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
   check_batch_ids(&payload.document_ids)?;
 
+  let outline_mode = match payload.mode.as_deref() {
+    None | Some("full") => false,
+    Some("outline") => true,
+    Some(other) => {
+      return Err(ApiError::BadRequest(format!(
+        "unsupported batch-read mode {other:?}; expected \"full\" or \"outline\""
+      )));
+    }
+  };
+
   let mut documents = Vec::with_capacity(payload.document_ids.len());
   for document_id in payload.document_ids {
-    let rendered = read_one_markdown(&state, workspace_id, document_id).await;
-    documents.push(match rendered {
-      Ok(markdown) => BatchReadItem {
-        document_id,
-        markdown: Some(markdown),
-        error: None,
-      },
-      Err(error) => BatchReadItem {
-        document_id,
-        markdown: None,
-        error: Some(error.to_string()),
-      },
-    });
+    if outline_mode {
+      let fetched = read_one_outline(&state, workspace_id, document_id).await;
+      documents.push(match fetched {
+        Ok(outline) => BatchReadItem {
+          document_id,
+          markdown: None,
+          outline: Some(outline),
+          error: None,
+        },
+        Err(error) => BatchReadItem {
+          document_id,
+          markdown: None,
+          outline: None,
+          error: Some(error.to_string()),
+        },
+      });
+    } else {
+      let rendered = read_one_markdown(&state, workspace_id, document_id).await;
+      documents.push(match rendered {
+        Ok(markdown) => BatchReadItem {
+          document_id,
+          markdown: Some(markdown),
+          outline: None,
+          error: None,
+        },
+        Err(error) => BatchReadItem {
+          document_id,
+          markdown: None,
+          outline: None,
+          error: Some(error.to_string()),
+        },
+      });
+    }
   }
 
   Ok(Json(BatchReadResponse { documents }))
+}
+
+async fn read_one_outline(
+  state: &AppState,
+  workspace_id: Uuid,
+  document_id: Uuid,
+) -> ApiResult<DocumentOutlineResponse> {
+  ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
+  let (payload, seq) = store::current_payload_with_seq(&state.db, document_id)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+  Ok(outline_from_payload(&payload, seq))
 }
 
 /// The body of [export_document_markdown] without the HTTP wrapper, so the
@@ -579,6 +625,10 @@ pub struct OutlineHeading {
   pub(crate) block_id: String,
   pub(crate) level: i64,
   pub(crate) text: String,
+  /// Total top-level blocks in this heading's section (heading + body/sub-headings).
+  pub(crate) block_count: usize,
+  /// Approximate character count of text in this heading's section.
+  pub(crate) char_count: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -673,18 +723,29 @@ fn outline_walk(
   // accepts (it resolves against root.children). Mica stores a flat block list
   // under the root, so this is also the whole body; don't recurse and advertise
   // deeper ids that insert_at would reject.
-  for child_id in &block.children {
+  for (idx, child_id) in block.children.iter().enumerate() {
     if let Some(child) = by_id.get(child_id.as_str()) {
       block_ids.push(child.id.clone());
       if child.kind == "heading" {
+        let level = super::section_ops::heading_level(child);
+        let mut end = block.children.len();
+        for (next_idx, next_id) in block.children.iter().enumerate().skip(idx + 1) {
+          if let Some(next_block) = by_id.get(next_id.as_str())
+            && next_block.kind == "heading"
+            && super::section_ops::heading_level(next_block) <= level
+          {
+            end = next_idx;
+            break;
+          }
+        }
+        let (block_count, char_count) =
+          super::section_ops::section_stats(by_id, &block.children, idx, end);
         headings.push(OutlineHeading {
           block_id: child.id.clone(),
-          level: child
-            .data
-            .get("level")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1),
+          level,
           text: child.text.clone(),
+          block_count,
+          char_count,
         });
       }
     }
@@ -714,6 +775,19 @@ pub enum MarkdownUpdateMode {
   /// non-breaking spaces or control characters in it) silently damages the
   /// rest of the page.
   Delete,
+  /// Replace a heading's section (all blocks up to the next heading of same or
+  /// higher level) atomically. Keeps the heading block by default
+  /// (`keep_heading: true`).
+  ReplaceSection,
+  /// Remove a heading AND all blocks in its section up to the next heading of
+  /// same or higher level.
+  DeleteSection,
+  /// Replace a single top-level block (table, code block, math block, etc.) in
+  /// place at its exact index.
+  ReplaceBlock,
+  /// Surgically merge or remove YAML front-matter keys on `root.data.front_matter`
+  /// without touching body blocks.
+  SetProperties,
 }
 
 #[derive(Debug, Deserialize)]
@@ -721,7 +795,9 @@ pub struct UpdateMarkdownRequest {
   pub mode: MarkdownUpdateMode,
   #[serde(default)]
   pub markdown: String,
-  /// `insert_at`: the top-level block id to insert after.
+  /// `insert_at`, `delete`, `replace_section`, `delete_section`, `replace_block`:
+  /// top-level block id (or heading text for `insert_at`, `delete`,
+  /// `replace_section`, `delete_section`).
   #[serde(default)]
   pub anchor: Option<String>,
   /// `find_replace`: the text to find / its replacement.
@@ -741,6 +817,20 @@ pub struct UpdateMarkdownRequest {
   /// existing last-writer-wins behaviour.
   #[serde(default)]
   pub expected_seq: Option<i64>,
+  /// `replace_section`: keep the heading block intact and replace only its body
+  /// (default `true`). Set `false` to replace the heading block itself too.
+  #[serde(default)]
+  pub keep_heading: Option<bool>,
+  /// `set_properties`: front-matter keys to upsert (`null` removes a key).
+  #[serde(default)]
+  pub properties: Option<serde_json::Map<String, serde_json::Value>>,
+  /// Validate and derive ops without committing to Postgres or broadcasting WS.
+  #[serde(default)]
+  pub dry_run: bool,
+  /// Response shape: `"slim"` returns `{ ok, document_id, seq, blocks,
+  /// last_block_id, block_ids }` instead of shipping the full snapshot payload.
+  #[serde(default)]
+  pub ack: Option<String>,
 }
 
 fn default_replacement_format() -> String {
@@ -763,7 +853,7 @@ pub async fn update_document_markdown(
   headers: HeaderMap,
   Path((workspace_id, document_id)): Path<(Uuid, Uuid)>,
   Json(request): Json<UpdateMarkdownRequest>,
-) -> ApiResult<Json<DocumentUpdateResponse>> {
+) -> ApiResult<Json<serde_json::Value>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
@@ -775,6 +865,27 @@ pub async fn update_document_markdown(
     reject_mangled_latex(replace)?;
   }
 
+  if request.dry_run {
+    let (payload, seq) = store::current_payload_with_seq(&state.db, document_id)
+      .await?
+      .ok_or(ApiError::NotFound)?;
+    if let Some(expected) = request.expected_seq
+      && seq != expected
+    {
+      return Err(ApiError::Conflict(format!(
+        "document changed since seq {expected} (now at seq {seq}); re-read before writing"
+      )));
+    }
+    let ops =
+      markdown_update_ops(&payload, &request, workspace_id).map_err(ApiError::BadRequest)?;
+    let preview = super::section_ops::dry_run_single_response(document_id, seq, &payload, &ops)
+      .map_err(ApiError::BadRequest)?;
+    return Ok(Json(preview));
+  }
+
+  let slim = request.ack.as_deref() == Some("slim");
+  let derived_ops: std::sync::Mutex<Vec<DocumentOperation>> = std::sync::Mutex::new(Vec::new());
+
   // Derive the ops from the snapshot INSIDE the write lock (no read-then-apply
   // TOCTOU: an anchor index / delete target can't drift under a concurrent edit).
   let applied = store::apply_derived_operations(
@@ -784,16 +895,34 @@ pub async fn update_document_markdown(
     user_id,
     request.expected_seq,
     &state.config.sync_tuning,
-    |payload| markdown_update_ops(payload, &request, workspace_id),
+    |payload| {
+      let ops = markdown_update_ops(payload, &request, workspace_id)?;
+      if slim && let Ok(mut slot) = derived_ops.lock() {
+        *slot = ops.clone();
+      }
+      Ok(ops)
+    },
   )
   .await?;
   ws::broadcast_applied_update(&state.hub, &applied, Uuid::nil(), None);
 
-  Ok(Json(DocumentUpdateResponse {
+  if slim {
+    let ops = derived_ops.into_inner().unwrap_or_default();
+    return Ok(Json(super::section_ops::slim_single_ack(
+      applied.document.id,
+      applied.update.seq,
+      &applied.snapshot.payload,
+      &ops,
+    )));
+  }
+
+  let full = serde_json::to_value(DocumentUpdateResponse {
     document: applied.document,
     snapshot: applied.snapshot,
     update: applied.update,
-  }))
+  })
+  .map_err(|error| ApiError::Internal(error.to_string()))?;
+  Ok(Json(full))
 }
 
 /// Pure: derive the block ops that write [markdown] into a doc whose current
@@ -810,22 +939,42 @@ pub(super) fn markdown_update_ops(
 ) -> Result<Vec<DocumentOperation>, String> {
   let root_id = current.root_block_id.as_str();
 
+  // Section / block / properties modes live in `section_ops.rs` to keep crud.rs focused.
+  match request.mode {
+    MarkdownUpdateMode::ReplaceSection => {
+      return super::section_ops::replace_section_ops(current, request, workspace_id);
+    }
+    MarkdownUpdateMode::DeleteSection => {
+      return super::section_ops::delete_section_ops(current, request);
+    }
+    MarkdownUpdateMode::ReplaceBlock => {
+      return super::section_ops::replace_block_ops(current, request, workspace_id);
+    }
+    MarkdownUpdateMode::SetProperties => {
+      let props = request
+        .properties
+        .as_ref()
+        .ok_or("set_properties requires a `properties` object")?;
+      return super::section_ops::set_properties_ops(current, props);
+    }
+    _ => {}
+  }
+
   // delete removes an existing block — no markdown parse/graft either.
   if matches!(request.mode, MarkdownUpdateMode::Delete) {
-    let anchor = request
+    let raw_anchor = request
       .anchor
       .as_deref()
       .filter(|s| !s.is_empty())
       .ok_or("delete requires an `anchor` block id")?;
+    let anchor = super::section_ops::resolve_anchor_in_doc(current, raw_anchor, "delete", true)?;
     if anchor == root_id {
       return Err("delete cannot remove the document root".to_string());
     }
     if !current.blocks.iter().any(|b| b.id == anchor) {
       return Err(format!("no block {anchor:?} in this document"));
     }
-    return Ok(vec![DocumentOperation::DeleteBlock {
-      block_id: anchor.to_string(),
-    }]);
+    return Ok(vec![DocumentOperation::DeleteBlock { block_id: anchor }]);
   }
 
   // Splice text and marks without regenerating block ids or unrelated content.
@@ -965,10 +1114,12 @@ pub(super) fn markdown_update_ops(
     }
     MarkdownUpdateMode::Append => None,
     MarkdownUpdateMode::InsertAt => {
-      let anchor = request
+      let raw_anchor = request
         .anchor
         .as_deref()
         .ok_or("insert_at requires an `anchor` block id")?;
+      let anchor =
+        super::section_ops::resolve_anchor_in_doc(current, raw_anchor, "insert_at", false)?;
       let root = current
         .blocks
         .iter()
@@ -977,11 +1128,16 @@ pub(super) fn markdown_update_ops(
       let pos = root
         .children
         .iter()
-        .position(|c| c == anchor)
+        .position(|c| c == &anchor)
         .ok_or_else(|| format!("anchor {anchor:?} is not a top-level block"))?;
       Some(pos + 1)
     }
-    MarkdownUpdateMode::FindReplace | MarkdownUpdateMode::Delete => {
+    MarkdownUpdateMode::FindReplace
+    | MarkdownUpdateMode::Delete
+    | MarkdownUpdateMode::ReplaceSection
+    | MarkdownUpdateMode::DeleteSection
+    | MarkdownUpdateMode::ReplaceBlock
+    | MarkdownUpdateMode::SetProperties => {
       unreachable!("handled above")
     }
   };
@@ -996,7 +1152,7 @@ pub(super) fn markdown_update_ops(
 /// under [op_parent] (children stripped; re-linked by insertion order). Top-level
 /// blocks land at [start_index] (incrementing) so `insert_at` positions after an
 /// anchor; `None` appends. Descendants recurse appended under the real block id.
-fn graft_ops(
+pub(super) fn graft_ops(
   parsed_parent: &str,
   op_parent: &str,
   start_index: Option<usize>,
@@ -1061,6 +1217,10 @@ mod markdown_update_tests {
       replacement_format: default_replacement_format(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
+      ack: None,
     }
   }
 
@@ -1246,6 +1406,10 @@ mod tests {
       replacement_format: default_replacement_format(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
+      ack: None,
     }
   }
 
@@ -1397,6 +1561,10 @@ mod tests {
       replacement_format: default_replacement_format(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
+      ack: None,
     };
     let ops = markdown_update_ops(&current, &request, Uuid::new_v4()).unwrap();
     let updated: Vec<(&str, &str)> = ops
@@ -1450,6 +1618,10 @@ mod tests {
       replacement_format: default_replacement_format(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
+      ack: None,
     };
     let ops = markdown_update_ops(&payload, &request, Uuid::new_v4()).unwrap();
     let updated = mica_app_core::documents::apply_operations(payload, &ops).unwrap();
@@ -1489,11 +1661,13 @@ mod tests {
           BatchReadItem {
             document_id: Uuid::parse_str("66666666-6666-4666-8666-666666666666").unwrap(),
             markdown: Some("# First\n\nbody".to_string()),
+            outline: None,
             error: None,
           },
           BatchReadItem {
             document_id: Uuid::parse_str("77777777-7777-4777-8777-777777777777").unwrap(),
             markdown: None,
+            outline: None,
             error: Some("not found".to_string()),
           },
         ],

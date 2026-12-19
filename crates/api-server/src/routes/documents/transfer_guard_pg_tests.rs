@@ -341,6 +341,10 @@ async fn a_content_write_during_the_blob_copy_refuses_the_move() {
       replacement_format: "markdown".to_string(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
+      ack: None,
     }),
   )
   .await

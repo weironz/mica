@@ -16,7 +16,6 @@ use rmcp::{
   transport::stdio,
 };
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use uuid::Uuid;
@@ -28,6 +27,12 @@ use uuid::Uuid;
 /// document. `MICA_HTTP_TIMEOUT_SECS` overrides the total for slow links.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// Keep idle keep-alive sockets shorter than typical reverse-proxy idle windows
+/// (Traefik / nginx default 30–60s) to avoid stale half-closed connection EOFs.
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(25);
+/// Max retries for idempotent GET requests when `.send()` fails at the
+/// transport layer (stale keep-alive EOF, TCP reset) before receiving headers.
+const GET_TRANSPORT_RETRIES: usize = 2;
 
 fn request_timeout() -> Duration {
   std::env::var("MICA_HTTP_TIMEOUT_SECS")
@@ -58,7 +63,11 @@ struct MicaMcp {
   /// trash/restore/purge/transfer change whether it exists at all. Those act on
   /// view ids, which don't map to a document id without a lookup, so they
   /// drop the whole cache ([cache_clear]) — they are rare, a refetch is cheap.
-  cache: Arc<Mutex<HashMap<Uuid, String>>>,
+  cache: Arc<Mutex<cache::BoundedMarkdownCache>>,
+  /// Cached per-session server capability for v2 `find_replace` (`unique` /
+  /// `replacement_format`). Probed at most ONCE per process instead of firing
+  /// `GET /outline` before every single `find_replace` call.
+  supports_v2_find_replace: Arc<Mutex<Option<bool>>>,
   tool_router: ToolRouter<Self>,
 }
 
@@ -68,12 +77,18 @@ impl MicaMcp {
       http: reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(request_timeout())
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+        .tcp_nodelay(true)
         .build()
         .expect("building the MCP HTTP client (TLS backend init)"),
       base: base.trim_end_matches('/').to_string(),
       pat,
       read_only,
-      cache: Arc::new(Mutex::new(HashMap::new())),
+      cache: Arc::new(Mutex::new(cache::BoundedMarkdownCache::new(
+        cache::DEFAULT_MAX_ENTRIES,
+        cache::DEFAULT_MAX_BYTES,
+      ))),
+      supports_v2_find_replace: Arc::new(Mutex::new(None)),
       tool_router: Self::full_tool_router(),
     }
   }
@@ -95,17 +110,17 @@ impl MicaMcp {
   /// Cached full Markdown for a doc, if warm. The guard is dropped before any
   /// await (we clone out) so it never crosses an async point.
   fn cache_get(&self, document_id: Uuid) -> Option<String> {
-    self.cache.lock().ok()?.get(&document_id).cloned()
+    self.cache.lock().ok()?.get(document_id)
   }
   fn cache_put(&self, document_id: Uuid, markdown: &str) {
     if let Ok(mut c) = self.cache.lock() {
-      c.insert(document_id, markdown.to_string());
+      c.put(document_id, markdown);
     }
   }
   /// Drop a doc's cached copy — called after any write so the next read is fresh.
   fn cache_invalidate(&self, document_id: Uuid) {
     if let Ok(mut c) = self.cache.lock() {
-      c.remove(&document_id);
+      c.remove(document_id);
     }
   }
   /// Drop every cached doc — after a tool that changes documents it names only
@@ -113,6 +128,24 @@ impl MicaMcp {
   fn cache_clear(&self) {
     if let Ok(mut c) = self.cache.lock() {
       c.clear();
+    }
+  }
+
+  fn cached_v2_find_replace(&self) -> Option<bool> {
+    self.supports_v2_find_replace.lock().ok().and_then(|g| *g)
+  }
+
+  fn set_v2_find_replace(&self, supported: bool) {
+    if let Ok(mut g) = self.supports_v2_find_replace.lock() {
+      *g = Some(supported);
+    }
+  }
+
+  /// Opportunistically record v2 outline/edit capability from any outline
+  /// response so later `find_replace` calls skip the probe entirely.
+  pub(crate) fn note_outline_capability(&self, outline: &Value) {
+    if outline.get("blocks").is_some_and(Value::is_array) {
+      self.set_v2_find_replace(true);
     }
   }
 
@@ -149,51 +182,96 @@ impl MicaMcp {
     Ok(())
   }
 
-  async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value, McpError> {
-    let resp = req
-      .bearer_auth(&self.pat)
-      .send()
-      .await
-      .map_err(|e| McpError::internal_error(format!("Mica request failed: {e}"), None))?;
+  async fn send_with_status(
+    &self,
+    req: reqwest::RequestBuilder,
+  ) -> Result<Value, (Option<reqwest::StatusCode>, McpError)> {
+    let resp = req.bearer_auth(&self.pat).send().await.map_err(|e| {
+      (
+        None,
+        McpError::internal_error(format!("Mica request failed: {e}"), None),
+      )
+    })?;
     let status = resp.status();
     // A 200 does NOT mean the body arrived: a proxy can cut the response short,
     // and `unwrap_or_default()` used to turn that into an empty page that the
     // read tools then cached. Every caller gets the same error semantics.
     let text = resp.text().await.map_err(|e| {
-      McpError::internal_error(format!("Mica response body could not be read: {e}"), None)
+      (
+        Some(status),
+        McpError::internal_error(format!("Mica response body could not be read: {e}"), None),
+      )
     })?;
     if !status.is_success() {
       // Cap the forwarded body — never dump a large or server-internal
       // error payload back to the model.
       let body: String = text.chars().take(400).collect();
-      return Err(McpError::internal_error(
-        format!("Mica API {status}: {body}"),
-        None,
+      return Err((
+        Some(status),
+        McpError::internal_error(format!("Mica API {status}: {body}"), None),
       ));
     }
     // Most endpoints return JSON; a couple return a bare string.
     Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
   }
 
+  async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value, McpError> {
+    self.send_with_status(req).await.map_err(|(_, err)| err)
+  }
+
   fn url(&self, path: &str) -> String {
     format!("{}{}", self.base, path)
   }
 
+  /// Idempotent GET with bounded transport-level retry (ONLY when `.send()`
+  /// itself fails before any HTTP status arrives — e.g. stale keep-alive EOF
+  /// or transient reset. Never retries HTTP 4xx/5xx or truncated 200 bodies).
+  async fn send_idempotent_get(
+    &self,
+    path: &str,
+    query: &[(&str, String)],
+  ) -> Result<Value, McpError> {
+    let url = self.url(path);
+    for attempt in 0..=GET_TRANSPORT_RETRIES {
+      let mut request = self.http.get(&url);
+      if !query.is_empty() {
+        request = request.query(query);
+      }
+      match self.send_with_status(request).await {
+        Ok(value) => return Ok(value),
+        Err((None, err)) if attempt < GET_TRANSPORT_RETRIES => {
+          // 0ms immediate retry on first stale keep-alive failure; short backoff after.
+          if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+          }
+          let _ = err;
+        }
+        Err((_, err)) => return Err(err),
+      }
+    }
+    unreachable!("loop always returns")
+  }
+
   async fn get(&self, path: &str) -> Result<Value, McpError> {
-    self.send(self.http.get(self.url(path))).await
+    self.send_idempotent_get(path, &[]).await
   }
   /// GET with query pairs, encoded by reqwest itself — the pair list is
   /// percent-encoded properly (no hand-rolled `urlencode`), and an empty list
   /// is a plain GET with no bare `?` appended.
   async fn get_with_query(&self, path: &str, query: &[(&str, String)]) -> Result<Value, McpError> {
-    let mut request = self.http.get(self.url(path));
-    if !query.is_empty() {
-      request = request.query(query);
-    }
-    self.send(request).await
+    self.send_idempotent_get(path, query).await
   }
   async fn post(&self, path: &str, body: Value) -> Result<Value, McpError> {
     self.send(self.http.post(self.url(path)).json(&body)).await
+  }
+  async fn post_with_status(
+    &self,
+    path: &str,
+    body: Value,
+  ) -> Result<Value, (Option<reqwest::StatusCode>, McpError)> {
+    self
+      .send_with_status(self.http.post(self.url(path)).json(&body))
+      .await
   }
   async fn patch(&self, path: &str, body: Value) -> Result<Value, McpError> {
     self.send(self.http.patch(self.url(path)).json(&body)).await
@@ -276,6 +354,8 @@ macro_rules! writable {
 }
 
 mod args;
+mod cache;
+mod local_upload;
 mod markdown_windows;
 mod results;
 mod tools_admin;
@@ -312,78 +392,55 @@ impl ServerHandler for MicaMcp {
         "Mica note-workspace MCP. Documents are Markdown — the server derives block ops, so \
          you write Markdown, not block JSON.\n\
          \n\
-         Navigate: mica_list_workspaces -> mica_search -> mica_read_document / \
-         mica_get_outline. Reach for mica_list_pages only when you genuinely need the SHAPE of \
-         the whole workspace; on a large one it is the most expensive call here.\n\
+         NAVIGATE fast: omit `workspace_id` on `mica_search` to search ACROSS ALL WORKSPACES \
+         in ONE call (every hit carries `workspace_id`, `view_id`, `object_id`, `parent_view_id`, \
+         and `is_folder`). When the user hands you a PATH like `workspace/folder/page` (the app's \
+         \"copy path\"), call `mica_resolve_path(path)` in ONE call instead of listing workspaces \
+         and trees. Reach for `mica_list_pages` only when you genuinely need the shape of a folder \
+         or workspace (narrow with `parent_view_id` / `depth=1`).\n\
          \n\
-         LOCATING things, including where to PUT a new page: mica_search matches pages AND \
-         folders by name (plus page body text), and every hit carries `parent_view_id` and \
-         `is_folder`. To file a page beside an existing one, search for that one and reuse its \
-         `parent_view_id` — one hit instead of a whole tree. Only fall back to mica_list_pages \
-         when a name is not enough to find the spot.\n\
+         CREATE in one call: `mica_create_document` accepts `path` (e.g. `notes/infra/gpu/spec`), \
+         `create_parents: true` (`mkdir -p` for missing folders), and `on_conflict` (`error` | \
+         `replace` | `append`). To create MANY pages at once, call `mica_create_documents` in ONE \
+         batch instead of looping.\n\
          \n\
-         A user may hand you a PATH like `workspace/folder/page` (the app's \"copy path\", whose \
-         first segment is the WORKSPACE). There is no resolve-a-path tool and you do not need \
-         one: search the LAST segment, then confirm the hit by walking `parent_view_id` upward \
-         and checking those names against the earlier segments. Do that check rather than \
-         trusting a lone hit — page names repeat, and a name may itself contain a slash.\n\
+         READ efficiently: `mica_read_document` supports `offset`+`limit` or `section` (heading \
+         name) and uses a warm LRU cache. `mica_get_outline` returns headings (with `block_count` \
+         and `char_count`), top-level `blocks` (`type`/`preview`), and `seq`. To survey MANY docs, \
+         `mica_read_documents(mode=\"outline\")` fetches all outlines in ONE server round trip.\n\
          \n\
-         READ efficiently, do not pull whole pages: mica_list_pages returns the WHOLE \
-         workspace tree (folders + pages, ids + names) in ONE call. mica_read_document takes \
-         offset+limit (a line window) or section (a heading name) to return just a slice. \
-         mica_get_outline returns headings + block ids + type/preview labels + the document `seq`, cheaply. To scan \
-         MANY docs, mica_read_documents reads them all in one call — mode=\"outline\" for a \
-         cheap structure survey, then read in full only the few you need.\n\
+         EDIT in place, never rewrite whole pages unnecessarily. `mica_update_document` modes:\n\
+         - `append`: add after current content (safe default).\n\
+         - `insert_at`: place after `anchor` (block id or heading text).\n\
+         - `replace_section`: replace a heading's section up to the next heading of same/higher \
+           level (`keep_heading` defaults to `true`; refuses ambiguous headings).\n\
+         - `delete_section`: remove a heading AND its entire section (refuses ambiguous headings).\n\
+         - `replace_block`: replace a single block (table, code block, math block) at its exact \
+           position by `anchor` block id.\n\
+         - `find_replace`: swap text within one block or table cell (`unique=true` for a precise \
+           single edit; `replacement_format=\"plain_text\"` for literal text).\n\
+         - `delete`: remove one block at `anchor`.\n\
+         - `set_properties` (or `mica_set_properties`): merge/remove YAML front-matter keys \
+           (`null` removes a key) without touching body blocks.\n\
+         - `replace_all`: only when truly rewriting the entire page.\n\
          \n\
-         EDIT in place, do not rewrite the page. mica_update_document modes: append (after the \
-         end — safe default); insert_at (place after `anchor`, which is a block id OR a \
-         heading's text from the outline); find_replace (match visible text or a single block's \
-         Markdown, including inline code, lists and table cells; replace parses inline Markdown, \
-         or set replacement_format=\"plain_text\" for literal text. It cannot cross blocks/cells. \
-         Set unique=true for a single precise edit, checked by the server); delete (REMOVE the block at \
-         `anchor` and its subtree); replace_all (only when you \
-         truly mean to rewrite the whole page). For MANY edits to one doc, mica_apply_edits \
-         runs them all in ONE call (one turn instead of N).\n\
+         ATOMIC BATCH & DRY-RUN: for multiple edits to one doc, call `mica_apply_edits` — it runs \
+         ALL edits atomically in ONE server transaction (all succeed or all roll back). Pass \
+         `dry_run: true` on `mica_update_document`, `mica_apply_edits`, or `mica_set_properties` \
+         to validate anchors/matches and preview block counts without writing.\n\
          \n\
-         To REMOVE content, reach for delete, never replace_all. Re-sending a whole page to \
-         drop one block rewrites every OTHER block as a side effect, and a page you did not \
-         author byte-for-byte will not survive the trip: non-breaking spaces become spaces, \
-         control characters inside code samples vanish, trailing whitespace is trimmed. Those \
-         losses are invisible in the diff you can see and permanent in the document.\n\
+         IMAGES: `mica_add_image` accepts EITHER a public `url` OR a local `file_path` on disk \
+         and returns paste-ready Markdown with content-addressed dedup. `mica_read_image` fetches \
+         the actual pixels so you can inspect stored images.\n\
          \n\
-         REORGANISE in bulk. Whenever you are about to call a per-page tool in a loop, stop and \
-         use the batch form — it is one request, not N, and it is the difference between a \
-         cleanup that finishes and one that runs out of context: mica_trash_views (many pages to \
-         the bin), mica_restore_views (the undo), mica_move_views (re-parent many under one \
-         folder, in order). Each takes `view_ids`. A folder id carries its whole subtree, so \
-         pass the folder rather than enumerating its children. They report what they ACTUALLY \
-         touched — `affected` counts subtrees too, and `skipped` lists requested ids that were \
-         already gone; do not read the count you sent as the count that happened.\n\
+         REORGANISE & TRASH in bulk: prefer `mica_trash_views`, `mica_restore_views`, \
+         `mica_move_views`, `mica_purge_views` over per-page loops. Trashing is reversible; \
+         purging (`mica_purge_*` / `mica_empty_trash`), `mica_delete_workspace` (requires \
+         `confirm=true` + `expect_name`), `mica_delete_comment`, `mica_remove_member`, and \
+         `mica_delete_file` are permanent.\n\
          \n\
-         The recycle bin: mica_list_trash to see it, mica_restore_views to undo in bulk, and — \
-         PERMANENT, not recoverable — mica_purge_view (one subtree), mica_purge_views (many, the \
-         batch form) or mica_empty_trash (all of it). Trashing is safe and reversible; purging is \
-         neither. The purge tools act ONLY on pages already in the bin, so the sequence for a \
-         real cleanup is always trash first, then purge; ids that were never trashed come back in \
-         `skipped` rather than being destroyed.\n\
-         \n\
-         DELETING A WHOLE WORKSPACE is a different act, not a bigger cleanup: mica_delete_workspace \
-         destroys every page, version, comment, share link and file in it, there is no workspace \
-         recycle bin, and nothing survives it. It needs confirm=true AND expect_name matching the \
-         workspace's exact current name — a guard that exists because the wrong id here cannot be \
-         undone. If what you actually want is to empty a workspace, that is mica_trash_views.\n\
-         \n\
-         COLLABORATION: mica_list_comments shows a page's comment threads, mica_delete_comment \
-         removes one (thread id from that list); mica_list_members shows who is in a workspace, \
-         mica_remove_member revokes one person's access. mica_delete_file removes an uploaded \
-         file at once (its id is in an image href `/files/{file_id}/blob/…`) — every page still \
-         linking it breaks, and unreferenced files are reclaimed automatically anyway, so edit \
-         the link out instead unless the bytes themselves must go now. All three removals are \
-         permanent and need confirm=true.\n\
-         \n\
-         Write acks return `seq` and `last_block_id` (the new end anchor) — chain further edits \
-         from those instead of re-reading. For safe concurrent editing, pass the outline/ack \
-         `seq` back as `expected_seq`; a stale write is refused (409) so you re-read first."
+         Write acks return `seq` and `last_block_id` — chain further edits from those and pass \
+         `expected_seq` for conflict-checked concurrent editing (409 on stale seq)."
           .to_string(),
       ),
       ..Default::default()
@@ -422,6 +479,9 @@ mod tools_tests;
 
 #[cfg(test)]
 mod io_failure_tests;
+
+#[cfg(test)]
+mod v2_tests;
 
 #[cfg(test)]
 mod tests {
@@ -960,7 +1020,7 @@ mod handshake_tests {
     let tools = router.list_all();
     assert_eq!(
       tools.len(),
-      39,
+      42,
       "every tool must be listed — if you added one, bump this AND add it to the \
        get_info instructions, or it ships discoverable-but-unused"
     );
@@ -1000,10 +1060,13 @@ mod handshake_tests {
     let server = MicaMcp::new("https://example.invalid".into(), "pat".into(), true);
     let result = server
       .mica_create_document(Parameters(CreateDocArgs {
-        workspace_id: Uuid::nil(),
-        name: "n".into(),
+        workspace_id: Some(Uuid::nil()),
+        name: Some("n".into()),
         markdown: None,
         parent_view_id: None,
+        path: None,
+        create_parents: false,
+        on_conflict: None,
       }))
       .await
       .expect("read-only must not surface as a protocol error");
@@ -1017,10 +1080,13 @@ mod handshake_tests {
     let mangled = format!("$x {}imes y$", '\u{0009}');
     let result = server
       .mica_create_document(Parameters(CreateDocArgs {
-        workspace_id: Uuid::nil(),
-        name: "n".into(),
+        workspace_id: Some(Uuid::nil()),
+        name: Some("n".into()),
         markdown: Some(mangled),
         parent_view_id: None,
+        path: None,
+        create_parents: false,
+        on_conflict: None,
       }))
       .await
       .expect("validation must not surface as a protocol error");

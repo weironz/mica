@@ -35,9 +35,30 @@ pub(crate) struct WorkspaceArg {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(crate) struct SearchArgs {
-  pub(crate) workspace_id: Uuid,
-  /// Free-text query matched against page titles.
+  /// Workspace id to restrict search to. OMIT to search across ALL accessible
+  /// workspaces in ONE call (`GET /api/search`).
+  #[serde(default)]
+  pub(crate) workspace_id: Option<Uuid>,
+  /// Free-text query matched against page/folder titles and page body text.
   pub(crate) query: String,
+  /// When searching across all workspaces (`workspace_id` omitted), rank hits
+  /// from this workspace above equally-relevant hits elsewhere.
+  #[serde(default)]
+  pub(crate) prefer_workspace_id: Option<Uuid>,
+  /// Optional cap on returned hits (default: server default).
+  #[serde(default)]
+  pub(crate) limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub(crate) struct ResolvePathArgs {
+  /// Slash-separated Mica path such as `notes/infra/gpu/checklist` (first
+  /// segment = workspace name, matching the app's "copy path"). When
+  /// `workspace_id` is passed, segments start directly inside that workspace.
+  pub(crate) path: String,
+  /// Optional workspace id if `path` is relative to a known workspace.
+  #[serde(default)]
+  pub(crate) workspace_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -86,15 +107,91 @@ pub(crate) struct ReadDocumentsArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(crate) struct CreateDocArgs {
-  pub(crate) workspace_id: Uuid,
-  /// Page title.
-  pub(crate) name: String,
+  /// Target workspace id. Optional when `path` starts with the workspace name
+  /// (e.g. `path: "notes/infra/spec"`).
+  #[serde(default)]
+  pub(crate) workspace_id: Option<Uuid>,
+  /// Page title. Optional when `path` is given (inferred from the last segment).
+  #[serde(default)]
+  pub(crate) name: Option<String>,
   /// Initial body as Markdown. Omit for an empty page.
   #[serde(default)]
   pub(crate) markdown: Option<String>,
-  /// Parent view id to nest under (a folder). Omit for a top-level page.
+  /// Parent folder view id to nest under. Omit for a top-level page (or use `path`).
   #[serde(default)]
   pub(crate) parent_view_id: Option<Uuid>,
+  /// Optional slash-separated path such as `notes/infra/gpu/checklist` (when
+  /// `workspace_id` is omitted) or `infra/gpu/checklist` (relative to
+  /// `workspace_id`). Intermediate segments are folders; the final segment is
+  /// the page title.
+  #[serde(default)]
+  pub(crate) path: Option<String>,
+  /// When `path` references folders that do not exist yet, create them
+  /// automatically (`mkdir -p`) instead of failing. Default false.
+  #[serde(default)]
+  pub(crate) create_parents: bool,
+  /// What to do when a page with the same name already exists under the target
+  /// folder (only active with `path` / `create_parents` / explicit `on_conflict`):
+  /// `"error"` (default), `"replace"`, or `"append"`.
+  #[serde(default)]
+  pub(crate) on_conflict: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub(crate) struct BatchCreateItemArg {
+  /// Page title.
+  pub(crate) name: String,
+  /// Optional initial Markdown body.
+  #[serde(default)]
+  pub(crate) markdown: Option<String>,
+  /// Optional per-item parent folder view id (overrides batch `parent_view_id`).
+  #[serde(default)]
+  pub(crate) parent_view_id: Option<Uuid>,
+  /// Optional relative folder path below the batch parent (e.g. `sub/nested`).
+  #[serde(default)]
+  pub(crate) sub_path: Option<String>,
+  /// Optional per-item conflict policy: `"error"`, `"replace"`, or `"append"`.
+  #[serde(default)]
+  pub(crate) on_conflict: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateDocumentsArgs {
+  /// Target workspace id. Optional when `parent_path` starts with the workspace
+  /// name (e.g. `parent_path: "notes/infra/gpu"`).
+  #[serde(default)]
+  pub(crate) workspace_id: Option<Uuid>,
+  /// Base parent folder view id. Omit for workspace root (or use `parent_path`).
+  #[serde(default)]
+  pub(crate) parent_view_id: Option<Uuid>,
+  /// Optional folder path to place all created pages under.
+  #[serde(default)]
+  pub(crate) parent_path: Option<String>,
+  /// Create missing intermediate folders (`mkdir -p`) automatically.
+  #[serde(default)]
+  pub(crate) create_parents: bool,
+  /// Default conflict policy for all items: `"error"` (default), `"replace"`, or `"append"`.
+  #[serde(default)]
+  pub(crate) on_conflict: Option<String>,
+  /// Pages to create in ONE call (1..=100).
+  pub(crate) items: Vec<BatchCreateItemArg>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub(crate) struct SetPropertiesArgs {
+  pub(crate) workspace_id: Uuid,
+  /// The document's object id (a page view's `object_id`).
+  pub(crate) document_id: Uuid,
+  /// YAML front-matter key-value pairs to merge on the document root without
+  /// touching body blocks. Values may be string, number, boolean, YYYY-MM-DD
+  /// date string, array of strings, or `null` to remove a key.
+  pub(crate) properties: serde_json::Map<String, serde_json::Value>,
+  /// Optional optimistic concurrency `seq`.
+  #[serde(default)]
+  pub(crate) expected_seq: Option<i64>,
+  /// Validate and preview the resulting properties without writing.
+  #[serde(default)]
+  pub(crate) dry_run: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -112,19 +209,21 @@ pub(crate) struct UpdateDocArgs {
   /// One of: "append" (add after current content — safe default),
   /// "replace_all" (rewrite the page), "insert_at" (insert after `anchor`),
   /// "find_replace" (swap text; uses `find`/`replace`, not `markdown`),
-  /// "delete" (remove the block at `anchor`, and its subtree; no `markdown`).
+  /// "delete" (remove the block at `anchor`, and its subtree; no `markdown`),
+  /// "replace_section" (replace a heading's section up to the next heading of
+  /// same/higher level; keeps heading by default via `keep_heading`),
+  /// "delete_section" (remove a heading AND its entire section),
+  /// "replace_block" (replace one top-level block such as a table/code/math block
+  /// at its exact position),
+  /// "set_properties" (merge/remove YAML front-matter keys via `properties`).
   pub(crate) mode: String,
-  /// Markdown to write (append/replace_all/insert_at). Omit for find_replace
-  /// and delete.
+  /// Markdown to write (append/replace_all/insert_at/replace_section/replace_block).
+  /// Omit for find_replace, delete, delete_section, set_properties.
   #[serde(default)]
   pub(crate) markdown: Option<String>,
-  /// insert_at: WHERE to insert after — a block id from `mica_get_outline`, OR
-  /// a heading's text (resolved to its block id for you). Heading text is safer
-  /// than a position: it survives edits above it.
-  ///
-  /// delete: WHICH block to remove, same two forms — but heading text that
-  /// matches more than one heading is refused rather than resolved, and the
-  /// error lists the candidates.
+  /// Target block id from `mica_get_outline` OR heading text (for insert_at,
+  /// delete, replace_section, delete_section). Destructive/section modes refuse
+  /// ambiguous heading text and list candidates.
   #[serde(default)]
   pub(crate) anchor: Option<String>,
   /// find_replace: visible text within one block or table cell. A single
@@ -149,18 +248,28 @@ pub(crate) struct UpdateDocArgs {
   /// default last-writer-wins.
   #[serde(default)]
   pub(crate) expected_seq: Option<i64>,
+  /// replace_section: keep the target heading block and replace only its body
+  /// (default true). Set false to replace the heading block itself too.
+  #[serde(default)]
+  pub(crate) keep_heading: Option<bool>,
+  /// set_properties: front-matter keys to upsert (`null` removes a key).
+  #[serde(default)]
+  pub(crate) properties: Option<serde_json::Map<String, serde_json::Value>>,
+  /// Validate and compute the exact diff summary without committing any write.
+  #[serde(default)]
+  pub(crate) dry_run: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(crate) struct EditOp {
-  /// One of: append, replace_all, insert_at, find_replace, delete — same as
-  /// mica_update_document's `mode`.
+  /// One of: append, replace_all, insert_at, find_replace, delete,
+  /// replace_section, delete_section, replace_block, set_properties.
   pub(crate) mode: String,
-  /// Markdown to write (append/replace_all/insert_at). Omit for find_replace
-  /// and delete.
+  /// Markdown to write (append/replace_all/insert_at/replace_section/replace_block).
   #[serde(default)]
   pub(crate) markdown: Option<String>,
-  /// insert_at: the block id OR heading text to place after.
+  /// Target block id OR heading text (for insert_at/delete/replace_section/delete_section;
+  /// block id for replace_block).
   #[serde(default)]
   pub(crate) anchor: Option<String>,
   /// find_replace: visible text or single-block Markdown; cannot cross blocks
@@ -175,6 +284,12 @@ pub(crate) struct EditOp {
   /// find_replace: require EXACTLY ONE match (a precise single edit).
   #[serde(default)]
   pub(crate) unique: bool,
+  /// replace_section: keep the target heading block intact (default true).
+  #[serde(default)]
+  pub(crate) keep_heading: Option<bool>,
+  /// set_properties: front-matter keys to merge (`null` removes a key).
+  #[serde(default)]
+  pub(crate) properties: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -182,14 +297,16 @@ pub(crate) struct ApplyEditsArgs {
   pub(crate) workspace_id: Uuid,
   /// The document's object id (a page's `object_id`).
   pub(crate) document_id: Uuid,
-  /// The edits to apply IN ORDER — one tool call for a whole burst instead of N.
-  /// Each is like a mica_update_document call; later edits see earlier ones.
+  /// The edits to apply IN ORDER — executed ATOMICALLY in one server transaction
+  /// (all succeed or all roll back). Later edits see earlier ones.
   pub(crate) edits: Vec<EditOp>,
-  /// Optimistic concurrency for the batch START: the seq you last saw (outline /
-  /// prior ack). Checked on the FIRST edit only — later edits ride the seq the
-  /// batch itself advances.
+  /// Optimistic concurrency for the batch: the seq you last saw (outline /
+  /// prior ack). Checked inside the atomic write lock.
   #[serde(default)]
   pub(crate) expected_seq: Option<i64>,
+  /// Validate all edits and preview the resulting block counts without writing.
+  #[serde(default)]
+  pub(crate) dry_run: bool,
 }
 
 fn default_replacement_format() -> String {
@@ -376,8 +493,14 @@ pub(crate) struct RestoreVersionArgs {
 pub(crate) struct AddImageArgs {
   pub(crate) workspace_id: Uuid,
   /// A public http(s) URL. The server fetches it once and keeps the bytes;
-  /// identical bytes deduplicate to one stored file.
-  pub(crate) url: String,
+  /// identical bytes deduplicate to one stored file. Provide EITHER `url` OR `file_path`.
+  #[serde(default)]
+  pub(crate) url: Option<String>,
+  /// A local image file path on disk (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP; up
+  /// to 25 MiB). Uploaded via presigned PUT + content-addressed dedup. Provide
+  /// EITHER `file_path` OR `url`.
+  #[serde(default)]
+  pub(crate) file_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

@@ -242,6 +242,9 @@ async fn a_write_whose_response_is_lost_invalidates_the_cache() {
       replacement_format: "markdown".to_string(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
     }))
     .await
     .unwrap();

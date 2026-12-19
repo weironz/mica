@@ -1,0 +1,392 @@
+//! Postgres-backed integration tests for the MCP v2 server APIs:
+//! - Atomic batch edits (`POST .../edits`) commit AND full rollback on mid-batch error
+//! - `dry_run: true` and `ack: "slim"` on `PATCH .../markdown`
+//! - `PATCH .../properties` surgical front-matter persistence
+//! - `POST .../batch-read` with `mode: "outline"`
+//! - `GET /api/paths/resolve`
+//! - `POST .../batch-create` with `create_parents`, `on_conflict`, and folder-only guard
+//!
+//!   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
+//!   cargo test -p mica-api-server mcp_v2_pg
+
+use axum::{
+  Json,
+  extract::{Path, Query, State},
+  http::{HeaderMap, header::AUTHORIZATION},
+};
+use mica_app_core::AppState;
+use serde_json::json;
+use sqlx::PgPool;
+use std::sync::Arc;
+use uuid::Uuid;
+
+use super::{
+  BatchCreateDocumentsRequest, BatchEditsRequest, BatchReadRequest, ResolvePathQuery,
+  UpdateMarkdownRequest, UpdatePropertiesRequest, apply_document_edits, batch_create_documents,
+  batch_read_documents, export_document_markdown, resolve_path, update_document_markdown,
+  update_document_properties,
+};
+
+const JWT_SECRET: &str = "mcp-v2-pg-test-secret";
+
+async fn pool() -> Option<PgPool> {
+  let url = mica_infra::test_database_url()?;
+  Some(
+    PgPool::connect(&url)
+      .await
+      .expect("DATABASE_URL is set but the connection failed"),
+  )
+}
+
+async fn seed_user(db: &PgPool) -> Uuid {
+  let user = Uuid::new_v4();
+  sqlx::query("INSERT INTO users(id,email,display_name,password_hash) VALUES($1,$2,'T','x')")
+    .bind(user)
+    .bind(format!("{user}@mcp-v2.test"))
+    .execute(db)
+    .await
+    .unwrap();
+  user
+}
+
+async fn seed_workspace(db: &PgPool, user: Uuid, name: &str) -> Uuid {
+  let ws = Uuid::new_v4();
+  sqlx::query("INSERT INTO workspaces(id,name,owner_id) VALUES($1,$2,$3)")
+    .bind(ws)
+    .bind(name)
+    .bind(user)
+    .execute(db)
+    .await
+    .unwrap();
+  sqlx::query(
+    "INSERT INTO workspace_members(workspace_id,user_id,role,position) VALUES($1,$2,'owner',$3)",
+  )
+  .bind(ws)
+  .bind(user)
+  .bind(crate::routes::workspaces::pad_position(1))
+  .execute(db)
+  .await
+  .unwrap();
+  ws
+}
+
+fn test_state(db: &PgPool) -> AppState {
+  let mut config = mica_infra::AppConfig::from_env().unwrap();
+  config.jwt_secret = JWT_SECRET.into();
+  config.environment = mica_infra::Environment::Test;
+  AppState::new(config, db.clone(), Arc::new(mica_infra::LogMailer))
+}
+
+fn bearer_headers(user: Uuid) -> HeaderMap {
+  #[derive(serde::Serialize)]
+  struct Claims {
+    sub: String,
+    exp: usize,
+  }
+  let token = jsonwebtoken::encode(
+    &jsonwebtoken::Header::default(),
+    &Claims {
+      sub: user.to_string(),
+      exp: (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp() as usize,
+    },
+    &jsonwebtoken::EncodingKey::from_secret(JWT_SECRET.as_bytes()),
+  )
+  .unwrap();
+  let mut headers = HeaderMap::new();
+  headers.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+  headers
+}
+
+#[tokio::test]
+async fn mcp_v2_pg_atomic_batch_edits_commit_and_rollback_and_dry_run() {
+  let Some(db) = pool().await else { return };
+  let user = seed_user(&db).await;
+  let ws = seed_workspace(&db, user, &format!("ws-{}", Uuid::new_v4().simple())).await;
+  let state = test_state(&db);
+  let headers = bearer_headers(user);
+
+  // Create page via batch-create.
+  let created = batch_create_documents(
+    State(state.clone()),
+    headers.clone(),
+    Path(ws),
+    Json(
+      serde_json::from_value::<BatchCreateDocumentsRequest>(json!({
+        "parent_path": "infra/gpu",
+        "create_parents": true,
+        "items": [{
+          "name": "Runbook",
+          "markdown": "# Runbook\n\n## Setup\n\nOld setup.\n\n## Verify\n\nRun check."
+        }]
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap()
+  .0;
+  let doc_id: Uuid = serde_json::from_value(created["results"][0]["document_id"].clone()).unwrap();
+  assert_eq!(created["created_folders"].as_array().unwrap().len(), 2);
+
+  // 1) dry_run on PATCH /markdown validates without mutating DB or advancing seq.
+  let dry = update_document_markdown(
+    State(state.clone()),
+    headers.clone(),
+    Path((ws, doc_id)),
+    Json(
+      serde_json::from_value::<UpdateMarkdownRequest>(json!({
+        "mode": "replace_section",
+        "anchor": "Setup",
+        "markdown": "Preview step.",
+        "dry_run": true
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap()
+  .0;
+  assert_eq!(dry["dry_run"], true);
+  assert_eq!(dry["seq"], 0);
+
+  let exported = export_document_markdown(
+    State(state.clone()),
+    headers.clone(),
+    Path((ws, doc_id)),
+    Query(serde_json::from_value(json!({})).unwrap()),
+  )
+  .await
+  .unwrap()
+  .0;
+  let md_val = serde_json::to_value(&exported).unwrap();
+  assert!(
+    md_val["markdown"].as_str().unwrap().contains("Old setup."),
+    "dry_run must not mutate DB"
+  );
+
+  // 2) Atomic batch failure rolls back edit #0 completely!
+  let fail_err = apply_document_edits(
+    State(state.clone()),
+    headers.clone(),
+    Path((ws, doc_id)),
+    Json(
+      serde_json::from_value::<BatchEditsRequest>(json!({
+        "expected_seq": 0,
+        "edits": [
+          {"mode": "replace_section", "anchor": "Setup", "markdown": "Should rollback."},
+          {"mode": "find_replace", "find": "DOES_NOT_EXIST", "replace": "nope"}
+        ]
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap_err();
+  assert!(fail_err.to_string().contains("rolled back"), "{fail_err}");
+
+  let after_rollback = export_document_markdown(
+    State(state.clone()),
+    headers.clone(),
+    Path((ws, doc_id)),
+    Query(serde_json::from_value(json!({})).unwrap()),
+  )
+  .await
+  .unwrap()
+  .0;
+  let md_after_rb = serde_json::to_value(&after_rollback).unwrap();
+  assert!(
+    md_after_rb["markdown"]
+      .as_str()
+      .unwrap()
+      .contains("Old setup."),
+    "edit #0 must NOT have landed after atomic rollback"
+  );
+
+  // 3) Atomic batch success commits all edits in ONE seq increment.
+  let ok_batch = apply_document_edits(
+    State(state.clone()),
+    headers.clone(),
+    Path((ws, doc_id)),
+    Json(
+      serde_json::from_value::<BatchEditsRequest>(json!({
+        "expected_seq": 0,
+        "edits": [
+          {"mode": "replace_section", "anchor": "Setup", "markdown": "Install RDMA-V1."},
+          {"mode": "find_replace", "find": "RDMA-V1", "replace": "RDMA-V2", "unique": true},
+          {"mode": "set_properties", "properties": {"owner": "ops", "tags": ["gpu", "ib"]}}
+        ]
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap()
+  .0;
+  assert_eq!(ok_batch["ok"], true);
+  assert_eq!(ok_batch["atomic"], true);
+  assert_eq!(ok_batch["seq"], 1, "single transaction = +1 seq");
+  assert_eq!(ok_batch["applied"], 3);
+
+  // 4) Slim ack on PATCH /markdown omits `snapshot` while advancing seq.
+  let slim = update_document_markdown(
+    State(state.clone()),
+    headers.clone(),
+    Path((ws, doc_id)),
+    Json(
+      serde_json::from_value::<UpdateMarkdownRequest>(json!({
+        "mode": "append",
+        "markdown": "Tail note.",
+        "expected_seq": 1,
+        "ack": "slim"
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap()
+  .0;
+  assert_eq!(slim["ok"], true);
+  assert_eq!(slim["seq"], 2);
+  assert!(
+    slim.get("snapshot").is_none(),
+    "slim ack must omit snapshot"
+  );
+
+  // 5) PATCH /properties updates front matter cleanly.
+  let props = update_document_properties(
+    State(state.clone()),
+    headers.clone(),
+    Path((ws, doc_id)),
+    Json(
+      serde_json::from_value::<UpdatePropertiesRequest>(json!({
+        "properties": {"status": "ready", "owner": null},
+        "expected_seq": 2
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap()
+  .0;
+  assert_eq!(props["ok"], true);
+  assert_eq!(props["seq"], 3);
+
+  // 6) Batch outline mode returns headings with block_count & char_count in 1 call.
+  let outlines = batch_read_documents(
+    State(state.clone()),
+    headers.clone(),
+    Path(ws),
+    Json(
+      serde_json::from_value::<BatchReadRequest>(json!({
+        "document_ids": [doc_id],
+        "mode": "outline"
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap()
+  .0;
+  let outlines_val = serde_json::to_value(&outlines).unwrap();
+  assert!(outlines_val["documents"][0]["markdown"].is_null());
+  assert_eq!(outlines_val["documents"][0]["outline"]["seq"], 3);
+  assert!(
+    outlines_val["documents"][0]["outline"]["headings"][0]["block_count"]
+      .as_u64()
+      .unwrap()
+      >= 1
+  );
+}
+
+#[tokio::test]
+async fn mcp_v2_pg_resolve_path_and_batch_create_conflict_and_folder_guard() {
+  let Some(db) = pool().await else { return };
+  let user = seed_user(&db).await;
+  let ws_name = format!("notes-{}", Uuid::new_v4().simple());
+  let ws = seed_workspace(&db, user, &ws_name).await;
+  let state = test_state(&db);
+  let headers = bearer_headers(user);
+
+  // Create folder chain + 2 pages in one call.
+  let created = batch_create_documents(
+    State(state.clone()),
+    headers.clone(),
+    Path(ws),
+    Json(
+      serde_json::from_value::<BatchCreateDocumentsRequest>(json!({
+        "parent_path": "alpha/beta",
+        "create_parents": true,
+        "items": [
+          {"name": "Spec", "markdown": "v1"},
+          {"name": "Notes", "markdown": "hello"}
+        ]
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap()
+  .0;
+  assert_eq!(created["results"].as_array().unwrap().len(), 2);
+
+  // Resolve full path including workspace name in 1 call.
+  let resolved = resolve_path(
+    State(state.clone()),
+    headers.clone(),
+    Query(ResolvePathQuery {
+      path: format!("{ws_name}/alpha/beta/Spec"),
+      workspace_id: None,
+    }),
+  )
+  .await
+  .unwrap()
+  .0;
+  assert_eq!(resolved["found"], true);
+  assert_eq!(resolved["workspace_id"], json!(ws));
+  assert_eq!(resolved["object_id"], created["results"][0]["document_id"]);
+  assert_eq!(resolved["is_folder"], false);
+
+  // Conflict policy "replace" updates the existing Spec page in place.
+  let replaced = batch_create_documents(
+    State(state.clone()),
+    headers.clone(),
+    Path(ws),
+    Json(
+      serde_json::from_value::<BatchCreateDocumentsRequest>(json!({
+        "parent_path": "alpha/beta",
+        "on_conflict": "replace",
+        "items": [{"name": "Spec", "markdown": "v2 replaced"}]
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap()
+  .0;
+  assert_eq!(replaced["results"][0]["action"], "replaced");
+  assert_eq!(
+    replaced["results"][0]["document_id"],
+    created["results"][0]["document_id"]
+  );
+
+  // Attempting to create a child page under an existing PAGE ("Spec") must be refused!
+  let bad = batch_create_documents(
+    State(state.clone()),
+    headers.clone(),
+    Path(ws),
+    Json(
+      serde_json::from_value::<BatchCreateDocumentsRequest>(json!({
+        "parent_path": "alpha/beta/Spec",
+        "create_parents": true,
+        "items": [{"name": "IllegalChild", "markdown": "no"}]
+      }))
+      .unwrap(),
+    ),
+  )
+  .await
+  .unwrap_err();
+  assert!(
+    bad.to_string().contains("not a folder"),
+    "must refuse nesting under a page: {bad}"
+  );
+}

@@ -221,6 +221,10 @@ async fn plugin_fence_html_export_and_public_share_escape_the_source() {
       replacement_format: "markdown".into(),
       unique: false,
       expected_seq: None,
+      keep_heading: None,
+      properties: None,
+      dry_run: false,
+      ack: None,
     }),
   )
   .await
@@ -329,6 +333,10 @@ async fn an_image_added_after_the_inventory_pass_still_ships_its_bytes() {
         replacement_format: "markdown".to_string(),
         unique: false,
         expected_seq: None,
+        keep_heading: None,
+        properties: None,
+        dry_run: false,
+        ack: None,
       }),
     )
     .await
