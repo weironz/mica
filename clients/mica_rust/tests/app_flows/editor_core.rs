@@ -1925,14 +1925,17 @@ fn regression_inline_math_renders_ratex_svg_and_opens_popover_on_click() {
   let mut paste = nsh_core::PasteEvent::default();
   paste.text = "### 2.3 $N(N-1)/2$ 全互联扩展瓶颈的数学推导\n\n\
 - 当 $N = 10$ 台时，需维护 $45$ 条会话（尚可人工维护）；\n\
-- 当 $N = 100$ 台时，飙升至 **$4,950$ 条会话**；"
+- 当 $N = 100$ 台时，飙升至 **$4,950$ 条会话**；\n\n\
+| 架构维度 | 域内路由 |\n\
+| :--- | :--- |\n\
+| **选路价值函数** | **性能最优**：最小化路径物理开销累加和 $\\min \\sum \\text{Metric}$ |"
     .to_owned();
   app.paste("id:mica-editor-ime-sink", &paste).unwrap();
 
   app.wait_for("id:inline-math-svg").unwrap();
   app.settle();
 
-  // 1. All 5 inline formulas render as sized RaTeX SVG attachments directly inside prose.
+  // 1. All 6 inline formulas render as sized RaTeX SVG attachments (heading + 2 bullets + table cell).
   let math_nodes: Vec<_> = app
     .screen()
     .layout_nodes()
@@ -1941,8 +1944,8 @@ fn regression_inline_math_renders_ratex_svg_and_opens_popover_on_click() {
     .collect();
   assert_eq!(
     math_nodes.len(),
-    5,
-    "expected 5 inline RaTeX SVG attachments (heading + 2 bullets), got {}",
+    6,
+    "expected 6 inline RaTeX SVG attachments (heading + 2 bullets + table cell), got {}",
     math_nodes.len()
   );
   for node in &math_nodes {

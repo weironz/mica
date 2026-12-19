@@ -1695,6 +1695,15 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   let layout_rev = signal(0u64);
   let cell_layout: Rc<RefCell<(Vec<TextLine>, Bounds<Points>)>> =
     Rc::new(RefCell::new((Vec::new(), Bounds::default())));
+  type CellMathGeometry = Rc<
+    RefCell<
+      Option<(
+        nsh_core::TextGeometry,
+        Rc<crate::inline_math::InlineMathLayoutMap>,
+      )>,
+    >,
+  >;
+  let cell_math_geom: CellMathGeometry = Rc::new(RefCell::new(None));
   let (cell_font_px, cell_line_h, cell_family) = crate::mica_theme::editor_table_typography();
   let cell_font: Rc<str> = format!(
     "{} {cell_font_px}px {cell_family}",
@@ -1754,10 +1763,16 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
 
   // Compute live caret `(x, y, h)` inside the cell text container from real `TextLayout`.
   let cl_caret = cell_layout.clone();
+  let cmg_caret = cell_math_geom.clone();
   let caret_rect = computed(move || {
     let _ = layout_rev.get();
     let (_, end_u16) = visual_sel.get();
     let txt = live_text.get();
+    if let Some((geom, map)) = cmg_caret.borrow().as_ref()
+      && let Some(rect) = map.caret_rect(geom, end_u16, cell_line_h)
+    {
+      return rect;
+    }
     let (ref raw_lines, frame) = *cl_caret.borrow();
     let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
       Cow::Borrowed(raw_lines.as_slice())
@@ -1775,15 +1790,11 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   // exact UTF-16 offset in this cell.
   let hit_offset = {
     let cl_hit = cell_layout.clone();
+    let cmg_hit = cell_math_geom.clone();
     move |local_x: f32, local_y: f32| -> u32 {
       let txt = live_text.get_untracked();
       let max_off = utf16_len(&txt);
       let (ref raw_lines, frame) = *cl_hit.borrow();
-      let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
-        Cow::Borrowed(raw_lines.as_slice())
-      } else {
-        Cow::Owned(resolve_hit(raw_lines, frame, &txt))
-      };
       let origin_x = if frame.size.width.0 > 0.5 {
         frame.origin.x.0
       } else {
@@ -1796,6 +1807,14 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       };
       let lx = (local_x - origin_x).max(0.0);
       let ly = (local_y - origin_y).max(0.0);
+      if let Some((geom, map)) = cmg_hit.borrow().as_ref() {
+        return map.hit_offset(geom, lx, ly).min(max_off);
+      }
+      let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
+        Cow::Borrowed(raw_lines.as_slice())
+      } else {
+        Cow::Owned(resolve_hit(raw_lines, frame, &txt))
+      };
       let measurer = text_measurer();
       offset_at_point(&lines, lx, ly, &cell_font_hit, &|f, s| measurer(f, s)).min(max_off)
     }
@@ -1866,6 +1885,8 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   let cl_tl = cell_layout.clone();
   let cl_frame = cell_layout.clone();
   let cl_sel = cell_layout;
+  let cmg_tl = cell_math_geom.clone();
+  let cmg_sel = cell_math_geom;
   let align_disp = col_align;
 
   let text_box = view()
@@ -1887,6 +1908,55 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       let pre = cell_preedit.get();
       let pre_tuple = pre.as_ref().map(|(off, s)| (0usize, *off, s.clone()));
       let cl_inner = cl_tl.clone();
+      let cmg_inner = cmg_tl.clone();
+      let has_math_mark = marks.iter().any(|m| m.kind == "math" && m.end > m.start);
+      let dark_now = if has_math_mark {
+        let _ = crate::preview_render::preview_rev().get();
+        dark_mode.get()
+      } else {
+        dark_mode.get_untracked()
+      };
+      let editing_math_pos = if has_math_mark && pre.is_none() && is_active.get() {
+        let (vs, ve) = visual_sel.get();
+        (vs == ve).then_some(vs)
+      } else {
+        None
+      };
+
+      let display_txt = if txt.ends_with('\n') {
+        format!("{txt}\u{200B}")
+      } else {
+        txt
+      };
+      let runs = build_inline_runs(&display_txt, &marks, pre_tuple.as_ref());
+      let mut children: Vec<AnyElement> = Vec::with_capacity(runs.len());
+      let mut math_entries: Vec<crate::inline_math::InlineMathReplacement> = Vec::new();
+      let mut visual_pos = 0u32;
+      for run in runs {
+        let reveal_src = pre.is_some()
+          || editing_math_pos.is_some_and(|off| off > run.model_start && off < run.model_end);
+        if run.math
+          && !run.code
+          && !reveal_src
+          && let Some(el) = crate::inline_math::render_inline_math_attachment(
+            &run.text,
+            cell_font_px,
+            dark_now,
+            false,
+          )
+        {
+          math_entries.push(crate::inline_math::InlineMathReplacement {
+            model_start: run.model_start,
+            model_end: run.model_end,
+            visual_pos,
+          });
+          visual_pos = visual_pos.saturating_add(1);
+          children.push(el);
+        } else {
+          visual_pos = visual_pos.saturating_add(utf16_len(&run.text));
+          children.push(render_inline_span(run, cell_font_px, dark_mode).into_element());
+        }
+      }
 
       let mut t = text("")
         .w_full()
@@ -1899,8 +1969,16 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
         } else {
           FontWeight::NORMAL
         })
-        .text_color(move || palette(dark_mode.get()).text_primary)
-        .on(EventKind::TextLayout, move |p: &EventPayload| {
+        .text_color(move || palette(dark_mode.get()).text_primary);
+      if !math_entries.is_empty() {
+        let math_map = Rc::new(crate::inline_math::InlineMathLayoutMap::new(math_entries));
+        t = t.on_text_layout(move |geom: &nsh_core::TextGeometry| {
+          *cmg_inner.borrow_mut() = Some((geom.clone(), math_map.clone()));
+          layout_rev.update(|v| *v = v.wrapping_add(1));
+        });
+      } else {
+        *cmg_inner.borrow_mut() = None;
+        t = t.on(EventKind::TextLayout, move |p: &EventPayload| {
           if let EventPayload::TextLayout(lines) = p {
             let mut cl = cl_inner.borrow_mut();
             if !(lines.is_empty() && !cl.0.is_empty()) && cl.0 != *lines {
@@ -1910,22 +1988,17 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
             }
           }
         });
+      }
       t = match align_disp.as_str() {
         "center" => t.text_center(),
         "right" => t.text_right(),
         _ => t,
       };
-      let display_txt = if txt.ends_with('\n') {
-        format!("{txt}\u{200B}")
-      } else {
-        txt
-      };
-      let runs = build_inline_runs(&display_txt, &marks, pre_tuple.as_ref());
-      if runs.is_empty() {
+      if children.is_empty() {
         t = t.child(text("\u{200B}"));
       } else {
-        for run in runs {
-          t = t.child(render_inline_span(run, cell_font_px, dark_mode));
+        for child in children {
+          t = t.child(child);
         }
       }
       t
@@ -1935,6 +2008,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       move || is_active.get(),
       move || {
         let cl_ov = cl_sel.clone();
+        let cmg_ov = cmg_sel.clone();
         let resolve_sel_inner = resolve_sel.clone();
         let cell_font_sel_inner = cell_font_sel.clone();
         view()
@@ -1952,22 +2026,26 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
               .inset_0()
               .pointer_events(PointerEvents::None);
             if s != e {
-              let txt = live_text.get_untracked();
-              let (ref raw_lines, frame) = *cl_ov.borrow();
-              let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
-                Cow::Borrowed(raw_lines.as_slice())
+              let rects = if let Some((geom, map)) = cmg_ov.borrow().as_ref() {
+                map.selection_rects(geom, s.min(e), s.max(e))
               } else {
-                Cow::Owned(resolve_sel_inner(raw_lines, frame, &txt))
+                let txt = live_text.get_untracked();
+                let (ref raw_lines, frame) = *cl_ov.borrow();
+                let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
+                  Cow::Borrowed(raw_lines.as_slice())
+                } else {
+                  Cow::Owned(resolve_sel_inner(raw_lines, frame, &txt))
+                };
+                let measurer = text_measurer();
+                selection_rects_for_range(
+                  &lines,
+                  s.min(e),
+                  s.max(e),
+                  &cell_font_sel_inner,
+                  cell_line_h,
+                  &|f, txt| measurer(f, txt),
+                )
               };
-              let measurer = text_measurer();
-              let rects = selection_rects_for_range(
-                &lines,
-                s.min(e),
-                s.max(e),
-                &cell_font_sel_inner,
-                cell_line_h,
-                &|f, txt| measurer(f, txt),
-              );
               for (rx, ry, rw, rh) in rects {
                 let inset_y = 1.5_f32;
                 layer = layer.child(

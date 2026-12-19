@@ -449,4 +449,13 @@ mod tests {
     assert_eq!(map.model_to_visual_range(0, 1), (0, 1));
     assert_eq!(map.model_to_visual_range(1, 3), (1, 2));
   }
+
+  #[test]
+  fn ratex_renders_table_cell_operator_and_text_macros() {
+    let svg =
+      crate::preview_render::render_math_cached(r"\min \sum \text{Metric}", false, "#37352F")
+        .expect("RaTeX must render \\min \\sum \\text{Metric}");
+    assert!(svg.svg.contains("<svg"));
+    assert!(svg.width > 1.0 && svg.height > 0.5);
+  }
 }

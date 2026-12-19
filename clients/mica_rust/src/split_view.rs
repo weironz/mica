@@ -1130,14 +1130,27 @@ fn render_split_block(
           .border_color(p.border_subtle);
         if let Some(cells) = row.as_array() {
           for cell in cells {
-            let ct = mica_md::decode_cell(cell).text;
+            let decoded = mica_md::decode_cell(cell);
+            let math_spans: Vec<(u32, u32)> = decoded
+              .marks
+              .iter()
+              .filter(|m| m.kind == "math" && m.end > m.start)
+              .map(|m| (m.start as u32, m.end as u32))
+              .collect();
             r_view = r_view.child(
               view()
                 .flex_1()
                 .min_w(px(60.0))
                 .px(px(8.0))
                 .py(px(6.0))
-                .child(text(ct).text_size(px(13.0)).text_color(p.text_primary)),
+                .child(render_split_inline_spans(
+                  &decoded.text,
+                  &math_spans,
+                  13.0,
+                  dark,
+                  false,
+                  p,
+                )),
             );
           }
         }
@@ -1181,13 +1194,8 @@ fn render_split_inline_text(
   is_muted: bool,
   p: MicaPalette,
 ) -> nsh_core::element::Text {
-  let color = if is_muted {
-    p.text_muted
-  } else {
-    p.text_primary
-  };
   let total = mica_editor::utf16_len(&b.text);
-  let mut math_spans: Vec<(u32, u32)> = b
+  let math_spans: Vec<(u32, u32)> = b
     .data
     .get("marks")
     .and_then(|v| v.as_array())
@@ -1203,11 +1211,33 @@ fn render_split_inline_text(
         .collect()
     })
     .unwrap_or_default();
+  render_split_inline_spans(&b.text, &math_spans, font_px, dark, is_muted, p)
+}
+
+fn render_split_inline_spans(
+  raw_text: &str,
+  raw_math_spans: &[(u32, u32)],
+  font_px: f32,
+  dark: bool,
+  is_muted: bool,
+  p: MicaPalette,
+) -> nsh_core::element::Text {
+  let color = if is_muted {
+    p.text_muted
+  } else {
+    p.text_primary
+  };
+  let total = mica_editor::utf16_len(raw_text);
+  let mut math_spans: Vec<(u32, u32)> = raw_math_spans
+    .iter()
+    .map(|&(s, e)| (s.min(total), e.min(total)))
+    .filter(|(s, e)| s < e)
+    .collect();
   if math_spans.is_empty() {
-    return text(if b.text.is_empty() {
+    return text(if raw_text.is_empty() {
       " ".to_string()
     } else {
-      b.text.clone()
+      raw_text.to_owned()
     })
     .text_size(px(font_px))
     .text_color(color);
@@ -1220,12 +1250,12 @@ fn render_split_inline_text(
       continue;
     }
     if s > cur {
-      let plain = mica_editor::utf16_slice(&b.text, cur, s);
+      let plain = mica_editor::utf16_slice(raw_text, cur, s);
       if !plain.is_empty() {
         t = t.child(text(plain.to_owned()));
       }
     }
-    let latex = mica_editor::utf16_slice(&b.text, s, e);
+    let latex = mica_editor::utf16_slice(raw_text, s, e);
     if let Some(el) =
       crate::inline_math::render_inline_math_attachment(latex, font_px, dark, is_muted)
     {
@@ -1240,7 +1270,7 @@ fn render_split_inline_text(
     cur = e;
   }
   if cur < total {
-    let tail = mica_editor::utf16_slice(&b.text, cur, total);
+    let tail = mica_editor::utf16_slice(raw_text, cur, total);
     if !tail.is_empty() {
       t = t.child(text(tail.to_owned()));
     }

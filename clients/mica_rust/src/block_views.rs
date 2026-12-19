@@ -1917,17 +1917,17 @@ fn quote_edges_at(bridge: &MicaDocumentBridge, idx: usize) -> (bool, bool) {
 
 #[derive(Clone)]
 pub(crate) struct InlineRun {
-  text: String,
-  model_start: u32,
-  model_end: u32,
+  pub(crate) text: String,
+  pub(crate) model_start: u32,
+  pub(crate) model_end: u32,
   bold: bool,
   italic: bool,
   strike: bool,
   highlight: bool,
   underline: bool,
-  code: bool,
+  pub(crate) code: bool,
   link: bool,
-  math: bool,
+  pub(crate) math: bool,
   footnote: bool,
   preedit: bool,
   /// True for keycap emoji (`1️⃣`..`9️⃣`, `#️⃣`, `*️⃣`) and Variation Selector-16
