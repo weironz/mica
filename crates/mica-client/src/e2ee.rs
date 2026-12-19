@@ -1522,6 +1522,34 @@ impl E2eeVaultBridge {
     });
     hits
   }
+
+  /// Background-thread variant of [`Self::search_workspace_local`]: executes
+  /// ChaCha20-Poly1305 decryption and `yrs` text extraction off the UI thread
+  /// on native platforms (inline on `wasm32`) so typing in large E2EE
+  /// workspaces never stalls frame rendering. Plaintext never touches disk or
+  /// the cloud server.
+  pub async fn search_workspace_local_async(
+    vault: VaultStore,
+    origin: String,
+    workspace_id: Uuid,
+    query: String,
+    key_manager: E2eeKeyManager,
+  ) -> Vec<VaultSearchHit> {
+    if query.trim().is_empty() || !key_manager.is_unlocked(&origin, workspace_id) {
+      return Vec::new();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      crate::net::run_blocking(move || {
+        Self::search_workspace_local(&vault, &origin, workspace_id, &query, &key_manager)
+      })
+      .await
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      Self::search_workspace_local(&vault, &origin, workspace_id, &query, &key_manager)
+    }
+  }
 }
 
 #[cfg(test)]

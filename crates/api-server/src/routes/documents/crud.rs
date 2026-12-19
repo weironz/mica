@@ -552,72 +552,59 @@ pub async fn batch_read_documents(
     }
   };
 
+  // ONE SQL statement for the entire batch (eliminates 2N per-doc DB round
+  // trips). Documents missing or belonging to another workspace stay absent
+  // from `loaded` and are reported inline as NotFound.
+  let loaded =
+    store::current_payloads_with_seq_in_workspace(&state.db, workspace_id, &payload.document_ids)
+      .await?;
+
   let mut documents = Vec::with_capacity(payload.document_ids.len());
   for document_id in payload.document_ids {
-    if outline_mode {
-      let fetched = read_one_outline(&state, workspace_id, document_id).await;
-      documents.push(match fetched {
-        Ok(outline) => BatchReadItem {
-          document_id,
-          markdown: None,
-          outline: Some(outline),
-          error: None,
-        },
-        Err(error) => BatchReadItem {
-          document_id,
-          markdown: None,
-          outline: None,
-          error: Some(error.to_string()),
-        },
-      });
-    } else {
-      let rendered = read_one_markdown(&state, workspace_id, document_id).await;
-      documents.push(match rendered {
-        Ok(markdown) => BatchReadItem {
-          document_id,
-          markdown: Some(markdown),
-          outline: None,
-          error: None,
-        },
-        Err(error) => BatchReadItem {
-          document_id,
-          markdown: None,
-          outline: None,
-          error: Some(error.to_string()),
-        },
-      });
-    }
+    let item = match loaded.get(&document_id) {
+      Some(Ok((doc_payload, seq))) => {
+        if outline_mode {
+          BatchReadItem {
+            document_id,
+            markdown: None,
+            outline: Some(outline_from_payload(doc_payload, *seq)),
+            error: None,
+          }
+        } else {
+          let assets = blob_asset_map(&doc_payload.blocks, workspace_id);
+          match export_markdown_with_assets(doc_payload, &assets) {
+            Ok(markdown) => BatchReadItem {
+              document_id,
+              markdown: Some(markdown),
+              outline: None,
+              error: None,
+            },
+            Err(error) => BatchReadItem {
+              document_id,
+              markdown: None,
+              outline: None,
+              error: Some(ApiError::BadRequest(error.to_string()).to_string()),
+            },
+          }
+        }
+      }
+      Some(Err(err)) => BatchReadItem {
+        document_id,
+        markdown: None,
+        outline: None,
+        error: Some(err.clone()),
+      },
+      None => BatchReadItem {
+        document_id,
+        markdown: None,
+        outline: None,
+        error: Some(ApiError::NotFound.to_string()),
+      },
+    };
+    documents.push(item);
   }
 
   Ok(Json(BatchReadResponse { documents }))
-}
-
-async fn read_one_outline(
-  state: &AppState,
-  workspace_id: Uuid,
-  document_id: Uuid,
-) -> ApiResult<DocumentOutlineResponse> {
-  ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
-  let (payload, seq) = store::current_payload_with_seq(&state.db, document_id)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-  Ok(outline_from_payload(&payload, seq))
-}
-
-/// The body of [export_document_markdown] without the HTTP wrapper, so the
-/// batch route renders pages exactly the way the single route does.
-async fn read_one_markdown(
-  state: &AppState,
-  workspace_id: Uuid,
-  document_id: Uuid,
-) -> ApiResult<String> {
-  ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
-  let payload = store::current_payload(&state.db, document_id)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-  let assets = blob_asset_map(&payload.blocks, workspace_id);
-  export_markdown_with_assets(&payload, &assets)
-    .map_err(|error| ApiError::BadRequest(error.to_string()))
 }
 
 #[derive(Debug, Serialize)]

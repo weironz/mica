@@ -120,7 +120,11 @@ pub fn compute_adaptive_table_layout(model: &TableModel) -> (bool, Vec<f32>, Vec
     .map(|&u| (u * 8.2 + 28.0).clamp(72.0, 320.0))
     .collect();
   let total_natural_px: f32 = natural_pixels.iter().sum();
-  let wide_table = model.table_width > 1.001;
+  // Tables with <= 6 columns fit page width cleanly by default unless manually
+  // widened (`table_width > 1.0`). Very wide tables (>= 7 columns whose natural
+  // width exceeds 960px) automatically enable horizontal scrolling so cells are
+  // never crushed into unreadable single-character vertical columns.
+  let wide_table = model.table_width > 1.001 || (col_count >= 7 && total_natural_px > 960.0);
 
   let mut weights: Vec<f32> = if has_custom_widths {
     model.widths.iter().map(|&w| (w as f32).max(0.01)).collect()
@@ -2460,6 +2464,24 @@ mod tests {
       "5-column table must fit page width by default without forcing horizontal overflow"
     );
     assert!((shares_default.iter().sum::<f32>() - 1.0).abs() < 1e-4);
+
+    // Very wide 8-column spec tables automatically enable horizontal scroll at
+    // default table_width == 1.0 instead of crushing cells into 1-char columns.
+    let eight_col_rows = vec![
+      (1..=8)
+        .map(|i| TableCell::plain(format!("Spec Column Header {i}")))
+        .collect(),
+      (1..=8)
+        .map(|i| TableCell::plain(format!("NVIDIA H200 / InfiniBand NDR400 value #{i}")))
+        .collect(),
+    ];
+    let eight_col_model = TableModel::new(eight_col_rows, true, "left", 1.0, None, None);
+    let (wide_eight, _, px_eight) = compute_adaptive_table_layout(&eight_col_model);
+    assert!(
+      wide_eight,
+      "8-column wide table must auto-enable horizontal scroll instead of squishing cells"
+    );
+    assert_eq!(px_eight.len(), 8);
 
     // Dragging wider than page width sets table_width > 1.0 and preserves near-equal custom shares.
     let widened_model = TableModel::new(

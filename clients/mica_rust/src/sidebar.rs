@@ -116,6 +116,9 @@ pub struct SidebarCallbacks {
   pub on_share_folder: Option<Rc<dyn Fn(Uuid)>>,
   /// Copy canonical slash-separated path (`<workspace>/<folder>/...`) for a view or workspace root (`None`).
   pub on_copy_path: Rc<dyn Fn(Option<Uuid>)>,
+  /// Optional debounced hover-prefetch callback (`object_id`) to warm cloud
+  /// Markdown previews before the user clicks a sidebar page.
+  pub on_hover_doc: Option<Rc<dyn Fn(Uuid)>>,
 }
 
 impl Default for SidebarCallbacks {
@@ -165,6 +168,7 @@ impl Default for SidebarCallbacks {
       on_toggle_sidebar: None,
       on_share_folder: None,
       on_copy_path: Rc::new(|_| {}),
+      on_hover_doc: None,
     }
   }
 }
@@ -1675,6 +1679,11 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
   let ctx_add_folder = ctx.clone();
   let ctx_inline_title = ctx.clone();
 
+  let hover_prefetch_seq = Rc::new(std::cell::Cell::new(0u64));
+  let hover_prefetch_cb = ctx.cb.on_hover_doc.clone();
+  let hover_seq_enter = hover_prefetch_seq.clone();
+  let hover_seq_leave = hover_prefetch_seq;
+
   view()
     .test_id(&row_test_id)
     .relative()
@@ -1689,8 +1698,29 @@ fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
         1.0_f32
       }
     })
-    .on_mouse_enter(move |_: &MouseEvent| row_hovered.set(true))
-    .on_mouse_leave(move |_: &MouseEvent| row_hovered.set(false))
+    .on_mouse_enter(move |_: &MouseEvent| {
+      row_hovered.set(true);
+      if let Some(ref on_hover) = hover_prefetch_cb
+        && let Some(row) = row_info.get_untracked()
+        && !row.is_folder
+      {
+        let token = hover_seq_enter.get().wrapping_add(1);
+        hover_seq_enter.set(token);
+        let seq_check = hover_seq_enter.clone();
+        let on_hover_c = on_hover.clone();
+        let doc_id = row.object_id;
+        spawn(async move {
+          timer(Duration::from_millis(120)).await;
+          if seq_check.get() == token && row_hovered.get_untracked() {
+            on_hover_c(doc_id);
+          }
+        });
+      }
+    })
+    .on_mouse_leave(move |_: &MouseEvent| {
+      row_hovered.set(false);
+      hover_seq_leave.set(hover_seq_leave.get().wrapping_add(1));
+    })
     .on_long_press(move |e: &PressEvent| {
       if is_inline_renaming.get_untracked() || !ctx_touch_row.last_pointer_is_touch.get_untracked()
       {

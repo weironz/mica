@@ -61,6 +61,11 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     aliases: &["cxx", "cc", "hpp"],
   },
   CodeLanguageOption {
+    id: "cuda",
+    label: "CUDA",
+    aliases: &["cu", "cuh"],
+  },
+  CodeLanguageOption {
     id: "csharp",
     label: "C#",
     aliases: &["cs", "dotnet"],
@@ -94,6 +99,11 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     id: "graphql",
     label: "GraphQL",
     aliases: &["gql"],
+  },
+  CodeLanguageOption {
+    id: "hcl",
+    label: "Terraform (HCL)",
+    aliases: &["tf", "terraform", "tfvars", "opentofu"],
   },
   CodeLanguageOption {
     id: "html",
@@ -164,6 +174,11 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     id: "powershell",
     label: "PowerShell",
     aliases: &["ps1", "pwsh"],
+  },
+  CodeLanguageOption {
+    id: "promql",
+    label: "PromQL",
+    aliases: &["prometheus"],
   },
   CodeLanguageOption {
     id: "python",

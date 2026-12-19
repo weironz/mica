@@ -20,10 +20,10 @@ impl Component for CachedApp {
 
   fn view(props: Self::Props, _scope: Scope<Self::Event>) -> impl IntoElement {
     crate::install_mica_theme();
-    crate::render_mica_app(cached_vault(
-      &props.server,
-      Uuid::parse_str(&props.user).unwrap(),
-    ))
+    crate::render_mica_app(
+      cached_vault(&props.server, Uuid::parse_str(&props.user).unwrap()),
+      true,
+    )
   }
 }
 
@@ -488,7 +488,7 @@ fn workspace_refresh_failure_keeps_cached_page_readable_without_error_overlay() 
       vault
         .save_markdown(&origin, doc2, "前言离线正文内容")
         .unwrap();
-      crate::render_mica_app(vault)
+      crate::render_mica_app(vault, true)
     }
   }
 
@@ -635,7 +635,7 @@ fn cached_cloud_bootstrap_preserves_crdt_session_and_never_fires_replace_all_pat
       v.id = view_id;
       vault.save_view(&origin, &v).unwrap();
       vault.save_markdown(&origin, doc, "初始行").unwrap();
-      crate::render_mica_app(vault)
+      crate::render_mica_app(vault, true)
     }
   }
 

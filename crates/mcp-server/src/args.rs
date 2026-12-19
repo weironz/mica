@@ -90,6 +90,11 @@ pub(crate) struct ReadDocArgs {
   /// edited elsewhere since you last read it.
   #[serde(default)]
   pub(crate) refresh: bool,
+  /// When true, return compact JSON `{ "markdown": "...", "seq": N }` so you
+  /// immediately have `expected_seq` for a safe follow-up write without calling
+  /// `mica_get_outline`. Default false (returns bare Markdown text).
+  #[serde(default)]
+  pub(crate) include_seq: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -375,8 +380,12 @@ pub(crate) struct RenameArgs {
   pub(crate) workspace_id: Uuid,
   /// The VIEW id to rename (a page OR a folder), from `mica_list_pages`.
   pub(crate) view_id: Uuid,
-  /// The new name.
+  /// The new name (or current name if only updating `icon`).
   pub(crate) name: String,
+  /// Optional Emoji icon: omit to leave the current icon untouched, pass `""`
+  /// to clear it, or pass an emoji such as `"📗"` to set it.
+  #[serde(default)]
+  pub(crate) icon: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

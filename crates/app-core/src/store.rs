@@ -462,6 +462,42 @@ pub async fn current_payloads(
     .collect()
 }
 
+/// Many documents' current payloads + `current_seq` scoped to ONE workspace in
+/// a SINGLE SQL statement (`batch-read` full + outline).
+///
+/// Replaces the N+1 loop (`ensure_document_in_workspace` + `current_payload` per
+/// doc = 2N Postgres round trips). Documents outside `workspace_id` or without
+/// a yrs base are absent from the returned map (reported inline as not found);
+/// a corrupt yrs base is returned as `Err(String)` per document so one damaged
+/// row never fails an entire batch survey.
+pub async fn current_payloads_with_seq_in_workspace(
+  db: &PgPool,
+  workspace_id: Uuid,
+  document_ids: &[Uuid],
+) -> ApiResult<std::collections::HashMap<Uuid, Result<(DocumentSnapshotPayload, i64), String>>> {
+  if document_ids.is_empty() {
+    return Ok(std::collections::HashMap::new());
+  }
+  let rows: Vec<(Uuid, Vec<u8>, String, i64)> = sqlx::query_as(
+    "SELECT d.id, b.state, coalesce(d.root_block_id, ''), d.current_seq
+     FROM documents d
+     JOIN document_yrs_base b ON b.document_id = d.id
+     WHERE d.workspace_id = $1 AND d.id = ANY($2)",
+  )
+  .bind(workspace_id)
+  .bind(document_ids)
+  .fetch_all(db)
+  .await?;
+  let mut out = std::collections::HashMap::with_capacity(rows.len());
+  for (id, state, root, seq) in rows {
+    let decoded = payload_from_state(id, &state, root)
+      .map(|payload| (payload, seq))
+      .map_err(|e| e.to_string());
+    out.insert(id, decoded);
+  }
+  Ok(out)
+}
+
 pub async fn current_payload_versioned(
   db: &PgPool,
   document_id: Uuid,

@@ -65,7 +65,7 @@ impl MicaMcp {
       query.push(("with_stats", "true".to_string()));
     }
     let listed = self
-      .get_with_query(&format!("/api/workspaces/{workspace_id}/views"), &query)
+      .get_with_query_cached(&format!("/api/workspaces/{workspace_id}/views"), &query)
       .await;
     // `slim_pages` keeps state_bytes when it is there — see its field list.
     tool_result(listed.map(slim_pages))
@@ -137,7 +137,9 @@ impl MicaMcp {
   #[tool(
     description = "Read a document as Markdown. For long pages, pass offset+limit \
                        (a line window) or section (a heading name) to pull just a slice \
-                       and save tokens instead of the whole doc.",
+                       and save tokens instead of the whole doc. Pass `include_seq: true` \
+                       to receive `{markdown, seq}` so you can chain a conflict-checked \
+                       write (`expected_seq`) without an extra `mica_get_outline` call.",
     annotations(read_only_hint = true)
   )]
   pub(crate) async fn mica_read_document(
@@ -149,16 +151,20 @@ impl MicaMcp {
       limit,
       section,
       refresh,
+      include_seq,
     }): Parameters<ReadDocArgs>,
   ) -> Result<CallToolResult, McpError> {
-    // Full markdown from the warm cache (or fetched + cached), then sliced — the
-    // window is what saves tokens on a big page; the cache is what makes a
-    // re-read local.
-    let full = match self.full_markdown(workspace_id, document_id, refresh).await {
-      Ok(full) => full,
+    let (full, seq) = match self
+      .full_markdown_with_seq(workspace_id, document_id, refresh, include_seq)
+      .await
+    {
+      Ok(pair) => pair,
       Err(error) => return Ok(tool_error(error)),
     };
     let out = window_markdown(&full, offset, limit, section.as_deref());
+    if include_seq {
+      return tool_result(Ok(json!({ "markdown": out, "seq": seq })));
+    }
     Ok(CallToolResult::success(vec![Content::text(out)]))
   }
 
@@ -398,5 +404,44 @@ impl MicaMcp {
       self.note_outline_capability(value);
     }
     tool_result(fetched)
+  }
+
+  #[tool(
+    description = "List all pages in the workspace that link TO this page (`view_id`). \
+                       Use this to inspect incoming references before moving, renaming, \
+                       deleting, or refactoring a knowledge-base page.",
+    annotations(read_only_hint = true)
+  )]
+  pub(crate) async fn mica_get_backlinks(
+    &self,
+    Parameters(ViewArg {
+      workspace_id,
+      view_id,
+    }): Parameters<ViewArg>,
+  ) -> Result<CallToolResult, McpError> {
+    tool_result(
+      self
+        .get(&format!(
+          "/api/workspaces/{workspace_id}/views/{view_id}/backlinks"
+        ))
+        .await,
+    )
+  }
+
+  #[tool(
+    description = "Fetch the workspace's page-link knowledge graph (nodes and directed \
+                       `[[page]]` edges) in ONE call. Useful for finding hub pages, \
+                       orphan pages, and link clusters across a workspace.",
+    annotations(read_only_hint = true)
+  )]
+  pub(crate) async fn mica_get_graph(
+    &self,
+    Parameters(WorkspaceArg { workspace_id }): Parameters<WorkspaceArg>,
+  ) -> Result<CallToolResult, McpError> {
+    tool_result(
+      self
+        .get(&format!("/api/workspaces/{workspace_id}/graph"))
+        .await,
+    )
   }
 }

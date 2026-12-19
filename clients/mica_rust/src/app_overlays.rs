@@ -592,7 +592,45 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
               .collect()
           }))
         };
-        let async_local_search: Option<search_view::AsyncLocalSearchFn> = if !is_e2ee_ws {
+        let async_local_search: Option<search_view::AsyncLocalSearchFn> = if is_e2ee_ws {
+          // Run E2EE decryption + full-text scan off the UI thread on native
+          // so large encrypted workspaces stay 60fps while typing (still strictly
+          // local, zero cloud `/search` traffic, zero plaintext on disk).
+          let vault_a = vault_s.clone();
+          let orig_a = cur_origin.clone();
+          let path_a = resolve_hit_path.clone();
+          let km_a = cs_s.e2ee_state.key_manager.clone();
+          Some(Rc::new(move |q: String, on_done| {
+            let v = vault_a.clone();
+            let o = orig_a.clone();
+            let path_cb = path_a.clone();
+            let km = km_a.clone();
+            spawn(async move {
+              let hits = mica_client::E2eeVaultBridge::search_workspace_local_async(
+                (*v).clone(),
+                o,
+                cur_ws,
+                q,
+                km,
+              )
+              .await;
+              let mapped = hits
+                .into_iter()
+                .map(|h| RichSearchHit {
+                  view_id: h.view_id,
+                  document_id: h.object_id,
+                  workspace_id: Some(h.workspace_id),
+                  title: h.name,
+                  is_folder: h.is_folder,
+                  title_match: h.title_match,
+                  snippet: h.snippet,
+                  ancestor_path: path_cb(h.workspace_id, h.view_id, h.parent_view_id),
+                })
+                .collect();
+              on_done(mapped);
+            });
+          }))
+        } else {
           let vault_a = vault_s.clone();
           let orig_a = cur_origin.clone();
           let path_a = resolve_hit_path.clone();
@@ -618,8 +656,6 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
               on_done(mapped);
             });
           }))
-        } else {
-          None
         };
         // Never send secret search queries to the cloud server for `e2ee_v1` workspaces;
         // search executes strictly locally over decrypted memory/cache.

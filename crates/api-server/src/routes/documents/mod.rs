@@ -139,6 +139,8 @@ pub struct DocumentUpdateResponse {
 #[derive(Debug, Serialize)]
 pub struct MarkdownExportResponse {
   markdown: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  seq: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]

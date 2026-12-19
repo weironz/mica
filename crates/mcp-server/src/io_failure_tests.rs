@@ -122,6 +122,7 @@ fn read_args() -> Parameters<ReadDocArgs> {
     limit: None,
     section: None,
     refresh: false,
+    include_seq: false,
   })
 }
 

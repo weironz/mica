@@ -533,6 +533,21 @@ mod tests {
   #[test]
   fn every_grammar_compiles() {
     assert!(data().grammars.len() > 40);
+    let hcl = highlight_code(
+      "resource \"aws_instance\" \"gpu\" {\n  count = 2\n}",
+      "terraform",
+    );
+    assert!(hcl.iter().any(|t| t.role == Role::Keyword));
+    assert!(hcl.iter().any(|t| t.role == Role::Key));
+    let prom = highlight_code("sum by (gpu) (rate(dcgm_gpu_util[5m]))", "promql");
+    assert!(prom.iter().any(|t| t.role == Role::Keyword));
+    assert!(prom.iter().any(|t| t.role == Role::Number));
+    let cuda = highlight_code(
+      "__global__ void gemm() { kernel<<<grid, block>>>(); }",
+      "cuda",
+    );
+    assert!(cuda.iter().any(|t| t.role == Role::Keyword));
+    assert!(cuda.iter().any(|t| t.role == Role::Function));
   }
 
   #[test]

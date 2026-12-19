@@ -40,7 +40,7 @@ fn text(result: &rmcp::model::CallToolResult) -> String {
 /// this is the unit-level pin of the exact set, so the failure shows up in
 /// `cargo test`, not only in the conformance job.
 #[test]
-fn the_manifest_is_exactly_these_42_tools() {
+fn the_manifest_is_exactly_these_44_tools() {
   let mut expected: Vec<&str> = [
     // read_router
     "mica_list_workspaces",
@@ -50,6 +50,8 @@ fn the_manifest_is_exactly_these_42_tools() {
     "mica_read_document",
     "mica_read_documents",
     "mica_get_outline",
+    "mica_get_backlinks",
+    "mica_get_graph",
     // write_router
     "mica_create_document",
     "mica_create_documents",
@@ -138,6 +140,8 @@ fn read_only_hints_flag_exactly_the_read_tools() {
     "mica_read_document",
     "mica_read_documents",
     "mica_get_outline",
+    "mica_get_backlinks",
+    "mica_get_graph",
     "mica_read_image",
     "mica_list_trash",
     "mica_list_versions",

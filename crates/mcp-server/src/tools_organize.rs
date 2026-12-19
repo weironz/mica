@@ -139,7 +139,8 @@ impl MicaMcp {
   }
 
   #[tool(
-    description = "Rename a page or a folder (changes its display name only, not its content).",
+    description = "Rename a page or a folder, and optionally set or clear its Emoji `icon` \
+                       (omit `icon` to keep current, pass `\"\"` to clear, or e.g. `\"📗\"` to set).",
     annotations(read_only_hint = false)
   )]
   pub(crate) async fn mica_rename(
@@ -148,19 +149,33 @@ impl MicaMcp {
       workspace_id,
       view_id,
       name,
+      icon,
     }): Parameters<RenameArgs>,
   ) -> Result<CallToolResult, McpError> {
     writable!(self);
+    let mut body = json!({ "name": name });
+    if let Some(ref ic) = icon {
+      body["icon"] = json!(ic);
+    }
     let renamed = self
       .patch(
         &format!("/api/workspaces/{workspace_id}/views/{view_id}"),
-        json!({ "name": name }),
+        body,
       )
       .await;
     match renamed {
-      Ok(_) => tool_result(Ok(
-        json!({ "ok": true, "action": "renamed", "view_id": view_id, "name": name }),
-      )),
+      Ok(_) => {
+        let mut ack = json!({
+          "ok": true,
+          "action": "renamed",
+          "view_id": view_id,
+          "name": name,
+        });
+        if let Some(ic) = icon {
+          ack["icon"] = json!(ic);
+        }
+        tool_result(Ok(ack))
+      }
       Err(error) => Ok(tool_error(error)),
     }
   }

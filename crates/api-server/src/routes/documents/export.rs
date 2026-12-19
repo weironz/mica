@@ -45,6 +45,11 @@ use mica_interchange::{
 pub struct MarkdownExportParams {
   #[serde(default)]
   title: bool,
+  /// Include the document's authoritative `current_seq` alongside `markdown`
+  /// (read from the same single SQL snapshot) so MCP/REST callers can pass
+  /// `expected_seq` on their next write without an extra `GET /outline` RTT.
+  #[serde(default)]
+  include_seq: bool,
 }
 
 pub async fn export_document_markdown(
@@ -57,7 +62,7 @@ pub async fn export_document_markdown(
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
 
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
-  let payload = store::current_payload(&state.db, document_id)
+  let (payload, seq) = store::current_payload_with_seq(&state.db, document_id)
     .await?
     .ok_or(ApiError::NotFound)?;
   let assets = blob_asset_map(&payload.blocks, workspace_id);
@@ -76,7 +81,10 @@ pub async fn export_document_markdown(
     markdown
   };
 
-  Ok(Json(MarkdownExportResponse { markdown }))
+  Ok(Json(MarkdownExportResponse {
+    markdown,
+    seq: params.include_seq.then_some(seq),
+  }))
 }
 
 /// `GET /api/workspaces/{workspace_id}/documents/{document_id}/export.zip`
@@ -1363,7 +1371,10 @@ pub async fn export_workspace_markdown(
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
   let markdown = workspace_markdown(&state.db, workspace_id, 1).await?;
-  Ok(Json(MarkdownExportResponse { markdown }))
+  Ok(Json(MarkdownExportResponse {
+    markdown,
+    seq: None,
+  }))
 }
 
 /// `GET /api/export/markdown` — every workspace the user belongs to, each as a
@@ -1399,6 +1410,7 @@ pub async fn export_all_markdown(
 
   Ok(Json(MarkdownExportResponse {
     markdown: out.trim().to_string(),
+    seq: None,
   }))
 }
 

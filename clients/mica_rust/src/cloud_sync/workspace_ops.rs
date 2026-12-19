@@ -807,6 +807,77 @@ impl CloudSessionHandles {
     });
   }
 
+  /// Opportunistically warm `CLOUD_MD_CACHE` when the user hovers a sidebar
+  /// cloud page (~120ms debounce in `sidebar.rs`), so clicking opens the page
+  /// immediately without waiting for a cold RTT.
+  ///
+  /// Concurrency-capped (max 2 in-flight), deduplicated via RAII guard, skips
+  /// `e2ee_v1` / already-cached / active pages, and validates `active_auth_epoch`
+  /// + `active_origin` after `.await` before caching.
+  pub(crate) fn prefetch_cloud_document(&self, doc_id: Uuid) {
+    const MAX_PREFETCH_INFLIGHT: usize = 2;
+    thread_local! {
+      static PREFETCH_INFLIGHT: std::cell::RefCell<std::collections::HashSet<(String, Uuid)>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+    }
+    struct PrefetchGuard {
+      key: (String, Uuid),
+    }
+    impl Drop for PrefetchGuard {
+      fn drop(&mut self) {
+        PREFETCH_INFLIGHT.with(|set| {
+          set.borrow_mut().remove(&self.key);
+        });
+      }
+    }
+
+    let origin = self.active_origin.get_untracked();
+    let ws_id = self.active_workspace_id.get_untracked();
+    if !is_cloud_origin(&origin)
+      || !self.is_cloud_signed_in.get_untracked()
+      || ws_id.is_nil()
+      || self.active_doc.get_untracked() == Some(doc_id)
+      || self.e2ee_state.is_workspace_encrypted(ws_id)
+      || cached_cloud_markdown(&origin, doc_id).is_some()
+    {
+      return;
+    }
+
+    let key = (origin.clone(), doc_id);
+    let acquired = PREFETCH_INFLIGHT.with(|set| {
+      let mut s = set.borrow_mut();
+      if s.contains(&key) || s.len() >= MAX_PREFETCH_INFLIGHT {
+        return false;
+      }
+      s.insert(key.clone());
+      true
+    });
+    if !acquired {
+      return;
+    }
+
+    let mut conn = self.cloud_connector.borrow().clone();
+    let auth_epoch = self.active_auth_epoch.get_untracked();
+    let h = self.clone();
+    self.spawn_on_app(async move {
+      let _guard = PrefetchGuard { key };
+      let res = with_auto_refresh(&mut conn, move |c| async move {
+        c.fetch_document_markdown(ws_id, doc_id).await
+      })
+      .await;
+      // Async ownership guard: discard if account, origin, or sign-in changed.
+      if h.active_auth_epoch.get_untracked() != auth_epoch
+        || h.active_origin.get_untracked() != origin
+        || !h.is_cloud_signed_in.get_untracked()
+      {
+        return;
+      }
+      if let Ok((md, _)) = res {
+        remember_cloud_markdown(&origin, doc_id, &md);
+      }
+    });
+  }
+
   /// Fetch cloud workspace storage usage, members, and pending invitations into
   /// the Workspace Settings modal signals (guarded by `gen` + origin/ws ownership).
   pub(crate) fn load_workspace_settings(

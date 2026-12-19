@@ -48,6 +48,7 @@ fn signed_catalog_recovery_and_uninstall_are_reachable_in_settings() {
   app.press("id:open-settings-btn").unwrap();
   app.press("id:settings-tab-extensions").unwrap();
   app.wait_for("恢复可执行扩展").unwrap();
+  app.wait_for("id:extension-remove-example.paper").unwrap();
   app.press("id:extension-remove-example.paper").unwrap();
   app.press("id:extension-uninstall-clear").unwrap();
   app.wait_for("尚未安装扩展").unwrap();

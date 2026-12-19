@@ -64,6 +64,9 @@ struct MicaMcp {
   /// view ids, which don't map to a document id without a lookup, so they
   /// drop the whole cache ([cache_clear]) — they are rare, a refetch is cheap.
   cache: Arc<Mutex<cache::BoundedMarkdownCache>>,
+  /// Conditional-GET (`If-None-Match` / `304 Not Modified`) cache for heavy
+  /// list endpoints such as `GET /api/workspaces/{ws}/views`.
+  etag_cache: Arc<Mutex<cache::BoundedEtagCache>>,
   /// Cached per-session server capability for v2 `find_replace` (`unique` /
   /// `replacement_format`). Probed at most ONCE per process instead of firing
   /// `GET /outline` before every single `find_replace` call.
@@ -88,6 +91,9 @@ impl MicaMcp {
         cache::DEFAULT_MAX_ENTRIES,
         cache::DEFAULT_MAX_BYTES,
       ))),
+      etag_cache: Arc::new(Mutex::new(cache::BoundedEtagCache::new(
+        cache::DEFAULT_MAX_ETAG_ENTRIES,
+      ))),
       supports_v2_find_replace: Arc::new(Mutex::new(None)),
       tool_router: Self::full_tool_router(),
     }
@@ -109,12 +115,19 @@ impl MicaMcp {
 
   /// Cached full Markdown for a doc, if warm. The guard is dropped before any
   /// await (we clone out) so it never crosses an async point.
+  #[cfg(test)]
   fn cache_get(&self, document_id: Uuid) -> Option<String> {
+    self.cache.lock().ok()?.get(document_id).map(|d| d.markdown)
+  }
+  fn cache_get_doc(&self, document_id: Uuid) -> Option<cache::CachedDoc> {
     self.cache.lock().ok()?.get(document_id)
   }
   fn cache_put(&self, document_id: Uuid, markdown: &str) {
+    self.cache_put_with_seq(document_id, markdown, None);
+  }
+  fn cache_put_with_seq(&self, document_id: Uuid, markdown: &str, seq: Option<i64>) {
     if let Ok(mut c) = self.cache.lock() {
-      c.put(document_id, markdown);
+      c.put(document_id, markdown, seq);
     }
   }
   /// Drop a doc's cached copy — called after any write so the next read is fresh.
@@ -149,26 +162,37 @@ impl MicaMcp {
     }
   }
 
-  /// A doc's full Markdown — from the warm cache when present (unless `refresh`),
-  /// else fetched from the export endpoint and cached. The one seam both read
-  /// tools share, so caching is uniform.
-  async fn full_markdown(
+  /// A doc's full Markdown (and optional `seq`) — from the warm cache when
+  /// present (unless `refresh`, or `need_seq` while the cached entry lacks `seq`),
+  /// else fetched from `/export/markdown?include_seq=true` and cached.
+  async fn full_markdown_with_seq(
     &self,
     workspace_id: Uuid,
     document_id: Uuid,
     refresh: bool,
-  ) -> Result<String, McpError> {
-    if !refresh && let Some(cached) = self.cache_get(document_id) {
-      return Ok(cached);
+    need_seq: bool,
+  ) -> Result<(String, Option<i64>), McpError> {
+    if !refresh
+      && let Some(cached) = self.cache_get_doc(document_id)
+      && (!need_seq || cached.seq.is_some())
+    {
+      return Ok((cached.markdown, cached.seq));
     }
+    let query = if need_seq {
+      vec![("include_seq", "true".to_string())]
+    } else {
+      Vec::new()
+    };
     let value = self
-      .get(&format!(
-        "/api/workspaces/{workspace_id}/documents/{document_id}/export/markdown"
-      ))
+      .get_with_query(
+        &format!("/api/workspaces/{workspace_id}/documents/{document_id}/export/markdown"),
+        &query,
+      )
       .await?;
+    let seq = value.get("seq").and_then(Value::as_i64);
     let full = unwrap_markdown(value);
-    self.cache_put(document_id, &full);
-    Ok(full)
+    self.cache_put_with_seq(document_id, &full, seq);
+    Ok((full, seq))
   }
 
   /// Guard every mutating tool: refuse when the server is started read-only.
@@ -261,6 +285,86 @@ impl MicaMcp {
   async fn get_with_query(&self, path: &str, query: &[(&str, String)]) -> Result<Value, McpError> {
     self.send_idempotent_get(path, query).await
   }
+  /// Conditional GET (`If-None-Match` / `304 Not Modified`) for large tree
+  /// endpoints such as `GET /api/workspaces/{ws}/views`. Saves full body
+  /// transfer and JSON parsing when the workspace tree has not changed.
+  async fn get_with_query_cached(
+    &self,
+    path: &str,
+    query: &[(&str, String)],
+  ) -> Result<Value, McpError> {
+    let url = self.url(path);
+    let cache_key = if query.is_empty() {
+      url.clone()
+    } else {
+      let qs = query
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("&");
+      format!("{url}?{qs}")
+    };
+    let cached = self
+      .etag_cache
+      .lock()
+      .ok()
+      .and_then(|mut c| c.get(&cache_key));
+
+    for attempt in 0..=GET_TRANSPORT_RETRIES {
+      let mut request = self.http.get(&url).bearer_auth(&self.pat);
+      if !query.is_empty() {
+        request = request.query(query);
+      }
+      if let Some((ref etag, _)) = cached {
+        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+      }
+      let resp = match request.send().await {
+        Ok(r) => r,
+        Err(e) => {
+          if attempt < GET_TRANSPORT_RETRIES {
+            if attempt > 0 {
+              tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            continue;
+          }
+          return Err(McpError::internal_error(
+            format!("Mica request failed: {e}"),
+            None,
+          ));
+        }
+      };
+      let status = resp.status();
+      if status == reqwest::StatusCode::NOT_MODIFIED
+        && let Some((_, cached_val)) = cached
+      {
+        return Ok(cached_val);
+      }
+      let etag = resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+      let text = resp.text().await.map_err(|e| {
+        McpError::internal_error(format!("Mica response body could not be read: {e}"), None)
+      })?;
+      if !status.is_success() {
+        let body: String = text.chars().take(400).collect();
+        return Err(McpError::internal_error(
+          format!("Mica API {status}: {body}"),
+          None,
+        ));
+      }
+      let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+      if let Some(tag) = etag
+        && let Ok(mut c) = self.etag_cache.lock()
+      {
+        c.put(cache_key, tag, parsed.clone());
+      }
+      return Ok(parsed);
+    }
+    unreachable!("loop always returns")
+  }
+
   async fn post(&self, path: &str, body: Value) -> Result<Value, McpError> {
     self.send(self.http.post(self.url(path)).json(&body)).await
   }
@@ -405,9 +509,13 @@ impl ServerHandler for MicaMcp {
          batch instead of looping.\n\
          \n\
          READ efficiently: `mica_read_document` supports `offset`+`limit` or `section` (heading \
-         name) and uses a warm LRU cache. `mica_get_outline` returns headings (with `block_count` \
-         and `char_count`), top-level `blocks` (`type`/`preview`), and `seq`. To survey MANY docs, \
-         `mica_read_documents(mode=\"outline\")` fetches all outlines in ONE server round trip.\n\
+         name), uses a warm LRU cache, and supports `include_seq: true` to return `seq` alongside \
+         Markdown (skipping an extra `mica_get_outline` when preparing `expected_seq`). \
+         `mica_get_outline` returns headings (with `block_count` and `char_count`), top-level \
+         `blocks` (`type`/`preview`), and `seq`. To survey MANY docs, \
+         `mica_read_documents(mode=\"outline\")` fetches all outlines in ONE server round trip. \
+         For knowledge-graph navigation, use `mica_get_backlinks` (incoming links to a page) and \
+         `mica_get_graph` (workspace page-link graph).\n\
          \n\
          EDIT in place, never rewrite whole pages unnecessarily. `mica_update_document` modes:\n\
          - `append`: add after current content (safe default).\n\
@@ -1020,7 +1128,7 @@ mod handshake_tests {
     let tools = router.list_all();
     assert_eq!(
       tools.len(),
-      42,
+      44,
       "every tool must be listed — if you added one, bump this AND add it to the \
        get_info instructions, or it ships discoverable-but-unused"
     );

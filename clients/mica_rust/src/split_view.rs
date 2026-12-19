@@ -1296,6 +1296,7 @@ pub struct SplitHandlersCtx {
   pub open_doc_internal: Rc<dyn Fn(Uuid, String, bool, bool)>,
 }
 
+#[derive(Clone)]
 pub struct SplitHandlers {
   pub on_open_in_split: Rc<dyn Fn(Uuid, String)>,
   pub on_toggle_split: Rc<dyn Fn()>,

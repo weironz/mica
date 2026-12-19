@@ -467,3 +467,139 @@ async fn idempotent_get_retries_after_stale_connection_drop() {
     "GET must transparently retry once after stale-connection drop"
   );
 }
+
+#[tokio::test]
+async fn list_pages_reuses_cached_tree_on_304_etag() {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let base = format!("http://{}", listener.local_addr().unwrap());
+  let seen_inm: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+  let log = seen_inm.clone();
+  tokio::spawn(async move {
+    for step in 0..2 {
+      let (socket, _) = listener.accept().await.unwrap();
+      let mut reader = BufReader::new(socket);
+      let mut req_line = String::new();
+      reader.read_line(&mut req_line).await.unwrap();
+      let mut inm = None;
+      loop {
+        let mut h = String::new();
+        reader.read_line(&mut h).await.unwrap();
+        if h == "\r\n" {
+          break;
+        }
+        if let Some((k, v)) = h.split_once(':')
+          && k.eq_ignore_ascii_case("if-none-match")
+        {
+          inm = Some(v.trim().to_string());
+        }
+      }
+      log.lock().unwrap().push(inm);
+      let resp = if step == 0 {
+        let body = json!({
+          "views": [{
+            "id": Uuid::from_u128(1),
+            "object_id": Uuid::from_u128(2),
+            "object_type": "document",
+            "name": "Cached Page"
+          }]
+        })
+        .to_string();
+        format!(
+          "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"v1-hash\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+          body.len()
+        )
+      } else {
+        "HTTP/1.1 304 Not Modified\r\nETag: \"v1-hash\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+          .to_string()
+      };
+      reader.get_mut().write_all(resp.as_bytes()).await.unwrap();
+    }
+  });
+
+  let server = MicaMcp::new(base, "pat".into(), false);
+  let args = || {
+    Parameters(ListPagesArgs {
+      workspace_id: Uuid::nil(),
+      parent_view_id: None,
+      depth: None,
+      limit: None,
+      offset: None,
+      with_stats: false,
+    })
+  };
+  let first = server.mica_list_pages(args()).await.unwrap();
+  assert_eq!(result_json(&first)["pages"][0]["name"], "Cached Page");
+  let second = server.mica_list_pages(args()).await.unwrap();
+  assert_eq!(result_json(&second)["pages"][0]["name"], "Cached Page");
+  let inms = seen_inm.lock().unwrap();
+  assert_eq!(inms.as_slice(), &[None, Some("\"v1-hash\"".to_string())]);
+}
+
+#[tokio::test]
+async fn read_document_include_seq_and_backlinks_graph_and_rename_icon() {
+  let ws = Uuid::from_u128(1);
+  let view = Uuid::from_u128(2);
+  let doc = Uuid::from_u128(3);
+  let (base, seen) = mock_api(vec![
+    Reply::Json(200, json!({"markdown": "# Hello", "seq": 17})),
+    Reply::Json(
+      200,
+      json!({"backlinks": [{"view_id": view, "name": "Ref"}]}),
+    ),
+    Reply::Json(200, json!({"nodes": [], "edges": []})),
+    Reply::Json(
+      200,
+      json!({"view": {"id": view, "name": "New", "icon": "📗"}}),
+    ),
+  ])
+  .await;
+  let server = MicaMcp::new(base, "pat".into(), false);
+
+  let read = server
+    .mica_read_document(Parameters(ReadDocArgs {
+      workspace_id: ws,
+      document_id: doc,
+      offset: None,
+      limit: None,
+      section: None,
+      refresh: false,
+      include_seq: true,
+    }))
+    .await
+    .unwrap();
+  let read_val = result_json(&read);
+  assert_eq!(read_val["markdown"], "# Hello");
+  assert_eq!(read_val["seq"], 17);
+
+  let bl = server
+    .mica_get_backlinks(Parameters(ViewArg {
+      workspace_id: ws,
+      view_id: view,
+    }))
+    .await
+    .unwrap();
+  assert_eq!(result_json(&bl)["backlinks"][0]["name"], "Ref");
+
+  let gr = server
+    .mica_get_graph(Parameters(WorkspaceArg { workspace_id: ws }))
+    .await
+    .unwrap();
+  assert!(result_json(&gr)["nodes"].is_array());
+
+  let ren = server
+    .mica_rename(Parameters(RenameArgs {
+      workspace_id: ws,
+      view_id: view,
+      name: "New".into(),
+      icon: Some("📗".into()),
+    }))
+    .await
+    .unwrap();
+  assert_eq!(result_json(&ren)["icon"], "📗");
+
+  let reqs = seen.lock().unwrap();
+  assert!(reqs[0].0.contains("include_seq=true"));
+  assert!(reqs[1].0.contains("/backlinks"));
+  assert!(reqs[2].0.contains("/graph"));
+  assert_eq!(reqs[3].1["icon"], "📗");
+}

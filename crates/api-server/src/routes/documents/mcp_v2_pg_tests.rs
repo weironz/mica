@@ -153,12 +153,13 @@ async fn mcp_v2_pg_atomic_batch_edits_commit_and_rollback_and_dry_run() {
     State(state.clone()),
     headers.clone(),
     Path((ws, doc_id)),
-    Query(serde_json::from_value(json!({})).unwrap()),
+    Query(serde_json::from_value(json!({"include_seq": true})).unwrap()),
   )
   .await
   .unwrap()
   .0;
   let md_val = serde_json::to_value(&exported).unwrap();
+  assert_eq!(md_val["seq"], 0, "include_seq=true must return current_seq");
   assert!(
     md_val["markdown"].as_str().unwrap().contains("Old setup."),
     "dry_run must not mutate DB"
