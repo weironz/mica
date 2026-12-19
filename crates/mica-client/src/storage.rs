@@ -2046,17 +2046,7 @@ impl VaultStore {
     #[cfg(not(target_arch = "wasm32"))]
     {
       let vault = self.clone();
-      let (tx, rx) = futures_channel::oneshot::channel();
-      if std::thread::Builder::new()
-        .name("mica-search-warm".into())
-        .spawn(move || {
-          vault.warm_origin_projections(&origin);
-          let _ = tx.send(());
-        })
-        .is_ok()
-      {
-        let _ = rx.await;
-      }
+      crate::net::run_blocking(move || vault.warm_origin_projections(&origin)).await;
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -2080,18 +2070,10 @@ impl VaultStore {
     #[cfg(not(target_arch = "wasm32"))]
     {
       let vault = self.clone();
-      let orig_bg = origin.clone();
-      let query_bg = query.clone();
-      let (tx, rx) = futures_channel::oneshot::channel();
-      match std::thread::Builder::new()
-        .name("mica-local-search".into())
-        .spawn(move || {
-          let hits = vault.search_origin(&orig_bg, prefer_workspace, &query_bg, limit);
-          let _ = tx.send(hits);
-        }) {
-        Ok(_) => rx.await.unwrap_or_default(),
-        Err(_) => self.search_origin(&origin, prefer_workspace, &query, limit),
-      }
+      crate::net::run_blocking(move || {
+        vault.search_origin(&origin, prefer_workspace, &query, limit)
+      })
+      .await
     }
     #[cfg(target_arch = "wasm32")]
     {
