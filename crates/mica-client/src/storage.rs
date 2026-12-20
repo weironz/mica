@@ -1970,6 +1970,7 @@ impl VaultStore {
 mod helpers;
 mod prefs;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use helpers::resolve_default_vault_path;
 use helpers::*;
 
