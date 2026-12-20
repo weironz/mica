@@ -4,7 +4,7 @@
 
 #define AppName "Mica"
 #ifndef AppVersion
-  #define AppVersion "0.15.15"
+  #define AppVersion "0.15.16"
 #endif
 #define AppPublisher "weironz"
 #define AppExe "mica-rust.exe"
