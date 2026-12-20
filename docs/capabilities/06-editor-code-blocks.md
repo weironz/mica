@@ -63,6 +63,7 @@
 
 ## 演进记录
 
+- **2026-12-20**（#212，`CAP-06-01`）：修复代码块横向溢出时底部横向滚动条紧贴末行代码的问题；通过比较 `code-block-scroll` 视口宽度与 `code-block-editor` 内容宽度动态感知横向溢出（开启自动换行或未溢出时保持 `0px` 零额外增高），溢出时在 `code-block-scroll` 内部预留 `14px` 底部留白并相应将卡片外底距由 `12px` 收敛为 `4px`，使滚动条与代码文字之间保留清晰呼吸感，扩展 `mobile_code_block_does_not_wrap_long_lines_by_default` 断言溢出与非溢出双场景。
 - **2026-12-07**（#202 / #203，`CAP-06-01` / `CAP-06-11`）：① 代码块预览态与编辑态在默认 `wrap=false` 时显式应用 `whitespace_nowrap()` 并嵌套水平滚动容器（`code-block-scroll`），彻底解决窄屏移动端超长命令行被强行折断截断的问题，新增 `375×812` 窄屏回归测试 `mobile_code_block_does_not_wrap_long_lines_by_default`；② 移除相邻代码块之间的「＋ 插入段落」提示文字，合并上下外边距并将块间间距收紧至 `10px` 全区域可点击插入空行热区，更新 `adjacent_code_blocks_accept_a_paragraph_between_them` 回归断言。
 - **2026-12-04**：加入自定义围栏回退契约。反例是插件源码中包含 shell 的 shebang 时，粘贴语言识别会把围栏标签改成 `bash`；现将此修复限定在语法高亮器识别的语言。Markdown 写出同时保留闭合围栏前属于源码的换行。
 - 2026-12-04 在同一个 PostgreSQL 测试工作区验证时间线。Windows 原生无头界面安装样例并显示「春季书会」。Chromium 直接编辑围栏源码，Windows 在线收到修改后显示「春季书会确认」。两端分别卸载扩展后都能读到修改后的源码。

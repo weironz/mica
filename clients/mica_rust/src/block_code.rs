@@ -328,6 +328,8 @@ pub(crate) fn render_code_block_view(
   let ai_notice: Signal<Option<String>> = signal(None);
   let ai_notice_gen = signal(0u64);
   let layout_rev = signal(0u64);
+  let scroll_viewport_w = signal(0.0_f32);
+  let code_content_w = signal(0.0_f32);
 
   let lang_btn_ref: ElementRef = element_ref();
   let ai_btn_ref: ElementRef = element_ref();
@@ -530,6 +532,9 @@ pub(crate) fn render_code_block_view(
       .relative()
       .cursor(Cursor::Text)
       .on_layout(move |b: &Bounds<Points>| {
+        if (code_content_w.get_untracked() - b.size.width.0).abs() > 0.5 {
+          code_content_w.set(b.size.width.0);
+        }
         // Account for top margin on `node-view-code-block` so row-level
         // cross-block mouse dragging aligns with the exact code line coordinates.
         let top_margin = if preceded_by_code.get_untracked() {
@@ -1016,6 +1021,16 @@ pub(crate) fn render_code_block_view(
   let pending_card_touch_tap: Rc<RefCell<Option<u32>>> = Rc::new(RefCell::new(None));
   let pending_card_touch_down = pending_card_touch_tap.clone();
   let pending_card_touch_press = pending_card_touch_tap;
+  let h_overflow = computed(move || {
+    !live_wrap.get()
+      && scroll_viewport_w.get() > 1.0
+      && code_content_w.get() > scroll_viewport_w.get() + 1.0
+  });
+  const CODE_CARD_PAD_TOP: f32 = 12.0;
+  const CODE_CARD_PAD_BOTTOM_NORMAL: f32 = 12.0;
+  const CODE_CARD_PAD_BOTTOM_OVERFLOW: f32 = 4.0;
+  const CODE_SCROLLBAR_RESERVE_PX: f32 = 14.0;
+
   let code_row = view()
     .w_full()
     .flex_row()
@@ -1051,7 +1066,30 @@ pub(crate) fn render_code_block_view(
         .scrollbar(true)
         .flex_1()
         .min_w(px(0.0))
-        .child(code_text_box),
+        .on_layout(move |b: &Bounds<Points>| {
+          if (scroll_viewport_w.get_untracked() - b.size.width.0).abs() > 0.5 {
+            scroll_viewport_w.set(b.size.width.0);
+          }
+        })
+        .child(
+          view()
+            .min_w(relative(1.0))
+            .w(move || {
+              if live_wrap.get() {
+                Length::from(relative(1.0))
+              } else {
+                Length::Auto
+              }
+            })
+            .pb(move || {
+              px(if h_overflow.get() {
+                CODE_SCROLLBAR_RESERVE_PX
+              } else {
+                0.0
+              })
+            })
+            .child(code_text_box),
+        ),
     );
 
   let layouts_row = layouts;
@@ -1074,7 +1112,14 @@ pub(crate) fn render_code_block_view(
         .rounded(px(6.0))
         .bg(move || palette(dark_mode.get()).code_bg)
         .px(px(14.0))
-        .py(px(12.0))
+        .pt(px(CODE_CARD_PAD_TOP))
+        .pb(move || {
+          px(if h_overflow.get() {
+            CODE_CARD_PAD_BOTTOM_OVERFLOW
+          } else {
+            CODE_CARD_PAD_BOTTOM_NORMAL
+          })
+        })
         .on_mouse_enter(move |_: &MouseEvent| {
           if drag_anchor.get_untracked().is_none()
             && table_drag.get_untracked().is_none()
