@@ -900,7 +900,7 @@ pub(crate) fn bubble_menu_view(
           "代码块",
           dark_mode,
           computed(move || active_kind.get() == "code_block"),
-          move || b_code_blk.insert_custom_block("code_block", "", None),
+          move || toggle_block_type(&b_code_blk, "code_block", None),
           terminal_icon,
         ))
         .child(when(move || ai_enabled.get(), {

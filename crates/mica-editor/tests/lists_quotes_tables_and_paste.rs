@@ -158,6 +158,114 @@ fn batch_transform_prose_preserves_inline_marks_and_code_block_joins_lines() {
   assert!(s.blocks()[1].marks().iter().any(|m| m.kind == "bold"));
 }
 
+#[test]
+fn transform_to_code_block_handles_prose_lists_toggle_and_preserves_tables_and_widgets() {
+  // 1. Multi-line mixed prose + bullet + numbered list merges into one code block,
+  //    and toggling back to paragraph splits lines cleanly.
+  let mut s = EditorSession::from_markdown("echo hi\n\n- bullet line\n1. ordered line");
+  assert_eq!(s.blocks().len(), 3);
+  s.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::from_positions(
+      DocPosition::new(0, 0),
+      DocPosition::new(2, 12),
+    )),
+  });
+  s.dispatch(EditorCommand::BatchTransform {
+    kind: "code_block".into(),
+    data: Some(json!({ "language": "" })),
+  });
+  assert_eq!(s.blocks().len(), 1);
+  assert_eq!(s.blocks()[0].kind, "code_block");
+  assert_eq!(s.blocks()[0].text, "echo hi\nbullet line\nordered line");
+
+  // Toggle multi-line code block back to paragraphs -> splits into 3 clean paragraphs.
+  s.dispatch(EditorCommand::TransformBlock {
+    kind: "paragraph".into(),
+    data: None,
+  });
+  assert_eq!(s.blocks().len(), 3);
+  assert!(s.blocks().iter().all(|b| b.kind == "paragraph"));
+  assert_eq!(s.blocks()[0].text, "echo hi");
+  assert_eq!(s.blocks()[1].text, "bullet line");
+  assert_eq!(s.blocks()[2].text, "ordered line");
+
+  // Two undos restore the exact original prose + bullet + numbered list.
+  s.dispatch(EditorCommand::Undo);
+  s.dispatch(EditorCommand::Undo);
+  assert_eq!(s.blocks().len(), 3);
+  assert_eq!(s.blocks()[0].kind, "paragraph");
+  assert_eq!(s.blocks()[1].kind, "bulleted_list");
+  assert_eq!(s.blocks()[2].kind, "numbered_list");
+
+  // 2. Non-convertible blocks (table, mermaid) are untouched by single-block
+  //    and multi-block conversions, and contiguous prose runs around a table
+  //    never pull text across the table.
+  let md =
+    "above\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nbelow\n\n```mermaid\ngraph LR\n  A-->B\n```";
+  let mut s2 = EditorSession::from_markdown(md);
+  assert_eq!(s2.blocks().len(), 4);
+  assert_eq!(s2.blocks()[1].kind, "table");
+  assert_eq!(s2.blocks()[3].kind, "code_block");
+  assert!(s2.blocks()[3].is_special_code_block());
+
+  // Direct single-block transform on table -> no-op.
+  s2.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::block_atom(1)),
+  });
+  let table_data_before = s2.blocks()[1].data.clone();
+  for target in ["code_block", "bulleted_list", "numbered_list", "paragraph"] {
+    s2.dispatch(EditorCommand::TransformBlock {
+      kind: target.into(),
+      data: None,
+    });
+    assert_eq!(s2.blocks()[1].kind, "table");
+    assert_eq!(s2.blocks()[1].data, table_data_before);
+  }
+
+  // Direct single-block transform on mermaid -> no-op.
+  s2.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::caret(3, 0)),
+  });
+  s2.dispatch(EditorCommand::TransformBlock {
+    kind: "code_block".into(),
+    data: Some(json!({ "language": "" })),
+  });
+  assert_eq!(
+    s2.blocks()[3].data.get("language").and_then(|v| v.as_str()),
+    Some("mermaid")
+  );
+  s2.dispatch(EditorCommand::TransformBlock {
+    kind: "paragraph".into(),
+    data: None,
+  });
+  assert_eq!(s2.blocks()[3].kind, "code_block");
+
+  // Multi-block selection across [above, table, below, mermaid] converts only
+  // the prose runs around the table without teleporting "below" above the table
+  // and without corrupting the table or mermaid block.
+  s2.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::from_positions(
+      DocPosition::new(0, 0),
+      DocPosition::new(3, 5),
+    )),
+  });
+  s2.dispatch(EditorCommand::BatchTransform {
+    kind: "code_block".into(),
+    data: Some(json!({ "language": "" })),
+  });
+  assert_eq!(s2.blocks().len(), 4);
+  assert_eq!(s2.blocks()[0].kind, "code_block");
+  assert_eq!(s2.blocks()[0].text, "above");
+  assert_eq!(s2.blocks()[1].kind, "table");
+  assert_eq!(s2.blocks()[1].data, table_data_before);
+  assert_eq!(s2.blocks()[2].kind, "code_block");
+  assert_eq!(s2.blocks()[2].text, "below");
+  assert_eq!(
+    s2.blocks()[3].data.get("language").and_then(|v| v.as_str()),
+    Some("mermaid")
+  );
+}
+
 // ── Tables (Alignment, Marks, Row/Col CRUD, Navigation, Area Copy, Undo) ─────
 
 #[test]

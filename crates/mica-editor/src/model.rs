@@ -86,6 +86,36 @@ impl EditorBlock {
     self.kind == "code_block"
   }
 
+  /// Embedded widget/diagram code blocks (`mermaid`, `mica-board`, `board`,
+  /// `mica-db`, `database`) that store structured DSL/JSON and must never be
+  /// converted into plain code blocks or prose by block-type actions.
+  pub fn is_special_code_block(&self) -> bool {
+    if self.kind != "code_block" {
+      return false;
+    }
+    let Some(lang) = self.data_map().get("language").and_then(Value::as_str) else {
+      return false;
+    };
+    lang.eq_ignore_ascii_case("mermaid")
+      || lang.eq_ignore_ascii_case("mica-board")
+      || lang.eq_ignore_ascii_case("board")
+      || lang.eq_ignore_ascii_case("mica-db")
+      || lang.eq_ignore_ascii_case("database")
+  }
+
+  /// Plain editable code block (excludes Mermaid / whiteboard / database widgets).
+  pub fn is_plain_code_block(&self) -> bool {
+    self.kind == "code_block" && !self.is_special_code_block()
+  }
+
+  /// Whether this block can be converted by toolbar/editor block-type commands
+  /// (paragraphs, headings, lists, todos, quotes, and plain code blocks).
+  /// Tables, images, dividers, math blocks, Mermaid/board/database widgets, and
+  /// other non-text blocks return `false` and stay untouched.
+  pub fn is_convertible_text_block(&self) -> bool {
+    self.is_inline_text() || self.is_plain_code_block()
+  }
+
   /// Void/atomic block kinds that hold no inline caret.
   pub fn is_atomic_kind(kind: &str) -> bool {
     matches!(kind, "table" | "divider" | "image" | "math_block")

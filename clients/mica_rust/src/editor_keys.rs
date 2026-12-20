@@ -783,22 +783,15 @@ pub(crate) fn update_slash_anchor(_bridge: &MicaDocumentBridge, slash: SlashMenu
 }
 
 pub(crate) fn toggle_block_type(bridge: &MicaDocumentBridge, kind: &str, level: Option<u64>) {
-  let cur_kind = bridge.active_kind_signal().get_untracked();
-  let cur_level = bridge.active_level_signal().get_untracked();
-  let same_kind = match kind {
-    "bulleted_list" => matches!(cur_kind.as_str(), "bulleted_list" | "bulletList"),
-    "numbered_list" => matches!(cur_kind.as_str(), "numbered_list" | "orderedList"),
-    "todo" => matches!(cur_kind.as_str(), "todo" | "taskItem"),
-    "quote" => matches!(cur_kind.as_str(), "quote" | "blockquote"),
-    other => cur_kind == other,
-  };
-  let already_same = same_kind && level.is_none_or(|lvl| cur_level == lvl);
-  if already_same && kind != "paragraph" {
-    bridge.set_block_type("paragraph", None);
+  let already_same = kind != "paragraph" && bridge.selection_all_convertible_match(kind, level);
+  let changed = if already_same {
+    bridge.try_set_block_type("paragraph", None)
   } else {
-    bridge.set_block_type(kind, level);
+    bridge.try_set_block_type(kind, level)
+  };
+  if changed {
+    bridge.request_focus();
   }
-  bridge.request_focus();
 }
 
 pub(crate) fn sync_slash_palette_from_caret(

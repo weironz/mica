@@ -519,10 +519,27 @@ pub fn editor_view(
 
   // Release hidden prose IME sink whenever focus enters a code block or table cell,
   // so `Backspace` / `Delete` / arrows belong exclusively to the nested editor!
+  // Also keep `bridge.selection()` anchored on the active table block so toolbar
+  // block-type actions see `"table"` (no-op) instead of a previously-focused prose block.
   {
     let sref = sink_ref;
     let st_blur = sink_state.clone();
+    let br_tbl = bridge.clone();
     effect(move || {
+      let active_table_bid = focused_table_cell
+        .get()
+        .map(|(bid, _, _)| bid)
+        .or_else(|| table_selection.get().map(|(bid, _, _)| bid));
+      if let Some(bid) = active_table_bid
+        && let Some(idx) = br_tbl.index_of_block_id(&bid)
+      {
+        let already_on_table = br_tbl
+          .selection()
+          .is_some_and(|s| s == DocSelection::block_atom(idx));
+        if !already_on_table {
+          br_tbl.set_selection(DocSelection::block_atom(idx));
+        }
+      }
       if focused_code_block.get().is_some()
         || focused_table_cell.get().is_some()
         || touch_selection_active.get()

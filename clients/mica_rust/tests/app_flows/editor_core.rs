@@ -1059,9 +1059,11 @@ fn regression_list_tab_code_paste_and_backspace() {
     "first list item and second item must share identical indented column after Tab ({x_head} vs {x_tail})"
   );
 
-  // Move below to create a code block, type an indented line, press Enter
-  // (which auto-indents), paste, and verify paste replaces the auto-indent
-  // rather than leaving extra leading spaces, plus repeated Backspace works cleanly.
+  // Start a clean page to create an empty code block, type an indented line,
+  // press Enter (which auto-indents), paste, and verify paste replaces the
+  // auto-indent rather than leaving extra leading spaces, plus repeated Backspace works cleanly.
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
   app.press("id:ed-code-block").unwrap();
   app.wait_for("id:code-block-editor").unwrap();
   app
@@ -1986,4 +1988,99 @@ fn regression_inline_math_renders_ratex_svg_and_opens_popover_on_click() {
     !app.shows("id:inline-math-popover"),
     "clicking plain text before an inline math SVG must close the popover"
   );
+}
+
+#[test]
+fn regression_toolbar_and_bubble_code_block_converts_selected_lines_and_skips_tables() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Case 1: Single selected line + top toolbar `ed-code-block` converts the line
+  // in place into a code block instead of inserting an empty code block below.
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.type_text("id:mica-rich-editor", "四方达").unwrap();
+  app.wait_for("四方达").unwrap();
+  app.press_key("ctrl+a").unwrap();
+  app.settle();
+  app.press("id:ed-code-block").unwrap();
+  app.wait_for("id:code-block-editor").unwrap();
+  app.wait_for("四方达").unwrap();
+  assert!(
+    !app.shows("输入代码..."),
+    "converting a selected non-empty line to a code block must keep its text instead of inserting an empty code block"
+  );
+
+  // Clicking `ed-code-block` again on the single code block toggles it back to prose.
+  app.press("id:ed-code-block").unwrap();
+  app
+    .wait_for_gone(
+      "id:node-view-code-block",
+      std::time::Duration::from_millis(800),
+    )
+    .unwrap();
+  app.wait_for("四方达").unwrap();
+
+  // Case 2: Multi-line selection (paragraph + unordered list + ordered list) +
+  // floating bubble `bubble-code-block` merges all selected lines into ONE code block.
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.type_text("id:mica-rich-editor", "alpha line").unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .type_text("id:mica-rich-editor", "- bullet line")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.press_key("enter").unwrap();
+  app
+    .type_text("id:mica-rich-editor", "1. ordered line")
+    .unwrap();
+  app.wait_for("ordered line").unwrap();
+  app.press_key("ctrl+a").unwrap();
+  app.wait_for("id:bubble-code-block").unwrap();
+  app.press("id:bubble-code-block").unwrap();
+  app.wait_for("id:code-block-editor").unwrap();
+  app
+    .wait_for("alpha line\nbullet line\nordered line")
+    .unwrap();
+
+  // Case 3: When a table cell is focused, clicking `ed-code-block`, `ed-list`,
+  // or `ed-ordered` must be a no-op (must not destroy the table or mutate other blocks).
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.type_text("id:mica-rich-editor", "keep prose").unwrap();
+  app.wait_for("keep prose").unwrap();
+  app.press("id:ed-table-quick").unwrap();
+  app.wait_for("id:table-cell-1-0-0").unwrap();
+  app.press("id:table-cell-1-0-0").unwrap();
+  app.wait_for("id:table-cell-input-1-0-0").unwrap();
+  app
+    .type_text("id:table-cell-input-1-0-0", "cell_ok")
+    .unwrap();
+  app.wait_for("cell_ok").unwrap();
+  app.press("id:ed-code-block").unwrap();
+  app.press("id:ed-list").unwrap();
+  app.press("id:ed-ordered").unwrap();
+  app.settle();
+  let has_tid = |app: &mut Headless, tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .any(|n| n.test_id.as_deref() == Some(tid))
+  };
+  assert!(
+    has_tid(&mut app, "table-cell-1-0-0"),
+    "toolbar block-type actions must leave focused table intact"
+  );
+  assert!(
+    !has_tid(&mut app, "node-view-code-block"),
+    "clicking code-block while a table is focused must not convert the table or unrelated prose"
+  );
+  app.wait_for("cell_ok").unwrap();
+  app.wait_for("keep prose").unwrap();
 }

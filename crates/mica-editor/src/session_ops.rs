@@ -254,21 +254,51 @@ impl EditorSession {
     if idx >= self.blocks.len() {
       return;
     }
+    let new_data_base = normalize_data_object(data.unwrap_or_else(|| json!({})));
+    {
+      let existing = &self.blocks[idx];
+      // Refuse cross-kind conversion of atomic/non-text blocks (`table`, `image`,
+      // `divider`, `math_block`, etc.) while still permitting same-kind metadata
+      // updates (e.g. image upload / caption / width edits).
+      if !existing.is_convertible_text_block() {
+        let same_special_code = existing.is_special_code_block()
+          && kind == "code_block"
+          && existing
+            .data_map()
+            .get("language")
+            .and_then(Value::as_str)
+            .zip(new_data_base.get("language").and_then(Value::as_str))
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+        let same_atomic_meta = existing.is_atomic() && existing.kind == kind;
+        if !same_special_code && !same_atomic_meta {
+          return;
+        }
+      }
+    }
     let existing_marks = self.blocks[idx].data_map().get("marks").cloned();
     let prev_li = self.blocks[idx].li_level();
     let prev_is_list = self.blocks[idx].is_list_kind();
+    let prev_indent = self.blocks[idx].indent();
+    let prev_is_plain_code = self.blocks[idx].is_plain_code_block();
     let attach_owner = if kind == "code_block" && prev_is_list {
       self.owning_item_indent_at(idx)
     } else {
       None
     };
-    let mut new_data = normalize_data_object(data.unwrap_or_else(|| json!({})));
+    let mut new_data = new_data_base;
     if let Value::Object(m) = &mut new_data {
       if EditorBlock::is_inline_text_kind(kind)
         && !m.contains_key("marks")
         && let Some(marks) = existing_marks
       {
         m.insert("marks".to_string(), marks);
+      }
+      if prev_is_list
+        && matches!(kind, "bulleted_list" | "numbered_list" | "todo")
+        && prev_indent > 0
+        && !m.contains_key("indent")
+      {
+        m.insert("indent".to_string(), json!(prev_indent));
       }
       if EditorBlock::is_attachable_kind(kind)
         && !m.contains_key("li")
@@ -277,15 +307,61 @@ impl EditorSession {
         m.insert("li".to_string(), json!(lv));
       }
     }
+    // Toggling a multi-line plain code block back to prose/list/quote splits
+    // lines into individual blocks instead of stuffing raw `\n` into prose.
+    if prev_is_plain_code
+      && EditorBlock::is_inline_text_kind(kind)
+      && self.blocks[idx].text.contains('\n')
+    {
+      let lines: Vec<String> = self.blocks[idx]
+        .text
+        .split('\n')
+        .map(String::from)
+        .collect();
+      let mut line_data = new_data.clone();
+      if let Value::Object(m) = &mut line_data {
+        m.remove("marks");
+      }
+      {
+        let first = &mut self.blocks[idx];
+        first.kind = kind.to_string();
+        first.text = lines[0].clone();
+        first.data = line_data.clone();
+        ctx.ops.push(Self::update_full_op(first));
+      }
+      for (offset, line) in lines.iter().enumerate().skip(1) {
+        let nb = EditorBlock {
+          id: self.gen_block_id(),
+          kind: kind.to_string(),
+          text: line.clone(),
+          data: line_data.clone(),
+        };
+        let insert_at = idx + offset;
+        let op = self.insert_op(&nb, insert_at);
+        self.blocks.insert(insert_at, nb);
+        ctx.ops.push(op);
+      }
+      ctx.typing_block = None;
+      let last_idx = idx + lines.len() - 1;
+      let last_len = utf16_len(&self.blocks[last_idx].text);
+      self.collapse_to(DocPosition::new(last_idx, last_len));
+      return;
+    }
+
     let b = &mut self.blocks[idx];
     b.kind = kind.to_string();
     b.data = new_data;
+    let end_len = utf16_len(&b.text);
     ctx.ops.push(Self::update_full_op(b));
     ctx.typing_block = None;
-    self.selection = self
-      .selection
-      .as_ref()
-      .and_then(|s| s.clamp_and_snap(&self.blocks));
+    if kind == "code_block" && !sel.is_collapsed() {
+      self.collapse_to(DocPosition::new(idx, end_len));
+    } else {
+      self.selection = self
+        .selection
+        .as_ref()
+        .and_then(|s| s.clamp_and_snap(&self.blocks));
+    }
   }
 
   pub(crate) fn cmd_batch_transform(
@@ -310,48 +386,95 @@ impl EditorSession {
     let hi = hi.clamp(lo, last);
 
     if kind == "code_block" {
-      let mut texts = Vec::new();
-      let mut first_idx = None;
-      let mut remove_ids = Vec::new();
+      // Group contiguous convertible text runs so non-convertible blocks
+      // (tables, images, dividers, math, Mermaid/board/database widgets) stay
+      // untouched in place and text is never pulled across them.
+      let mut runs: Vec<(usize, usize)> = Vec::new();
+      let mut cur_start: Option<usize> = None;
       for (i, blk) in self.blocks.iter().enumerate().take(hi + 1).skip(lo) {
-        if blk.is_atomic() {
-          continue;
+        if blk.is_convertible_text_block() {
+          if cur_start.is_none() {
+            cur_start = Some(i);
+          }
+        } else if let Some(s) = cur_start.take() {
+          runs.push((s, i - 1));
         }
-        if first_idx.is_none() {
-          first_idx = Some(i);
-        } else {
-          remove_ids.push(blk.id.clone());
-        }
-        texts.push(blk.text.clone());
       }
-      let Some(fi) = first_idx else {
+      if let Some(s) = cur_start {
+        runs.push((s, hi));
+      }
+      if runs.is_empty() {
         return;
-      };
-      let merged = texts.join("\n");
-      let merged_len = utf16_len(&merged);
-      let base_data = normalize_data_object(data.unwrap_or_else(|| json!({})));
-      let b = &mut self.blocks[fi];
-      b.kind = "code_block".to_string();
-      b.text = merged;
-      b.data = base_data;
-      ctx.ops.push(Self::update_full_op(b));
-      self.blocks.retain(|n| !remove_ids.contains(&n.id));
-      for id in remove_ids {
-        ctx.ops.push(DocOp::DeleteBlock { block_id: id });
       }
+
+      let base_template = normalize_data_object(data.unwrap_or_else(|| json!({})));
+      let mut last_target_id = String::new();
+      for (r_lo, r_hi) in runs.into_iter().rev() {
+        let prev_li = self.blocks[r_lo].li_level();
+        let prev_is_list = self.blocks[r_lo].is_list_kind();
+        let attach_owner = if prev_is_list {
+          self.owning_item_indent_at(r_lo)
+        } else {
+          None
+        };
+        let mut run_data = base_template.clone();
+        if let Value::Object(m) = &mut run_data
+          && !m.contains_key("li")
+          && let Some(lv) = prev_li.or(attach_owner)
+        {
+          m.insert("li".to_string(), json!(lv));
+        }
+
+        let merged = self.blocks[r_lo..=r_hi]
+          .iter()
+          .map(|b| b.text.as_str())
+          .collect::<Vec<_>>()
+          .join("\n");
+        let remove_ids: Vec<String> = self.blocks[(r_lo + 1)..=r_hi]
+          .iter()
+          .map(|b| b.id.clone())
+          .collect();
+        let target_id = self.blocks[r_lo].id.clone();
+        if last_target_id.is_empty() {
+          last_target_id = target_id;
+        }
+        {
+          let b = &mut self.blocks[r_lo];
+          b.kind = "code_block".to_string();
+          b.text = merged;
+          b.data = run_data;
+          ctx.ops.push(Self::update_full_op(b));
+        }
+        if !remove_ids.is_empty() {
+          self.blocks.retain(|n| !remove_ids.contains(&n.id));
+          for id in remove_ids {
+            ctx.ops.push(DocOp::DeleteBlock { block_id: id });
+          }
+        }
+      }
+
       ctx.typing_block = None;
-      self.collapse_to(DocPosition::new(fi, merged_len));
+      if let Some(fi) = self.blocks.iter().position(|b| b.id == last_target_id) {
+        let merged_len = utf16_len(&self.blocks[fi].text);
+        self.collapse_to(DocPosition::new(fi, merged_len));
+      }
       return;
     }
 
     let extra = normalize_data_object(data.unwrap_or_else(|| json!({})));
+    let target_is_list = matches!(kind, "bulleted_list" | "numbered_list" | "todo");
     for b in self.blocks.iter_mut().take(hi + 1).skip(lo) {
-      if b.is_atomic() || b.is_code() {
+      if !b.is_inline_text() {
         continue;
       }
+      let prev_is_list = b.is_list_kind();
+      let prev_indent = b.indent();
       let mut nd = Map::new();
       if let Some(marks) = b.data_map().get("marks") {
         nd.insert("marks".to_string(), marks.clone());
+      }
+      if prev_is_list && target_is_list && prev_indent > 0 {
+        nd.insert("indent".to_string(), json!(prev_indent));
       }
       if let Value::Object(extra_map) = &extra {
         for (k, v) in extra_map {

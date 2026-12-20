@@ -952,37 +952,145 @@ impl MicaDocumentBridge {
   }
 
   pub fn set_block_type(&self, kind: &str, level: Option<u64>) {
-    let canonical = match kind {
-      "bulletList" | "bullet_list" => "bulleted_list",
-      "orderedList" | "number_list" => "numbered_list",
-      "taskItem" => "todo",
-      "blockquote" => "quote",
-      "codeBlock" | "code" => "code_block",
-      "horizontalRule" => "divider",
-      other => other,
+    let _ = self.try_set_block_type(kind, level);
+  }
+
+  /// Returns `true` when the current selection contains at least one
+  /// convertible text block for `kind` AND every such convertible block already
+  /// matches `(kind, level)`. Used by toolbar toggle buttons so mixed
+  /// multi-line selections convert uniformly instead of prematurely toggling off.
+  pub fn selection_all_convertible_match(&self, kind: &str, level: Option<u64>) -> bool {
+    let canonical = canonical_block_kind(kind);
+    let sess = self.session.borrow();
+    let Some(sel) = sess.selection() else {
+      return false;
     };
+    let blocks = sess.blocks();
+    if blocks.is_empty() {
+      return false;
+    }
+    let (lo, hi) = match sel.normalized() {
+      mica_editor::NormalizedSelection::BlockAtom { block_index }
+      | mica_editor::NormalizedSelection::TableArea { block_index, .. } => {
+        (block_index, block_index)
+      }
+      mica_editor::NormalizedSelection::Text { start, end } => (start.node, end.node),
+    };
+    let last = blocks.len() - 1;
+    let lo = lo.min(last);
+    let hi = hi.clamp(lo, last);
+
+    let mut matched_count = 0usize;
+    for b in blocks.iter().take(hi + 1).skip(lo) {
+      let eligible = if canonical == "code_block" {
+        b.is_convertible_text_block()
+      } else {
+        b.is_inline_text()
+      };
+      if !eligible {
+        continue;
+      }
+      matched_count += 1;
+      let eff = effective_block_kind(b);
+      if eff != canonical {
+        return false;
+      }
+      if canonical == "heading"
+        && let Some(want_lvl) = level
+        && b.data.get("level").and_then(Value::as_u64).unwrap_or(1) != want_lvl
+      {
+        return false;
+      }
+    }
+    if canonical == "code_block" {
+      // Only toggle off when a single plain code block is targeted; selecting
+      // multiple code blocks merges them into one.
+      matched_count == 1
+    } else {
+      matched_count > 0
+    }
+  }
+
+  /// Converts the focused or selected convertible text block(s) to `kind`.
+  /// Returns `true` if any document change was applied, or `false` when the
+  /// selection covers only non-convertible special blocks (e.g. table, image,
+  /// divider, math, Mermaid/board/database widgets).
+  pub fn try_set_block_type(&self, kind: &str, level: Option<u64>) -> bool {
+    let canonical = canonical_block_kind(kind);
     match canonical {
       "divider" => {
         self.insert_divider();
-        return;
+        return true;
       }
       "table" => {
         self.insert_table(3, 3);
-        return;
+        return true;
       }
       "math" | "math_block" | "mermaid" | "board" | "image" => {
         self.insert_custom_block(canonical, "", None);
-        return;
+        return true;
       }
       _ => {}
     }
+
+    // When there is no body selection yet (e.g. clicking the top toolbar right
+    // after creating a blank page while focus is still in the title input):
+    // convert a trailing empty paragraph in place, or for `code_block` append
+    // a fresh code block at the end of the document.
+    if self.selection().is_none() {
+      let last = self.block_len().saturating_sub(1);
+      let last_is_empty_para = self
+        .block_at(last)
+        .is_some_and(|b| b.kind == "paragraph" && b.text.is_empty());
+      if last_is_empty_para {
+        self.set_selection(DocSelection::caret(last, 0));
+      } else if canonical == "code_block" {
+        self.insert_custom_block("code_block", "", None);
+        return true;
+      } else {
+        return false;
+      }
+    }
+
+    let Some(sel) = self.selection() else {
+      return false;
+    };
+    let is_multi = sel.is_multi_node();
+    let has_convertible = {
+      let sess = self.session.borrow();
+      let blocks = sess.blocks();
+      if blocks.is_empty() {
+        false
+      } else {
+        let (lo, hi) = match sel.normalized() {
+          mica_editor::NormalizedSelection::BlockAtom { block_index }
+          | mica_editor::NormalizedSelection::TableArea { block_index, .. } => {
+            (block_index, block_index)
+          }
+          mica_editor::NormalizedSelection::Text { start, end } => (start.node, end.node),
+        };
+        let last = blocks.len() - 1;
+        let lo = lo.min(last);
+        let hi = hi.clamp(lo, last);
+        blocks.iter().take(hi + 1).skip(lo).any(|b| {
+          if canonical == "code_block" || !is_multi {
+            b.is_convertible_text_block()
+          } else {
+            b.is_inline_text()
+          }
+        })
+      }
+    };
+    if !has_convertible {
+      return false;
+    }
+
     let data = match canonical {
       "heading" => Some(json!({ "level": level.unwrap_or(1).clamp(1, 6) })),
       "todo" => Some(json!({ "checked": false })),
       "code_block" => Some(json!({ "language": "" })),
       _ => None,
     };
-    let is_multi = self.selection().is_some_and(|s| s.is_multi_node());
     if is_multi {
       self.dispatch(EditorCommand::BatchTransform {
         kind: canonical.to_owned(),
@@ -997,6 +1105,7 @@ impl MicaDocumentBridge {
     if canonical == "code_block" {
       self.request_focus();
     }
+    true
   }
 
   pub fn insert_divider(&self) {
@@ -2134,7 +2243,7 @@ fn compute_active_state(session: &EditorSession) -> (String, u64, Vec<String>) {
       } else {
         0
       };
-      (b.kind.clone(), lvl)
+      (effective_block_kind(b).to_owned(), lvl)
     })
     .unwrap_or_else(|| ("paragraph".to_owned(), 0));
 
@@ -2159,6 +2268,18 @@ fn compute_active_state(session: &EditorSession) -> (String, u64, Vec<String>) {
     marks.push("link".to_owned());
   }
   (kind, level, marks)
+}
+
+fn canonical_block_kind(kind: &str) -> &str {
+  match kind {
+    "bulletList" | "bullet_list" => "bulleted_list",
+    "orderedList" | "number_list" => "numbered_list",
+    "taskItem" => "todo",
+    "blockquote" => "quote",
+    "codeBlock" | "code" => "code_block",
+    "horizontalRule" => "divider",
+    other => other,
+  }
 }
 
 /// Canonical block kind helper (`code_block` with `language == "mermaid"` / `"mica-board"`
