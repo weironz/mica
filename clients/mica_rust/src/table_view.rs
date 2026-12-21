@@ -32,8 +32,8 @@ use nsh_core::{
   PanActivation, SubmitBehavior, TextLine, TouchEvent, TouchPhase,
   color::Rgba,
   element::{
-    Align, Composition, ElementRef, EventKind, EventPayload, Placement, PointerEvents, Selection,
-    element_ref, input, overlay, scroll, set_clipboard_text, text, text_measurer, view,
+    Align, Composition, ElementRef, Placement, PointerEvents, Selection, element_ref, input,
+    overlay, scroll, set_clipboard_text, text, text_measurer, view,
   },
   geometry::{Axis, Bounds, Point, Points, px},
   keymap::When,
@@ -1702,6 +1702,8 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   type CellMathGeometry = Rc<
     RefCell<
       Option<(
+        u64,
+        u32,
         nsh_core::TextGeometry,
         Rc<crate::inline_math::InlineMathLayoutMap>,
       )>,
@@ -1772,10 +1774,15 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
     let _ = layout_rev.get();
     let (_, end_u16) = visual_sel.get();
     let txt = live_text.get();
-    if let Some((geom, map)) = cmg_caret.borrow().as_ref()
-      && let Some(rect) = map.caret_rect(geom, end_u16, cell_line_h)
+    if let Some((h, len, geom, map)) = cmg_caret.borrow().as_ref()
+      && *h == crate::text_geometry::text_content_hash(&txt)
     {
-      return rect;
+      if *len == 0 {
+        return (0.0, 0.0, cell_line_h.max(18.0));
+      }
+      if let Some(rect) = map.caret_rect(geom, end_u16.min(*len), cell_line_h) {
+        return rect;
+      }
     }
     let (ref raw_lines, frame) = *cl_caret.borrow();
     let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
@@ -1811,8 +1818,14 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       };
       let lx = (local_x - origin_x).max(0.0);
       let ly = (local_y - origin_y).max(0.0);
-      if let Some((geom, map)) = cmg_hit.borrow().as_ref() {
-        return map.hit_offset(geom, lx, ly).min(max_off);
+      if let Some((h, len, geom, map)) = cmg_hit.borrow().as_ref()
+        && *h == crate::text_geometry::text_content_hash(&txt)
+      {
+        return if *len == 0 {
+          0
+        } else {
+          map.hit_offset(geom, lx, ly).min(max_off)
+        };
       }
       let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
         Cow::Borrowed(raw_lines.as_slice())
@@ -1829,6 +1842,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
 
   let hit_cell_link = {
     let cl_link = cell_layout.clone();
+    let cmg_link = cell_math_geom.clone();
     move |local_x: f32, local_y: f32| -> Option<String> {
       let marks = live_marks.get_untracked();
       if !marks.iter().any(|m| m.kind == "link" && m.end > m.start) {
@@ -1836,11 +1850,6 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       }
       let txt = live_text.get_untracked();
       let (ref raw_lines, frame) = *cl_link.borrow();
-      let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
-        Cow::Borrowed(raw_lines.as_slice())
-      } else {
-        Cow::Owned(resolve_link(raw_lines, frame, &txt))
-      };
       let origin_x = if frame.size.width.0 > 0.5 {
         frame.origin.x.0
       } else {
@@ -1853,6 +1862,29 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       };
       let lx = local_x - origin_x;
       let ly = local_y - origin_y;
+      if let Some((h, _len, geom, map)) = cmg_link.borrow().as_ref()
+        && *h == crate::text_geometry::text_content_hash(&txt)
+      {
+        for m in &marks {
+          if m.kind != "link" || m.end <= m.start {
+            continue;
+          }
+          let Some(href) = m.href.as_deref().filter(|s| !s.is_empty()) else {
+            continue;
+          };
+          for (rx, ry, rw, rh) in map.selection_rects(geom, m.start, m.end) {
+            if lx >= rx - 1.0 && lx <= rx + rw + 1.0 && ly >= ry - 1.0 && ly <= ry + rh + 1.0 {
+              return Some(href.to_owned());
+            }
+          }
+        }
+        return None;
+      }
+      let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
+        Cow::Borrowed(raw_lines.as_slice())
+      } else {
+        Cow::Owned(resolve_link(raw_lines, frame, &txt))
+      };
       let measurer = text_measurer();
       hit_link_in_lines(
         &lines,
@@ -1927,6 +1959,10 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
         None
       };
 
+      let cell_txt_hash = crate::text_geometry::text_content_hash(&txt);
+      let cell_txt_len = utf16_len(&txt);
+      let cell_txt_for_geom = txt.clone();
+      let has_preedit = pre.is_some();
       let display_txt = if txt.ends_with('\n') {
         format!("{txt}\u{200B}")
       } else {
@@ -1974,25 +2010,35 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
           FontWeight::NORMAL
         })
         .text_color(move || palette(dark_mode.get()).text_primary);
-      if !math_entries.is_empty() {
-        let math_map = Rc::new(crate::inline_math::InlineMathLayoutMap::new(math_entries));
-        t = t.on_text_layout(move |geom: &nsh_core::TextGeometry| {
-          *cmg_inner.borrow_mut() = Some((geom.clone(), math_map.clone()));
+      let math_map = Rc::new(crate::inline_math::InlineMathLayoutMap::new(math_entries));
+      t = t.on_text_layout(move |geom: &nsh_core::TextGeometry| {
+        let lines = geom.lines();
+        let degenerate = crate::text_geometry::geom_is_degenerate_single_line(
+          &cell_txt_for_geom,
+          &lines,
+          geom,
+          Some(&math_map),
+        );
+        let prev_changed = cmg_inner
+          .borrow()
+          .as_ref()
+          .is_none_or(|(ph, plen, _, _)| *ph != cell_txt_hash || *plen != cell_txt_len);
+        if has_preedit || degenerate {
+          *cmg_inner.borrow_mut() = None;
+        } else {
+          *cmg_inner.borrow_mut() =
+            Some((cell_txt_hash, cell_txt_len, geom.clone(), math_map.clone()));
+        }
+        let mut cl = cl_inner.borrow_mut();
+        let lines_changed = !(lines.is_empty() && !cl.0.is_empty()) && cl.0 != lines;
+        if lines_changed {
+          cl.0 = lines;
+        }
+        drop(cl);
+        if prev_changed || lines_changed {
           layout_rev.update(|v| *v = v.wrapping_add(1));
-        });
-      } else {
-        *cmg_inner.borrow_mut() = None;
-        t = t.on(EventKind::TextLayout, move |p: &EventPayload| {
-          if let EventPayload::TextLayout(lines) = p {
-            let mut cl = cl_inner.borrow_mut();
-            if !(lines.is_empty() && !cl.0.is_empty()) && cl.0 != *lines {
-              cl.0 = lines.clone();
-              drop(cl);
-              layout_rev.update(|v| *v = v.wrapping_add(1));
-            }
-          }
-        });
-      }
+        }
+      });
       t = match align_disp.as_str() {
         "center" => t.text_center(),
         "right" => t.text_right(),
@@ -2030,15 +2076,21 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
               .inset_0()
               .pointer_events(PointerEvents::None);
             if s != e {
-              let rects = if let Some((geom, map)) = cmg_ov.borrow().as_ref() {
-                map.selection_rects(geom, s.min(e), s.max(e))
+              let txt_sel = live_text.get_untracked();
+              let rects = if let Some((h, len, geom, map)) = cmg_ov.borrow().as_ref()
+                && *h == crate::text_geometry::text_content_hash(&txt_sel)
+              {
+                if *len == 0 {
+                  Vec::new()
+                } else {
+                  map.selection_rects(geom, s.min(e).min(*len), s.max(e).min(*len))
+                }
               } else {
-                let txt = live_text.get_untracked();
                 let (ref raw_lines, frame) = *cl_ov.borrow();
-                let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt) {
+                let lines: Cow<'_, [TextLine]> = if lines_usable_for_text(raw_lines, &txt_sel) {
                   Cow::Borrowed(raw_lines.as_slice())
                 } else {
-                  Cow::Owned(resolve_sel_inner(raw_lines, frame, &txt))
+                  Cow::Owned(resolve_sel_inner(raw_lines, frame, &txt_sel))
                 };
                 let measurer = text_measurer();
                 selection_rects_for_range(

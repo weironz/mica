@@ -246,7 +246,7 @@ pub(super) fn render_prose_block_view(
                            ly: f32|
           -> u32 {
       let cache = layouts_ref.borrow();
-      if let Some(off) = cache.inline_math_hit_offset(bid, lx, ly) {
+      if let Some(off) = cache.hit_offset_from_geom(bid, block_text, lx, ly) {
         return off;
       }
       let eff = hit_page_w.get_untracked();
@@ -275,6 +275,9 @@ pub(super) fn render_prose_block_view(
                          ly: f32|
           -> Option<String> {
       let cache = layouts_ref.borrow();
+      if let Some(hit) = cache.hit_link_from_geom(bid, block_text, block_marks, lx, ly, line_h) {
+        return hit;
+      }
       let eff = hit_page_w.get_untracked();
       let fallback_w = if crate::page_width::is_full_width(eff) {
         820.0
@@ -773,7 +776,7 @@ pub(super) fn render_prose_block_view(
                 }
               };
               for (rx, ry, rw, rh) in cache
-                .inline_math_selection_rects(&bid_sel, fm.start, fm.end)
+                .selection_rects_from_geom(&bid_sel, &sel_text, fm.start, fm.end, line_h)
                 .unwrap_or_else(|| {
                   selection_rects_for_range(lines, fm.start, fm.end, &font_sel, line_h, &|f, t| {
                     measure_sel(f, t)
@@ -815,7 +818,7 @@ pub(super) fn render_prose_block_view(
                 b_len.max(1)
               };
               for (rx, ry, rw, rh) in cache
-                .inline_math_selection_rects(&bid_sel, s_u16, e_u16)
+                .selection_rects_from_geom(&bid_sel, &sel_text, s_u16, e_u16, line_h)
                 .unwrap_or_else(|| {
                   selection_rects_for_range(lines, s_u16, e_u16, &font_sel, line_h, &|f, t| {
                     measure_sel(f, t)
@@ -824,6 +827,7 @@ pub(super) fn render_prose_block_view(
               {
                 layer = layer.child(
                   view()
+                    .test_id("mica-editor-selection-rect")
                     .absolute()
                     .left(px(rx))
                     .top(px(ry + 1.5))
@@ -836,7 +840,7 @@ pub(super) fn render_prose_block_view(
             }
             if sel.is_collapsed() && focus_p.node == idx && focused {
               let (cx, cy, ch) = cache
-                .inline_math_caret_rect(&bid_sel, focus_p.offset, line_h)
+                .caret_rect_from_geom(&bid_sel, &sel_text, focus_p.offset, line_h)
                 .unwrap_or_else(|| {
                   caret_rect_for_offset(lines, focus_p.offset, &font_sel, line_h, &|f, t| {
                     measure_sel(f, t)
@@ -887,7 +891,10 @@ pub(super) fn render_prose_block_view(
           layer
         })
       })
-      // 2. Native rich inline spans with `EventKind::TextLayout` (or `TextGeometry` for inline math)
+      // 2. Native rich inline spans backed by `Text::on_text_layout` (`TextGeometry`),
+      //    so hit-testing, caret rects, and selection rects use exact platform glyph
+      //    positions across inline code `.px(3px)`, highlight `.px(2px)`, bold, emoji,
+      //    footnotes, and inline RaTeX SVG attachments.
       .child({
         let base_color_kind = kind_color;
         let mut t = text("")
@@ -905,25 +912,20 @@ pub(super) fn render_prose_block_view(
               p.text_primary
             }
           });
-        if has_rendered_math {
-          let math_map_l = math_map.clone();
-          t = t.on_text_layout(move |geom: &nsh_core::TextGeometry| {
-            layouts_l
-              .borrow_mut()
-              .set_inline_math(&bid_l, geom.clone(), math_map_l.clone());
+        let math_map_l = has_rendered_math.then(|| math_map.clone());
+        let text_geom_src = text_str.clone();
+        t = t.on_text_layout(move |geom: &nsh_core::TextGeometry| {
+          if layouts_l.borrow_mut().set_text_geometry(
+            &bid_l,
+            &text_geom_src,
+            geom.clone(),
+            math_map_l.clone(),
+            font_l.clone(),
+            line_h,
+          ) {
             layout_rev.update(|v| *v = v.wrapping_add(1));
-          });
-        } else {
-          t = t.on(EventKind::TextLayout, move |p: &EventPayload| {
-            if let EventPayload::TextLayout(lines) = p
-              && layouts_l
-                .borrow_mut()
-                .update_lines(&bid_l, lines.clone(), font_l.clone(), line_h)
-            {
-              layout_rev.update(|v| *v = v.wrapping_add(1));
-            }
-          });
-        }
+          }
+        });
 
         if !font_family.is_empty() {
           t = t.font_family(font_family.to_owned());
@@ -947,7 +949,7 @@ pub(super) fn render_prose_block_view(
           layout_rev.get();
           let clamped = offset.min(utf16_len(&peer_text));
           let cache = peer_layouts.borrow();
-          if let Some(rect) = cache.inline_math_caret_rect(&peer_block, clamped, line_h) {
+          if let Some(rect) = cache.caret_rect_from_geom(&peer_block, &peer_text, clamped, line_h) {
             return rect;
           }
           let page_w = peer_page_w.get();

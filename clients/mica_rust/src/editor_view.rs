@@ -710,9 +710,15 @@ pub fn editor_view(
                       )
                     })
                     .unwrap_or_else(|| (default_font.to_owned(), default_lh));
-                  let lines =
-                    cache.resolve_lines_cached(bid, blk_text, fallback_w, &font, lh, &measure);
-                  caret_rect_for_offset(&lines, sel.focus_pos().offset, &font, lh, &measure)
+                  if let Some(rect) =
+                    cache.caret_rect_from_geom(bid, blk_text, sel.focus_pos().offset, lh)
+                  {
+                    rect
+                  } else {
+                    let lines =
+                      cache.resolve_lines_cached(bid, blk_text, fallback_w, &font, lh, &measure);
+                    caret_rect_for_offset(&lines, sel.focus_pos().offset, &font, lh, &measure)
+                  }
                 };
                 let rel_top = (tm.page.y.0 - pm.page.y.0) + cy;
                 Some((rel_top, rel_top + ch.max(default_lh), cy < 4.0))

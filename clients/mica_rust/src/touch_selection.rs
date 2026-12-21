@@ -401,14 +401,22 @@ where
   {
     let local_x = target_x - row.text_left;
     let local_y = (target_y - row.text_top).max(0.0);
-    if target_x <= row.text_left {
-      offset_at_point(&lines, 0.0, local_y, font, measure).min(row.text_u16_len)
+    let eff_x = if target_x <= row.text_left {
+      0.0
     } else if row.text_right > row.text_left && target_x >= row.text_right {
       // Clamp to the end of the visual line at `local_y` so dragging to the
       // right margin always selects the final characters cleanly.
-      offset_at_point(&lines, f32::MAX * 0.25, local_y, font, measure).min(row.text_u16_len)
+      f32::MAX * 0.25
     } else {
-      offset_at_point(&lines, local_x, local_y, font, measure).min(row.text_u16_len)
+      local_x
+    };
+    if !row.block_text.is_empty()
+      && let Some(geom_off) =
+        layouts.hit_offset_from_geom(&row.block_id, &row.block_text, eff_x, local_y)
+    {
+      geom_off.min(row.text_u16_len)
+    } else {
+      offset_at_point(&lines, eff_x, local_y, font, measure).min(row.text_u16_len)
     }
   } else if row.block_idx < fixed_anchor.node {
     0

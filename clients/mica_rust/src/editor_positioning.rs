@@ -65,7 +65,8 @@ pub fn schedule_ime_sink_pos_update(
       .map(|b| b.text)
       .unwrap_or_default();
     let caret = cache.blocks.get(&bid).map(|info| {
-      if let Some(rect) = cache.inline_math_caret_rect(&bid, pos.offset, info.line_height.max(24.0))
+      if let Some(rect) =
+        cache.caret_rect_from_geom(&bid, &block_text, pos.offset, info.line_height.max(24.0))
       {
         return rect;
       }
@@ -149,7 +150,8 @@ pub fn schedule_slash_anchor_update(
       .map(|b| b.text)
       .unwrap_or_default();
     let caret = cache.blocks.get(&bid).map(|info| {
-      if let Some(rect) = cache.inline_math_caret_rect(&bid, pos.offset, info.line_height.max(24.0))
+      if let Some(rect) =
+        cache.caret_rect_from_geom(&bid, &block_text, pos.offset, info.line_height.max(24.0))
       {
         return rect;
       }
@@ -260,8 +262,11 @@ pub fn schedule_bubble_anchor_update(
         info.line_height.max(24.0),
         &measure,
       );
-      let rects =
-        selection_rects_for_range(&lines, s_u16, e_u16, &info.font, info.line_height, &measure);
+      let rects = cache
+        .selection_rects_from_geom(&bid, &block_text, s_u16, e_u16, info.line_height.max(24.0))
+        .unwrap_or_else(|| {
+          selection_rects_for_range(&lines, s_u16, e_u16, &info.font, info.line_height, &measure)
+        });
       rects.first().copied()
     })
   };
@@ -371,7 +376,7 @@ pub fn schedule_touch_handles_update(
       let lh = info.line_height.max(24.0);
       if collapsed || (start_p.node != end_p.node && !is_start && end_p.offset == 0) {
         let (cx, cy, ch) = cache
-          .inline_math_caret_rect(&bid, pos.offset, lh)
+          .caret_rect_from_geom(&bid, &block_text, pos.offset, lh)
           .unwrap_or_else(|| {
             let lines =
               cache.resolve_lines_cached(&bid, &block_text, fallback_w, font, lh, &measure);
@@ -387,7 +392,7 @@ pub fn schedule_touch_handles_update(
         (0, end_p.offset)
       };
       let rects = cache
-        .inline_math_selection_rects(&bid, s_u16, e_u16)
+        .selection_rects_from_geom(&bid, &block_text, s_u16, e_u16, lh)
         .unwrap_or_else(|| {
           let lines = cache.resolve_lines_cached(&bid, &block_text, fallback_w, font, lh, &measure);
           selection_rects_for_range(&lines, s_u16, e_u16, font, lh, &measure)
@@ -399,7 +404,7 @@ pub fn schedule_touch_handles_update(
       };
       from_rect.or_else(|| {
         let (cx, cy, ch) = cache
-          .inline_math_caret_rect(&bid, pos.offset, lh)
+          .caret_rect_from_geom(&bid, &block_text, pos.offset, lh)
           .unwrap_or_else(|| {
             let lines =
               cache.resolve_lines_cached(&bid, &block_text, fallback_w, font, lh, &measure);
@@ -529,6 +534,14 @@ pub fn move_caret_vertical_preserving_x(
   let desired_x = preferred_x.get_untracked().or_else(|| {
     let cache = layouts.borrow();
     cache.get(&block.id).map(|layout| {
+      if let Some((cx, _, _)) = cache.caret_rect_from_geom(
+        &block.id,
+        &block.text,
+        focus.offset,
+        layout.line_height.max(24.0),
+      ) {
+        return cx;
+      }
       let (cx, _, _) = caret_rect_for_offset(
         &layout.lines,
         focus.offset,
@@ -546,20 +559,37 @@ pub fn move_caret_vertical_preserving_x(
   }
 
   // 1. Try moving within wrapped lines of the current block first.
-  if let Some(layout) = layouts.borrow().get(&block.id)
-    && let Some(next_off) = vertical_move_offset(
-      &layout.lines,
-      focus.offset,
-      dir,
-      desired_x,
-      &layout.font,
-      &measure,
-    )
   {
-    let next = DocPosition::new(bi, next_off);
-    let anchor = if shift { sel.anchor_pos() } else { next };
-    bridge.set_selection(DocSelection::from_positions(anchor, next));
-    return;
+    let cache = layouts.borrow();
+    let in_block_next = if let Some(layout) = cache.get(&block.id) {
+      match cache.vertical_move_from_geom(
+        &block.id,
+        &block.text,
+        focus.offset,
+        dir,
+        desired_x,
+        layout.line_height.max(24.0),
+      ) {
+        Some(res) => res,
+        None => vertical_move_offset(
+          &layout.lines,
+          focus.offset,
+          dir,
+          desired_x,
+          &layout.font,
+          &measure,
+        ),
+      }
+    } else {
+      None
+    };
+    if let Some(next_off) = in_block_next {
+      drop(cache);
+      let next = DocPosition::new(bi, next_off);
+      let anchor = if shift { sel.anchor_pos() } else { next };
+      bridge.set_selection(DocSelection::from_positions(anchor, next));
+      return;
+    }
   }
 
   // 2. Step into the previous / next block and land at the visually nearest
@@ -576,19 +606,25 @@ pub fn move_caret_vertical_preserving_x(
     return;
   };
   let target_len = utf16_len(&target_block.text);
-  let target_off = if let (Some(dx), Some(t_layout)) =
-    (desired_x, layouts.borrow().get(&target_block.id))
-    && !t_layout.lines.is_empty()
-  {
-    let target_line = if dir < 0 {
-      t_layout.lines.last().unwrap()
+  let target_off = {
+    let cache = layouts.borrow();
+    if let (Some(dx), Some(t_layout)) = (desired_x, cache.get(&target_block.id))
+      && !t_layout.lines.is_empty()
+    {
+      let target_line = if dir < 0 {
+        t_layout.lines.last().unwrap()
+      } else {
+        &t_layout.lines[0]
+      };
+      let mid_y = target_line.y.0 + target_line.height.0 * 0.5;
+      cache
+        .hit_offset_from_geom(&target_block.id, &target_block.text, dx, mid_y)
+        .unwrap_or_else(|| {
+          offset_at_point(&t_layout.lines, dx, mid_y, &t_layout.font, &measure).min(target_len)
+        })
     } else {
-      &t_layout.lines[0]
-    };
-    let mid_y = target_line.y.0 + target_line.height.0 * 0.5;
-    offset_at_point(&t_layout.lines, dx, mid_y, &t_layout.font, &measure).min(target_len)
-  } else {
-    focus.offset.min(target_len)
+      focus.offset.min(target_len)
+    }
   };
   let next = DocPosition::new(target_bi, target_off);
   let anchor = if shift { sel.anchor_pos() } else { next };

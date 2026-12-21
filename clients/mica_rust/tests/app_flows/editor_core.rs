@@ -2084,3 +2084,591 @@ fn regression_toolbar_and_bubble_code_block_converts_selected_lines_and_skips_ta
   app.wait_for("cell_ok").unwrap();
   app.wait_for("keep prose").unwrap();
 }
+
+/// Deterministic multi-line wrapping `TextEngine` for regression testing native
+/// `TextGeometry` across variable-width CJK, bold, monospace inline-code pills,
+/// and `nsh-core`'s synthetic span-padding placeholder attachments
+/// (`ATTACHMENT_CHAR` and `PADDING_GLUE`). Unlike `ApproxTextEngine` (which lays
+/// out every block as a single unwrapped line), this engine wraps across multiple
+/// lines and computes exact per-cluster edges just like DirectWrite / CoreText.
+struct RichWrappingTestTextEngine;
+
+#[derive(Clone)]
+struct RichTestCell {
+  start: u32,
+  end: u32,
+  width: f32,
+  is_newline: bool,
+  is_attachment: bool,
+}
+
+#[derive(Clone)]
+struct RichTestPrepared {
+  cells: Vec<RichTestCell>,
+  line_h: f32,
+}
+
+#[derive(Clone)]
+struct RichTestLine {
+  info: nsh_core::TextLine,
+  stops: Vec<(u32, u32, f32, f32)>,
+}
+
+struct RichTestLayout {
+  lines: Vec<RichTestLine>,
+  attachments: Vec<Option<nsh_core::Point<nsh_core::Points>>>,
+}
+
+impl RichTestPrepared {
+  fn flow(
+    &self,
+    max_w: f32,
+  ) -> (
+    Vec<RichTestLine>,
+    Vec<Option<nsh_core::Point<nsh_core::Points>>>,
+    f32,
+  ) {
+    use nsh_core::{Points, TextLine, geometry::point};
+    let limit = if max_w.is_finite() && max_w > 24.0 {
+      max_w
+    } else {
+      f32::INFINITY
+    };
+    let mut lines: Vec<RichTestLine> = Vec::new();
+    let mut attachments: Vec<Option<nsh_core::Point<Points>>> = Vec::new();
+    let mut cur_stops: Vec<(u32, u32, f32, f32)> = Vec::new();
+    let mut line_start = 0u32;
+    let mut line_end = 0u32;
+    let mut x = 0.0f32;
+    let mut row = 0usize;
+    let mut widest = 0.0f32;
+
+    let flush = |lines: &mut Vec<RichTestLine>,
+                 cur_stops: &mut Vec<(u32, u32, f32, f32)>,
+                 line_start: u32,
+                 line_end: u32,
+                 x: f32,
+                 row: usize,
+                 line_h: f32,
+                 widest: &mut f32| {
+      *widest = widest.max(x);
+      lines.push(RichTestLine {
+        info: TextLine {
+          text: String::new(),
+          start: line_start,
+          end: line_end,
+          x: Points(0.0),
+          y: Points(row as f32 * line_h),
+          width: Points(x),
+          height: Points(line_h),
+          ascender: Points(line_h * 0.78),
+          descender: Points(line_h * 0.22),
+          cap_height: Points(line_h * 0.60),
+          x_height: Points(line_h * 0.44),
+        },
+        stops: std::mem::take(cur_stops),
+      });
+    };
+
+    for cell in &self.cells {
+      if cell.is_newline {
+        flush(
+          &mut lines,
+          &mut cur_stops,
+          line_start,
+          cell.start,
+          x,
+          row,
+          self.line_h,
+          &mut widest,
+        );
+        row += 1;
+        line_start = cell.end;
+        line_end = cell.end;
+        x = 0.0;
+        continue;
+      }
+      if x > 0.0 && cell.width > 0.0 && x + cell.width > limit {
+        flush(
+          &mut lines,
+          &mut cur_stops,
+          line_start,
+          cell.start,
+          x,
+          row,
+          self.line_h,
+          &mut widest,
+        );
+        row += 1;
+        line_start = cell.start;
+        x = 0.0;
+      }
+      if cell.is_attachment {
+        attachments.push(Some(point(Points(x), Points(row as f32 * self.line_h))));
+      }
+      if cell.width > 0.0 {
+        cur_stops.push((cell.start, cell.end, x, cell.width));
+      }
+      x += cell.width;
+      line_end = cell.end;
+    }
+
+    flush(
+      &mut lines,
+      &mut cur_stops,
+      line_start,
+      line_end,
+      x,
+      row,
+      self.line_h,
+      &mut widest,
+    );
+    (lines, attachments, widest)
+  }
+}
+
+impl nsh_core::TextEngine for RichWrappingTestTextEngine {
+  type Prepared = RichTestPrepared;
+
+  fn prepare(&self, text: &nsh_core::AttributedText) -> Self::Prepared {
+    let default_font = text
+      .spans
+      .iter()
+      .map(|s| s.style.font_size.0)
+      .fold(0.0f32, f32::max)
+      .max(14.0);
+    let line_h = text
+      .spans
+      .iter()
+      .map(|s| {
+        if s.style.line_height.0 > 0.0 {
+          s.style.line_height.0
+        } else {
+          s.style.font_size.0.max(14.0) * 1.4
+        }
+      })
+      .fold(0.0f32, f32::max)
+      .max(default_font * 1.4);
+    let mut cells = Vec::new();
+    let mut u16_off = 0u32;
+    for ch in text.text.chars() {
+      let len = ch.len_utf16() as u32;
+      let span_style = text
+        .spans
+        .iter()
+        .find(|s| u16_off >= s.start && u16_off < s.end)
+        .map(|s| s.style);
+      let font_px = span_style
+        .map(|s| s.font_size.0)
+        .filter(|&px| px > 1.0)
+        .unwrap_or(default_font);
+      let is_bold = span_style.is_some_and(|s| s.font_weight >= 600);
+      let is_code_pill = span_style.is_some_and(|s| s.background.is_some());
+      let (width, is_newline, is_attachment) = if ch == '\n' {
+        (0.0, true, false)
+      } else if ch == nsh_core::ATTACHMENT_CHAR {
+        let aw = text
+          .attachments
+          .iter()
+          .find(|a| a.index == u16_off)
+          .map_or(0.0, |a| a.width.0);
+        (aw, false, true)
+      } else if ch == '\u{2060}' || ch == '\u{200B}' {
+        (0.0, false, false)
+      } else if ch >= '\u{2E80}' {
+        (font_px * if is_bold { 1.06 } else { 1.0 }, false, false)
+      } else if is_code_pill {
+        (font_px * 0.62, false, false)
+      } else if is_bold {
+        (font_px * 0.60, false, false)
+      } else {
+        (font_px * 0.52, false, false)
+      };
+      cells.push(RichTestCell {
+        start: u16_off,
+        end: u16_off + len,
+        width,
+        is_newline,
+        is_attachment,
+      });
+      u16_off += len;
+    }
+    RichTestPrepared {
+      cells,
+      line_h: line_h.max(16.0),
+    }
+  }
+
+  fn measure(
+    &self,
+    prepared: &Self::Prepared,
+    max_width: Option<nsh_core::Points>,
+  ) -> nsh_core::Size<nsh_core::Points> {
+    let limit = max_width.map_or(f32::INFINITY, |w| w.0);
+    let (lines, _, widest) = prepared.flow(limit);
+    size(px(widest), px(lines.len().max(1) as f32 * prepared.line_h))
+  }
+
+  fn layout(
+    &self,
+    prepared: &Self::Prepared,
+    sz: nsh_core::Size<nsh_core::Points>,
+  ) -> nsh_core::TextLayout {
+    let (lines, attachments, _) = prepared.flow(sz.width.0);
+    nsh_core::TextLayout(std::sync::Arc::new(RichTestLayout { lines, attachments }))
+  }
+
+  fn lines(&self, layout: &nsh_core::TextLayout) -> Vec<nsh_core::TextLine> {
+    layout
+      .downcast::<RichTestLayout>()
+      .map_or_else(Vec::new, |l| {
+        l.lines.iter().map(|r| r.info.clone()).collect()
+      })
+  }
+
+  fn attachments(
+    &self,
+    layout: &nsh_core::TextLayout,
+  ) -> Vec<Option<nsh_core::Point<nsh_core::Points>>> {
+    layout
+      .downcast::<RichTestLayout>()
+      .map_or_else(Vec::new, |l| l.attachments.clone())
+  }
+
+  fn hit_test(
+    &self,
+    layout: &nsh_core::TextLayout,
+    p: nsh_core::Point<nsh_core::Points>,
+  ) -> nsh_core::TextPosition {
+    use nsh_core::{Affinity, TextPosition};
+    let Some(l) = layout.downcast::<RichTestLayout>() else {
+      return TextPosition::default();
+    };
+    let Some(k) = l
+      .lines
+      .iter()
+      .position(|row| p.y.0 < row.info.y.0 + row.info.height.0)
+      .or_else(|| l.lines.len().checked_sub(1))
+    else {
+      return TextPosition::default();
+    };
+    let row = &l.lines[k];
+    let mut best: Option<(f32, u32)> = None;
+    for &(start, end, x, w) in &row.stops {
+      for (edge, off) in [(x, start), (x + w, end)] {
+        let d = (p.x.0 - edge).abs();
+        if best.is_none_or(|b| d < b.0) {
+          best = Some((d, off));
+        }
+      }
+    }
+    let offset = best.map_or(row.info.start, |(_, o)| o);
+    let wrapped = offset == row.info.end
+      && l
+        .lines
+        .get(k + 1)
+        .is_some_and(|next| next.info.start == offset);
+    TextPosition::new(
+      offset,
+      if wrapped {
+        Affinity::Upstream
+      } else {
+        Affinity::Downstream
+      },
+    )
+  }
+
+  fn caret_rect(
+    &self,
+    layout: &nsh_core::TextLayout,
+    position: nsh_core::TextPosition,
+  ) -> Option<nsh_core::Bounds<nsh_core::Points>> {
+    use nsh_core::{Bounds, Points, geometry::point};
+    let l = layout.downcast::<RichTestLayout>()?;
+    let idx = position.line_in(l.lines.iter().map(|r| r.info.start..r.info.end))?;
+    let row = &l.lines[idx];
+    let o = position.offset.clamp(row.info.start, row.info.end);
+    let x = if let Some(&(_, _, sx, _)) = row.stops.iter().find(|&&(s, _, _, _)| s == o) {
+      sx
+    } else if let Some(&(_, _, sx, sw)) = row
+      .stops
+      .iter()
+      .filter(|&&(s, _, _, _)| s < o)
+      .max_by_key(|&&(s, _, _, _)| s)
+    {
+      sx + sw
+    } else {
+      row.info.x.0
+    };
+    Some(Bounds::new(
+      point(Points(x), row.info.y),
+      size(Points(0.0), row.info.height),
+    ))
+  }
+
+  fn range_rects(
+    &self,
+    layout: &nsh_core::TextLayout,
+    range: std::ops::Range<u32>,
+    out: &mut Vec<nsh_core::Bounds<nsh_core::Points>>,
+  ) {
+    use nsh_core::{Bounds, Points, geometry::point};
+    let Some(l) = layout.downcast::<RichTestLayout>() else {
+      return;
+    };
+    for row in &l.lines {
+      let mut seg: Option<(f32, f32)> = None;
+      for &(start, _end, x, w) in &row.stops {
+        if start < range.start || start >= range.end {
+          continue;
+        }
+        seg = match seg {
+          Some((a, b)) => Some((a.min(x), b.max(x + w))),
+          None => Some((x, x + w)),
+        };
+      }
+      if let Some((a, b)) = seg {
+        out.push(Bounds::new(
+          point(Points(a), row.info.y),
+          size(Points(b - a), row.info.height),
+        ));
+      }
+    }
+  }
+
+  fn register_font(&self, _: &[u8]) -> Result<(), String> {
+    Ok(())
+  }
+}
+
+#[test]
+fn regression_inline_code_and_bold_caret_selection_hit_test_and_split() {
+  use nsh_core::geometry::point;
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+  let mut app = Headless::start_with_text_engine(config, || RichWrappingTestTextEngine).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+
+  // Case 1: Ordered list item packed with 9 inline code pills + bold + CJK
+  // (reproduces user screenshots 1 & 2 where synthetic span-padding spacers
+  // broke TextLayout offsets, cutting off "归属。" and blocking end-of-line caret).
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  let mut paste1 = nsh_core::PasteEvent::default();
+  paste1.text = "1. **`W6510-OOB-Leaf-01 / 02` 带外管理口 `eth0` 失联**：两台 Leaf 的 `eth0`（`10.2.51.7/.8`）链路状态均为 `up/up` 且路由正确指向 `10.2.51.254`，但实测无法 ping 通网关，目前只能依赖带内 `10.2.50.7/.8` 登录。需现场核查两台 Leaf `eth0` 跳线落点及对端 `VLAN 51` 归属。".into();
+  let has_substr =
+    |app: &Headless, needle: &str| app.screen().texts().iter().any(|t| t.contains(needle));
+
+  app.paste("id:mica-editor-ime-sink", &paste1).unwrap();
+  app.wait_for("id:block-text-0").unwrap();
+  app.settle();
+  assert!(
+    has_substr(&app, "VLAN 51 归属。"),
+    "pasted ordered list item must render full trailing text: {:?}",
+    app.screen().texts()
+  );
+
+  // Step 1A: Drag-select with desktop mouse (PressDown -> MouseMove -> MouseUp)
+  // from top-left to bottom-right past the end of `block-text-0`:
+  // - Selection highlight rectangles MUST cover all 3 wrapped lines;
+  // - Pressing Backspace MUST delete trailing "归属。" cleanly (reproduces Bug 1).
+  let b0_drag = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("block-text-0"))
+    .expect("block-text-0 for drag selection");
+  assert!(
+    b0_drag.bounds.size.height.0 >= 50.0,
+    "9-inline-code-pill paragraph must wrap across multiple lines, got height={}",
+    b0_drag.bounds.size.height.0
+  );
+  let drag_start_local = point(px(2.0), px(6.0));
+  let drag_start_page = point(
+    b0_drag.bounds.origin.x + drag_start_local.x,
+    b0_drag.bounds.origin.y + drag_start_local.y,
+  );
+  let drag_end_local = point(
+    px((b0_drag.bounds.size.width.0 - 4.0).max(16.0)),
+    px((b0_drag.bounds.size.height.0 - 4.0).max(8.0)),
+  );
+  let drag_end_page = point(
+    b0_drag.bounds.origin.x + drag_end_local.x,
+    b0_drag.bounds.origin.y + drag_end_local.y,
+  );
+  {
+    use nsh_core::{
+      EventKind, EventPayload, MouseButton, MouseEvent, PressEvent, keymap::Modifiers,
+    };
+    let control = app.engine().control();
+    control.dispatch_event(
+      b0_drag.id,
+      EventKind::PressDown,
+      EventPayload::Press(PressEvent {
+        position: drag_start_local,
+        page_position: drag_start_page,
+        modifiers: Modifiers::default(),
+        clicks: 1,
+      }),
+    );
+    control.dispatch_event(
+      b0_drag.id,
+      EventKind::MouseMove,
+      EventPayload::Mouse(MouseEvent::new(
+        drag_end_local,
+        drag_end_page,
+        Modifiers::default(),
+        Some(MouseButton::Left),
+      )),
+    );
+    control.dispatch_event(
+      b0_drag.id,
+      EventKind::MouseUp,
+      EventPayload::Mouse(MouseEvent::released(
+        drag_end_local,
+        drag_end_page,
+        Modifiers::default(),
+        MouseButton::Left,
+      )),
+    );
+  }
+  app.wait_for("id:mica-editor-selection-rect").unwrap();
+  let sel_rects: Vec<_> = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .filter(|n| n.test_id.as_deref() == Some("mica-editor-selection-rect"))
+    .map(|n| n.bounds)
+    .collect();
+  assert!(
+    sel_rects.len() >= 3,
+    "dragging full 3-line paragraph with 9 inline code pills must highlight all wrapped lines, got {} rects: {:?}",
+    sel_rects.len(),
+    sel_rects
+  );
+  app.press_key("backspace").unwrap();
+  app.settle();
+  assert!(
+    !has_substr(&app, "归属。"),
+    "drag-selecting to bottom-right of paragraph with 9 inline code pills must include trailing '归属。', got: {:?}",
+    app.screen().texts()
+  );
+
+  // Undo deletion and test Step 1B: move caret to Home, click past the right
+  // edge on the bottom line of `block-text-0`, and type "TAIL". With native
+  // `TextGeometry`, the caret MUST reach the true line end after "归属。".
+  app.press_key("ctrl+z").unwrap();
+  app.settle();
+  assert!(
+    has_substr(&app, "VLAN 51 归属。"),
+    "ctrl+z must restore full paragraph before end-of-line click test: {:?}",
+    app.screen().texts()
+  );
+  app.press_key("home").unwrap();
+  app.settle();
+  let b0 = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("block-text-0"))
+    .expect("block-text-0 must exist")
+    .bounds;
+  app
+    .press_at(
+      "id:block-text-0",
+      point(
+        px((b0.size.width.0 - 8.0).max(16.0)),
+        px((b0.size.height.0 - 8.0).max(8.0)),
+      ),
+    )
+    .unwrap();
+  app.settle();
+  app.type_text("id:mica-editor-ime-sink", "TAIL").unwrap();
+  app.settle();
+  assert!(
+    has_substr(&app, "归属。TAIL"),
+    "clicking past last line after 9 inline code pills must place caret at true line end, got: {:?}",
+    app.screen().texts()
+  );
+
+  // Case 2: Paragraph with bold spans + inline code pills ("VLAN 10",
+  // "VLAN 30/40/50/51/60") -> click at the exact rendered caret position right
+  // after "Spine。" and press Enter. "Spine。" MUST stay on block 0, and "W6940"
+  // MUST start block 1 (reproduces user screenshots 3, 4 & 5: visual caret and
+  // hit-test must agree to the exact glyph boundary with zero drift).
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  let mut paste2 = nsh_core::PasteEvent::default();
+  paste2.text = "AIS 的六台 Micas 交换机分为三层角色：两台 **W6940 TAN Leaf** 接入 32 台 B200 节点的高速以太业务网并承载 `VLAN 10` 网关；两台 **W6510 OOB Spine** 承载管理网、带外管理网关（`VLAN 30/40/50/51/60`）及站内三层路由核心；两台 **W6510 OOB Leaf** 承担 1G 服务器 BMC/IPMI、以太网交换机/防火墙/QM9700 IB 主控交换机带外口二层接入并双归上联 Spine。W6940 与 W6510 Spine 之间运行两 AS 四条 100G eBGP + BFD。".into();
+  app.paste("id:mica-editor-ime-sink", &paste2).unwrap();
+  app.wait_for("id:block-text-0").unwrap();
+  app.settle();
+  assert!(
+    has_substr(&app, "Spine。W6940"),
+    "pasted Spine paragraph must render: {:?}",
+    app.screen().texts()
+  );
+
+  // Move caret via keyboard to right after "Spine。", capture its rendered
+  // visual `(cx, cy)`, then click that EXACT `(cx, cy)` point and press Enter.
+  let suffix = "W6940 与 W6510 Spine 之间运行两 AS 四条 100G eBGP + BFD。";
+  for _ in 0..suffix.chars().count() {
+    app.press_key("left").unwrap();
+  }
+  app.settle();
+
+  let b0_2 = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("block-text-0"))
+    .expect("block-text-0 for Spine paragraph")
+    .bounds;
+  let caret_node = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .find(|n| n.test_id.as_deref() == Some("mica-active-caret"))
+    .expect("caret must be visible after Spine。")
+    .bounds;
+  let click_x = (caret_node.origin.x.0 - b0_2.origin.x.0 + 1.0).max(0.0);
+  let click_y = (caret_node.origin.y.0 - b0_2.origin.y.0 + caret_node.size.height.0 * 0.5).max(1.0);
+
+  // Move caret away to start of paragraph first, then click the exact visual
+  // coordinates where the caret was drawn right after "Spine。".
+  app.press_key("home").unwrap();
+  app.settle();
+  app
+    .press_at("id:block-text-0", point(px(click_x), px(click_y)))
+    .unwrap();
+  app.settle();
+  app.press_key("enter").unwrap();
+  app.settle();
+
+  // Verify split happened EXACTLY between "Spine。" and "W6940":
+  // "Spine。" stays on block 0, "W6940" starts block 1, and "Spine。W6940" is split!
+  assert!(
+    !has_substr(&app, "Spine。W6940"),
+    "Enter after clicking visual caret behind Spine。 must split right between Spine。 and W6940, got: {:?}",
+    app.screen().texts()
+  );
+  assert!(
+    has_substr(&app, "双归上联 Spine。"),
+    "Spine。 must remain at the end of block 0, got: {:?}",
+    app.screen().texts()
+  );
+  app.wait_for("id:block-text-1").unwrap();
+  // Verify block-text-1 starts with "W6940" (not "Spine。") by typing a marker.
+  app
+    .type_text("id:mica-editor-ime-sink", "SPLIT_HERE:")
+    .unwrap();
+  app.settle();
+  assert!(
+    has_substr(&app, "SPLIT_HERE:W6940"),
+    "block 1 must start right at W6940 after Enter, got: {:?}",
+    app.screen().texts()
+  );
+}

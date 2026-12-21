@@ -17,9 +17,9 @@ use std::{
 
 use mica_editor::utf16::{utf16_len, utf16_slice};
 use nsh_core::{
-  TextLine,
+  Affinity, TextLine, TextPosition,
   element::ElementRef,
-  geometry::{Bounds, Points},
+  geometry::{Bounds, Point, Points},
 };
 
 /// Visual layout geometry captured for a currently mounted text block.
@@ -67,10 +67,22 @@ impl Deref for ResolvedLines<'_> {
   }
 }
 
-fn hash_str(s: &str) -> u64 {
+pub fn text_content_hash(s: &str) -> u64 {
   let mut h = DefaultHasher::new();
   s.hash(&mut h);
   h.finish()
+}
+
+fn hash_str(s: &str) -> u64 {
+  text_content_hash(s)
+}
+
+#[derive(Clone)]
+struct CachedTextGeometry {
+  text_hash: u64,
+  text_u16_len: u32,
+  geom: nsh_core::TextGeometry,
+  math_map: Option<Rc<crate::inline_math::InlineMathLayoutMap>>,
 }
 
 /// Shared visible-only layout cache keyed by `block_id`.
@@ -87,15 +99,44 @@ pub struct VisibleLayoutCache {
   /// Wrapped in `RefCell` so read-only callers holding `layouts.borrow()` can
   /// resolve lines without colliding with re-entrant reactive signal observers.
   synth_cache: RefCell<HashMap<String, SynthesizedLinesCache>>,
-  /// Per-block native `TextGeometry` + model↔visual UTF-16 offset map for prose
-  /// blocks containing rendered inline RaTeX SVG attachments.
-  inline_math: HashMap<
-    String,
-    (
-      nsh_core::TextGeometry,
-      Rc<crate::inline_math::InlineMathLayoutMap>,
-    ),
-  >,
+  /// Per-block native `nsh_core::TextGeometry` (and optional inline-math
+  /// model↔visual UTF-16 map) for all prose blocks. `TextGeometry` internally
+  /// translates UTF-16 offsets across synthetic span-padding spacers (inline
+  /// code `.px(3px)`, highlight `.px(2px)`) and queries exact shaped glyph
+  /// positions across mixed fonts/weights/sizes.
+  text_geom: HashMap<String, CachedTextGeometry>,
+}
+
+/// Returns `true` when `geom` comes from a degenerate single-line stub engine
+/// (specifically headless `nsh_core::ApproxTextEngine`, which always reports
+/// 1 line at `y = 0` even when the text contains `\n` or wraps past `line.width`).
+/// Real platform engines (DirectWrite, CoreText, CosmicText, Canvas, Android, iOS)
+/// always break on `\n` and wrap lines so `lines.len() >= 2` whenever text wraps.
+pub fn geom_is_degenerate_single_line(
+  block_text: &str,
+  lines: &[TextLine],
+  geom: &nsh_core::TextGeometry,
+  math_map: Option<&crate::inline_math::InlineMathLayoutMap>,
+) -> bool {
+  if lines.len() != 1 {
+    return false;
+  }
+  let visible = block_text.trim_end_matches('\u{200B}');
+  if visible.trim_end_matches(['\n', '\r']).contains('\n') {
+    return true;
+  }
+  let trimmed = visible.trim_end_matches(|c: char| c.is_whitespace());
+  let trimmed_u16 = utf16_len(trimmed);
+  let probe_u16 = math_map.map_or(trimmed_u16, |m| m.model_to_visual(trimmed_u16));
+  let line = &lines[0];
+  if probe_u16 > 0
+    && line.width.0 > 1.0
+    && let Some(end_caret) = geom.caret_rect(TextPosition::new(probe_u16, Affinity::Downstream))
+    && end_caret.origin.x.0 > line.x.0 + line.width.0 + 4.0
+  {
+    return true;
+  }
+  false
 }
 
 impl VisibleLayoutCache {
@@ -166,33 +207,56 @@ impl VisibleLayoutCache {
       .collect()
   }
 
-  pub fn set_inline_math(
+  /// Stores native `nsh_core::TextGeometry` (alongside its spacer-stripped
+  /// `TextLine`s) for `block_id`. Returns `true` when lines or text hash
+  /// changed so callers can trigger an overlay redraw without spurious loops.
+  pub fn set_text_geometry(
     &mut self,
     block_id: &str,
+    block_text: &str,
     geom: nsh_core::TextGeometry,
-    map: Rc<crate::inline_math::InlineMathLayoutMap>,
-  ) {
-    self.inline_math.insert(block_id.to_owned(), (geom, map));
+    math_map: Option<Rc<crate::inline_math::InlineMathLayoutMap>>,
+    font: String,
+    line_height: f32,
+  ) -> bool {
+    let text_hash = hash_str(block_text);
+    let text_u16_len = utf16_len(block_text);
+    let prev_changed = self.text_geom.get(block_id).is_none_or(|prev| {
+      prev.text_hash != text_hash
+        || prev.text_u16_len != text_u16_len
+        || prev.math_map.is_some() != math_map.is_some()
+    });
+    let lines = geom.lines();
+    if geom_is_degenerate_single_line(block_text, &lines, &geom, math_map.as_deref()) {
+      let had_geom = self.text_geom.remove(block_id).is_some();
+      let lines_changed = self.update_lines(block_id, lines, font, line_height);
+      return had_geom || lines_changed;
+    }
+    self.text_geom.insert(
+      block_id.to_owned(),
+      CachedTextGeometry {
+        text_hash,
+        text_u16_len,
+        geom,
+        math_map,
+      },
+    );
+    let lines_changed = self.update_lines(block_id, lines, font, line_height);
+    prev_changed || lines_changed
   }
 
   pub fn clear_inline_math(&mut self, block_id: &str) {
-    self.inline_math.remove(block_id);
-  }
-
-  pub fn has_inline_math(&self, block_id: &str) -> bool {
-    self.inline_math.contains_key(block_id)
+    if let Some(entry) = self.text_geom.get_mut(block_id) {
+      entry.math_map = None;
+    }
   }
 
   pub fn inline_math_is_rendered(&self, block_id: &str, start: u32, end: u32) -> bool {
-    self
-      .inline_math
-      .get(block_id)
-      .is_some_and(|(_, map)| map.has_rendered_range(start, end))
-  }
-
-  pub fn inline_math_hit_offset(&self, block_id: &str, lx: f32, ly: f32) -> Option<u32> {
-    let (geom, map) = self.inline_math.get(block_id)?;
-    Some(map.hit_offset(geom, lx, ly))
+    self.text_geom.get(block_id).is_some_and(|e| {
+      e.math_map
+        .as_ref()
+        .is_some_and(|map| map.has_rendered_range(start, end))
+    })
   }
 
   pub fn inline_math_hit_entry(
@@ -201,28 +265,209 @@ impl VisibleLayoutCache {
     lx: f32,
     ly: f32,
   ) -> Option<crate::inline_math::InlineMathReplacement> {
-    let (geom, map) = self.inline_math.get(block_id)?;
-    map.hit_entry_at_point(geom, lx, ly)
+    let entry = self.text_geom.get(block_id)?;
+    let map = entry.math_map.as_ref()?;
+    map.hit_entry_at_point(&entry.geom, lx, ly)
   }
 
-  pub fn inline_math_caret_rect(
+  fn fresh_geom(&self, block_id: &str, block_text: &str) -> Option<&CachedTextGeometry> {
+    let entry = self.text_geom.get(block_id)?;
+    if entry.text_hash == hash_str(block_text) {
+      Some(entry)
+    } else {
+      None
+    }
+  }
+
+  /// Exact native glyph-cluster hit-test from cached `TextGeometry` when fresh
+  /// for `block_text`. Returns `None` if `TextGeometry` has not arrived yet or
+  /// is stale after an edit, allowing callers to fall back cleanly.
+  pub fn hit_offset_from_geom(
     &self,
     block_id: &str,
+    block_text: &str,
+    lx: f32,
+    ly: f32,
+  ) -> Option<u32> {
+    let entry = self.fresh_geom(block_id, block_text)?;
+    if entry.text_u16_len == 0 {
+      return Some(0);
+    }
+    let raw = if let Some(map) = &entry.math_map {
+      map.hit_offset(&entry.geom, lx, ly)
+    } else {
+      entry
+        .geom
+        .hit_test(Point::new(Points(lx), Points(ly)))
+        .offset
+    };
+    let clamped = raw.min(entry.text_u16_len);
+    // Avoid jumping past an explicit hard line break `\n` when clicking past the
+    // right edge of a line that ends with `\n`.
+    if clamped > 0
+      && let Some(lines) = self.blocks.get(block_id).map(|b| b.lines.as_slice())
+      && let Some(line) = lines.iter().find(|l| {
+        let bottom = l.y.0 + l.height.0.max(1.0);
+        ly >= l.y.0 - 1.0 && ly < bottom && clamped == l.end
+      })
+      && line.text.trim_end_matches('\u{200B}').ends_with('\n')
+    {
+      return Some(clamped.saturating_sub(1));
+    }
+    Some(clamped)
+  }
+
+  /// Exact native glyph-edge caret `(x, y, height)` from cached `TextGeometry`
+  /// when fresh for `block_text`.
+  pub fn caret_rect_from_geom(
+    &self,
+    block_id: &str,
+    block_text: &str,
     model_off: u32,
     fallback_line_h: f32,
   ) -> Option<(f32, f32, f32)> {
-    let (geom, map) = self.inline_math.get(block_id)?;
-    map.caret_rect(geom, model_off, fallback_line_h)
+    let entry = self.fresh_geom(block_id, block_text)?;
+    let lh = fallback_line_h.max(18.0);
+    if entry.text_u16_len == 0 {
+      return Some((0.0, 0.0, lh));
+    }
+    let off = model_off.min(entry.text_u16_len);
+    if let Some(map) = &entry.math_map {
+      return map.caret_rect(&entry.geom, off, lh);
+    }
+    let b = entry
+      .geom
+      .caret_rect(TextPosition::new(off, Affinity::Downstream))
+      .or_else(|| {
+        entry
+          .geom
+          .caret_rect(TextPosition::new(off, Affinity::Upstream))
+      })?;
+    Some((b.origin.x.0, b.origin.y.0, b.size.height.0.max(lh)))
   }
 
-  pub fn inline_math_selection_rects(
+  /// Exact native selection highlight rectangles `(x, y, w, h)` from cached
+  /// `TextGeometry` when fresh for `block_text`.
+  pub fn selection_rects_from_geom(
     &self,
     block_id: &str,
+    block_text: &str,
     start: u32,
     end: u32,
+    fallback_line_h: f32,
   ) -> Option<Vec<(f32, f32, f32, f32)>> {
-    let (geom, map) = self.inline_math.get(block_id)?;
-    Some(map.selection_rects(geom, start, end))
+    let entry = self.fresh_geom(block_id, block_text)?;
+    let (lo, hi) = if start <= end {
+      (start, end)
+    } else {
+      (end, start)
+    };
+    if lo == hi {
+      return Some(Vec::new());
+    }
+    let lh = fallback_line_h.max(18.0);
+    if entry.text_u16_len == 0 {
+      return Some(vec![(0.0, 0.0, 8.0, lh)]);
+    }
+    let crosses_end = hi > entry.text_u16_len;
+    let c_lo = lo.min(entry.text_u16_len);
+    let c_hi = hi.min(entry.text_u16_len);
+    let mut rects = if c_lo < c_hi {
+      if let Some(map) = &entry.math_map {
+        map.selection_rects(&entry.geom, c_lo, c_hi)
+      } else {
+        entry
+          .geom
+          .range_rects(c_lo..c_hi)
+          .into_iter()
+          .map(|b| {
+            (
+              b.origin.x.0,
+              b.origin.y.0,
+              b.size.width.0.max(4.0),
+              b.size.height.0.max(14.0),
+            )
+          })
+          .collect()
+      }
+    } else {
+      Vec::new()
+    };
+    if crosses_end {
+      if let Some(last) = rects.last_mut() {
+        last.2 += 6.0;
+      } else if let Some((cx, cy, ch)) =
+        self.caret_rect_from_geom(block_id, block_text, entry.text_u16_len, lh)
+      {
+        rects.push((cx, cy, 6.0, ch));
+      }
+    }
+    Some(rects)
+  }
+
+  /// Vertical Up/Down arrow movement within a multi-line block using exact
+  /// native `TextGeometry` coordinates. Returns `None` if `TextGeometry` is
+  /// absent/stale; `Some(None)` when crossing out of the block; `Some(Some(off))`
+  /// when landing on the adjacent visual line inside this block.
+  pub fn vertical_move_from_geom(
+    &self,
+    block_id: &str,
+    block_text: &str,
+    cur_u16: u32,
+    delta_lines: i32,
+    desired_x: Option<f32>,
+    fallback_line_h: f32,
+  ) -> Option<Option<u32>> {
+    let _entry = self.fresh_geom(block_id, block_text)?;
+    let lines = self.blocks.get(block_id)?.lines.as_slice();
+    if lines.len() <= 1 {
+      return Some(None);
+    }
+    let cur_idx = line_index_for_offset(lines, cur_u16) as i32;
+    let next_idx = cur_idx + delta_lines;
+    if next_idx < 0 || next_idx >= lines.len() as i32 {
+      return Some(None);
+    }
+    let target_x = desired_x.or_else(|| {
+      self
+        .caret_rect_from_geom(block_id, block_text, cur_u16, fallback_line_h)
+        .map(|(cx, _, _)| cx)
+    })?;
+    let target_line = &lines[next_idx as usize];
+    let mid_y = target_line.y.0 + target_line.height.0 * 0.5;
+    let next_off = self.hit_offset_from_geom(block_id, block_text, target_x, mid_y)?;
+    Some(Some(next_off))
+  }
+
+  /// Exact link mark hit-testing using native `TextGeometry` range boxes.
+  /// Returns `None` when `TextGeometry` is absent/stale (caller falls back to
+  /// `hit_link_in_lines`), or `Some(Option<href>)` when hit-tested directly.
+  pub fn hit_link_from_geom(
+    &self,
+    block_id: &str,
+    block_text: &str,
+    marks: &[mica_editor::EditorMark],
+    lx: f32,
+    ly: f32,
+    fallback_line_h: f32,
+  ) -> Option<Option<String>> {
+    let _entry = self.fresh_geom(block_id, block_text)?;
+    for m in marks {
+      if m.kind != "link" || m.end <= m.start {
+        continue;
+      }
+      let Some(href) = m.href.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        continue;
+      };
+      let rects =
+        self.selection_rects_from_geom(block_id, block_text, m.start, m.end, fallback_line_h)?;
+      for (rx, ry, rw, rh) in rects {
+        if lx >= rx - 1.0 && lx <= rx + rw + 1.0 && ly >= ry - 1.0 && ly <= ry + rh + 1.0 {
+          return Some(Some(href.to_owned()));
+        }
+      }
+    }
+    Some(None)
   }
 
   pub fn prune_to_live(&mut self, live_ids: &std::collections::HashSet<&str>) {
@@ -236,7 +481,7 @@ impl VisibleLayoutCache {
       .get_mut()
       .retain(|id, _| live_ids.contains(id.as_str()));
     self
-      .inline_math
+      .text_geom
       .retain(|id, _| live_ids.contains(id.as_str()));
   }
 
@@ -249,7 +494,7 @@ impl VisibleLayoutCache {
     self.row_refs.clear();
     self.text_refs.clear();
     self.synth_cache.get_mut().clear();
-    self.inline_math.clear();
+    self.text_geom.clear();
   }
 
   /// Resolves visual `TextLine`s for `block_id`, using:

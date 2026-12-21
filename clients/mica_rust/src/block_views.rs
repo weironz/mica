@@ -537,7 +537,7 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
           } else {
             local_x
           };
-          if let Some(off) = cache.inline_math_hit_offset(&block.id, target_x, local_y) {
+          if let Some(off) = cache.hit_offset_from_geom(&block.id, &block.text, target_x, local_y) {
             off.min(block_u16_len)
           } else {
             let lines = resolve_lines_for_block(
