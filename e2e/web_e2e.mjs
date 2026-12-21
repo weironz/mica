@@ -283,6 +283,13 @@ async function legacyRecordExists(page, legacyKey) {
   }, legacyKey);
 }
 
+// Scope text lookups to live `.nsh-run` spans so `nsh-platform-web`'s hidden
+// `measureBox` (`aria-hidden="true"` span reused by `textClusterBoxes` for
+// native `TextGeometry` hit-testing) never trips Playwright strict mode.
+function renderedText(page, text) {
+  return page.locator('.nsh-run', { hasText: text }).first();
+}
+
 async function legacyFlutterWebMigration(browser, opts) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 } });
   try {
@@ -302,7 +309,7 @@ async function legacyFlutterWebMigration(browser, opts) {
     const page2 = await ctx.newPage();
     await page2.goto(`${opts.base}/`, { waitUntil: 'domcontentloaded' });
     await waitForSyncBadge(page2, 25000);
-    await page2.getByText(marker.trim()).waitFor({ state: 'visible', timeout: 15000 });
+    await renderedText(page2, marker.trim()).waitFor({ state: 'visible', timeout: 15000 });
     await page2.waitForTimeout(1500);
     assert.equal(await legacyRecordExists(page2, planted.legacyKey), false, 'legacy record must be deleted after migration');
 
@@ -311,7 +318,7 @@ async function legacyFlutterWebMigration(browser, opts) {
     try {
       const pageB = await ctxB.newPage();
       await signInOnPage(pageB, opts.base, opts.email, opts.password);
-      await pageB.getByText(marker.trim()).waitFor({ state: 'visible', timeout: 15000 });
+      await renderedText(pageB, marker.trim()).waitFor({ state: 'visible', timeout: 15000 });
     } finally {
       await ctxB.close();
     }
@@ -544,7 +551,7 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     await page.keyboard.press('Control+A');
     await page.keyboard.press('Tab');
     await page.waitForTimeout(250);
-    await page.getByText('ItemOne', { exact: false }).waitFor({ state: 'visible', timeout: 5000 });
+    await renderedText(page, 'ItemOne').waitFor({ state: 'visible', timeout: 5000 });
     // Keep fixture setup and the cloud read-back in their own authenticated API session.
     // The browser exercises its usual HttpOnly cookie session for every user action.
     const authHeaders = await loginApiHeaders(opts.base, opts.email, opts.password);
@@ -592,7 +599,7 @@ async function verifyInternalPageLink(page, base, headers) {
   await page.getByTestId('ed-copy-link').click();
   await page.waitForFunction(async expected => (await navigator.clipboard.readText()) === expected, `mica://page/${view.id}`);
   await page.getByTestId('block-text-1').filter({ hasText: 'Missing' }).click({ position: { x: 8, y: 10 } });
-  await page.getByText('当前工作区中找不到链接的页面', { exact: true }).waitFor({ state: 'visible' });
+  await page.getByText('当前工作区中找不到链接的页面', { exact: true }).first().waitFor({ state: 'visible' });
   assert(await page.getByTestId('block-text-0').filter({ hasText: targetBody }).isVisible());
   return { name: view.name, body: targetBody, markdownUrl: `${base}${docPath}` };
 }
@@ -743,7 +750,7 @@ async function main() {
     const markerA = `${tag}-BODY-A`;
     await focusEditorAndType(pageA, markerA);
     await pageA.waitForTimeout(1500);
-    await pageA.getByText(markerA).waitFor({ state: 'visible', timeout: 10000 });
+    await renderedText(pageA, markerA).waitFor({ state: 'visible', timeout: 10000 });
 
     await pageA.reload({ waitUntil: 'domcontentloaded' });
     await waitForSyncBadge(pageA, 25000);
@@ -753,7 +760,7 @@ async function main() {
       await pageRowA.click();
       await waitForSyncBadge(pageA, 15000);
     }
-    await pageA.getByText(markerA).waitFor({ state: 'visible', timeout: 15000 });
+    await renderedText(pageA, markerA).waitFor({ state: 'visible', timeout: 15000 });
 
     // ── 4. Two-browser real-time CRDT collaboration over /ws/ ────────────────
     console.log('==> [4/10] Two-browser real-time CRDT collaboration over /ws/...');
@@ -763,15 +770,15 @@ async function main() {
       await signInOnPage(pageB, opts.base, opts.email, opts.password);
       await pageB.getByText(tag, { exact: false }).first().click();
       await waitForSyncBadge(pageB, 15000);
-      await pageB.getByText(markerA).waitFor({ state: 'visible', timeout: 15000 });
+      await renderedText(pageB, markerA).waitFor({ state: 'visible', timeout: 15000 });
 
       const markerB = ` PEER-B-${Date.now()}`;
-      await pageB.getByText(markerA).click();
+      await renderedText(pageB, markerA).click();
       await pageB.keyboard.press('End');
       await pageB.keyboard.type(markerB, { delay: 15 });
 
       // Must appear live in Page A via /ws/ CRDT sync WITHOUT reloading Page A!
-      await pageA.getByText(markerB.trim()).waitFor({ state: 'visible', timeout: 15000 });
+      await renderedText(pageA, markerB.trim()).waitFor({ state: 'visible', timeout: 15000 });
       await pageA.locator('[data-testid^="peer-caret-"]').first().waitFor({ state: 'visible', timeout: 15000 });
       console.log('    Peer document edit and peer caret visible without reload.');
     } finally {
@@ -783,7 +790,7 @@ async function main() {
     const offlineMarker = ` OFFLINE-IDB-${Date.now()}`;
     await contextA.setOffline(true);
     await pageA.waitForTimeout(400);
-    await pageA.getByText(markerA).click();
+    await renderedText(pageA, markerA).click();
     await pageA.keyboard.press('End');
     await pageA.keyboard.type(offlineMarker, { delay: 15 });
     await pageA.waitForTimeout(1000);
@@ -807,7 +814,7 @@ async function main() {
       await rowAfterOffline.click();
       await waitForSyncBadge(pageA, 15000);
     }
-    await pageA.getByText(offlineMarker.trim()).waitFor({ state: 'visible', timeout: 15000 });
+    await renderedText(pageA, offlineMarker.trim()).waitFor({ state: 'visible', timeout: 15000 });
     console.log('    Offline edit persisted in mica_sync_v1 outbox and survived reload!');
 
     // ── 6. Lazy mica_preview/math load & clean logout (204 -> Sign-In gate) ──
