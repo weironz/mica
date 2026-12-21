@@ -57,7 +57,7 @@ export async function verifyNewCapabilities(browser, opts, signInOnPage) {
     await expect(page.getByTestId('template-picker-modal')).toBeVisible({ timeout: 10000 });
     await page.getByTestId('template-apply-btn').click();
     await expect(page.getByTestId('template-picker-modal')).toHaveCount(0, { timeout: 10000 });
-    await expect(page.getByText('行动项（Action Items）', { exact: false })).toBeVisible({
+    await expect(page.locator('.nsh-run', { hasText: '行动项（Action Items）' }).first()).toBeVisible({
       timeout: 15000,
     });
 
@@ -80,7 +80,7 @@ export async function verifyNewCapabilities(browser, opts, signInOnPage) {
     await page.getByTestId('db-row-date-0').click();
     await fillNshInput(page, 'db-inline-cell-input', '2026-08-15');
     await page.keyboard.press('Enter');
-    await expect(page.getByText('2026-08-15', { exact: false })).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('.nsh-run', { hasText: '2026-08-15' }).first()).toBeVisible({ timeout: 10000 });
 
     // Switch to Kanban Board & Gallery views.
     await page.getByTestId('overview-mode-db-board').click();
@@ -128,7 +128,7 @@ export async function verifyNewCapabilities(browser, opts, signInOnPage) {
     await expect(page.getByTestId('ai-qa-source-0-0')).toBeVisible({ timeout: 10000 });
     await page.getByTestId('ai-qa-source-0-0').click();
     await expect(page.getByTestId('workspace-ai-qa-modal')).toHaveCount(0, { timeout: 10000 });
-    await expect(page.getByText('行动项（Action Items）', { exact: false })).toBeVisible({
+    await expect(page.locator('.nsh-run', { hasText: '行动项（Action Items）' }).first()).toBeVisible({
       timeout: 15000,
     });
   } finally {

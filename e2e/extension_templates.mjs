@@ -61,22 +61,22 @@ try {
     const row = id('block-row-0');
     await (await row.isVisible() ? row : id('editor-bottom-append-zone')).click();
     await page.keyboard.type('Original', {delay: 15});
-    await page.getByText('Original',{exact:true}).first().waitFor();
+    await page.locator('.nsh-run', { hasText: 'Original' }).first().waitFor();
     await page.keyboard.press('Control+Shift+p');
     const paletteCommand = id('ext-palette-example.reading-insert-reading-note');
     await paletteCommand.click();
     await input('template-field-书名', 'Cancelled');
     await id('command-cancel').click();
-    assert.equal(await page.getByText('Original',{exact:true}).first().isVisible(), true);
+    assert.equal(await page.locator('.nsh-run', { hasText: 'Original' }).first().isVisible(), true);
     await id('ed-slash-open').click();
     await id('ext-slash-example.reading-insert-reading-note').click();
     await input('template-field-书名', 'Reading note');
     await id('template-insert').click();
     await id('template-insert').waitFor({ state: 'hidden' });
-    await page.getByText('Reading note', {exact:true}).first().waitFor();
+    await page.locator('.nsh-run', { hasText: 'Reading note' }).first().waitFor();
     await page.keyboard.press('Control+z');
-    await page.getByText('Reading note', {exact:true}).first().waitFor({ state:'hidden' });
-    assert.equal(await page.getByText('Original',{exact:true}).first().isVisible(), true);
+    await page.locator('.nsh-run', { hasText: 'Reading note' }).first().waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.nsh-run', { hasText: 'Original' }).first().isVisible(), true);
     console.log('PASS Chrome settings install, workspace grant, command palette cancellation, slash insertion and undo');
   }
 } finally {

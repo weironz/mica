@@ -617,15 +617,15 @@ async function verifyStreamingAiAndOfflineConvergence(browser, opts, headers, si
       });
       await page.getByTestId('inline-ai-insert-below').click();
       await expect(page.getByTestId('inline-ai-dialog')).toHaveCount(0, { timeout: 8000 });
-      await expect(page.getByText('MOCK-AI-STREAM-OK', { exact: false }).first()).toBeVisible({
+      await expect(page.locator('.nsh-run', { hasText: 'MOCK-AI-STREAM-OK' }).first()).toBeVisible({
         timeout: 10000,
       });
 
       // Focus the inserted block and verify atomic undo (`Ctrl+Z`) reverts the AI insertion cleanly.
-      await page.getByText('MOCK-AI-STREAM-OK', { exact: false }).first().click();
+      await page.locator('.nsh-run', { hasText: 'MOCK-AI-STREAM-OK' }).first().click();
       await page.waitForTimeout(150);
       await page.keyboard.press('Control+z');
-      await expect(page.getByText('MOCK-AI-STREAM-OK', { exact: false })).toHaveCount(0, {
+      await expect(page.locator('.nsh-run', { hasText: 'MOCK-AI-STREAM-OK' })).toHaveCount(0, {
         timeout: 8000,
       });
       console.log('    CAP-13-04/05 real SSE streaming AI (/ws/ai -> insert -> atomic undo) passed!');
@@ -667,7 +667,7 @@ async function verifyStreamingAiAndOfflineConvergence(browser, opts, headers, si
         await row.click();
         await waitForSyncBadge(page2, 15000);
       }
-      await expect(page2.getByText(offlineMarker, { exact: false }).first()).toBeVisible({
+      await expect(page2.locator('.nsh-run', { hasText: offlineMarker }).first()).toBeVisible({
         timeout: 15000,
       });
 
