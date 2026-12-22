@@ -257,6 +257,18 @@ impl DocSyncController {
       })
   }
 
+  /// Whether this document needs no new session. An encrypted page opened while its
+  /// workspace was locked has a target but no engine: it must start over once
+  /// unlocked, or it stays empty for good.
+  fn is_attached_to(&self, cache_origin: &str, ws_id: Uuid, doc_id: Uuid) -> bool {
+    let left_locked = self.inner.borrow().e2ee_engine.is_none()
+      && self
+        .e2ee_state
+        .as_ref()
+        .is_some_and(|e2ee| e2ee.is_workspace_encrypted(ws_id));
+    self.is_active_for(cache_origin, ws_id, doc_id) && !left_locked
+  }
+
   /// Open (or re-bind) a real-time `/ws/` CRDT session for `(server_url, cache_origin, ws_id, doc_id)`.
   pub(crate) fn open_cloud_doc(
     &self,
@@ -266,7 +278,7 @@ impl DocSyncController {
     doc_id: Uuid,
     self_name: String,
   ) {
-    if self.is_active_for(&cache_origin, ws_id, doc_id) {
+    if self.is_attached_to(&cache_origin, ws_id, doc_id) {
       // Self-heal if any caller replaced `bridge` with a synthetic `load_markdown`
       // session while this CRDT session was already hydrated and live: re-bind
       // `bridge` to the engine's authoritative CRDT state instead of leaving it
@@ -1985,6 +1997,66 @@ mod tests {
       );
       assert_eq!(bridge.block_at(0).unwrap().text, "测试");
       assert_eq!(bridge.block_at(1).unwrap().text, "工作");
+      ctrl.close();
+    });
+  }
+
+  #[test]
+  fn e2ee_page_opened_while_locked_is_not_taken_for_a_running_session() {
+    use nsh_core::prelude::signal;
+
+    with_runtime(|| {
+      let origin = "https://mica.example.test::u1".to_string();
+      let doc_id = Uuid::new_v4();
+      let kdf = mica_crypto::RecoveryKdfParams::fast_for_test();
+      let (req, _code, wmk) =
+        mica_client::E2eeKeyManager::prepare_create_workspace("锁定", true, &kdf).unwrap();
+      let ws_id = req.workspace_id;
+      let km = mica_client::E2eeKeyManager::in_memory();
+      let e2ee = crate::e2ee_views::E2eeAppState::new(km.clone());
+      e2ee.register_encrypted_workspace(crate::e2ee_views::E2eeWorkspaceUiMeta {
+        workspace_id: ws_id,
+        key_epoch: 1,
+        allow_web_unlock: true,
+        encrypted_name_b64: req.encrypted_name_b64,
+        key_info: None,
+      });
+      let ctrl = DocSyncController::new(
+        Rc::new(VaultStore::in_memory()),
+        MicaDocumentBridge::from_markdown(""),
+        Rc::new(RefCell::new(HashMap::new())),
+        Rc::new(RefCell::new(CloudConnector::new(
+          crate::net::CloudConfig::default(),
+        ))),
+        signal(String::new()),
+        signal(SyncPhase::Offline),
+        signal(Vec::new()),
+        signal(String::new()),
+        signal(false),
+        signal(None),
+      )
+      .with_e2ee_state(e2ee);
+      ctrl.open_cloud_doc(
+        "http://127.0.0.1:1".to_string(),
+        origin.clone(),
+        ws_id,
+        doc_id,
+        "Tester".to_string(),
+      );
+      assert!(
+        !ctrl.is_attached_to(&origin, ws_id, doc_id),
+        "a page left without an engine must be opened again after unlocking"
+      );
+
+      ctrl.inner.borrow_mut().e2ee_engine = Some(E2eeSyncEngine::new(
+        ws_id,
+        doc_id,
+        1,
+        [(1, wmk)],
+        mica_core::MicaDoc::from_update_with_client_id(&[0, 0], Some(7)).unwrap(),
+        E2eeCompactionConfig::default(),
+      ));
+      assert!(ctrl.is_attached_to(&origin, ws_id, doc_id));
       ctrl.close();
     });
   }
