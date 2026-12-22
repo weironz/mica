@@ -23,7 +23,7 @@ use crate::{
   CryptoError, MLKEM768_CT_LEN, MLKEM768_PK_LEN, RecoveryCode, RecoveryKdfParams,
   WorkspaceMasterKey, X25519_PK_LEN,
   envelope::{aad_member_wrap, decrypt_envelope, encrypt_envelope},
-  wrap_wmk_with_recovery,
+  seal_epoch_link, wrap_wmk_with_recovery,
 };
 
 /// Public hybrid key bundle published by a user for receiving E2EE workspace
@@ -112,6 +112,29 @@ impl MemberIdentityKeypair {
       sk_x25519: self.x25519_secret.to_bytes().to_vec(),
       dk_mlkem768: self.mlkem_dk.as_bytes().as_slice().to_vec(),
     }
+  }
+
+  /// Private key as fixed-layout bytes (`X25519 secret ‖ ML-KEM-768 key`), the
+  /// compact form sealed into backups and pairing transfers.
+  pub fn to_raw_bytes(&self) -> Zeroizing<Vec<u8>> {
+    let mut raw = Zeroizing::new(self.x25519_secret.to_bytes().to_vec());
+    raw.extend_from_slice(self.mlkem_dk.as_bytes().as_slice());
+    raw
+  }
+
+  /// Inverse of [`Self::to_raw_bytes`].
+  pub fn from_raw_bytes(raw: &[u8]) -> Result<Self, CryptoError> {
+    if raw.len() < 32 {
+      return Err(CryptoError::InvalidKeyLength {
+        expected: 32,
+        actual: raw.len(),
+      });
+    }
+    let (sk_x25519, dk_mlkem768) = raw.split_at(32);
+    Self::from_secret_bytes(&MemberIdentitySecretBytes {
+      sk_x25519: sk_x25519.to_vec(),
+      dk_mlkem768: dk_mlkem768.to_vec(),
+    })
   }
 
   pub fn public_bundle(&self) -> &MemberPublicKeyBundle {
@@ -236,15 +259,18 @@ pub struct EpochRotationBundle {
   pub new_encrypted_name: Vec<u8>,
   pub new_recovery_wrap: Vec<u8>,
   pub new_recovery_kdf: RecoveryKdfParams,
+  /// The outgoing key sealed under `new_wmk`; see [`crate::epoch_link`].
+  pub epoch_link: Vec<u8>,
   pub member_wraps: Vec<(Uuid, MemberKeyWrap)>,
 }
 
 /// Generate a fresh `WorkspaceMasterKey` at `new_epoch`, re-encrypt workspace
-/// name and recovery wrap, and create fresh per-member key wraps exclusively
-/// for `remaining_members`.
+/// name and recovery wrap, link the outgoing `current_wmk` to it, and create
+/// fresh per-member key wraps exclusively for `remaining_members`.
 pub fn prepare_epoch_rotation(
   ws_id: Uuid,
   new_epoch: u32,
+  current_wmk: &WorkspaceMasterKey,
   workspace_name: &str,
   recovery_code: &RecoveryCode,
   kdf: RecoveryKdfParams,
@@ -257,6 +283,8 @@ pub fn prepare_epoch_rotation(
   let new_kcv = new_wmk.kcv(ws_id);
   let new_encrypted_name = new_wmk.encrypt_workspace_name(ws_id, new_epoch, workspace_name)?;
   let new_recovery_wrap = wrap_wmk_with_recovery(&new_wmk, ws_id, new_epoch, recovery_code, &kdf)?;
+
+  let epoch_link = seal_epoch_link(ws_id, new_epoch, &new_wmk, current_wmk)?;
 
   let mut member_wraps = Vec::with_capacity(remaining_members.len());
   for (uid, pub_bundle) in remaining_members {
@@ -271,6 +299,7 @@ pub fn prepare_epoch_rotation(
     new_encrypted_name,
     new_recovery_wrap,
     new_recovery_kdf: kdf,
+    epoch_link,
     member_wraps,
   })
 }
@@ -359,6 +388,7 @@ mod tests {
     let rot = prepare_epoch_rotation(
       ws_id,
       2,
+      &wmk1,
       "研发保密库",
       &recovery,
       kdf,

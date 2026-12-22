@@ -146,6 +146,24 @@ impl WorkspaceMasterKey {
     self.derive_subkey(&info)
   }
 
+  /// Derive the key that seals the previous epoch's `WMK` (see [`crate::epoch_link`]).
+  pub(crate) fn derive_epoch_link_key(&self, ws_id: Uuid, key_epoch: u32) -> DerivedKey {
+    self.derive_epoch_subkey(b"mica-e2ee-v1/prev-key/", ws_id, key_epoch)
+  }
+
+  /// Derive the key that authenticates approved member public keys.
+  pub(crate) fn derive_member_approval_key(&self, ws_id: Uuid, key_epoch: u32) -> DerivedKey {
+    self.derive_epoch_subkey(b"mica-e2ee-v1/member-approval/", ws_id, key_epoch)
+  }
+
+  fn derive_epoch_subkey(&self, domain: &[u8], ws_id: Uuid, key_epoch: u32) -> DerivedKey {
+    let mut info = Vec::with_capacity(64);
+    info.extend_from_slice(domain);
+    info.extend_from_slice(ws_id.as_bytes());
+    info.extend_from_slice(&key_epoch.to_be_bytes());
+    self.derive_subkey(&info)
+  }
+
   // ── Typed Entity Encrypt / Decrypt Facades ──────────────────────────────
 
   pub fn encrypt_doc_update(

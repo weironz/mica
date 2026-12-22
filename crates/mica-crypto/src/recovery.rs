@@ -63,7 +63,10 @@ impl RecoveryKdfParams {
     }
   }
 
-  fn derive_wrap_key(&self, code: &RecoveryCode) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+  pub(crate) fn derive_wrap_key(
+    &self,
+    code: &RecoveryCode,
+  ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     if self.alg != "argon2id" {
       return Err(CryptoError::InvalidKdfParams(format!(
         "unsupported KDF algorithm: {}",

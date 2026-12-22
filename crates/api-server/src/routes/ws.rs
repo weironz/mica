@@ -1095,6 +1095,7 @@ pub(crate) fn error_code(error: &ApiError) -> &'static str {
     ApiError::UpgradeRequired(code, _) => code,
     ApiError::NotFound => "not_found",
     ApiError::Conflict(_) => "conflict",
+    ApiError::ConflictCode(code, _) => code,
     ApiError::Unavailable(_) => "service_unavailable",
     ApiError::Database(_) | ApiError::Migration(_) | ApiError::Internal(_) => "internal",
   }

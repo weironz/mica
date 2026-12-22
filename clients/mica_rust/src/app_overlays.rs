@@ -245,7 +245,7 @@ pub(crate) struct AppOverlaysProps {
       String,
     ),
   >,
-  pub on_approve_e2ee_pairing: Rc<dyn Fn(mica_api_types::e2ee::PairingRecord)>,
+  pub e2ee_pairing_actions: crate::e2ee_pairing::PairingApprovalActions,
   pub template_lib: crate::templates::TemplateLibraryState,
   pub popout_windows: crate::popout_windows::PopoutWindowsState,
   pub image_ctx: crate::image_blocks::ImageContext,
@@ -346,10 +346,10 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       p.e2ee_fast_kdf,
       p.on_commit_create_e2ee,
     ))
-    .child(crate::e2ee_views::e2ee_pairing_approval_modal(
+    .child(crate::e2ee_pairing::e2ee_pairing_approval_modal(
       p.e2ee_state.clone(),
       dark_mode,
-      p.on_approve_e2ee_pairing,
+      p.e2ee_pairing_actions,
     ))
     .child(graph_dialog::graph_dialog_modal_with_tag_filter(
       graph_modal_open,

@@ -131,6 +131,7 @@ impl Component for WebBlockHarness {
       recovery_kdf: req.recovery_kdf.clone(),
       encrypted_name_b64: req.encrypted_name_b64.clone(),
       allow_web_unlock: false,
+      epoch_links: vec![],
     };
 
     let state = E2eeAppState::new(E2eeKeyManager::in_memory());
@@ -457,6 +458,8 @@ fn e2ee_rotation_top_banner_and_missing_identity_member_hint() {
           pk_x25519_b64: None,
           pk_mlkem_b64: None,
           wrapped_epoch: None,
+          recipient_key_id_b64: None,
+          approval_tag_b64: None,
         }]);
 
       let rotated_flag = signal(false);
@@ -479,6 +482,7 @@ fn e2ee_rotation_top_banner_and_missing_identity_member_hint() {
         on_refresh_members: Rc::new(|_| {}),
         on_grant_member_wrap: Rc::new(|_, _| {}),
         on_rotate_epoch: on_rotate.clone(),
+        on_confirm_rotation: Rc::new(|_| {}),
       };
       view()
         .size_full()

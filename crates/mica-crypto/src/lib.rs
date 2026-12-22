@@ -10,15 +10,20 @@
 //! - Domain-separated HKDF-SHA256 subkeys per document / metadata / board.
 //! - Argon2id recovery code wrapping (Option A) enabling future recovery-code
 //!   rotation without re-encrypting workspace documents.
-//! - Hybrid post-quantum device pairing (`X25519 + ML-KEM-768`) with 6-digit
-//!   human-verifiable SAS confirmation code.
+//! - Hybrid post-quantum device pairing (`X25519 + ML-KEM-768`) with a 6-digit
+//!   human-verifiable SAS code that both devices commit to before it is known.
+//! - A key chain across epochs, so unlocking the current key also opens content
+//!   written before the last rotation.
 //! - Chunked streaming AEAD for encrypted blobs (`MCEF`) with per-chunk index
 //!   and `is_final` AAD binding preventing reordering or truncation.
 
 pub mod envelope;
+pub mod epoch_link;
 pub mod file_stream;
+pub mod identity_backup;
 pub mod keys;
 pub mod member_keys;
+pub mod member_trust;
 pub mod pairing;
 pub mod recovery;
 
@@ -26,18 +31,25 @@ pub use envelope::{
   ENVELOPE_MAGIC, ENVELOPE_VERSION, MIN_ENVELOPE_BYTES, is_valid_envelope_header,
   peek_envelope_epoch,
 };
+pub use epoch_link::{EPOCH_LINK_LEN, open_epoch_link, seal_epoch_link};
 pub use file_stream::{
   DEFAULT_FILE_CHUNK_SIZE, FILE_MAGIC, FILE_VERSION, FileDek, decrypt_file_bytes,
   encrypt_file_bytes,
 };
+pub use identity_backup::{open_identity_backup, seal_identity_backup};
 pub use keys::{DerivedKey, EncryptedViewMeta, KCV_LEN, WorkspaceMasterKey};
 pub use member_keys::{
   EpochRotationBundle, MemberIdentityKeypair, MemberIdentitySecretBytes, MemberKeyWrap,
   MemberPublicKeyBundle, prepare_epoch_rotation, wrap_wmk_for_member,
 };
+pub use member_trust::{
+  MEMBER_KEY_ID_LEN, member_approval_tag, member_key_id, member_safety_code,
+  verify_member_approval_tag,
+};
 pub use pairing::{
-  MLKEM768_CT_LEN, MLKEM768_PK_LEN, PairingApprovalPayload, PairingPublicBundle, PairingSession,
-  X25519_PK_LEN, approve_pairing, compute_sas_code,
+  MLKEM768_CT_LEN, MLKEM768_PK_LEN, PAIRING_NONCE_LEN, PairedKeys, PairingApprovalPayload,
+  PairingApprover, PairingChallenge, PairingOffer, PairingPublicBundle, PairingSession,
+  X25519_PK_LEN,
 };
 pub use recovery::{
   RecoveryCode, RecoveryKdfParams, unwrap_wmk_with_recovery, wrap_wmk_with_recovery,

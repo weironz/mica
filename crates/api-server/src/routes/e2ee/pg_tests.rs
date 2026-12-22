@@ -558,6 +558,7 @@ async fn e2ee_pg_migration_0044_multi_member_wraps_and_removal_rotation_trigger(
   let rot = prepare_epoch_rotation(
     ws_id,
     2,
+    &wmk1,
     "机密库-Epoch2",
     &RecoveryCode::generate(),
     RecoveryKdfParams::fast_for_test(),
@@ -694,6 +695,8 @@ async fn e2ee_pg_two_account_full_collab_unlock_and_revocation_rotation() {
         pk_mlkem_b64: STANDARD.encode(&kp.public_bundle().pk_mlkem768),
         encrypted_sk_b64: None,
         kdf_params: None,
+        durable: true,
+        replace_key_id_b64: None,
       }),
     )
     .await
@@ -781,6 +784,8 @@ async fn e2ee_pg_two_account_full_collab_unlock_and_revocation_rotation() {
       ephemeral_pk_x25519_b64: STANDARD.encode(&bob_wrap1.ephemeral_pk_x25519),
       ct_kem_b64: STANDARD.encode(&bob_wrap1.ct_mlkem768),
       wrapped_wmk_b64: STANDARD.encode(&bob_wrap1.wrapped_wmk),
+      recipient_key_id_b64: None,
+      approval_tag_b64: None,
     }),
   )
   .await
@@ -847,6 +852,7 @@ async fn e2ee_pg_two_account_full_collab_unlock_and_revocation_rotation() {
   let rot = prepare_epoch_rotation(
     ws_id,
     2,
+    &wmk1,
     "双人加密研发库-轮换后",
     &RecoveryCode::generate(),
     RecoveryKdfParams::fast_for_test(),
@@ -865,11 +871,14 @@ async fn e2ee_pg_two_account_full_collab_unlock_and_revocation_rotation() {
       new_encrypted_name_b64: STANDARD.encode(&rot.new_encrypted_name),
       new_recovery_wrap_b64: STANDARD.encode(&rot.new_recovery_wrap),
       new_recovery_kdf: serde_json::to_value(&rot.new_recovery_kdf).unwrap(),
+      epoch_link_b64: Some(STANDARD.encode(&rot.epoch_link)),
       member_wraps: vec![E2eeMemberWrapPayload {
         user_id: alice,
         ephemeral_pk_x25519_b64: STANDARD.encode(&alice_wrap2.ephemeral_pk_x25519),
         ct_kem_b64: STANDARD.encode(&alice_wrap2.ct_mlkem768),
         wrapped_wmk_b64: STANDARD.encode(&alice_wrap2.wrapped_wmk),
+        recipient_key_id_b64: None,
+        approval_tag_b64: None,
       }],
     }),
   )

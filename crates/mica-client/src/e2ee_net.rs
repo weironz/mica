@@ -4,12 +4,13 @@
 use mica_api_types::{
   View, Workspace,
   e2ee::{
-    ApprovePairingRequest, CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest,
-    E2eeCompactRequest, E2eeCompactResponse, E2eeMemberListResponse, E2eeMemberWrapRecord,
-    E2eeMyWrapsResponse, E2eePushUpdateRequest, E2eePushUpdateResponse, E2eeUserIdentityResponse,
-    E2eeVersionEntry, E2eeVersionListResponse, E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest,
-    PairingListResponse, PairingRecord, RegisterE2eeIdentityRequest, RotateE2eeEpochRequest,
-    RotateE2eeEpochResponse, StartPairingRequest, StartPairingResponse, UpdateE2eeWorkspaceRequest,
+    ApprovePairingRequest, ChallengePairingRequest, CreateE2eeVersionRequest,
+    CreateE2eeWorkspaceRequest, E2eeCompactRequest, E2eeCompactResponse, E2eeMemberListResponse,
+    E2eeMemberWrapRecord, E2eeMyWrapsResponse, E2eePushUpdateRequest, E2eePushUpdateResponse,
+    E2eeUserIdentityResponse, E2eeVersionEntry, E2eeVersionListResponse, E2eeWorkspaceKeyInfo,
+    GrantE2eeMemberWrapRequest, PairingListResponse, PairingRecord, RegisterE2eeIdentityRequest,
+    RevealPairingRequest, RotateE2eeEpochRequest, RotateE2eeEpochResponse, StartPairingRequest,
+    StartPairingResponse, StoreE2eeEpochLinksRequest, UpdateE2eeWorkspaceRequest,
   },
 };
 use serde_json::{Value, json};
@@ -307,6 +308,42 @@ impl CloudConnector {
     serde_json::from_str(&raw).map_err(|e| format!("invalid pairing record json: {e}"))
   }
 
+  /// `POST /api/e2ee/pairings/{pairing_id}/challenge`
+  pub async fn challenge_e2ee_pairing(
+    &self,
+    pairing_id: Uuid,
+    req: &ChallengePairingRequest,
+  ) -> Result<PairingRecord, String> {
+    let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
+    self.post_pairing_step(pairing_id, "challenge", &body).await
+  }
+
+  /// `POST /api/e2ee/pairings/{pairing_id}/reveal`
+  pub async fn reveal_e2ee_pairing(
+    &self,
+    pairing_id: Uuid,
+    req: &RevealPairingRequest,
+  ) -> Result<PairingRecord, String> {
+    let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
+    self.post_pairing_step(pairing_id, "reveal", &body).await
+  }
+
+  async fn post_pairing_step(
+    &self,
+    pairing_id: Uuid,
+    step: &str,
+    body: &Value,
+  ) -> Result<PairingRecord, String> {
+    let raw = self
+      .authed_post_json(
+        &format!("/api/e2ee/pairings/{pairing_id}/{step}"),
+        body,
+        E2EE_API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid {step} pairing json: {e}"))
+  }
+
   /// `POST /api/e2ee/pairings/{pairing_id}/approve`
   pub async fn approve_e2ee_pairing(
     &self,
@@ -314,14 +351,7 @@ impl CloudConnector {
     req: &ApprovePairingRequest,
   ) -> Result<PairingRecord, String> {
     let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
-    let raw = self
-      .authed_post_json(
-        &format!("/api/e2ee/pairings/{pairing_id}/approve"),
-        &body,
-        E2EE_API_TIMEOUT_SECS,
-      )
-      .await?;
-    serde_json::from_str(&raw).map_err(|e| format!("invalid approve pairing json: {e}"))
+    self.post_pairing_step(pairing_id, "approve", &body).await
   }
 
   /// `DELETE /api/e2ee/pairings/{pairing_id}`
@@ -512,6 +542,23 @@ impl CloudConnector {
       )
       .await?;
     serde_json::from_str(&raw).map_err(|e| format!("invalid get_my_e2ee_wraps json: {e}"))
+  }
+
+  /// `POST /api/workspaces/{ws}/e2ee/epoch-links`
+  pub async fn store_e2ee_epoch_links(
+    &self,
+    workspace_id: Uuid,
+    req: &StoreE2eeEpochLinksRequest,
+  ) -> Result<(), String> {
+    let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
+    self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace_id}/e2ee/epoch-links"),
+        &body,
+        E2EE_API_TIMEOUT_SECS,
+      )
+      .await?;
+    Ok(())
   }
 
   /// `POST /api/workspaces/{ws}/e2ee/rotate-epoch`

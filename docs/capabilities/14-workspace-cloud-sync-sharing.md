@@ -33,10 +33,14 @@
 - **`CAP-14-07` API 令牌管理**：在设置页「账户 → API 令牌」支持创建、展示一次性令牌与吊销，供 CLI (`mica-cli`) 与 MCP Server (`mica-mcp`) 访问。
 - **`CAP-14-08` 账号头像与云端账户治理**：支持云端用户上传/更换/移除头像（图片上传走 MIME 校验并自动追加 `?v=` 防浏览器缓存），且在左侧栏底栏、账号菜单卡片、设置账户页、工作区成员列表 4 处统一展示（无头像时自动退回姓名/邮箱首字母）；设置页个人资料编辑、修改密码、退出/注销账户、PAT 令牌管理与云端 AI 配置绑定真实云端 API（切换工作区/账号时按 `origin` 同步刷新状态）。
 - **`CAP-14-09` 可选端到端加密工作区（`e2ee_v1` 一期）**：支持在「+ 新建工作区」时勾选「启用端到端加密」按需进入向导创建端到端加密工作区（`encryption_mode = 'e2ee_v1'`，创建后由 DB 触发器冻结不可变，与普通明文工作区 `none` 完全隔离）：
-  - **纯 Rust 零 C 依赖内核（`crates/mica-crypto`）**：桌面端与 WebAssembly 共享同一份 `XChaCha20-Poly1305` 信封（`MCE1` + 强绑定域隔离 AAD）、`HKDF-SHA256` 派生文档/元数据/白板子密钥、`Argon2id`（64 MiB）恢复码封装（方案 A，支持轮换恢复码而无需重加密文档）、抗量子混合设备配对（`X25519 + ML-KEM-768` + 6 位 SAS 安全码）与分块流式加密附件（`MCEF`）。
+  - **纯 Rust 零 C 依赖内核（`crates/mica-crypto`）**：桌面端与 WebAssembly 共享同一份 `XChaCha20-Poly1305` 信封（`MCE1` + 强绑定域隔离 AAD）、`HKDF-SHA256` 派生文档/元数据/白板子密钥、`Argon2id`（64 MiB）恢复码封装（方案 A，支持轮换恢复码而无需重加密文档）、抗量子混合设备配对（`X25519 + ML-KEM-768` + 先承诺后公开的 6 位安全码）与分块流式加密附件（`MCEF`）。
   - **密文同步与安全 Blob GC**：加密文档走独立 WebSocket `e2ee.*` 密文通道与客户端 CAS 压实状态机（遇到任何解密异常立即熔断压实），服务端只校验 `MCE1` 信封头与 `key_epoch` 永不持密钥；加密附件强制 `application/octet-stream` 且由 `e2ee_document_file_refs` + `e2ee_document_ref_watermarks` 驱动 fail-closed Blob GC，绝不误删并发编辑或命名版本中的加密附件。
   - **Web 解锁策略与桌面本地纯密文落盘**：Web 端密钥严格仅驻留当前页面内存（绝不写入 `localStorage`），且工作区设置提供「允许在浏览器中解锁」开关（关闭后服务端与 Web 端双端拒绝）；桌面端本地 `store.db` 同样只落 `MCE1` 密文，仅在解锁后于内存中解密与执行本地全文检索。
   - **轮换后旧内容可读、离线编辑不丢**：客户端保留已取得的全部历史 `key_epoch` 密钥（选择「记住解锁状态」时一并存入钥匙串）。只持有旧版密钥的设备视为已锁定；打开中的页面缺钥匙时先拉取自己的密钥包裹，取不到则明确提示缺少第几版密钥，绝不跳过该段内容。断线期间的编辑在重连后自动补传。
+  - **轮换不断历史**：每次轮换都存下「用新主密钥封装的上一把主密钥」。恢复码、设备配对、成员包裹三条路径在全新设备上都能读到轮换前的内容；某一级缺失或损坏只影响更早的内容，并提示缺第几版。轮换与更换恢复码都以服务器确认为准：确认前不提示旧恢复码失效，收不到应答时先核对是否已生效，仍不确定则把新码一并交给用户保存。
+  - **设备配对要看到同一个码才能授权**：核验码出现前没有授权按钮；已信任设备每次用户操作只应答一个请求，内容被改动即中止且不自动重试。
+  - **一个账号一个加密身份**：普通登录不会替换已持久保存的身份；桌面端经配对取得同一身份，或凭账号备份码恢复。都没有时可重置，须二次确认。手动锁定或选择「不记住」后，不会被账号身份自动解开。
+  - **把密钥交给别人前先核对安全码**：首次分发，或轮换时发现成员的公钥未经授权或已变化，都会停下来显示安全码，由用户决定一并授权或先不授权。
   - **功能边界强制护栏**：一期单人多端模式下自动停用成员邀请、公开分享、服务端全文检索与云端 AI，并以清晰的中文引导提示用户。
 
 ---
@@ -49,6 +53,9 @@
 
 - **反例 4（「退出登录」只是切到本地）**：桌面端退出后凭据仍在磁盘上，在环境列表点一下就免密回到原账号，服务端会话也没有吊销。退出与切换环境必须是两条路径。
 - **反例 5（加密页面从未真正同步）**：客户端连接文档 WebSocket 时没带 `e2ee=1`，服务端一律答 426；正确拼地址的函数写好了却没有调用者。单元测试直接喂帧给同步引擎，E2E 只看标题（走 REST），都发现不了。加密同步的验收必须从真实 socket 上看到正文密文被确认，并在清空本机后读回正文。
+- **反例 6（轮换后新设备读不到旧内容）**：恢复码、配对和成员包裹都只交付当前密钥，标题和正文却由各代密钥分别加密。验收密钥流程必须用没有任何本机密钥的新设备，读回轮换**之前**写下的正文；在做轮换的那台设备上看永远正常。
+- **反例 7（6 位核验码由公开值算出）**：服务器可以离线更换公钥直到撞出相同的码。短核验码必须先承诺、后公开随机数，并限制每次用户操作只有一次尝试。
+- **反例 8（锁定时打开的页面解锁后仍空白）**：同步会话记下了目标却没有启动引擎，解锁后被当成「已在同步」跳过。判断「不必重开」要看引擎是否存在，不能只看目标相同（回归：`e2ee_page_opened_while_locked_is_not_taken_for_a_running_session`）。
 
 ---
 
@@ -61,7 +68,7 @@
 | `CAP-14-05` 工作区设置与成员邀请 | P1 | 桌面/Web | ✅ | UI 与 `net::tests` + 真实 Chromium `e2e/web_e2e.mjs` `[10/10]` 工作区设置弹窗黑盒实跑通过 |
 | `CAP-14-06` / `07` 公开分享与 API 令牌 | P1 | 桌面/Web | ✅ | `share_dialog::tests` + `net::tests` + 真实 Chromium `e2e/web_e2e.mjs` `[10/10]` `/s/{token}` 开关→200→关闭→404 黑盒实跑通过 |
 | `CAP-14-08` 账号头像与云端账户治理 | P1 | 桌面/Web | ✅ | `user_avatar::tests` + `wave2_settings_tests::regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions` |
-| `CAP-14-09` 可选端到端加密工作区（`e2ee_v1` 一期） | P1 | 桌面/Web | ✅ | `mica-crypto` + `mica-sync::e2ee` + `mica-client::e2ee` + `api-server::routes::e2ee` + `blob_gc` + `app_flows::e2ee_flows` + `e2e/e2ee_workspace.mjs` (`[12]`) |
+| `CAP-14-09` 可选端到端加密工作区（`e2ee_v1` 一期） | P1 | 桌面/Web | ✅ | `mica-crypto` + `mica-sync::e2ee` + `mica-client::e2ee` + `api-server::routes::e2ee` + `blob_gc` + `app_flows::e2ee_flows` + `e2e/e2ee_workspace.mjs` (`[12]`) + `e2e/e2ee_key_continuity.mjs` (`[12b]`) |
 
 ---
 
@@ -92,3 +99,4 @@
 - **2026-12-13（全栈浏览器黑盒 E2E 实跑收口 & E2EE AI 问答零知识硬拦截）**：实跑 `e2e/web_e2e.mjs` 13 项真实 Chromium 场景全绿，将 `CAP-14-05`（工作区设置）与 `CAP-14-06`/`07`（公开分享 `/s/{token}`）由 `🟡` 升级为 `✅`；并在 `e2e/e2ee_workspace.mjs`（`[12]`）与 `app_flows::e2ee_flows` 双重验证 `e2ee_v1` 工作区严禁向云端 AI 发出任何 `/api/ai` 明文请求。
 - **2026-12-13（云端跨页后台属性持久回写 + 公开分享页 `/s/{token}` 升级 + 多人协作通知与动态流）**：① 补齐数据库表格/看板/分屏/独立窗口编辑「非当前打开云端页面」属性时的后台持久化（`e2ee_runtime::persist_background_doc_to_cloud`：明文工作区走 `save_document_markdown`，`e2ee_v1` 加密工作区走新增的 `POST /api/workspaces/{ws}/documents/{doc}/e2ee/updates` 幂等 `MCE1` 密文写入并广播给房间在线协作者）；② 新增迁移 `migrations/0045_folder_shares_and_collab_notifications.sql`（含 `folder_shares` + `trg_no_folder_shares_in_e2ee` 触发器、`workspace_notifications`、`workspace_activities`），公开分享 `/s/{token}` 单页新增右侧吸顶大纲（`aside.mica-toc` + `id="sec-N"` 锚点），新增文件夹公开分享（`GET/POST/DELETE .../views/{vid}/share`、侧栏文件夹右键「公开分享文件夹…」），支持左侧只读目录树（严格子树边界隔离防越权）、卡片↔只读数据库表视图（`?view=db&status=...&tag=...`）及子页右侧大纲，全程在 `SAFE_HTML_CSP` 零内联脚本下运行；③ 新增多人协作通知与动态流（`GET/POST .../notifications`、`GET .../activity`、评论/回复 `@成员` 自动解析与 L3 评论框 `@成员` 补全、侧栏未读红点角标与通知/动态双标签弹窗），并对 `e2ee_v1` 工作区严格禁止明文标题与评论落库；已通过真实 Postgres 16 集成测试（`collab_and_share_pg_tests` + 全量 `mica-api-server` 397/397）、`mica-client` 104/104 与 `mica_rust` 单元测试 + `app_flows` 96/96 验证。
 - **2026-12-22（退出登录、端到端加密同步与后台编辑修复）**：① 桌面端「退出登录」真正吊销会话并清除凭据与内存密钥，与「切换环境」分开（回归：`restore_tests::signing_out_revokes_the_session_while_switching_to_local_keeps_it`）；② 加密文档 WebSocket 补上 `e2ee=1`，同步引擎支持多代密钥、轮换后重新封装未确认编辑、离线编辑补传与压实前追平；③ 服务端加密写入校验写权限与事务内 `key_epoch`；④ 未打开页面的属性与待办编辑改为只发送该项变更（见 `CAP-12-04`）；⑤ `e2e/e2ee_workspace.mjs` 增加正文密文同步与刷新后读回。
+- **2026-12-22（加密工作区密钥：历史可读、可信配对与稳定身份）**：四步一次完成——① 密钥链（迁移 `0046` `e2ee_epoch_links`）；② 配对核验码改为先承诺后公开；③ 账号身份 `durable` 规则、成员安全码与授权标记；④ 账号加密备份码。旧客户端的配对与轮换返回 `client_upgrade_required`。界面联调另修复锁定时打开的页面解锁后空白。设计与已知限制见 [e2ee-key-continuity.md](../features/e2ee-key-continuity.md)。

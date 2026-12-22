@@ -43,6 +43,23 @@ pub struct E2eeWorkspaceKeyInfo {
   pub recovery_kdf: serde_json::Value,
   pub encrypted_name_b64: String,
   pub allow_web_unlock: bool,
+  /// Keys of earlier epochs, each sealed under the next one.
+  #[serde(default)]
+  pub epoch_links: Vec<E2eeEpochLink>,
+}
+
+/// The workspace key of `key_epoch - 1`, sealed under the key of `key_epoch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eeEpochLink {
+  pub key_epoch: i32,
+  pub link_b64: String,
+}
+
+/// Request to store links that are missing on the server
+/// (`POST .../e2ee/epoch-links`), sent by a device that still holds both keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreE2eeEpochLinksRequest {
+  pub links: Vec<E2eeEpochLink>,
 }
 
 /// Request to update E2EE workspace settings (e.g. encrypted rename, web unlock
@@ -59,13 +76,20 @@ pub struct UpdateE2eeWorkspaceRequest {
   pub recovery_kdf: Option<serde_json::Value>,
 }
 
-/// Request sent by a locked device to initiate a hybrid `X25519 + ML-KEM-768`
-/// pairing session (5-minute TTL).
+/// Step 1 of pairing: a locked device publishes its one-time `X25519 +
+/// ML-KEM-768` public keys and a commitment to a nonce it reveals in step 3
+/// (5-minute TTL). See `mica_crypto::pairing` for why the order matters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartPairingRequest {
   pub workspace_id: Uuid,
   pub new_pk_x25519_b64: String,
   pub new_pk_mlkem_b64: String,
+  /// Absent from clients that predate the commitment; the server refuses those.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub commitment_b64: Option<String>,
+  /// The device can keep the account identity and asks to receive it.
+  #[serde(default)]
+  pub wants_identity: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,8 +99,21 @@ pub struct StartPairingResponse {
   pub expires_at: DateTime<Utc>,
 }
 
-/// Pending pairing entry listed on an already-unlocked trusted device so the
-/// user can verify the 6-digit SAS code and click "允许".
+/// Step 2 of pairing: the trusted device's one-time public key and nonce.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengePairingRequest {
+  pub old_pk_x25519_b64: String,
+  pub old_nonce_b64: String,
+}
+
+/// Step 3 of pairing: the locked device reveals the nonce it committed to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevealPairingRequest {
+  pub new_nonce_b64: String,
+}
+
+/// State of one pairing as both devices see it. Fields fill in as the exchange
+/// advances; `status` turns `approved` only after the user confirmed the code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingRecord {
   pub pairing_id: Uuid,
@@ -85,11 +122,21 @@ pub struct PairingRecord {
   pub new_pk_x25519_b64: String,
   pub new_pk_mlkem_b64: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub commitment_b64: Option<String>,
+  #[serde(default)]
+  pub wants_identity: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub old_pk_x25519_b64: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub old_nonce_b64: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub new_nonce_b64: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub ct_kem_b64: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub wrapped_wmk_b64: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub wrapped_identity_b64: Option<String>,
   pub created_at: DateTime<Utc>,
   pub expires_at: DateTime<Utc>,
 }
@@ -99,12 +146,14 @@ pub struct PairingListResponse {
   pub pairings: Vec<PairingRecord>,
 }
 
-/// Approval payload uploaded by a trusted device after verifying the SAS code.
+/// Step 4 of pairing: keys uploaded by the trusted device after the user
+/// confirmed that both devices show the same code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovePairingRequest {
-  pub old_pk_x25519_b64: String,
   pub ct_kem_b64: String,
   pub wrapped_wmk_b64: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub wrapped_identity_b64: Option<String>,
 }
 
 /// Request payload for client-side E2EE snapshot compaction (REST or WS).
@@ -196,6 +245,13 @@ pub struct RegisterE2eeIdentityRequest {
   pub encrypted_sk_b64: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub kdf_params: Option<serde_json::Value>,
+  /// The private key is stored somewhere that outlives this session. Once an
+  /// identity is durable, only an explicit reset replaces it.
+  #[serde(default)]
+  pub durable: bool,
+  /// Explicit reset: fingerprint of the registered key being replaced.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub replace_key_id_b64: Option<String>,
 }
 
 /// Public hybrid identity key bundle returned for a user.
@@ -208,6 +264,8 @@ pub struct E2eeUserIdentityResponse {
   pub encrypted_sk_b64: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub kdf_params: Option<serde_json::Value>,
+  #[serde(default)]
+  pub durable: bool,
   pub updated_at: DateTime<Utc>,
 }
 
@@ -218,6 +276,12 @@ pub struct E2eeMemberWrapPayload {
   pub ephemeral_pk_x25519_b64: String,
   pub ct_kem_b64: String,
   pub wrapped_wmk_b64: String,
+  /// Fingerprint of the public key this wrap is sealed to.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub recipient_key_id_b64: Option<String>,
+  /// Proof, keyed by the workspace key, that a trusted device approved it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub approval_tag_b64: Option<String>,
 }
 
 /// Request to grant a single member's wrapped WMK for the current `key_epoch`.
@@ -227,6 +291,12 @@ pub struct GrantE2eeMemberWrapRequest {
   pub ephemeral_pk_x25519_b64: String,
   pub ct_kem_b64: String,
   pub wrapped_wmk_b64: String,
+  /// Fingerprint of the public key this wrap is sealed to.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub recipient_key_id_b64: Option<String>,
+  /// Proof, keyed by the workspace key, that a trusted device approved it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub approval_tag_b64: Option<String>,
 }
 
 /// Stored per-member key wrap returned to the member (`GET .../e2ee/my-wraps`).
@@ -239,6 +309,12 @@ pub struct E2eeMemberWrapRecord {
   pub ephemeral_pk_x25519_b64: String,
   pub ct_kem_b64: String,
   pub wrapped_wmk_b64: String,
+  /// Fingerprint of the public key this wrap is sealed to.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub recipient_key_id_b64: Option<String>,
+  /// Proof, keyed by the workspace key, that a trusted device approved it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub approval_tag_b64: Option<String>,
   pub created_at: DateTime<Utc>,
 }
 
@@ -248,6 +324,9 @@ pub struct E2eeMyWrapsResponse {
   pub current_epoch: i32,
   pub kcv_b64: String,
   pub wraps: Vec<E2eeMemberWrapRecord>,
+  /// Keys of earlier epochs, each sealed under the next one.
+  #[serde(default)]
+  pub epoch_links: Vec<E2eeEpochLink>,
 }
 
 /// Workspace member row enriched with E2EE public key & current-epoch wrap status.
@@ -262,8 +341,15 @@ pub struct E2eeMemberKeyStatus {
   pub pk_x25519_b64: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub pk_mlkem_b64: Option<String>,
+  /// The current key is sealed to the public key above. False when the member
+  /// has since registered a different key and needs the key again.
   pub has_current_epoch_wrap: bool,
   pub wrapped_epoch: Option<i32>,
+  /// Fingerprint and approval proof stored with the current epoch's wrap.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub recipient_key_id_b64: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub approval_tag_b64: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,6 +373,10 @@ pub struct RotateE2eeEpochRequest {
   pub new_encrypted_name_b64: String,
   pub new_recovery_wrap_b64: String,
   pub new_recovery_kdf: serde_json::Value,
+  /// The outgoing key sealed under the new one. Absent from clients that would
+  /// make earlier content unreadable on new devices; the server refuses those.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub epoch_link_b64: Option<String>,
   /// Fresh `key_epoch + 1` key wraps for remaining members who hold identity keys.
   #[serde(default)]
   pub member_wraps: Vec<E2eeMemberWrapPayload>,

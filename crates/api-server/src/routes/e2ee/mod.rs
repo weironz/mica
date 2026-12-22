@@ -4,40 +4,44 @@
 //! envelopes, and ONLY validates ciphertext framing (`MCE1` header, size bounds,
 //! epoch consistency, and public key lengths).
 
+mod epoch_links;
+#[cfg(test)]
+mod key_continuity_pg_tests;
 pub mod members;
+mod pairings;
 #[cfg(test)]
 mod pg_tests;
 pub mod ws_e2ee;
 #[cfg(test)]
 mod ws_pg_tests;
 
+pub use epoch_links::store_epoch_links;
 pub use members::{
   get_my_wraps, get_user_identity, grant_member_wrap, list_e2ee_members, register_identity,
   rotate_epoch,
+};
+pub use pairings::{
+  approve_pairing, challenge_pairing, consume_pairing, get_pairing, list_pairings, reveal_pairing,
+  start_pairing,
 };
 
 use axum::{
   Json,
   extract::{Path, State},
-  http::{HeaderMap, StatusCode},
+  http::HeaderMap,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use mica_api_types::{
   Workspace,
   e2ee::{
-    ApprovePairingRequest, CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest,
-    E2eeCompactRequest, E2eeCompactResponse, E2eePushUpdateRequest, E2eePushUpdateResponse,
-    E2eeVersionEntry, E2eeVersionListResponse, E2eeWorkspaceKeyInfo, ENCRYPTION_MODE_E2EE_V1,
-    PairingListResponse, PairingRecord, StartPairingRequest, StartPairingResponse,
-    UpdateE2eeWorkspaceRequest,
+    CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest, E2eeCompactRequest, E2eeCompactResponse,
+    E2eePushUpdateRequest, E2eePushUpdateResponse, E2eeVersionEntry, E2eeVersionListResponse,
+    E2eeWorkspaceKeyInfo, ENCRYPTION_MODE_E2EE_V1, UpdateE2eeWorkspaceRequest,
   },
 };
 use mica_app_core::AppState;
-use mica_crypto::{
-  KCV_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN, X25519_PK_LEN, is_valid_envelope_header,
-  peek_envelope_epoch,
-};
+use mica_crypto::{KCV_LEN, is_valid_envelope_header, peek_envelope_epoch};
 use mica_infra::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
@@ -52,8 +56,6 @@ pub(crate) const MAX_E2EE_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_E2EE_UPDATE_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum accepted ciphertext size for workspace name / recovery wrap / version label (16 KiB).
 pub(crate) const MAX_E2EE_META_BYTES: usize = 16 * 1024;
-/// Pairing request time-to-live (5 minutes, per RFC §2.4).
-const PAIRING_TTL_SECONDS: i64 = 300;
 /// Maximum number of file references accepted in a single compact/version call.
 const MAX_REF_FILES_PER_CALL: usize = 4096;
 
@@ -116,6 +118,15 @@ fn decode_exact_len_b64(field: &str, raw: &str, expected: usize) -> ApiResult<Ve
     )));
   }
   Ok(bytes)
+}
+
+/// Refuse a client that would leave data or keys in a state newer clients have to
+/// repair. Older versions sign in and read as before; only this action is closed.
+fn client_upgrade_required(action: &str) -> ApiError {
+  ApiError::UpgradeRequired(
+    "client_upgrade_required",
+    format!("this version of Mica is too old to {action}; please update the app"),
+  )
 }
 
 fn validate_recovery_kdf(kdf: &serde_json::Value) -> ApiResult<()> {
@@ -334,6 +345,7 @@ pub async fn get_key_info(
     recovery_kdf: kdf,
     encrypted_name_b64: STANDARD.encode(encrypted_name),
     allow_web_unlock: row.e2ee_allow_web_unlock,
+    epoch_links: epoch_links::load(&state.db, workspace_id).await?,
   }))
 }
 
@@ -345,37 +357,49 @@ pub async fn update_workspace(
   Json(payload): Json<UpdateE2eeWorkspaceRequest>,
 ) -> ApiResult<Json<E2eeWorkspaceResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let row = ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
+  ensure_e2ee_workspace_owner(&state.db, workspace_id, user_id).await?;
 
   if payload.recovery_wrap_b64.is_some() != payload.recovery_kdf.is_some() {
     return Err(ApiError::BadRequest(
       "recovery_wrap_b64 and recovery_kdf must be updated together".into(),
     ));
   }
-
-  let new_encrypted_name = match payload.encrypted_name_b64.as_deref() {
-    Some(raw) => {
-      let bytes = decode_mce1_b64("encrypted_name_b64", raw, MAX_E2EE_META_BYTES)?;
-      if peek_envelope_epoch(&bytes) != Ok(row.e2ee_key_epoch as u32) {
-        return Err(ApiError::BadRequest(
-          "encrypted_name_b64 key_epoch mismatch".into(),
-        ));
-      }
-      Some(bytes)
-    }
-    None => None,
+  let decode = |field: &str, raw: &Option<String>| {
+    raw
+      .as_deref()
+      .map(|raw| decode_mce1_b64(field, raw, MAX_E2EE_META_BYTES))
+      .transpose()
   };
-
-  let new_wrap = match payload.recovery_wrap_b64.as_deref() {
-    Some(raw) => Some(decode_mce1_b64(
-      "recovery_wrap_b64",
-      raw,
-      MAX_E2EE_META_BYTES,
-    )?),
-    None => None,
-  };
+  let new_encrypted_name = decode("encrypted_name_b64", &payload.encrypted_name_b64)?;
+  let new_wrap = decode("recovery_wrap_b64", &payload.recovery_wrap_b64)?;
   if let Some(kdf) = &payload.recovery_kdf {
     validate_recovery_kdf(kdf)?;
+  }
+
+  // Held until commit: a rotation landing between this check and the write would
+  // otherwise be overwritten with a recovery wrap of the previous key, leaving
+  // the workspace with no working recovery code at all.
+  let mut tx = state.db.begin().await?;
+  let current: i32 = sqlx::query_scalar(
+    "SELECT e2ee_key_epoch FROM workspaces WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+  )
+  .bind(workspace_id)
+  .bind(user_id)
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::Forbidden)?;
+  for (field, envelope) in [
+    ("encrypted_name_b64", &new_encrypted_name),
+    ("recovery_wrap_b64", &new_wrap),
+  ] {
+    if let Some(envelope) = envelope
+      && peek_envelope_epoch(envelope) != Ok(current as u32)
+    {
+      return Err(ApiError::BadRequestCode(
+        "key_epoch_mismatch",
+        format!("{field} was not sealed for workspace epoch {current}"),
+      ));
+    }
   }
 
   sqlx::query(
@@ -394,12 +418,13 @@ pub async fn update_workspace(
   .bind(new_wrap)
   .bind(payload.recovery_kdf)
   .bind(workspace_id)
-  .execute(&state.db)
+  .execute(&mut *tx)
   .await?;
 
-  let workspace = fetch_workspace_for_user(&state.db, workspace_id, user_id)
+  let workspace = fetch_workspace_for_user(&mut *tx, workspace_id, user_id)
     .await?
     .ok_or(ApiError::NotFound)?;
+  tx.commit().await?;
   Ok(Json(E2eeWorkspaceResponse { workspace }))
 }
 
@@ -1032,208 +1057,6 @@ pub async fn put_board(
       ciphertext_b64: STANDARD.encode(ciphertext),
     }),
   }))
-}
-
-// ── Hybrid Device Pairing (`X25519 + ML-KEM-768`) ──────────────────────────
-
-#[derive(FromRow)]
-struct PairingRow {
-  id: Uuid,
-  workspace_id: Uuid,
-  status: String,
-  new_pk_x25519: Vec<u8>,
-  new_pk_mlkem: Vec<u8>,
-  old_pk_x25519: Option<Vec<u8>>,
-  ct_kem: Option<Vec<u8>>,
-  wrapped_wmk: Option<Vec<u8>>,
-  created_at: DateTime<Utc>,
-  expires_at: DateTime<Utc>,
-}
-
-impl From<PairingRow> for PairingRecord {
-  fn from(r: PairingRow) -> Self {
-    let effective_status = if r.status == "pending" && r.expires_at <= Utc::now() {
-      "expired".to_string()
-    } else {
-      r.status
-    };
-    Self {
-      pairing_id: r.id,
-      workspace_id: r.workspace_id,
-      status: effective_status,
-      new_pk_x25519_b64: STANDARD.encode(r.new_pk_x25519),
-      new_pk_mlkem_b64: STANDARD.encode(r.new_pk_mlkem),
-      old_pk_x25519_b64: r.old_pk_x25519.map(|b| STANDARD.encode(b)),
-      ct_kem_b64: r.ct_kem.map(|b| STANDARD.encode(b)),
-      wrapped_wmk_b64: r.wrapped_wmk.map(|b| STANDARD.encode(b)),
-      created_at: r.created_at,
-      expires_at: r.expires_at,
-    }
-  }
-}
-
-/// `POST /api/e2ee/pairings` — Locked device creates a 5-minute pairing session.
-pub async fn start_pairing(
-  State(state): State<AppState>,
-  headers: HeaderMap,
-  Json(payload): Json<StartPairingRequest>,
-) -> ApiResult<Json<StartPairingResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
-  let (ws, _) = ensure_e2ee_workspace_member(&state.db, payload.workspace_id, user_id).await?;
-  if is_web_client_request(&headers) && !ws.e2ee_allow_web_unlock {
-    return Err(ApiError::ForbiddenCode(
-      "e2ee_web_unlock_disabled",
-      "browser unlocking is disabled for this encrypted workspace".into(),
-    ));
-  }
-
-  let new_pk_x25519 = decode_exact_len_b64(
-    "new_pk_x25519_b64",
-    &payload.new_pk_x25519_b64,
-    X25519_PK_LEN,
-  )?;
-  let new_pk_mlkem = decode_exact_len_b64(
-    "new_pk_mlkem_b64",
-    &payload.new_pk_mlkem_b64,
-    MLKEM768_PK_LEN,
-  )?;
-
-  let expires_at = Utc::now() + chrono::Duration::seconds(PAIRING_TTL_SECONDS);
-  let pairing_id: Uuid = sqlx::query_scalar(
-    r#"
-      INSERT INTO e2ee_device_pairings (
-        workspace_id, user_id, new_pk_x25519, new_pk_mlkem, status, expires_at
-      )
-      VALUES ($1, $2, $3, $4, 'pending', $5)
-      RETURNING id
-    "#,
-  )
-  .bind(payload.workspace_id)
-  .bind(user_id)
-  .bind(&new_pk_x25519)
-  .bind(&new_pk_mlkem)
-  .bind(expires_at)
-  .fetch_one(&state.db)
-  .await?;
-
-  Ok(Json(StartPairingResponse {
-    pairing_id,
-    workspace_id: payload.workspace_id,
-    expires_at,
-  }))
-}
-
-/// `GET /api/e2ee/pairings` — Trusted device lists active pending pairings for current user.
-pub async fn list_pairings(
-  State(state): State<AppState>,
-  headers: HeaderMap,
-) -> ApiResult<Json<PairingListResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
-  let rows = sqlx::query_as::<_, PairingRow>(
-    r#"
-      SELECT id, workspace_id, status, new_pk_x25519, new_pk_mlkem,
-             old_pk_x25519, ct_kem, wrapped_wmk, created_at, expires_at
-      FROM e2ee_device_pairings
-      WHERE user_id = $1 AND status = 'pending' AND expires_at > now()
-      ORDER BY created_at DESC
-      LIMIT 20
-    "#,
-  )
-  .bind(user_id)
-  .fetch_all(&state.db)
-  .await?;
-
-  Ok(Json(PairingListResponse {
-    pairings: rows.into_iter().map(Into::into).collect(),
-  }))
-}
-
-/// `GET /api/e2ee/pairings/{pairing_id}` — Locked device polls for approval.
-pub async fn get_pairing(
-  State(state): State<AppState>,
-  headers: HeaderMap,
-  Path(pairing_id): Path<Uuid>,
-) -> ApiResult<Json<PairingRecord>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
-  let row = sqlx::query_as::<_, PairingRow>(
-    r#"
-      SELECT id, workspace_id, status, new_pk_x25519, new_pk_mlkem,
-             old_pk_x25519, ct_kem, wrapped_wmk, created_at, expires_at
-      FROM e2ee_device_pairings
-      WHERE id = $1 AND user_id = $2
-    "#,
-  )
-  .bind(pairing_id)
-  .bind(user_id)
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound)?;
-
-  Ok(Json(row.into()))
-}
-
-/// `POST /api/e2ee/pairings/{pairing_id}/approve` — Trusted device uploads wrapped WMK.
-pub async fn approve_pairing(
-  State(state): State<AppState>,
-  headers: HeaderMap,
-  Path(pairing_id): Path<Uuid>,
-  Json(payload): Json<ApprovePairingRequest>,
-) -> ApiResult<Json<PairingRecord>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
-  let old_pk_x25519 = decode_exact_len_b64(
-    "old_pk_x25519_b64",
-    &payload.old_pk_x25519_b64,
-    X25519_PK_LEN,
-  )?;
-  let ct_kem = decode_exact_len_b64("ct_kem_b64", &payload.ct_kem_b64, MLKEM768_CT_LEN)?;
-  let wrapped_wmk = decode_mce1_b64(
-    "wrapped_wmk_b64",
-    &payload.wrapped_wmk_b64,
-    MAX_E2EE_META_BYTES,
-  )?;
-
-  let row = sqlx::query_as::<_, PairingRow>(
-    r#"
-      UPDATE e2ee_device_pairings
-      SET status = 'approved',
-          old_pk_x25519 = $1,
-          ct_kem = $2,
-          wrapped_wmk = $3
-      WHERE id = $4
-        AND user_id = $5
-        AND status = 'pending'
-        AND expires_at > now()
-      RETURNING id, workspace_id, status, new_pk_x25519, new_pk_mlkem,
-                old_pk_x25519, ct_kem, wrapped_wmk, created_at, expires_at
-    "#,
-  )
-  .bind(&old_pk_x25519)
-  .bind(&ct_kem)
-  .bind(&wrapped_wmk)
-  .bind(pairing_id)
-  .bind(user_id)
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or_else(|| {
-    ApiError::Conflict("pairing session is expired, already approved, or not found".into())
-  })?;
-
-  Ok(Json(row.into()))
-}
-
-/// `DELETE /api/e2ee/pairings/{pairing_id}` — Burn/delete pairing immediately after unwrap.
-pub async fn consume_pairing(
-  State(state): State<AppState>,
-  headers: HeaderMap,
-  Path(pairing_id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
-  sqlx::query("DELETE FROM e2ee_device_pairings WHERE id = $1 AND user_id = $2")
-    .bind(pairing_id)
-    .bind(user_id)
-    .execute(&state.db)
-    .await?;
-  Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

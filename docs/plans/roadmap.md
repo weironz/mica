@@ -8,11 +8,6 @@
 > `[等用户]` 表示仅用户能解锁的发布、策略或实机验证；不是尚未排期。
 > 2026-11-28 复核：安装包的隔离与上一版覆盖升级冒烟（`scripts/smoke-installer.ps1 -UpgradeFrom` / `scripts/release-canary.sh`）已于 2026-11-25 闭环，`mica-board 0.1.0` / `mica-md 0.1.0`（crates.io + npm）已于 2026-11-28 全部公开发布并移入 [roadmap-done.md](roadmap-done.md)；当时仅余 yrs 一项外部依赖。
 
-## 加密工作区密钥
-
-- `[等用户]` 批准[密钥修复方案](../features/e2ee-key-continuity.md)后分步实现。2026-12-22 实测：轮换后新设备解不开旧内容；
-  同一账号的设备互相覆盖加密身份。
-
 ## yrs 输入兜底
 
 - `[需后端]` 等上游修复剩余普通 panic 后，重新验证并启用 `proptest_yrs.rs` 四条 ignored property。

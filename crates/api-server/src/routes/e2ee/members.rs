@@ -1,5 +1,5 @@
 //! Phase 3 multi-member E2EE collaboration routes:
-//! - `PUT /api/e2ee/identity` — register/update caller's hybrid public key bundle
+//! - `PUT /api/e2ee/identity` — register, back up or explicitly reset caller's public key bundle
 //! - `GET /api/e2ee/users/{user_id}/identity` — fetch a user's hybrid public key bundle
 //! - `GET /api/workspaces/{workspace_id}/e2ee/members` — list members + key wrap status
 //! - `POST /api/workspaces/{workspace_id}/e2ee/members/{member_user_id}/wrap` — grant member WMK wrap
@@ -15,17 +15,21 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use mica_api_types::e2ee::{
-  E2eeMemberKeyStatus, E2eeMemberListResponse, E2eeMemberWrapRecord, E2eeMyWrapsResponse,
-  E2eeUserIdentityResponse, ENCRYPTION_MODE_E2EE_V1, GrantE2eeMemberWrapRequest,
-  RegisterE2eeIdentityRequest, RotateE2eeEpochRequest, RotateE2eeEpochResponse,
+  E2eeMemberKeyStatus, E2eeMemberListResponse, E2eeMemberWrapPayload, E2eeMemberWrapRecord,
+  E2eeMyWrapsResponse, E2eeUserIdentityResponse, ENCRYPTION_MODE_E2EE_V1,
+  GrantE2eeMemberWrapRequest, RegisterE2eeIdentityRequest, RotateE2eeEpochRequest,
+  RotateE2eeEpochResponse,
 };
-use mica_crypto::{KCV_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN, X25519_PK_LEN, peek_envelope_epoch};
-use sqlx::FromRow;
+use mica_crypto::{
+  KCV_LEN, MEMBER_KEY_ID_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN, MemberPublicKeyBundle,
+  X25519_PK_LEN, member_key_id, peek_envelope_epoch,
+};
+use sqlx::{FromRow, PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-  MAX_E2EE_META_BYTES, decode_exact_len_b64, decode_mce1_b64, ensure_e2ee_workspace_member,
-  ensure_e2ee_workspace_owner, validate_recovery_kdf,
+  MAX_E2EE_META_BYTES, client_upgrade_required, decode_exact_len_b64, decode_mce1_b64,
+  ensure_e2ee_workspace_member, ensure_e2ee_workspace_owner, epoch_links, validate_recovery_kdf,
 };
 use mica_app_core::AppState;
 use mica_infra::{ApiError, ApiResult};
@@ -39,7 +43,16 @@ struct UserIdentityRow {
   pk_mlkem: Vec<u8>,
   encrypted_sk: Option<Vec<u8>>,
   kdf_params: Option<serde_json::Value>,
+  durable: bool,
   updated_at: DateTime<Utc>,
+}
+
+/// Fingerprint of a stored public key, or `None` unless both halves are there.
+fn key_id_of(pk_x25519: Option<&Vec<u8>>, pk_mlkem: Option<&Vec<u8>>) -> Option<[u8; 32]> {
+  Some(member_key_id(&MemberPublicKeyBundle {
+    pk_x25519: pk_x25519?.clone(),
+    pk_mlkem768: pk_mlkem?.clone(),
+  }))
 }
 
 #[derive(FromRow)]
@@ -51,6 +64,8 @@ struct MemberWrapRow {
   ephemeral_pk_x25519: Vec<u8>,
   ct_kem: Vec<u8>,
   wrapped_wmk: Vec<u8>,
+  recipient_key_id: Option<Vec<u8>>,
+  approval_tag: Option<Vec<u8>>,
   created_at: DateTime<Utc>,
 }
 
@@ -63,10 +78,137 @@ struct MemberKeyStatusRow {
   pk_x25519: Option<Vec<u8>>,
   pk_mlkem: Option<Vec<u8>>,
   wrapped_epoch: Option<i32>,
+  recipient_key_id: Option<Vec<u8>>,
+  approval_tag: Option<Vec<u8>>,
 }
 
-/// `PUT /api/e2ee/identity` — Register or update caller's long-term hybrid
-/// `X25519 + ML-KEM-768` public identity key bundle.
+/// A member wrap whose framing has been checked and which is ready to store.
+struct DecodedMemberWrap {
+  user_id: Uuid,
+  eph_pk: Vec<u8>,
+  ct_kem: Vec<u8>,
+  wrapped_wmk: Vec<u8>,
+  recipient_key_id: Option<Vec<u8>>,
+  approval_tag: Option<Vec<u8>>,
+}
+
+fn decode_member_wrap(
+  wrap: &E2eeMemberWrapPayload,
+  key_epoch: i32,
+) -> ApiResult<DecodedMemberWrap> {
+  let eph_pk = decode_exact_len_b64(
+    "ephemeral_pk_x25519_b64",
+    &wrap.ephemeral_pk_x25519_b64,
+    X25519_PK_LEN,
+  )?;
+  let ct_kem = decode_exact_len_b64("ct_kem_b64", &wrap.ct_kem_b64, MLKEM768_CT_LEN)?;
+  let wrapped_wmk = decode_mce1_b64(
+    "wrapped_wmk_b64",
+    &wrap.wrapped_wmk_b64,
+    MAX_E2EE_META_BYTES,
+  )?;
+  if peek_envelope_epoch(&wrapped_wmk) != Ok(key_epoch as u32) {
+    return Err(ApiError::BadRequest(format!(
+      "wrapped_wmk_b64 must have key_epoch = {key_epoch}"
+    )));
+  }
+  let optional = |field: &str, raw: &Option<String>| {
+    raw
+      .as_deref()
+      .map(|raw| decode_exact_len_b64(field, raw, MEMBER_KEY_ID_LEN))
+      .transpose()
+  };
+  Ok(DecodedMemberWrap {
+    user_id: wrap.user_id,
+    eph_pk,
+    ct_kem,
+    wrapped_wmk,
+    recipient_key_id: optional("recipient_key_id_b64", &wrap.recipient_key_id_b64)?,
+    approval_tag: optional("approval_tag_b64", &wrap.approval_tag_b64)?,
+  })
+}
+
+/// Store a wrap, provided it is sealed to the key the member has registered NOW.
+///
+/// The granting device chose the key from a list it fetched earlier; if the
+/// member's identity changed since, the wrap would be unreadable to them while
+/// looking granted.
+async fn store_member_wrap(
+  tx: &mut Transaction<'_, Postgres>,
+  workspace_id: Uuid,
+  key_epoch: i32,
+  granter_id: Uuid,
+  wrap: &DecodedMemberWrap,
+) -> ApiResult<MemberWrapRow> {
+  if let Some(claimed) = &wrap.recipient_key_id {
+    let registered = fetch_identity(&mut **tx, wrap.user_id).await?;
+    let current = registered.and_then(|row| key_id_of(Some(&row.pk_x25519), Some(&row.pk_mlkem)));
+    if current.as_ref().map(<[u8; 32]>::as_slice) != Some(claimed.as_slice()) {
+      return Err(ApiError::ConflictCode(
+        "identity_changed",
+        "the member registered a different identity key; refresh and check it again".into(),
+      ));
+    }
+  }
+  Ok(
+    sqlx::query_as::<_, MemberWrapRow>(
+      r#"
+        INSERT INTO e2ee_member_key_wraps (
+          workspace_id, user_id, key_epoch, granter_user_id,
+          ephemeral_pk_x25519, ct_kem, wrapped_wmk, recipient_key_id, approval_tag
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (workspace_id, user_id, key_epoch) DO UPDATE SET
+          granter_user_id     = EXCLUDED.granter_user_id,
+          ephemeral_pk_x25519 = EXCLUDED.ephemeral_pk_x25519,
+          ct_kem              = EXCLUDED.ct_kem,
+          wrapped_wmk         = EXCLUDED.wrapped_wmk,
+          recipient_key_id    = EXCLUDED.recipient_key_id,
+          approval_tag        = EXCLUDED.approval_tag,
+          created_at          = now()
+        RETURNING *
+      "#,
+    )
+    .bind(workspace_id)
+    .bind(wrap.user_id)
+    .bind(key_epoch)
+    .bind(granter_id)
+    .bind(&wrap.eph_pk)
+    .bind(&wrap.ct_kem)
+    .bind(&wrap.wrapped_wmk)
+    .bind(&wrap.recipient_key_id)
+    .bind(&wrap.approval_tag)
+    .fetch_one(&mut **tx)
+    .await?,
+  )
+}
+
+async fn fetch_identity(
+  db: impl PgExecutor<'_>,
+  user_id: Uuid,
+) -> ApiResult<Option<UserIdentityRow>> {
+  Ok(
+    sqlx::query_as::<_, UserIdentityRow>("SELECT * FROM user_e2ee_identities WHERE user_id = $1")
+      .bind(user_id)
+      .fetch_optional(db)
+      .await?,
+  )
+}
+
+/// `PUT /api/e2ee/identity` — Register, back up or explicitly reset the caller's
+/// long-term hybrid `X25519 + ML-KEM-768` identity.
+///
+/// Workspace keys are sealed to the registered key, so replacing it locks the
+/// device holding the old one out of every later rotation. An identity whose
+/// private key is stored durably is therefore only replaced on explicit request:
+///
+/// | registered            | request                                | result               |
+/// |-----------------------|----------------------------------------|----------------------|
+/// | none                  | any                                    | stored               |
+/// | same key              | any                                    | kept, may turn durable / gain a backup |
+/// | other key, transient  | any                                    | replaced             |
+/// | other key, durable    | plain                                  | 409 `identity_exists` |
+/// | other key, durable    | `replace_key_id_b64` = registered key  | replaced             |
 pub async fn register_identity(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -75,29 +217,71 @@ pub async fn register_identity(
   let user_id = existing_user_id_from_headers(&state, &headers).await?;
   let pk_x25519 = decode_exact_len_b64("pk_x25519_b64", &payload.pk_x25519_b64, X25519_PK_LEN)?;
   let pk_mlkem = decode_exact_len_b64("pk_mlkem_b64", &payload.pk_mlkem_b64, MLKEM768_PK_LEN)?;
-  let encrypted_sk = match payload.encrypted_sk_b64.as_deref() {
-    Some(b64) => Some(decode_mce1_b64(
-      "encrypted_sk_b64",
-      b64,
-      MAX_E2EE_META_BYTES,
-    )?),
-    None => None,
-  };
+  if payload.encrypted_sk_b64.is_some() != payload.kdf_params.is_some() {
+    return Err(ApiError::BadRequest(
+      "encrypted_sk_b64 and kdf_params must be sent together".into(),
+    ));
+  }
+  let encrypted_sk = payload
+    .encrypted_sk_b64
+    .as_deref()
+    .map(|b64| decode_mce1_b64("encrypted_sk_b64", b64, MAX_E2EE_META_BYTES))
+    .transpose()?;
   if let Some(ref kdf) = payload.kdf_params {
     validate_recovery_kdf(kdf)?;
   }
+  let replaces = payload
+    .replace_key_id_b64
+    .as_deref()
+    .map(|raw| decode_exact_len_b64("replace_key_id_b64", raw, MEMBER_KEY_ID_LEN))
+    .transpose()?;
 
+  let mut tx = state.db.begin().await?;
+  // Claim the row first so that two devices registering at once are serialized
+  // even when no row exists yet.
+  sqlx::query(
+    r#"
+      INSERT INTO user_e2ee_identities (user_id, pk_x25519, pk_mlkem)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (user_id) DO NOTHING
+    "#,
+  )
+  .bind(user_id)
+  .bind(&pk_x25519)
+  .bind(&pk_mlkem)
+  .execute(&mut *tx)
+  .await?;
+  let registered = sqlx::query_as::<_, UserIdentityRow>(
+    "SELECT * FROM user_e2ee_identities WHERE user_id = $1 FOR UPDATE",
+  )
+  .bind(user_id)
+  .fetch_one(&mut *tx)
+  .await?;
+
+  let same_key = registered.pk_x25519 == pk_x25519 && registered.pk_mlkem == pk_mlkem;
+  if !same_key && registered.durable {
+    let registered_id = key_id_of(Some(&registered.pk_x25519), Some(&registered.pk_mlkem));
+    if replaces.as_deref() != registered_id.as_ref().map(<[u8; 32]>::as_slice) {
+      return Err(ApiError::ConflictCode(
+        "identity_exists",
+        "this account already has an identity kept on another device".into(),
+      ));
+    }
+  }
+
+  // With the same key an absent backup means "unchanged"; with another key the
+  // stored backup belongs to the identity being replaced and must go.
   let row = sqlx::query_as::<_, UserIdentityRow>(
     r#"
-      INSERT INTO user_e2ee_identities (user_id, pk_x25519, pk_mlkem, encrypted_sk, kdf_params, updated_at)
-      VALUES ($1, $2, $3, $4, $5, now())
-      ON CONFLICT (user_id) DO UPDATE SET
-        pk_x25519    = EXCLUDED.pk_x25519,
-        pk_mlkem     = EXCLUDED.pk_mlkem,
-        encrypted_sk = EXCLUDED.encrypted_sk,
-        kdf_params   = EXCLUDED.kdf_params,
+      UPDATE user_e2ee_identities SET
+        pk_x25519    = $2,
+        pk_mlkem     = $3,
+        encrypted_sk = CASE WHEN $7 THEN COALESCE($4, encrypted_sk) ELSE $4 END,
+        kdf_params   = CASE WHEN $7 THEN COALESCE($5, kdf_params) ELSE $5 END,
+        durable      = $6 OR ($7 AND durable),
         updated_at   = now()
-      RETURNING user_id, pk_x25519, pk_mlkem, encrypted_sk, kdf_params, updated_at
+      WHERE user_id = $1
+      RETURNING *
     "#,
   )
   .bind(user_id)
@@ -105,8 +289,11 @@ pub async fn register_identity(
   .bind(&pk_mlkem)
   .bind(&encrypted_sk)
   .bind(&payload.kdf_params)
-  .fetch_one(&state.db)
+  .bind(payload.durable || encrypted_sk.is_some())
+  .bind(same_key)
+  .fetch_one(&mut *tx)
   .await?;
+  tx.commit().await?;
 
   Ok(Json(identity_row_to_dto(row, true)))
 }
@@ -119,17 +306,9 @@ pub async fn get_user_identity(
   Path(target_user_id): Path<Uuid>,
 ) -> ApiResult<Json<E2eeUserIdentityResponse>> {
   let caller_id = existing_user_id_from_headers(&state, &headers).await?;
-  let row = sqlx::query_as::<_, UserIdentityRow>(
-    r#"
-      SELECT user_id, pk_x25519, pk_mlkem, encrypted_sk, kdf_params, updated_at
-      FROM user_e2ee_identities
-      WHERE user_id = $1
-    "#,
-  )
-  .bind(target_user_id)
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound)?;
+  let row = fetch_identity(&state.db, target_user_id)
+    .await?
+    .ok_or(ApiError::NotFound)?;
 
   Ok(Json(identity_row_to_dto(row, caller_id == target_user_id)))
 }
@@ -147,6 +326,7 @@ fn identity_row_to_dto(
       .flatten()
       .map(|b| STANDARD.encode(b)),
     kdf_params: include_secret_backup.then_some(row.kdf_params).flatten(),
+    durable: row.durable,
     updated_at: row.updated_at,
   }
 }
@@ -179,8 +359,13 @@ pub async fn list_e2ee_members(
           SELECT max(w.key_epoch)
           FROM e2ee_member_key_wraps w
           WHERE w.workspace_id = wm.workspace_id AND w.user_id = wm.user_id
-        ) AS wrapped_epoch
+        ) AS wrapped_epoch,
+        cur.recipient_key_id,
+        cur.approval_tag
       FROM workspace_members wm
+      LEFT JOIN e2ee_member_key_wraps cur
+        ON cur.workspace_id = wm.workspace_id AND cur.user_id = wm.user_id
+          AND cur.key_epoch = $2
       INNER JOIN users u ON u.id = wm.user_id
       LEFT JOIN user_e2ee_identities idn ON idn.user_id = wm.user_id
       WHERE wm.workspace_id = $1 AND u.deleted_at IS NULL
@@ -188,14 +373,18 @@ pub async fn list_e2ee_members(
     "#,
   )
   .bind(workspace_id)
+  .bind(ws.e2ee_key_epoch)
   .fetch_all(&state.db)
   .await?;
 
   let members = rows
     .into_iter()
     .map(|r| {
-      let has_identity_key = r.pk_x25519.is_some() && r.pk_mlkem.is_some();
-      let has_current_epoch_wrap = r.wrapped_epoch == Some(ws.e2ee_key_epoch);
+      let registered = key_id_of(r.pk_x25519.as_ref(), r.pk_mlkem.as_ref());
+      let has_identity_key = registered.is_some();
+      // A wrap sealed to a key the member no longer uses is not access.
+      let has_current_epoch_wrap = registered.is_some()
+        && r.recipient_key_id.as_deref() == registered.as_ref().map(<[u8; 32]>::as_slice);
       E2eeMemberKeyStatus {
         user_id: r.user_id,
         email: r.email,
@@ -206,6 +395,8 @@ pub async fn list_e2ee_members(
         pk_mlkem_b64: r.pk_mlkem.map(|b| STANDARD.encode(b)),
         has_current_epoch_wrap,
         wrapped_epoch: r.wrapped_epoch,
+        recipient_key_id_b64: r.recipient_key_id.map(|b| STANDARD.encode(b)),
+        approval_tag_b64: r.approval_tag.map(|b| STANDARD.encode(b)),
       }
     })
     .collect();
@@ -220,6 +411,8 @@ pub async fn list_e2ee_members(
 
 /// `POST /api/workspaces/{workspace_id}/e2ee/members/{member_user_id}/wrap` —
 /// Owner/admin uploads a wrapped WMK for an existing member at current `key_epoch`.
+/// Any member may do so for themselves: they already hold the key, and storing it
+/// under their own identity is what lets their next device unlock.
 pub async fn grant_member_wrap(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -228,7 +421,7 @@ pub async fn grant_member_wrap(
 ) -> ApiResult<Json<E2eeMemberWrapRecord>> {
   let actor_id = existing_user_id_from_headers(&state, &headers).await?;
   let (ws, actor_role) = ensure_e2ee_workspace_member(&state.db, workspace_id, actor_id).await?;
-  if actor_role != "owner" && actor_role != "admin" {
+  if actor_id != member_user_id && actor_role != "owner" && actor_role != "admin" {
     return Err(ApiError::Forbidden);
   }
   if workspace_role(&state.db, workspace_id, member_user_id)
@@ -243,52 +436,22 @@ pub async fn grant_member_wrap(
       payload.key_epoch, ws.e2ee_key_epoch
     )));
   }
-
-  let eph_pk = decode_exact_len_b64(
-    "ephemeral_pk_x25519_b64",
-    &payload.ephemeral_pk_x25519_b64,
-    X25519_PK_LEN,
+  let key_epoch = payload.key_epoch;
+  let wrap = decode_member_wrap(
+    &E2eeMemberWrapPayload {
+      user_id: member_user_id,
+      ephemeral_pk_x25519_b64: payload.ephemeral_pk_x25519_b64,
+      ct_kem_b64: payload.ct_kem_b64,
+      wrapped_wmk_b64: payload.wrapped_wmk_b64,
+      recipient_key_id_b64: payload.recipient_key_id_b64,
+      approval_tag_b64: payload.approval_tag_b64,
+    },
+    key_epoch,
   )?;
-  let ct_kem = decode_exact_len_b64("ct_kem_b64", &payload.ct_kem_b64, MLKEM768_CT_LEN)?;
-  let wrapped_wmk = decode_mce1_b64(
-    "wrapped_wmk_b64",
-    &payload.wrapped_wmk_b64,
-    MAX_E2EE_META_BYTES,
-  )?;
-  if peek_envelope_epoch(&wrapped_wmk) != Ok(payload.key_epoch as u32) {
-    return Err(ApiError::BadRequest(
-      "wrapped_wmk_b64 key_epoch mismatch".into(),
-    ));
-  }
 
-  let row = sqlx::query_as::<_, MemberWrapRow>(
-    r#"
-      INSERT INTO e2ee_member_key_wraps (
-        workspace_id, user_id, key_epoch, granter_user_id,
-        ephemeral_pk_x25519, ct_kem, wrapped_wmk
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (workspace_id, user_id, key_epoch) DO UPDATE SET
-        granter_user_id     = EXCLUDED.granter_user_id,
-        ephemeral_pk_x25519 = EXCLUDED.ephemeral_pk_x25519,
-        ct_kem              = EXCLUDED.ct_kem,
-        wrapped_wmk         = EXCLUDED.wrapped_wmk,
-        created_at          = now()
-      RETURNING
-        workspace_id, user_id, key_epoch, granter_user_id,
-        ephemeral_pk_x25519, ct_kem, wrapped_wmk, created_at
-    "#,
-  )
-  .bind(workspace_id)
-  .bind(member_user_id)
-  .bind(payload.key_epoch)
-  .bind(actor_id)
-  .bind(&eph_pk)
-  .bind(&ct_kem)
-  .bind(&wrapped_wmk)
-  .fetch_one(&state.db)
-  .await?;
-
+  let mut tx = state.db.begin().await?;
+  let row = store_member_wrap(&mut tx, workspace_id, key_epoch, actor_id, &wrap).await?;
+  tx.commit().await?;
   Ok(Json(wrap_row_to_dto(row)))
 }
 
@@ -312,10 +475,7 @@ pub async fn get_my_wraps(
     .ok_or_else(|| ApiError::Internal("missing e2ee_kcv".into()))?;
   let rows = sqlx::query_as::<_, MemberWrapRow>(
     r#"
-      SELECT
-        workspace_id, user_id, key_epoch, granter_user_id,
-        ephemeral_pk_x25519, ct_kem, wrapped_wmk, created_at
-      FROM e2ee_member_key_wraps
+      SELECT * FROM e2ee_member_key_wraps
       WHERE workspace_id = $1 AND user_id = $2
       ORDER BY key_epoch ASC
     "#,
@@ -330,6 +490,7 @@ pub async fn get_my_wraps(
     current_epoch: ws.e2ee_key_epoch,
     kcv_b64: STANDARD.encode(kcv),
     wraps: rows.into_iter().map(wrap_row_to_dto).collect(),
+    epoch_links: epoch_links::load(&state.db, workspace_id).await?,
   }))
 }
 
@@ -342,6 +503,8 @@ fn wrap_row_to_dto(row: MemberWrapRow) -> E2eeMemberWrapRecord {
     ephemeral_pk_x25519_b64: STANDARD.encode(row.ephemeral_pk_x25519),
     ct_kem_b64: STANDARD.encode(row.ct_kem),
     wrapped_wmk_b64: STANDARD.encode(row.wrapped_wmk),
+    recipient_key_id_b64: row.recipient_key_id.map(|b| STANDARD.encode(b)),
+    approval_tag_b64: row.approval_tag.map(|b| STANDARD.encode(b)),
     created_at: row.created_at,
   }
 }
@@ -350,6 +513,7 @@ fn wrap_row_to_dto(row: MemberWrapRow) -> E2eeMemberWrapRecord {
 /// increments `workspaces.e2ee_key_epoch` by `+1`, optionally revokes
 /// `revoke_user_id` (removing their membership and deleting all their wraps),
 /// updates `e2ee_kcv` / `encrypted_name` / `e2ee_recovery_wrap` / `e2ee_recovery_kdf`,
+/// links the outgoing key to the new one so earlier content stays readable,
 /// inserts new `key_epoch + 1` wraps for remaining members, and clears
 /// `e2ee_rotation_required`.
 pub async fn rotate_epoch(
@@ -399,43 +563,21 @@ pub async fn rotate_epoch(
   }
   validate_recovery_kdf(&payload.new_recovery_kdf)?;
 
-  struct DecodedMemberWrap {
-    user_id: Uuid,
-    eph_pk: Vec<u8>,
-    ct_kem: Vec<u8>,
-    wrapped_wmk: Vec<u8>,
-  }
+  let epoch_link = payload
+    .epoch_link_b64
+    .as_deref()
+    .ok_or_else(|| client_upgrade_required("rotate this workspace's key"))?;
+  let epoch_link = epoch_links::decode(new_epoch, epoch_link)?;
 
   // Validate all incoming member wraps before acquiring the DB row lock.
-  let mut decoded_wraps: Vec<DecodedMemberWrap> = Vec::with_capacity(payload.member_wraps.len());
-  for w in &payload.member_wraps {
-    if Some(w.user_id) == payload.revoke_user_id {
+  let mut decoded_wraps = Vec::with_capacity(payload.member_wraps.len());
+  for wrap in &payload.member_wraps {
+    if Some(wrap.user_id) == payload.revoke_user_id {
       return Err(ApiError::BadRequest(
         "revoked member must not receive a new epoch key wrap".into(),
       ));
     }
-    let eph_pk = decode_exact_len_b64(
-      "member_wraps.ephemeral_pk_x25519_b64",
-      &w.ephemeral_pk_x25519_b64,
-      X25519_PK_LEN,
-    )?;
-    let ct_kem = decode_exact_len_b64("member_wraps.ct_kem_b64", &w.ct_kem_b64, MLKEM768_CT_LEN)?;
-    let wrapped_wmk = decode_mce1_b64(
-      "member_wraps.wrapped_wmk_b64",
-      &w.wrapped_wmk_b64,
-      MAX_E2EE_META_BYTES,
-    )?;
-    if peek_envelope_epoch(&wrapped_wmk) != Ok(new_epoch as u32) {
-      return Err(ApiError::BadRequest(format!(
-        "member_wraps.wrapped_wmk_b64 must have key_epoch = {new_epoch}"
-      )));
-    }
-    decoded_wraps.push(DecodedMemberWrap {
-      user_id: w.user_id,
-      eph_pk,
-      ct_kem,
-      wrapped_wmk,
-    });
+    decoded_wraps.push(decode_member_wrap(wrap, new_epoch)?);
   }
 
   let mut tx = state.db.begin().await?;
@@ -505,51 +647,24 @@ pub async fn rotate_epoch(
   .execute(&mut *tx)
   .await?;
 
-  let mut wrapped_members = 0usize;
-  for DecodedMemberWrap {
-    user_id: uid,
-    eph_pk,
-    ct_kem,
-    wrapped_wmk,
-  } in decoded_wraps
-  {
+  epoch_links::store(&mut tx, workspace_id, new_epoch, &epoch_link, true).await?;
+
+  let wrapped_members = decoded_wraps.len();
+  for wrap in &decoded_wraps {
     let is_member: Option<i32> = sqlx::query_scalar(
       "SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2",
     )
     .bind(workspace_id)
-    .bind(uid)
+    .bind(wrap.user_id)
     .fetch_optional(&mut *tx)
     .await?;
     if is_member.is_none() {
       return Err(ApiError::BadRequest(format!(
-        "user {uid} is not a member of workspace {workspace_id}"
+        "user {} is not a member of workspace {workspace_id}",
+        wrap.user_id
       )));
     }
-    sqlx::query(
-      r#"
-        INSERT INTO e2ee_member_key_wraps (
-          workspace_id, user_id, key_epoch, granter_user_id,
-          ephemeral_pk_x25519, ct_kem, wrapped_wmk
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        ON CONFLICT (workspace_id, user_id, key_epoch) DO UPDATE SET
-          granter_user_id     = EXCLUDED.granter_user_id,
-          ephemeral_pk_x25519 = EXCLUDED.ephemeral_pk_x25519,
-          ct_kem              = EXCLUDED.ct_kem,
-          wrapped_wmk         = EXCLUDED.wrapped_wmk,
-          created_at          = now()
-      "#,
-    )
-    .bind(workspace_id)
-    .bind(uid)
-    .bind(new_epoch)
-    .bind(actor_id)
-    .bind(&eph_pk)
-    .bind(&ct_kem)
-    .bind(&wrapped_wmk)
-    .execute(&mut *tx)
-    .await?;
-    wrapped_members += 1;
+    store_member_wrap(&mut tx, workspace_id, new_epoch, actor_id, wrap).await?;
   }
 
   tx.commit().await?;

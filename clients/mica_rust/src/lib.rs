@@ -43,6 +43,9 @@ mod comments;
 pub mod database_view;
 pub mod doc_sync_session;
 pub mod doc_thumb_view;
+pub mod e2ee_identity_views;
+pub mod e2ee_pairing;
+pub mod e2ee_rotation;
 mod e2ee_runtime;
 pub mod e2ee_views;
 pub mod editor_bridge;
@@ -3560,7 +3563,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       e2ee_state,
       e2ee_fast_kdf,
       on_commit_create_e2ee: e2ee_callbacks.on_commit_create,
-      on_approve_e2ee_pairing: e2ee_callbacks.on_approve_pairing,
+      e2ee_pairing_actions: e2ee_callbacks.pairing_actions,
       template_lib,
       popout_windows,
       image_ctx,

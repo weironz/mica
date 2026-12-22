@@ -39,6 +39,10 @@ pub enum ApiError {
   #[error("conflict: {0}")]
   Conflict(String),
 
+  /// A 409 the client has to tell apart from other conflicts.
+  #[error("conflict: {1}")]
+  ConflictCode(&'static str, String),
+
   #[error("service unavailable: {0}")]
   Unavailable(String),
 
@@ -118,6 +122,7 @@ impl IntoResponse for ApiError {
       Self::UpgradeRequired(code, _) => (StatusCode::UPGRADE_REQUIRED, *code),
       Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
       Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+      Self::ConflictCode(code, _) => (StatusCode::CONFLICT, *code),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable"),
       Self::Database(e) if is_parent_guard(e) => (StatusCode::CONFLICT, "conflict"),
       Self::Database(e) if is_database_unavailable(e) => {

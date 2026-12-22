@@ -80,10 +80,12 @@ pub struct CloudBootstrapPayload {
   pub initial_doc: Option<(Uuid, String)>,
 }
 
+mod e2ee_account;
 mod refresh_gate;
 mod view_ops;
 mod workspace_ops;
 
+pub(crate) use e2ee_account::{E2eeTask, TaskError};
 #[cfg(test)]
 use refresh_gate::ACCESS_ONLY_SESSION_EXPIRED;
 pub(crate) use refresh_gate::{
@@ -641,176 +643,6 @@ impl CloudSessionHandles {
     }
   }
 
-  /// Phase 3: Automatically register this user's hybrid `X25519 + ML-KEM-768`
-  /// public identity key (`PUT /api/e2ee/identity`) and attempt zero-touch
-  /// member-wrap unlock (`GET /api/workspaces/{ws}/e2ee/my-wraps`) for every
-  /// locked `e2ee_v1` workspace so invited collaborators never need the owner's
-  /// recovery code.
-  pub(crate) fn ensure_e2ee_identity_and_auto_unlock(
-    &self,
-    cache_origin: String,
-    account_id_str: String,
-    locked_e2ee_ws_ids: Vec<(Uuid, String)>,
-  ) {
-    let Ok(user_id) = Uuid::parse_str(account_id_str.trim()) else {
-      return;
-    };
-    let Ok((identity_kp, reg_req)) = self
-      .e2ee_state
-      .key_manager
-      .ensure_member_identity(&cache_origin, user_id)
-    else {
-      return;
-    };
-    let mut conn = self.cloud_connector.borrow().clone();
-    let claim = conn.claims().capture();
-    let shared_conn = self.cloud_connector.clone();
-    let h = self.clone();
-    self.app_owner.run(move || {
-      spawn(async move {
-        let _ = with_auto_refresh(&mut conn, move |c| {
-          let r = reg_req.clone();
-          async move { c.register_e2ee_identity(&r).await }
-        })
-        .await;
-        if !shared_conn.borrow().claims().is_current(&claim) {
-          return;
-        }
-        let is_web = h.e2ee_state.is_web_client.get_untracked();
-        let persist = !is_web && h.e2ee_state.remember_on_device.get_untracked();
-        for (ws_id, enc_name_b64) in locked_e2ee_ws_ids {
-          if !h.e2ee_state.is_workspace_locked(&cache_origin, ws_id) {
-            continue;
-          }
-          if is_web
-            && h
-              .e2ee_state
-              .workspace_meta(ws_id)
-              .is_some_and(|m| !m.allow_web_unlock)
-          {
-            continue;
-          }
-          let wraps_res = with_auto_refresh(&mut conn, move |c| async move {
-            c.get_my_e2ee_wraps(ws_id).await
-          })
-          .await;
-          if !shared_conn.borrow().claims().is_current(&claim) {
-            return;
-          }
-          if let Ok((wraps, _)) = wraps_res
-            && !wraps.wraps.is_empty()
-            && h
-              .e2ee_state
-              .key_manager
-              .unlock_with_member_wraps(&cache_origin, user_id, &identity_kp, &wraps, persist)
-              .is_ok()
-          {
-            h.e2ee_state.bump_rev();
-            let dec_name = if !enc_name_b64.is_empty() {
-              h.e2ee_state
-                .key_manager
-                .decrypt_workspace_name(&cache_origin, ws_id, &enc_name_b64)
-                .unwrap_or_else(|_| "加密工作区".to_string())
-            } else {
-              "加密工作区".to_string()
-            };
-            h.workspaces.update(|list| {
-              if let Some(entry) = list.iter_mut().find(|e| e.id == ws_id) {
-                entry.name = dec_name.clone();
-              }
-            });
-            if h.active_origin.get_untracked() == cache_origin
-              && h.active_workspace_id.get_untracked() == ws_id
-            {
-              h.refresh_after_e2ee_unlock(cache_origin.clone(), ws_id, dec_name);
-            }
-          }
-        }
-        // Proactively refresh member status & `e2ee_rotation_required` for the active
-        // unlocked `e2ee_v1` workspace so the top rotation warning banner appears immediately.
-        let cur_ws = h.active_workspace_id.get_untracked();
-        if h.active_origin.get_untracked() == cache_origin
-          && h.e2ee_state.is_workspace_encrypted(cur_ws)
-          && !h.e2ee_state.is_workspace_locked(&cache_origin, cur_ws)
-          && let Ok((resp, _)) = with_auto_refresh(&mut conn, move |c| async move {
-            c.list_e2ee_members(cur_ws).await
-          })
-          .await
-          && shared_conn.borrow().claims().is_current(&claim)
-          && h.active_workspace_id.get_untracked() == cur_ws
-        {
-          h.e2ee_state.e2ee_members.set(resp.members);
-          h.e2ee_state
-            .e2ee_rotation_required
-            .set(resp.rotation_required);
-        }
-      });
-    });
-  }
-
-  /// The open encrypted page needs the key of `epoch`: fetch the wraps granted to
-  /// this account (they cover every epoch) and hand the page what they contain.
-  pub(crate) fn fetch_missing_e2ee_key(&self, cache_origin: String, ws_id: Uuid, epoch: u32) {
-    let Ok(user_id) = Uuid::parse_str(self.account_id.get_untracked().trim()) else {
-      return;
-    };
-    let Ok((identity, _)) = self
-      .e2ee_state
-      .key_manager
-      .ensure_member_identity(&cache_origin, user_id)
-    else {
-      return;
-    };
-    let meta = self.e2ee_state.workspace_meta(ws_id);
-    let is_web = self.e2ee_state.is_web_client.get_untracked();
-    let may_unlock = !is_web || meta.as_ref().is_none_or(|m| m.allow_web_unlock);
-    let persist = self.e2ee_state.should_persist_key();
-    let mut conn = self.cloud_connector.borrow().clone();
-    let claim = conn.claims().capture();
-    let shared_conn = self.cloud_connector.clone();
-    let h = self.clone();
-    self.spawn_on_app(async move {
-      if may_unlock {
-        let wraps = with_auto_refresh(&mut conn, move |c| async move {
-          c.get_my_e2ee_wraps(ws_id).await
-        })
-        .await;
-        if !shared_conn.borrow().claims().is_current(&claim) {
-          return;
-        }
-        if let Ok((wraps, _)) = wraps {
-          let _ = h.e2ee_state.key_manager.unlock_with_member_wraps(
-            &cache_origin,
-            user_id,
-            &identity,
-            &wraps,
-            persist,
-          );
-        }
-      }
-      let km = &h.e2ee_state.key_manager;
-      if km.get_key_for_epoch(&cache_origin, ws_id, epoch).is_some() {
-        h.e2ee_state.bump_rev();
-        h.doc_sync.install_e2ee_keys(&cache_origin, ws_id);
-        return;
-      }
-      let held = km.get_key(&cache_origin, ws_id).map_or(0, |(held, _)| held);
-      if epoch > held {
-        // Rotated elsewhere and not (yet) granted to this account: record the new
-        // epoch so the unlock screen appears.
-        if let Some(mut meta) = meta {
-          meta.key_epoch = meta.key_epoch.max(epoch as i32);
-          h.e2ee_state.register_encrypted_workspace(meta);
-        }
-      }
-      h.doc_sync.report_missing_e2ee_key(
-        &cache_origin,
-        ws_id,
-        &format!("缺少第 {epoch} 版工作区密钥，部分加密内容暂时无法解密或上传"),
-      );
-    });
-  }
-
   /// Re-hydrate decrypted sidebar views and reopen the active workspace after a
   /// locked `e2ee_v1` workspace unlocks via recovery code or hybrid pairing.
   pub(crate) fn refresh_after_e2ee_unlock(&self, origin: String, ws_id: Uuid, ws_name: String) {
@@ -1067,7 +899,7 @@ impl CloudSessionHandles {
       .replace_origin_workspaces(&cache_origin, &ws_pairs);
 
     let mut ws_entries: Vec<WorkspaceEntry> = Vec::with_capacity(payload.workspaces.len());
-    let mut locked_e2ee_ws: Vec<(Uuid, String)> = Vec::new();
+    let mut encrypted_ws: Vec<Uuid> = Vec::new();
     for w in &payload.workspaces {
       let mut display_name = w.name.clone();
       if w.is_encrypted() {
@@ -1091,9 +923,8 @@ impl CloudSessionHandles {
               .decrypt_workspace_name(&cache_origin, w.id, &enc_name)
         {
           display_name = dec;
-        } else if self.e2ee_state.is_workspace_locked(&cache_origin, w.id) {
-          locked_e2ee_ws.push((w.id, enc_name));
         }
+        encrypted_ws.push(w.id);
       }
       ws_entries.push(WorkspaceEntry {
         id: w.id,
@@ -1106,11 +937,7 @@ impl CloudSessionHandles {
     cache_workspace_writers(&self.vault, &cache_origin, &ws_entries);
     let ws_count = ws_entries.len();
     self.workspaces.set(ws_entries.clone());
-    self.ensure_e2ee_identity_and_auto_unlock(
-      cache_origin.clone(),
-      self.account_id.get_untracked(),
-      locked_e2ee_ws,
-    );
+    self.sync_e2ee_account(cache_origin.clone(), encrypted_ws);
 
     if let Some(ws_id) = payload.active_workspace_id {
       let ws_name = ws_entries
@@ -1513,6 +1340,7 @@ impl CloudSessionHandles {
   /// Stop everything bound to the current cloud session.
   fn leave_cloud_session(&self) {
     self.active_auth_epoch.set(None);
+    self.e2ee_state.reset_account(None);
     clear_cloud_markdown_cache();
     self.doc_sync.close();
     self.views_watcher.stop();

@@ -11,6 +11,7 @@
 
 ## 0.15.x（发布交付与质量加固）
 
+- 🔑 **加密工作区密钥：历史可读、可信配对与稳定身份**（2026-12-22 完成，待发布，含迁移 `0046`）：轮换后新设备凭新恢复码、配对或成员包裹都能读旧内容；配对核验码改为先承诺后公开；同一账号的设备不再互相覆盖加密身份；可用账号备份码在全新设备上恢复。为什么这么做、哪些方案没有采用，见 [e2ee-key-continuity.md](../features/e2ee-key-continuity.md)。
 - 🔐 **一期可选端到端加密工作区（`e2ee_v1`）全栈纯 Rust 落地**（2026-12-12 随 `v0.15.12` 发布，`f0a7d1cf..e9ddd554`）：新增纯 Rust 零 C 依赖密码学内核 `crates/mica-crypto`（`XChaCha20-Poly1305` `MCE1` 域隔离 AAD 信封、`HKDF-SHA256`、`Argon2id` 方案 A 恢复码封装、抗量子 `X25519 + ML-KEM-768` 混合配对与 6 位 SAS 安全码、`MCEF` 分块流式附件）、迁移 `0043_e2ee_workspaces.sql`（不可变加密模式与明文/分享/邀请/多成员 DB 触发器）、服务端 `/api/workspaces/e2ee` / `/api/e2ee/pairings` / WS `e2ee.*` 密文通道与原子 CAS 压实、fail-closed E2EE Blob GC、L2 `E2eeSyncEngine` / `E2eeKeyManager` / `E2eeVaultBridge` 纯密文本地存储与内存解密搜索，以及 L3 创建向导、锁定门禁、Web 禁解锁策略与设备配对授权 UI；全量单元、无头 UI E2E 与 PostgreSQL 16 真库回归全部通过。
 - ✨ **NSH v0.9.0 升级、丝滑拖拽动效、总览多维排序与图片灯箱操作栏**（2026-12-11~12 随 `v0.15.12` 发布，`fc3f7b97..cbf0c07e`）：升级 NSH 至 `v0.9.0` 并实现侧栏弹簧占位/落入动效、拟物文件夹卡片与二维网格弹簧拖拽、页面实时缩略图与文件夹封面预览、可点击返回上级目录的编辑器面包屑、总览卡片 `⋯` 菜单、多列列表视图与不破坏持久化手动顺序的多维度排序、图片放大灯箱底部快捷操作栏（下载/复制/删除），以及移动端紧凑返回按钮与长按触屏拖拽全量适配。
 - ✅ **`mica-md`（crates.io + npm）与 `mica-board`（crates.io）公开发布**（2026-11-28 实测闭环）：按 [SDK 发布手册](../ops/sdk-release.md) 完成 `bash scripts/sdk-check.sh`、`cargo package`、tag `mica-md-v0.1.0` 与全双端公开发布：`crates.io` 已上线 [`mica-board 0.1.0`](https://crates.io/crates/mica-board) 与 [`mica-md 0.1.0`](https://crates.io/crates/mica-md)，`npm` 已上线 [`mica-md@0.1.0`](https://www.npmjs.com/package/mica-md)（`dist-tags.latest: 0.1.0`，含 `web` + `node` wasm 产物，554.1 kB）。

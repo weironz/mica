@@ -43,7 +43,8 @@ pub use doc_preview::{
   extract_doc_thumb_preview,
 };
 pub use e2ee::{
-  E2eeClientError, E2eeKeyManager, E2eeVaultBridge, KeyPersistence, MemoryKeyPersistence,
+  E2eeClientError, E2eeKeyManager, E2eeVaultBridge, IdentityPlan, KeyPersistence,
+  MemoryKeyPersistence, RotationRecipients,
 };
 pub use mica_plugin_protocol as plugins;
 pub use net::{

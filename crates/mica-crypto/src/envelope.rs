@@ -166,6 +166,31 @@ pub fn aad_recovery_wrap(ws_id: Uuid, key_epoch: u32) -> Vec<u8> {
   b.finish()
 }
 
+/// AAD for the link that seals epoch `key_epoch - 1`'s key under `key_epoch`'s.
+pub fn aad_epoch_link(ws_id: Uuid, key_epoch: u32) -> Vec<u8> {
+  let mut b = AadBuilder::new("epoch_link");
+  b.push_uuid(ws_id)
+    .push_u32(key_epoch.saturating_sub(1))
+    .push_u32(key_epoch);
+  b.finish()
+}
+
+/// AAD for a member identity sealed with the account backup code.
+pub fn aad_identity_backup(user_id: Uuid, public: &crate::MemberPublicKeyBundle) -> Vec<u8> {
+  let mut b = AadBuilder::new("identity_backup");
+  b.push_uuid(user_id)
+    .push_bytes(&public.pk_x25519)
+    .push_bytes(&public.pk_mlkem768);
+  b.finish()
+}
+
+/// AAD for the account identity handed over during device pairing.
+pub fn aad_pairing_identity(pairing_id: Uuid, ws_id: Uuid) -> Vec<u8> {
+  let mut b = AadBuilder::new("pairing_identity");
+  b.push_uuid(pairing_id).push_uuid(ws_id);
+  b.finish()
+}
+
 pub fn aad_pairing_wrap(pairing_id: Uuid, ws_id: Uuid, key_epoch: u32) -> Vec<u8> {
   let mut b = AadBuilder::new("pairing_wrap");
   b.push_uuid(pairing_id).push_uuid(ws_id).push_u32(key_epoch);

@@ -210,16 +210,7 @@ impl CloudSessionHandles {
       && !ws_id.is_nil()
       && self.e2ee_state.is_workspace_locked(&origin, ws_id)
     {
-      let enc_name = self
-        .e2ee_state
-        .workspace_meta(ws_id)
-        .map(|m| m.encrypted_name_b64)
-        .unwrap_or_default();
-      self.ensure_e2ee_identity_and_auto_unlock(
-        origin.clone(),
-        self.account_id.get_untracked(),
-        vec![(ws_id, enc_name)],
-      );
+      self.sync_e2ee_account(origin.clone(), vec![ws_id]);
     }
 
     if let Some(page) = opening_page {

@@ -8,8 +8,6 @@
 //! - [`e2ee_locked_gate_pane`]: Main-pane unlock gate shown for locked `e2ee_v1`
 //!   workspaces (Recovery Code tab + Hybrid X25519+ML-KEM-768 Device Pairing
 //!   tab + browser unlock policy block banner).
-//! - [`e2ee_pairing_approval_modal`]: Trusted-device SAS verification & approval
-//!   dialog.
 //! - [`e2ee_workspace_settings_section`]: Workspace Settings E2EE controls
 //!   (badge, browser unlock policy toggle, recovery code rotation, lock now,
 //!   pairing approvals, and Phase 1 feature boundary notice).
@@ -23,7 +21,7 @@ use mica_api_types::e2ee::{
   PairingRecord,
 };
 use mica_client::E2eeKeyManager;
-use mica_crypto::{MemberPublicKeyBundle, PairingSession, RecoveryKdfParams, WorkspaceMasterKey};
+use mica_crypto::{PairingApprover, RecoveryKdfParams, WorkspaceMasterKey};
 use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
@@ -33,7 +31,14 @@ use nsh_core::{
 };
 use uuid::Uuid;
 
-use crate::{mica_icons, mica_theme::palette};
+use crate::{
+  cloud_sync::TaskError,
+  e2ee_identity_views::{IdentityActionsSlot, IdentityStatus, identity_card},
+  e2ee_pairing::PairingApprovalActions,
+  e2ee_rotation::{RotationReview, grant_review_card, rotation_review_card},
+  mica_icons,
+  mica_theme::palette,
+};
 
 /// Cached E2EE metadata for a workspace known to the L3 shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +54,8 @@ pub struct E2eeWorkspaceUiMeta {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingPairingItem {
   pub record: PairingRecord,
-  pub sas_code: String,
+  /// Set once the new device has answered and both sides can show a code.
+  pub sas_code: Option<String>,
 }
 
 /// Shared slot holding the root-installed pending-pairings refresh callback.
@@ -89,16 +95,21 @@ pub struct E2eeAppState {
   pub remember_on_device: Signal<bool>,
   pub active_pairing_id: Signal<Option<Uuid>>,
   pub active_pairing_sas: Signal<Option<String>>,
-  pub active_pairing_session: Rc<RefCell<Option<PairingSession>>>,
 
   // Trusted-device pairing approval modal
   pub approval_modal_open: Signal<bool>,
   pub pending_approvals: Signal<Vec<PendingPairingItem>>,
   pub approval_status: Signal<String>,
+  /// The one request being checked right now, and once its code is known the
+  /// approver that can seal the keys for it.
+  pub checking_pairing: Signal<Option<Uuid>>,
+  pub verified_approver: Rc<RefCell<Option<(Uuid, PairingApprover)>>>,
   pub on_refresh_pairings: RefreshPairingsSlot,
 
   // Workspace Settings E2EE feedback & offline recovery verification
   pub rotated_recovery_code: Signal<Option<String>>,
+  /// The code above may or may not have taken effect: the server's answer was lost.
+  pub rotated_recovery_unconfirmed: Signal<bool>,
   pub settings_feedback: Signal<Option<(String, bool)>>,
   pub verify_code_input: Signal<String>,
   pub verify_feedback: Signal<Option<(String, bool)>>,
@@ -107,6 +118,22 @@ pub struct E2eeAppState {
   pub e2ee_members: Signal<Vec<E2eeMemberKeyStatus>>,
   pub e2ee_rotation_required: Signal<bool>,
   pub member_action_busy: Signal<bool>,
+  /// Member whose safety code is being compared before the first grant.
+  pub grant_review: Signal<Option<E2eeMemberKeyStatus>>,
+  /// A rotation waiting for a person to check changed member keys.
+  pub rotation_review: Signal<Option<RotationReview>>,
+
+  // The account's long-term identity on this device
+  pub account_user_id: Signal<Option<Uuid>>,
+  pub identity_status: Signal<IdentityStatus>,
+  /// What others compare before trusting this account's key.
+  pub identity_safety_code: Signal<Option<String>>,
+  pub identity_busy: Signal<bool>,
+  pub identity_backup_code: Signal<Option<String>>,
+  pub identity_code_input: Signal<String>,
+  pub identity_feedback: Signal<Option<(String, bool)>>,
+  pub identity_reset_armed: Signal<bool>,
+  pub identity_actions: IdentityActionsSlot,
 }
 
 impl E2eeAppState {
@@ -133,18 +160,77 @@ impl E2eeAppState {
       remember_on_device: signal(!cfg!(target_arch = "wasm32")),
       active_pairing_id: signal(None),
       active_pairing_sas: signal(None),
-      active_pairing_session: Rc::new(RefCell::new(None)),
       approval_modal_open: signal(false),
       pending_approvals: signal(Vec::new()),
       approval_status: signal(String::new()),
+      checking_pairing: signal(None),
+      verified_approver: Rc::new(RefCell::new(None)),
       on_refresh_pairings: Rc::new(RefCell::new(None)),
       rotated_recovery_code: signal(None),
+      rotated_recovery_unconfirmed: signal(false),
       settings_feedback: signal(None),
       verify_code_input: signal(String::new()),
       verify_feedback: signal(None),
       e2ee_members: signal(Vec::new()),
       e2ee_rotation_required: signal(false),
       member_action_busy: signal(false),
+      grant_review: signal(None),
+      rotation_review: signal(None),
+      account_user_id: signal(None),
+      identity_status: signal(IdentityStatus::Unknown),
+      identity_safety_code: signal(None),
+      identity_busy: signal(false),
+      identity_backup_code: signal(None),
+      identity_code_input: signal(String::new()),
+      identity_feedback: signal(None),
+      identity_reset_armed: signal(false),
+      identity_actions: Rc::new(RefCell::new(None)),
+    }
+  }
+
+  /// Forget everything shown on behalf of one account.
+  pub(crate) fn reset_account(&self, user_id: Option<Uuid>) {
+    self.account_user_id.set(user_id);
+    self.identity_status.set(IdentityStatus::Unknown);
+    self.identity_safety_code.set(None);
+    self.identity_busy.set(false);
+    self.identity_backup_code.set(None);
+    self.identity_code_input.set(String::new());
+    self.identity_feedback.set(None);
+    self.identity_reset_armed.set(false);
+    self.active_pairing_id.set(None);
+    self.active_pairing_sas.set(None);
+    self.pending_approvals.set(Vec::new());
+    self.approval_status.set(String::new());
+    self.checking_pairing.set(None);
+    *self.verified_approver.borrow_mut() = None;
+    self.rotated_recovery_code.set(None);
+    self.rotated_recovery_unconfirmed.set(false);
+    self.e2ee_members.set(Vec::new());
+    self.member_action_busy.set(false);
+    self.grant_review.set(None);
+    self.rotation_review.set(None);
+  }
+
+  /// Update what is known about a workspace from fresh key info.
+  pub(crate) fn remember_key_info(&self, key_info: &E2eeWorkspaceKeyInfo) {
+    self.register_encrypted_workspace(E2eeWorkspaceUiMeta {
+      workspace_id: key_info.workspace_id,
+      key_epoch: key_info.key_epoch,
+      allow_web_unlock: key_info.allow_web_unlock,
+      encrypted_name_b64: key_info.encrypted_name_b64.clone(),
+      key_info: Some(key_info.clone()),
+    });
+  }
+
+  /// The server is at `epoch`: with only an older key the workspace is locked.
+  pub(crate) fn note_current_epoch(&self, ws_id: Uuid, epoch: i32) {
+    if let Some(mut meta) = self.workspace_meta(ws_id)
+      && meta.key_epoch < epoch
+    {
+      meta.key_epoch = epoch;
+      meta.key_info = None;
+      self.register_encrypted_workspace(meta);
     }
   }
 
@@ -262,7 +348,6 @@ impl E2eeAppState {
     self.unlock_error.set(String::new());
     self.active_pairing_id.set(None);
     self.active_pairing_sas.set(None);
-    *self.active_pairing_session.borrow_mut() = None;
     self.bump_rev();
   }
 
@@ -853,6 +938,8 @@ pub fn e2ee_locked_gate_pane(
       let tab = state.unlock_tab.get();
       let err = state.unlock_error.get();
       let sas = state.active_pairing_sas.get();
+      let waiting = state.active_pairing_id.get().is_some();
+      let st_cancel = state.clone();
       let st_tab0 = state.clone();
       let st_tab1 = state.clone();
       let st_in = state.clone();
@@ -1025,7 +1112,7 @@ pub fn e2ee_locked_gate_pane(
               view()
                 .gap(px(8.0))
                 .child(
-                  text("请在已解锁设备打开「工作区设置 → 设备配对授权」，核对下方 6 位安全码并点击「允许授权」：")
+                  text("请确认已解锁设备上显示的是同一组 6 位安全码，一致才点「允许授权」：")
                     .text_size(px(12.0))
                     .text_color(p.text_muted),
                 )
@@ -1073,6 +1160,21 @@ pub fn e2ee_locked_gate_pane(
                     .text_size(px(11.5))
                     .text_color(p.text_muted),
                 )
+            } else if waiting {
+              view()
+                .test_id("e2ee-pairing-waiting")
+                .gap(px(8.0))
+                .child(
+                  text("已发起配对。请在已解锁的设备上打开「工作区设置 → 设备配对授权」；那台设备应答后，两端会显示同一组 6 位安全码。")
+                    .text_size(px(12.0))
+                    .text_color(p.text_muted),
+                )
+                .child(
+                  button()
+                    .test_id("e2ee-cancel-pairing-btn")
+                    .on_press(move || st_cancel.active_pairing_id.set(None))
+                    .child(text("取消").text_size(px(12.0)).text_color(p.accent)),
+                )
             } else {
               view().child(
                 button()
@@ -1085,7 +1187,7 @@ pub fn e2ee_locked_gate_pane(
                   .bg(p.accent)
                   .on_press(move || on_pair(workspace_id))
                   .child(
-                    text("发起设备配对（生成 6 位安全码）")
+                    text("发起设备配对")
                       .text_size(px(13.0))
                       .font_weight(FontWeight::MEDIUM)
                       .text_color(p.on_primary),
@@ -1104,178 +1206,25 @@ pub fn e2ee_locked_gate_pane(
         );
       }
 
-      card
+      view()
+        .items_center()
+        .gap(px(14.0))
+        .child(card)
+        .children(
+          state
+            .identity_status
+            .get()
+            .needs_attention_when_locked(is_web)
+            .then(|| {
+              view()
+                .w(px(440.0))
+                .max_w(relative(0.94))
+                .child(identity_card(state.clone(), dark_mode))
+            }),
+        )
           })),
       ),
     )
-}
-
-// ============================================================================
-// 3. Trusted-Device Pairing Approval Modal
-// ============================================================================
-
-/// Modal shown on an already-unlocked device to verify a new device's 6-digit
-/// SAS code and approve key transfer.
-pub fn e2ee_pairing_approval_modal(
-  state: E2eeAppState,
-  dark_mode: Signal<bool>,
-  on_approve: Rc<dyn Fn(PairingRecord)>,
-) -> impl IntoElement {
-  when(
-    {
-      let s = state.clone();
-      move || s.approval_modal_open.get()
-    },
-    {
-      let state = state.clone();
-      let on_approve = on_approve.clone();
-      move || {
-        let st_bg = state.clone();
-        let st_close = state.clone();
-        let st_body = state.clone();
-        let approve_cb = on_approve.clone();
-
-        view()
-          .test_id("e2ee-pairing-approval-modal")
-          .absolute()
-          .inset_0()
-          .z_index(72)
-          .items_center()
-          .justify_center()
-          .bg(move || palette(dark_mode.get()).backdrop)
-          .child(
-            button()
-              .absolute()
-              .inset_0()
-              .on_press(move || st_bg.approval_modal_open.set(false)),
-          )
-          .child(
-            view()
-              .w(px(420.0))
-              .max_w(relative(0.92))
-              .p(px(20.0))
-              .rounded(px(12.0))
-              .border_1()
-              .border_color(move || palette(dark_mode.get()).border_normal)
-              .bg(move || palette(dark_mode.get()).surface_overlay)
-              .gap(px(12.0))
-              .z_index(73)
-              .child(
-                view()
-                  .flex_row()
-                  .items_center()
-                  .justify_between()
-                  .child(
-                    text("设备配对授权")
-                      .text_size(px(15.5))
-                      .font_weight(FontWeight::SEMIBOLD)
-                      .text_color(move || palette(dark_mode.get()).text_primary),
-                  )
-                  .child(
-                    view()
-                      .flex_row()
-                      .items_center()
-                      .gap_2()
-                      .child({
-                        let st_ref = st_close.clone();
-                        button()
-                          .test_id("e2ee-approval-refresh-btn")
-                          .px_2()
-                          .h(px(26.0))
-                          .items_center()
-                          .justify_center()
-                          .rounded(px(6.0))
-                          .border_1()
-                          .border_color(move || palette(dark_mode.get()).border_subtle)
-                          .on_press(move || {
-                            if let Some(cb) = st_ref.on_refresh_pairings.borrow().clone() {
-                              cb();
-                            }
-                          })
-                          .child(
-                            text("刷新")
-                              .text_size(px(11.5))
-                              .text_color(move || palette(dark_mode.get()).text_muted),
-                          )
-                      })
-                      .child(
-                        button()
-                          .test_id("e2ee-approval-close")
-                          .w(px(26.0))
-                          .h(px(26.0))
-                          .items_center()
-                          .justify_center()
-                          .rounded(px(6.0))
-                          .on_press(move || st_close.approval_modal_open.set(false))
-                          .child(dynamic(move || {
-                            mica_icons::close_sm(palette(dark_mode.get()).text_faint_hex)
-                          })),
-                      ),
-                  ),
-              )
-              .child(dynamic(move || {
-                let p = palette(dark_mode.get());
-                let items = st_body.pending_approvals.get();
-                let status = st_body.approval_status.get();
-                let mut col = view().w_full().gap(px(10.0));
-                if items.is_empty() {
-                  col = col.child(
-                    text("当前没有待授权的设备配对请求。")
-                      .text_size(px(13.0))
-                      .text_color(p.text_muted),
-                  );
-                } else {
-                  for item in items {
-                    let rec = item.record.clone();
-                    let cb = approve_cb.clone();
-                    col = col.child(
-                      view()
-                        .w_full()
-                        .p(px(12.0))
-                        .rounded(px(8.0))
-                        .bg(p.surface_sunken)
-                        .gap(px(8.0))
-                        .child(
-                          text("请核对新设备屏幕上的 6 位安全码：")
-                            .text_size(px(12.0))
-                            .text_color(p.text_muted),
-                        )
-                        .child(
-                          text(item.sas_code.clone())
-                            .test_id("e2ee-approve-sas-code")
-                            .text_size(px(22.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(p.accent),
-                        )
-                        .child(
-                          button()
-                            .test_id("e2ee-approve-confirm")
-                            .w_full()
-                            .h(px(32.0))
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.0))
-                            .bg(p.accent)
-                            .on_press(move || cb(rec.clone()))
-                            .child(
-                              text("核对一致，允许授权")
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.on_primary),
-                            ),
-                        ),
-                    );
-                  }
-                }
-                if !status.is_empty() {
-                  col = col.child(text(status).text_size(px(12.0)).text_color(p.accent));
-                }
-                col
-              })),
-          )
-      }
-    },
-  )
 }
 
 // ============================================================================
@@ -1298,6 +1247,9 @@ pub struct E2eeSettingsHooks {
   pub on_refresh_members: Rc<dyn Fn(Uuid)>,
   pub on_grant_member_wrap: Rc<dyn Fn(Uuid, E2eeMemberKeyStatus)>,
   pub on_rotate_epoch: Rc<dyn Fn(Uuid, Option<Uuid>)>,
+  /// Go on with [`E2eeAppState::rotation_review`], with (`true`) or without the
+  /// members under review.
+  pub on_confirm_rotation: Rc<dyn Fn(bool)>,
 }
 
 /// Embedded inside Workspace Settings when the active workspace is `e2ee_v1`.
@@ -1316,6 +1268,7 @@ pub fn e2ee_workspace_settings_section(
     let is_remembered = hooks.state.is_workspace_remembered(&orig, ws_id);
     let backend_lbl = hooks.state.persistence_backend_label();
     let rotated = hooks.state.rotated_recovery_code.get();
+    let rotated_unconfirmed = hooks.state.rotated_recovery_unconfirmed.get();
     let feedback = hooks.state.settings_feedback.get();
     let verify_fb = hooks.state.verify_feedback.get();
 
@@ -1327,7 +1280,6 @@ pub fn e2ee_workspace_settings_section(
     let on_lock = hooks.on_lock_now.clone();
     let on_pair = hooks.on_open_pairings.clone();
     let on_ref_m = hooks.on_refresh_members.clone();
-    let on_grant_m = hooks.on_grant_member_wrap.clone();
     let on_rot_ep = hooks.on_rotate_epoch.clone();
     let on_rot_ep_manual = hooks.on_rotate_epoch.clone();
     let cur_epoch = meta.as_ref().map(|m| m.key_epoch).unwrap_or(1);
@@ -1587,9 +1539,13 @@ pub fn e2ee_workspace_settings_section(
           .bg(p.surface_sunken)
           .gap(px(6.0))
           .child(
-            text("新恢复码（请立即保存，旧恢复码已失效）：")
-              .text_size(px(12.0))
-              .text_color(p.text_muted),
+            text(if rotated_unconfirmed {
+              "没能确认服务器是否已采用这个新恢复码。请把新旧两个都保存好，联网后用「校验」确认哪个有效："
+            } else {
+              "新恢复码（请立即保存，旧恢复码已失效）："
+            })
+            .text_size(px(12.0))
+            .text_color(if rotated_unconfirmed { p.danger } else { p.text_muted }),
           )
           .child(
             text(code)
@@ -1740,7 +1696,12 @@ pub fn e2ee_workspace_settings_section(
       }
       for (idx, m) in members_list.iter().enumerate() {
         let m_grant = m.clone();
-        let grant_cb = on_grant_m.clone();
+        let st_grant = hooks.state.clone();
+        let safety_code = hooks.state.key_manager.member_safety_code(
+          &orig,
+          hooks.state.account_user_id.get(),
+          m,
+        );
         let rot_cb = on_rot_ep.clone();
         let target_uid = m.user_id;
         let is_owner_row = m.role == "owner";
@@ -1779,7 +1740,13 @@ pub fn e2ee_workspace_settings_section(
                   } else {
                     p.text_muted
                   }),
-              ),
+              )
+              .children(safety_code.map(|code| {
+                text(format!("安全码 {code}"))
+                  .test_id(&format!("e2ee-member-safety-code-{idx}"))
+                  .text_size(px(11.0))
+                  .text_color(p.text_faint)
+              })),
           );
         let mut acts = view().flex_row().items_center().gap(px(4.0));
         if !m.has_identity_key {
@@ -1826,7 +1793,7 @@ pub fn e2ee_workspace_settings_section(
               .justify_center()
               .rounded(px(5.0))
               .bg(p.accent)
-              .on_press(move || grant_cb(ws_id, m_grant.clone()))
+              .on_press(move || st_grant.grant_review.set(Some(m_grant.clone())))
               .child(text("分发密钥").text_size(px(11.0)).text_color(p.on_primary)),
           );
         }
@@ -1850,6 +1817,9 @@ pub fn e2ee_workspace_settings_section(
       }
     }
 
+    member_card = member_card
+      .children(grant_review_card(&hooks, &orig, ws_id, p))
+      .children(rotation_review_card(&hooks, &orig, ws_id, p));
     member_card = member_card.child(
       button()
         .test_id("e2ee-rotate-epoch-btn")
@@ -1874,6 +1844,9 @@ pub fn e2ee_workspace_settings_section(
         ),
     );
     col = col.child(member_card);
+    if crate::cloud_sync::is_cloud_origin(&orig) {
+      col = col.child(identity_card(hooks.state.clone(), dark_mode));
+    }
 
     col
   }))
@@ -2044,7 +2017,7 @@ pub struct E2eeAppCallbacks {
   pub on_commit_create: Rc<dyn Fn(CreateE2eeWorkspaceRequest, WorkspaceMasterKey, String)>,
   pub on_unlock_recovery: Rc<dyn Fn(Uuid, String)>,
   pub on_start_pairing: Rc<dyn Fn(Uuid)>,
-  pub on_approve_pairing: Rc<dyn Fn(PairingRecord)>,
+  pub pairing_actions: PairingApprovalActions,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2080,62 +2053,15 @@ pub(crate) fn build_e2ee_app_callbacks(
     e2ee.remember_on_device.set(false);
   }
 
-  let on_refresh_pairings: Rc<dyn Fn()> = {
-    let e2 = e2ee.clone();
-    let cs = cloud_session.clone();
-    Rc::new(move || {
-      let orig = active_origin.get_untracked();
-      if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
-        return;
-      }
-      let mut conn = cs.cloud_connector.borrow().clone();
-      let e2_a = e2.clone();
-      let orig_a = orig.clone();
-      e2.approval_status
-        .set("正在拉取待授权配对请求…".to_string());
-      app_owner.run(move || {
-        spawn(async move {
-          let res = crate::cloud_sync::with_auto_refresh(&mut conn, |c| async move {
-            c.list_e2ee_pairings().await
-          })
-          .await;
-          if active_origin.get_untracked() != orig_a {
-            return;
-          }
-          match res {
-            Ok((records, _)) => {
-              let mut items = Vec::new();
-              for rec in records {
-                if rec.status != "pending" {
-                  continue;
-                }
-                if !e2_a.key_manager.is_unlocked(&orig_a, rec.workspace_id) {
-                  continue;
-                }
-                if let Ok(sas) = E2eeKeyManager::pairing_sas_code(&rec) {
-                  items.push(PendingPairingItem {
-                    record: rec,
-                    sas_code: sas,
-                  });
-                }
-              }
-              let count = items.len();
-              e2_a.pending_approvals.set(items);
-              e2_a.approval_status.set(if count == 0 {
-                String::new()
-              } else {
-                format!("已发现 {count} 条待核对配对请求")
-              });
-            }
-            Err(err) => {
-              e2_a.approval_status.set(format!("拉取配对请求失败：{err}"));
-            }
-          }
-        });
-      });
-    })
-  };
-  *e2ee.on_refresh_pairings.borrow_mut() = Some(on_refresh_pairings.clone());
+  cloud_session.install_identity_actions(toast_host);
+  let pairing = crate::e2ee_pairing::build_pairing_callbacks(&cloud_session, toast_host);
+  *e2ee.on_refresh_pairings.borrow_mut() = Some(pairing.on_refresh.clone());
+  let rotation = crate::e2ee_rotation::build_rotation_callbacks(
+    &cloud_session,
+    workspace_settings_open,
+    toast_host,
+    fast_kdf,
+  );
 
   let on_commit_create: Rc<dyn Fn(CreateE2eeWorkspaceRequest, WorkspaceMasterKey, String)> = {
     let e2 = e2ee.clone();
@@ -2155,6 +2081,7 @@ pub(crate) fn build_e2ee_app_callbacks(
         recovery_kdf: req.recovery_kdf.clone(),
         encrypted_name_b64: req.encrypted_name_b64.clone(),
         allow_web_unlock: req.allow_web_unlock,
+        epoch_links: Vec::new(),
       };
       let persist = e2.should_persist_key();
       if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
@@ -2166,6 +2093,7 @@ pub(crate) fn build_e2ee_app_callbacks(
         let orig_a = orig.clone();
         let name_a = name.clone();
         let mut conn = cs.cloud_connector.borrow().clone();
+        let cs_a = cs.clone();
         app_owner.run(move || {
           spawn(async move {
             let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
@@ -2189,7 +2117,7 @@ pub(crate) fn build_e2ee_app_callbacks(
                 let entry = crate::WorkspaceEntry {
                   id: ws_id,
                   name: name_a.clone(),
-                  origin: orig_a,
+                  origin: orig_a.clone(),
                   page_count: Some(0),
                   can_write_documents: true,
                 };
@@ -2199,6 +2127,8 @@ pub(crate) fn build_e2ee_app_callbacks(
                   workspaces.set(all);
                 }
                 sw_a(entry);
+                // Leaves the owner a wrap of their own for their next device.
+                cs_a.sync_e2ee_account(orig_a, vec![ws_id]);
                 th_a.show(format!("🔒 已创建端到端加密工作区「{name_a}」"));
               }
               Err(err) => {
@@ -2238,292 +2168,41 @@ pub(crate) fn build_e2ee_app_callbacks(
   };
 
   let on_unlock_recovery: Rc<dyn Fn(Uuid, String)> = {
-    let e2 = e2ee.clone();
     let cs = cloud_session.clone();
     let th = toast_host;
     Rc::new(move |ws_id, code_input| {
       let orig = active_origin.get_untracked();
-      let persist = e2.should_persist_key();
-      if let Some(meta) = e2.workspace_meta(ws_id)
-        && let Some(ki) = meta.key_info
-      {
+      let h = cs.clone();
+      cs.spawn_on_app(async move {
+        let e2 = h.e2ee_state.clone();
+        let ki = match h.latest_e2ee_key_info(&orig, ws_id).await {
+          Ok(ki) => ki,
+          Err(TaskError::Stale) => return,
+          Err(TaskError::Failed(err)) => {
+            e2.unlock_error.set(format!("获取密钥信息失败：{err}"));
+            return;
+          }
+        };
         if e2.is_web_client.get_untracked() && !ki.allow_web_unlock {
           e2.unlock_error
             .set("此加密工作区已禁止在浏览器中解锁".to_string());
           return;
         }
+        let persist = e2.should_persist_key();
         match e2
           .key_manager
           .unlock_with_recovery_code(&orig, &ki, &code_input, persist)
         {
           Ok(ws_name) => {
             e2.unlock_code_input.set(String::new());
-            e2.unlock_error.set(String::new());
-            e2.bump_rev();
-            cs.refresh_after_e2ee_unlock(orig.clone(), ws_id, ws_name.clone());
+            h.finish_explicit_unlock(orig, ws_id);
             th.show(format!("🔓 已解锁工作区「{ws_name}」"));
           }
-          Err(_) => {
-            e2.unlock_error
-              .set("恢复码错误或校验失败，请检查后重试".to_string());
-          }
+          Err(_) => e2
+            .unlock_error
+            .set("恢复码错误或校验失败，请检查后重试".to_string()),
         }
-        return;
-      }
-
-      if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
-        let mut conn = cs.cloud_connector.borrow().clone();
-        let e2_a = e2.clone();
-        let cs_a = cs.clone();
-        let th_a = th;
-        let ws_name_sig = cs.workspace_name;
-        app_owner.run(move || {
-          spawn(async move {
-            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-              c.get_e2ee_key_info(ws_id).await
-            })
-            .await;
-            match res {
-              Ok((ki, _)) => {
-                e2_a.register_encrypted_workspace(E2eeWorkspaceUiMeta {
-                  workspace_id: ws_id,
-                  key_epoch: ki.key_epoch,
-                  allow_web_unlock: ki.allow_web_unlock,
-                  encrypted_name_b64: ki.encrypted_name_b64.clone(),
-                  key_info: Some(ki.clone()),
-                });
-                if e2_a.is_web_client.get_untracked() && !ki.allow_web_unlock {
-                  e2_a
-                    .unlock_error
-                    .set("此加密工作区已禁止在浏览器中解锁".to_string());
-                  return;
-                }
-                match e2_a
-                  .key_manager
-                  .unlock_with_recovery_code(&orig, &ki, &code_input, persist)
-                {
-                  Ok(ws_name) => {
-                    e2_a.unlock_code_input.set(String::new());
-                    e2_a.unlock_error.set(String::new());
-                    let mut all = workspaces.get_untracked();
-                    for w in &mut all {
-                      if w.id == ws_id {
-                        w.name = ws_name.clone();
-                      }
-                    }
-                    workspaces.set(all);
-                    if active_workspace_id.get_untracked() == ws_id {
-                      ws_name_sig.set(ws_name.clone());
-                    }
-                    e2_a.bump_rev();
-                    cs_a.refresh_after_e2ee_unlock(orig.clone(), ws_id, ws_name.clone());
-                    th_a.show(format!("🔓 已解锁工作区「{ws_name}」"));
-                  }
-                  Err(_) => e2_a
-                    .unlock_error
-                    .set("恢复码错误或校验失败，请检查后重试".to_string()),
-                }
-              }
-              Err(e) => e2_a.unlock_error.set(format!("获取密钥信息失败：{e}")),
-            }
-          });
-        });
-      }
-    })
-  };
-
-  let on_start_pairing: Rc<dyn Fn(Uuid)> = {
-    let e2 = e2ee.clone();
-    let cs = cloud_session.clone();
-    let th = toast_host;
-    Rc::new(move |ws_id| {
-      let orig = active_origin.get_untracked();
-      let (session, start_req) = E2eeKeyManager::start_pairing(ws_id);
-      if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
-        let mut conn = cs.cloud_connector.borrow().clone();
-        let e2_a = e2.clone();
-        let cs_p = cs.clone();
-        let th_a = th;
-        let ws_name_sig = cs.workspace_name;
-        let orig_poll = orig.clone();
-        *e2.active_pairing_session.borrow_mut() = Some(session);
-        e2.unlock_error.set(String::new());
-        app_owner.run(move || {
-          spawn(async move {
-            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
-              let req = start_req.clone();
-              async move { c.start_e2ee_pairing(&req).await }
-            })
-            .await;
-            let pid = match res {
-              Ok((resp, _)) => {
-                if let Some(sess) = e2_a.active_pairing_session.borrow().as_ref() {
-                  let sas = E2eeKeyManager::session_sas_code(resp.pairing_id, sess);
-                  e2_a.active_pairing_id.set(Some(resp.pairing_id));
-                  e2_a.active_pairing_sas.set(Some(sas));
-                }
-                resp.pairing_id
-              }
-              Err(e) => {
-                e2_a.unlock_error.set(format!("发起配对失败：{e}"));
-                return;
-              }
-            };
-
-            // Poll `GET /api/e2ee/pairings/{pid}` every 2s (up to 5-minute TTL)
-            // until the trusted device approves, or this pairing is cancelled.
-            for _ in 0..150u32 {
-              timer(std::time::Duration::from_secs(2)).await;
-              if e2_a.active_pairing_id.get_untracked() != Some(pid)
-                || active_origin.get_untracked() != orig_poll
-                || e2_a.key_manager.is_unlocked(&orig_poll, ws_id)
-              {
-                return;
-              }
-              let poll_res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-                c.get_e2ee_pairing(pid).await
-              })
-              .await;
-              let Ok((rec, _)) = poll_res else {
-                continue;
-              };
-              if rec.status == "expired" || rec.status == "consumed" {
-                e2_a.active_pairing_id.set(None);
-                e2_a.active_pairing_sas.set(None);
-                *e2_a.active_pairing_session.borrow_mut() = None;
-                e2_a
-                  .unlock_error
-                  .set("配对请求已过期，请重新发起".to_string());
-                return;
-              }
-              if rec.status != "approved" {
-                continue;
-              }
-
-              // Fetch `key_info` if not cached yet so we can verify KCV & decrypt name.
-              let ki_opt = if let Some(ki) = e2_a.workspace_meta(ws_id).and_then(|m| m.key_info) {
-                Some(ki)
-              } else {
-                match crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-                  c.get_e2ee_key_info(ws_id).await
-                })
-                .await
-                {
-                  Ok((ki, _)) => {
-                    e2_a.register_encrypted_workspace(E2eeWorkspaceUiMeta {
-                      workspace_id: ws_id,
-                      key_epoch: ki.key_epoch,
-                      allow_web_unlock: ki.allow_web_unlock,
-                      encrypted_name_b64: ki.encrypted_name_b64.clone(),
-                      key_info: Some(ki.clone()),
-                    });
-                    Some(ki)
-                  }
-                  Err(err) => {
-                    e2_a.unlock_error.set(format!("获取密钥信息失败：{err}"));
-                    return;
-                  }
-                }
-              };
-              let Some(ki) = ki_opt else {
-                return;
-              };
-              let Some(sess) = e2_a.active_pairing_session.borrow_mut().take() else {
-                return;
-              };
-              let persist = e2_a.should_persist_key();
-              match e2_a
-                .key_manager
-                .finish_pairing(&orig_poll, sess, &rec, &ki, persist)
-              {
-                Ok(ws_name) => {
-                  e2_a.active_pairing_id.set(None);
-                  e2_a.active_pairing_sas.set(None);
-                  e2_a.unlock_error.set(String::new());
-                  let mut all = workspaces.get_untracked();
-                  for w in &mut all {
-                    if w.id == ws_id {
-                      w.name = ws_name.clone();
-                    }
-                  }
-                  workspaces.set(all);
-                  if active_workspace_id.get_untracked() == ws_id {
-                    ws_name_sig.set(ws_name.clone());
-                  }
-                  e2_a.bump_rev();
-                  cs_p.refresh_after_e2ee_unlock(orig_poll.clone(), ws_id, ws_name.clone());
-                  th_a.show(format!("🔓 配对成功，已解锁工作区「{ws_name}」"));
-                  let _ = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-                    c.consume_e2ee_pairing(pid).await
-                  })
-                  .await;
-                }
-                Err(err) => {
-                  e2_a.active_pairing_id.set(None);
-                  e2_a.active_pairing_sas.set(None);
-                  e2_a
-                    .unlock_error
-                    .set(format!("配对密钥解封或校验失败：{err}"));
-                }
-              }
-              return;
-            }
-          });
-        });
-      } else {
-        // Local/offline preview & test path: generate pairing_id + SAS locally.
-        let pid = Uuid::new_v4();
-        let sas = E2eeKeyManager::session_sas_code(pid, &session);
-        let rec = PairingRecord {
-          pairing_id: pid,
-          workspace_id: ws_id,
-          status: "pending".to_string(),
-          new_pk_x25519_b64: start_req.new_pk_x25519_b64,
-          new_pk_mlkem_b64: start_req.new_pk_mlkem_b64,
-          old_pk_x25519_b64: None,
-          ct_kem_b64: None,
-          wrapped_wmk_b64: None,
-          created_at: chrono::Utc::now(),
-          expires_at: chrono::Utc::now() + chrono::Duration::minutes(5),
-        };
-        *e2.active_pairing_session.borrow_mut() = Some(session);
-        e2.active_pairing_id.set(Some(pid));
-        e2.active_pairing_sas.set(Some(sas.clone()));
-        e2.pending_approvals.update(|list| {
-          list.push(PendingPairingItem {
-            record: rec,
-            sas_code: sas,
-          });
-        });
-      }
-    })
-  };
-
-  let on_approve_pairing: Rc<dyn Fn(PairingRecord)> = {
-    let e2 = e2ee.clone();
-    let cs = cloud_session.clone();
-    let th = toast_host;
-    Rc::new(move |rec| {
-      let orig = active_origin.get_untracked();
-      match e2.key_manager.approve_pairing(&orig, &rec) {
-        Ok((approve_req, _sas)) => {
-          e2.pending_approvals
-            .update(|list| list.retain(|i| i.record.pairing_id != rec.pairing_id));
-          e2.approval_status.set("已授权新设备 ✓".to_string());
-          th.show("已批准设备配对授权");
-          if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
-            let pid = rec.pairing_id;
-            let req_c = approve_req.clone();
-            cs.spawn_cloud_op("批准设备配对", move |c| {
-              let req_c = req_c.clone();
-              async move { c.approve_e2ee_pairing(pid, &req_c).await.map(|_| ()) }
-            });
-          }
-        }
-        Err(e) => {
-          e2.approval_status.set(format!("授权失败：{e}"));
-        }
-      }
+      });
     })
   };
 
@@ -2565,11 +2244,13 @@ pub(crate) fn build_e2ee_app_callbacks(
     },
     on_toggle_keychain_remember: {
       let e2 = e2ee.clone();
+      let cs = cloud_session.clone();
       Rc::new(move |ws_id, remember| {
         let orig = active_origin.get_untracked();
         e2.remember_on_device.set(remember);
         match e2.key_manager.set_key_persisted(&orig, ws_id, remember) {
           Ok(()) => {
+            cs.set_explicit_unlock(ws_id, !remember);
             let lbl = e2.persistence_backend_label();
             e2.bump_rev();
             e2.settings_feedback.set(Some((
@@ -2588,124 +2269,15 @@ pub(crate) fn build_e2ee_app_callbacks(
         }
       })
     },
-    on_rotate_recovery: {
-      let e2 = e2ee.clone();
-      let cs = cloud_session.clone();
-      Rc::new(move |ws_id| {
-        let orig = active_origin.get_untracked();
-        let kdf = if fast_kdf {
-          RecoveryKdfParams::fast_for_test()
-        } else {
-          RecoveryKdfParams::standard()
-        };
-        match e2
-          .key_manager
-          .prepare_rotate_recovery_code(&orig, ws_id, &kdf)
-        {
-          Ok((req, new_code)) => {
-            let formatted = new_code.to_formatted_string();
-            e2.rotated_recovery_code.set(Some(formatted));
-            e2.encrypted_workspaces.update(|m| {
-              if let Some(entry) = m.get_mut(&ws_id)
-                && let Some(ki) = entry.key_info.as_mut()
-              {
-                if let Some(wrap) = &req.recovery_wrap_b64 {
-                  ki.recovery_wrap_b64 = wrap.clone();
-                }
-                if let Some(kdf_v) = &req.recovery_kdf {
-                  ki.recovery_kdf = kdf_v.clone();
-                }
-              }
-            });
-            e2.settings_feedback
-              .set(Some(("恢复码已轮换，旧恢复码已失效".to_string(), false)));
-            if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
-              let req_c = req.clone();
-              cs.spawn_cloud_op("轮换恢复码", move |c| {
-                let req_c = req_c.clone();
-                async move { c.update_e2ee_workspace(ws_id, &req_c).await.map(|_| ()) }
-              });
-            }
-          }
-          Err(e) => {
-            e2.settings_feedback
-              .set(Some((format!("轮换恢复码失败：{e}"), true)));
-          }
-        }
-      })
-    },
-    on_verify_recovery: {
-      let e2 = e2ee.clone();
-      let cs = cloud_session.clone();
-      Rc::new(move |ws_id, code_input| {
-        if code_input.trim().is_empty() {
-          e2.verify_feedback
-            .set(Some(("请先粘贴恢复码再校验".to_string(), true)));
-          return;
-        }
-        if let Some(ki) = e2.workspace_meta(ws_id).and_then(|m| m.key_info) {
-          match E2eeKeyManager::verify_recovery_code(&ki, &code_input) {
-            Ok(()) => {
-              e2.verify_code_input.set(String::new());
-              e2.verify_feedback
-                .set(Some(("✓ 恢复码校验通过，备份有效".to_string(), false)));
-            }
-            Err(_) => {
-              e2.verify_feedback
-                .set(Some(("恢复码错误或已失效，请重新核对".to_string(), true)));
-            }
-          }
-          return;
-        }
-        let orig = active_origin.get_untracked();
-        if crate::cloud_sync::is_cloud_origin(&orig) && is_cloud_signed_in.get_untracked() {
-          let mut conn = cs.cloud_connector.borrow().clone();
-          let e2_a = e2.clone();
-          app_owner.run(move || {
-            spawn(async move {
-              match crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-                c.get_e2ee_key_info(ws_id).await
-              })
-              .await
-              {
-                Ok((ki, _)) => {
-                  e2_a.register_encrypted_workspace(E2eeWorkspaceUiMeta {
-                    workspace_id: ws_id,
-                    key_epoch: ki.key_epoch,
-                    allow_web_unlock: ki.allow_web_unlock,
-                    encrypted_name_b64: ki.encrypted_name_b64.clone(),
-                    key_info: Some(ki.clone()),
-                  });
-                  match E2eeKeyManager::verify_recovery_code(&ki, &code_input) {
-                    Ok(()) => {
-                      e2_a.verify_code_input.set(String::new());
-                      e2_a
-                        .verify_feedback
-                        .set(Some(("✓ 恢复码校验通过，备份有效".to_string(), false)));
-                    }
-                    Err(_) => {
-                      e2_a
-                        .verify_feedback
-                        .set(Some(("恢复码错误或已失效，请重新核对".to_string(), true)));
-                    }
-                  }
-                }
-                Err(err) => {
-                  e2_a
-                    .verify_feedback
-                    .set(Some((format!("拉取密钥信息失败：{err}"), true)));
-                }
-              }
-            });
-          });
-        }
-      })
-    },
+    on_rotate_recovery: rotation.on_rotate_recovery,
+    on_verify_recovery: rotation.on_verify_recovery,
     on_lock_now: {
       let e2 = e2ee.clone();
+      let cs = cloud_session.clone();
       let th = toast_host;
       Rc::new(move |ws_id| {
         let orig = active_origin.get_untracked();
+        cs.set_explicit_unlock(ws_id, true);
         e2.lock_workspace(&orig, ws_id);
         workspace_settings_open.set(false);
         th.show("🔒 已锁定加密工作区并清除本机密钥");
@@ -2713,7 +2285,7 @@ pub(crate) fn build_e2ee_app_callbacks(
     },
     on_open_pairings: {
       let e2 = e2ee.clone();
-      let refresh = on_refresh_pairings.clone();
+      let refresh = pairing.on_refresh.clone();
       Rc::new(move || {
         workspace_settings_open.set(false);
         e2.approval_status.set(String::new());
@@ -2721,231 +2293,17 @@ pub(crate) fn build_e2ee_app_callbacks(
         refresh();
       })
     },
-    on_refresh_members: {
-      let e2 = e2ee.clone();
-      let cs = cloud_session.clone();
-      Rc::new(move |ws_id| {
-        let orig = active_origin.get_untracked();
-        if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
-          return;
-        }
-        let mut conn = cs.cloud_connector.borrow().clone();
-        let e2_a = e2.clone();
-        app_owner.run(move || {
-          spawn(async move {
-            match crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-              c.list_e2ee_members(ws_id).await
-            })
-            .await
-            {
-              Ok((resp, _)) => {
-                e2_a.e2ee_members.set(resp.members);
-                e2_a.e2ee_rotation_required.set(resp.rotation_required);
-                e2_a.settings_feedback.set(None);
-              }
-              Err(err) => {
-                e2_a
-                  .settings_feedback
-                  .set(Some((format!("拉取加密成员列表失败：{err}"), true)));
-              }
-            }
-          });
-        });
-      })
-    },
-    on_grant_member_wrap: {
-      let e2 = e2ee.clone();
-      let cs = cloud_session.clone();
-      let th = toast_host;
-      Rc::new(move |ws_id, member| {
-        let orig = active_origin.get_untracked();
-        let (Some(pk_x_b64), Some(pk_m_b64)) = (&member.pk_x25519_b64, &member.pk_mlkem_b64) else {
-          e2.settings_feedback
-            .set(Some(("该成员尚未上传 E2EE 身份公钥".to_string(), true)));
-          return;
-        };
-        let (Some(pk_x), Some(pk_m)) = (
-          crate::clipboard_platform::decode_base64(pk_x_b64),
-          crate::clipboard_platform::decode_base64(pk_m_b64),
-        ) else {
-          e2.settings_feedback
-            .set(Some(("成员公钥格式无效".to_string(), true)));
-          return;
-        };
-        let pub_bundle = MemberPublicKeyBundle {
-          pk_x25519: pk_x,
-          pk_mlkem768: pk_m,
-        };
-        let req = match e2.key_manager.prepare_member_wrap_request(
-          &orig,
-          ws_id,
-          member.user_id,
-          &pub_bundle,
-        ) {
-          Ok(r) => r,
-          Err(err) => {
-            e2.settings_feedback
-              .set(Some((format!("封装成员密钥失败：{err}"), true)));
-            return;
-          }
-        };
-        if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
-          return;
-        }
-        e2.member_action_busy.set(true);
-        let mut conn = cs.cloud_connector.borrow().clone();
-        let e2_a = e2.clone();
-        let target_uid = member.user_id;
-        app_owner.run(move || {
-          spawn(async move {
-            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
-              let r = req.clone();
-              async move { c.grant_e2ee_member_wrap(ws_id, target_uid, &r).await }
-            })
-            .await;
-            e2_a.member_action_busy.set(false);
-            match res {
-              Ok(_) => {
-                th.show("🔐 已为协作者分发加密密钥包裹");
-                if let Ok((resp, _)) =
-                  crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-                    c.list_e2ee_members(ws_id).await
-                  })
-                  .await
-                {
-                  e2_a.e2ee_members.set(resp.members);
-                  e2_a.e2ee_rotation_required.set(resp.rotation_required);
-                }
-              }
-              Err(err) => {
-                e2_a
-                  .settings_feedback
-                  .set(Some((format!("分发成员密钥失败：{err}"), true)));
-              }
-            }
-          });
-        });
-      })
-    },
-    on_rotate_epoch: {
-      let e2 = e2ee.clone();
-      let cs = cloud_session.clone();
-      let th = toast_host;
-      Rc::new(move |ws_id, revoke_uid| {
-        let orig = active_origin.get_untracked();
-        let ws_name = workspaces
-          .get_untracked()
-          .into_iter()
-          .find(|w| w.id == ws_id)
-          .map(|w| w.name)
-          .unwrap_or_else(|| "加密工作区".to_string());
-        let remaining: Vec<(Uuid, MemberPublicKeyBundle)> = e2
-          .e2ee_members
-          .get_untracked()
-          .into_iter()
-          .filter(|m| Some(m.user_id) != revoke_uid)
-          .filter_map(|m| {
-            let pk_x = crate::clipboard_platform::decode_base64(m.pk_x25519_b64.as_deref()?)?;
-            let pk_m = crate::clipboard_platform::decode_base64(m.pk_mlkem_b64.as_deref()?)?;
-            Some((
-              m.user_id,
-              MemberPublicKeyBundle {
-                pk_x25519: pk_x,
-                pk_mlkem768: pk_m,
-              },
-            ))
-          })
-          .collect();
-        let kdf = if fast_kdf {
-          RecoveryKdfParams::fast_for_test()
-        } else {
-          RecoveryKdfParams::standard()
-        };
-        let (req, new_code, new_wmk, new_epoch) = match e2
-          .key_manager
-          .prepare_rotate_epoch_request(&orig, ws_id, &ws_name, revoke_uid, &remaining, kdf)
-        {
-          Ok(tuple) => tuple,
-          Err(err) => {
-            e2.settings_feedback
-              .set(Some((format!("生成轮换密钥失败：{err}"), true)));
-            return;
-          }
-        };
-        let new_code_str = new_code.to_formatted_string();
-        let persist = !e2.is_web_client.get_untracked() && e2.remember_on_device.get_untracked();
-        if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
-          let _ = e2
-            .key_manager
-            .install_key(&orig, ws_id, new_epoch, new_wmk, persist);
-          if let Some(mut meta) = e2.workspace_meta(ws_id) {
-            meta.key_epoch = new_epoch as i32;
-            e2.register_encrypted_workspace(meta);
-          }
-          e2.e2ee_rotation_required.set(false);
-          e2.rotated_recovery_code.set(Some(new_code_str));
-          e2.settings_feedback
-            .set(Some((format!("✓ 已轮换至 Key Epoch v{new_epoch}"), false)));
-          th.show(format!("🔐 已轮换工作区主密钥至 Epoch v{new_epoch}"));
-          return;
-        }
-        e2.member_action_busy.set(true);
-        let mut conn = cs.cloud_connector.borrow().clone();
-        let e2_a = e2.clone();
-        app_owner.run(move || {
-          spawn(async move {
-            let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
-              let r = req.clone();
-              async move { c.rotate_e2ee_epoch(ws_id, &r).await }
-            })
-            .await;
-            e2_a.member_action_busy.set(false);
-            match res {
-              Ok((resp, _)) => {
-                let _ = e2_a.key_manager.install_key(
-                  &orig,
-                  ws_id,
-                  resp.new_epoch as u32,
-                  new_wmk,
-                  persist,
-                );
-                if let Some(mut meta) = e2_a.workspace_meta(ws_id) {
-                  meta.key_epoch = resp.new_epoch;
-                  e2_a.register_encrypted_workspace(meta);
-                }
-                e2_a.e2ee_rotation_required.set(false);
-                e2_a.rotated_recovery_code.set(Some(new_code_str));
-                e2_a.settings_feedback.set(Some((
-                  format!("✓ 已轮换至 Key Epoch v{}", resp.new_epoch),
-                  false,
-                )));
-                th.show(format!("🔐 已轮换工作区主密钥至 Epoch v{}", resp.new_epoch));
-                if let Ok((list, _)) =
-                  crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
-                    c.list_e2ee_members(ws_id).await
-                  })
-                  .await
-                {
-                  e2_a.e2ee_members.set(list.members);
-                }
-              }
-              Err(err) => {
-                e2_a
-                  .settings_feedback
-                  .set(Some((format!("轮换密钥失败：{err}"), true)));
-              }
-            }
-          });
-        });
-      })
-    },
+    on_refresh_members: rotation.on_refresh_members,
+    on_grant_member_wrap: rotation.on_grant_member_wrap,
+    on_rotate_epoch: rotation.on_rotate_epoch,
+    on_confirm_rotation: rotation.on_confirm_rotation,
   };
 
   E2eeAppCallbacks {
     settings_hooks,
     on_commit_create,
     on_unlock_recovery,
-    on_start_pairing,
-    on_approve_pairing,
+    on_start_pairing: pairing.on_start,
+    pairing_actions: pairing.actions,
   }
 }

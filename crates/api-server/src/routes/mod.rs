@@ -287,6 +287,14 @@ pub fn api_router() -> Router<AppState> {
       get(e2ee::get_pairing).delete(e2ee::consume_pairing),
     )
     .route(
+      "/e2ee/pairings/{pairing_id}/challenge",
+      post(e2ee::challenge_pairing),
+    )
+    .route(
+      "/e2ee/pairings/{pairing_id}/reveal",
+      post(e2ee::reveal_pairing),
+    )
+    .route(
       "/e2ee/pairings/{pairing_id}/approve",
       post(e2ee::approve_pairing),
     )
@@ -309,6 +317,10 @@ pub fn api_router() -> Router<AppState> {
     .route(
       "/workspaces/{workspace_id}/e2ee/my-wraps",
       get(e2ee::get_my_wraps),
+    )
+    .route(
+      "/workspaces/{workspace_id}/e2ee/epoch-links",
+      post(e2ee::store_epoch_links),
     )
     .route(
       "/workspaces/{workspace_id}/e2ee/rotate-epoch",

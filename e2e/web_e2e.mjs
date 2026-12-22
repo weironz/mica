@@ -34,6 +34,8 @@
  *  12. Optional E2EE workspace (`e2ee_v1`): unified creation checkbox, WASM
  *      Argon2id/XChaCha20 recovery code flow, memory-only reload lock, recovery
  *      unlock, and browser unlock policy enforcement (`CAP-14-09`).
+ *  12b. Key continuity of an E2EE workspace: rotations, device pairing codes and
+ *      the account backup code, each checked from a browser without any key.
  *
  * Usage:
  *   node web_e2e.mjs --base http://127.0.0.1:8090 --email demo@mica.dev --password password123
@@ -42,6 +44,7 @@ import assert from 'node:assert/strict';
 import { launchBrowser } from './browser.mjs';
 import { verifyCloudPageTrash } from './cloud_page_trash.mjs';
 import { verifyCollabShareAndUx } from './collab_share_and_ux.mjs';
+import { verifyE2eeKeyContinuity } from './e2ee_key_continuity.mjs';
 import { verifyE2eeWorkspaceLifecycle } from './e2ee_workspace.mjs';
 import { verifyNewCapabilities } from './new_capabilities.mjs';
 import { verifyPageTitleDrag } from './page_title_drag.mjs';
@@ -863,10 +866,12 @@ async function main() {
     await verifyCloudPageTrash(browser, opts, trashHeaders, signInOnPage);
     console.log('[12] optional E2EE workspace (e2ee_v1) creation, reload lock, recovery unlock & Web policy...');
     await verifyE2eeWorkspaceLifecycle(browser, opts, trashHeaders, signInOnPage);
+    console.log('[12b] E2EE key continuity: rotations, device pairing codes & account backup code...');
+    await verifyE2eeKeyContinuity(browser, opts, trashHeaders, signInOnPage);
     console.log('[13] Split View, Page Templates, Database Views (Table/Board/Gallery), #Tags, Graph & Ctrl+K AI Q&A...');
     await verifyNewCapabilities(browser, opts, signInOnPage);
     await verifyCollabShareAndUx(browser, opts, trashHeaders, loginApiHeaders, signInOnPage);
-    console.log('PASS: all 18 pure-Rust Web E2E scenarios passed');
+    console.log('PASS: all 19 pure-Rust Web E2E scenarios passed');
   } finally {
     await contextA.close();
     await browser.close();
