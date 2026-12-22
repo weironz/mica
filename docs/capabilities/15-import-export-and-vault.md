@@ -47,7 +47,7 @@
 | `CAP-15-02` 文件夹/工作区 `.mica.zip` 与 Markdown ZIP 导出 | P0 | 桌面/Web | ✅ | `transfer::tests::mica_zip_backup_and_markdown_zip_round_trip` |
 | `CAP-15-03` Markdown / 文件夹 / ZIP / Notion 导入 | P0 | 桌面/Web | ✅ | `transfer::tests::import_folder_walks_nested_markdown_and_wraps_root` + `markdown_export_and_import_round_trip` |
 | `CAP-15-04` CommonMark / GFM Round-Trip 记分牌 | P0 | 全端/后端 | ✅ | `crates/md-core` 测试套件与 [commonmark-scoreboard.md](../architecture/commonmark-scoreboard.md) |
-| `CAP-15-05` 浏览器网页剪藏与微信公众号采集（Web Clipper） | P1 | 扩展/后端 | 🟡 | `Web-Clipper/tests/*.test.mjs`（真 `md-wasm` 联动 6/6）+ `mica-api-server` 扩展回归单测（待 Chrome/Edge/Firefox 真机加载端到端验收后升 `✅`） |
+| `CAP-15-05` 浏览器网页剪藏与微信公众号采集（Web Clipper） | P1 | 扩展/后端 | ✅ | `Web-Clipper/tests/*.test.mjs`（真 `md-wasm` 联动 6/6）+ `mica-api-server` 413/413 + 2026-12-22 真机实测确认 |
 
 ---
 
