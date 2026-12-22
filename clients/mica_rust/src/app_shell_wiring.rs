@@ -510,7 +510,7 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
                     docs_store,
                     vault,
                     e2ee_state,
-                    split_handlers.on_save_right_md.clone(),
+                    split_handlers.on_set_doc_property.clone(),
                     create_page_in_parent,
                     on_select_doc.clone(),
                     workspace_ai_qa.clone(),

@@ -98,6 +98,23 @@ struct DocSyncInner {
   idb_flushing: bool,
 }
 
+impl DocSyncInner {
+  /// The server answers 426 to an encrypted workspace's socket without `e2ee=1`.
+  fn socket_url(&self) -> Option<String> {
+    let target = self.target.as_ref()?;
+    let build = if self.e2ee_engine.is_some() {
+      ws_transport::e2ee_document_ws_url
+    } else {
+      ws_transport::document_ws_url
+    };
+    Some(build(
+      &target.server_url,
+      target.workspace_id,
+      target.document_id,
+    ))
+  }
+}
+
 // A 401 belongs to the credentials sent in that handshake. A reconnect
 // already uses the shared connector's new bearer after another task rotated it.
 fn handshake_needs_refresh(handshake: &CloudConnector, current: &CloudConnector) -> bool {
@@ -105,6 +122,8 @@ fn handshake_needs_refresh(handshake: &CloudConnector, current: &CloudConnector)
 }
 
 type SessionExpiredCallback = Rc<dyn Fn(String)>;
+/// `(cache_origin, workspace_id, key_epoch)`
+type E2eeKeyRequiredCallback = Rc<dyn Fn(String, Uuid, u32)>;
 
 /// Manages the active cloud document's real-time `/ws/` CRDT [`SyncEngine`].
 #[derive(Clone)]
@@ -122,6 +141,7 @@ pub(crate) struct DocSyncController {
   doc_loading: Signal<bool>,
   doc_load_error: Signal<Option<String>>,
   e2ee_state: Option<crate::e2ee_views::E2eeAppState>,
+  on_e2ee_key_required: Rc<RefCell<Option<E2eeKeyRequiredCallback>>>,
 
   on_session_expired: Rc<RefCell<Option<SessionExpiredCallback>>>,
 }
@@ -154,6 +174,7 @@ impl DocSyncController {
       doc_loading,
       doc_load_error,
       e2ee_state: None,
+      on_e2ee_key_required: Rc::new(RefCell::new(None)),
 
       on_session_expired: Rc::new(RefCell::new(None)),
     }
@@ -168,6 +189,52 @@ impl DocSyncController {
 
   pub(crate) fn set_on_session_expired(&self, cb: SessionExpiredCallback) {
     *self.on_session_expired.borrow_mut() = Some(cb);
+  }
+
+  /// Called when the open encrypted page needs a key this device does not hold.
+  pub(crate) fn set_on_e2ee_key_required(&self, cb: E2eeKeyRequiredCallback) {
+    *self.on_e2ee_key_required.borrow_mut() = Some(cb);
+  }
+
+  /// Hand the open page every key now held for its workspace, resuming sync if it
+  /// was waiting for one of them.
+  pub(crate) fn install_e2ee_keys(&self, cache_origin: &str, ws_id: Uuid) {
+    let Some(e2ee) = self.e2ee_state.as_ref() else {
+      return;
+    };
+    let (sgen, epoch, effects) = {
+      let mut inner = self.inner.borrow_mut();
+      let is_target = inner
+        .target
+        .as_ref()
+        .is_some_and(|t| t.cache_origin == cache_origin && t.workspace_id == ws_id);
+      let (sgen, epoch) = (inner.session_gen, inner.ws_epoch);
+      match inner.e2ee_engine.as_mut() {
+        Some(engine) if is_target => {
+          let keys = e2ee.key_manager.epoch_keys(cache_origin, ws_id);
+          (sgen, epoch, engine.install_keys(keys))
+        }
+        _ => return,
+      }
+    };
+    self.apply_e2ee_effects(sgen, epoch, effects);
+  }
+
+  /// Say why an encrypted page that never finished its first pull stays empty.
+  pub(crate) fn report_missing_e2ee_key(&self, cache_origin: &str, ws_id: Uuid, message: &str) {
+    let waiting = {
+      let inner = self.inner.borrow();
+      !inner.ready
+        && inner
+          .target
+          .as_ref()
+          .is_some_and(|t| t.cache_origin == cache_origin && t.workspace_id == ws_id)
+    };
+    if waiting {
+      self.doc_loading.set(false);
+      self.doc_load_error.set(Some(message.to_string()));
+    }
+    self.cloud_status.set(message.to_string());
   }
 
   /// Return `true` when real-time `/ws/` CRDT sync owns `(cache_origin, ws_id, doc_id)`.
@@ -280,7 +347,7 @@ impl DocSyncController {
     if let Some(e2ee) = self.e2ee_state.as_ref()
       && e2ee.is_workspace_encrypted(ws_id)
     {
-      let Some((key_epoch, wmk)) = e2ee.key_manager.get_key(&cache_origin, ws_id) else {
+      let Some((key_epoch, _)) = e2ee.key_manager.get_key(&cache_origin, ws_id) else {
         // Workspace is locked; leave engine detached until unlocked.
         self.doc_loading.set(false);
         return;
@@ -293,7 +360,10 @@ impl DocSyncController {
         &e2ee.key_manager,
       )
       .ok()
-      .flatten();
+      .flatten()
+      // Rootless copies were written by a since-fixed bug that parsed them from
+      // Markdown. Merging one would duplicate the page; the server has the real one.
+      .filter(|doc| doc.has_block(&doc.root_block_id()));
       let has_cached = cached_doc.is_some();
       let initial_doc = cached_doc.unwrap_or_else(|| {
         mica_core::MicaDoc::from_update_with_client_id(&[0, 0], client_id).unwrap_or_else(|_| {
@@ -305,7 +375,7 @@ impl DocSyncController {
         ws_id,
         doc_id,
         key_epoch,
-        wmk,
+        e2ee.key_manager.epoch_keys(&cache_origin, ws_id),
         initial_doc,
         E2eeCompactionConfig::default(),
       );
@@ -906,19 +976,16 @@ impl DocSyncController {
   }
 
   fn open_socket(&self, sgen: u64, epoch: u64) {
-    let target = {
+    let (target, url) = {
       let inner = self.inner.borrow();
       if inner.session_gen != sgen {
         return;
       }
-      inner.target.clone()
+      (inner.target.clone(), inner.socket_url())
     };
-    let Some(target) = target else {
+    let (Some(target), Some(url)) = (target, url) else {
       return;
     };
-
-    let url =
-      ws_transport::document_ws_url(&target.server_url, target.workspace_id, target.document_id);
     let handshake = self.cloud_connector.borrow().clone();
     let (handle, mut rx) = ws_transport::connect(&url, handshake.access_token());
 
@@ -1144,6 +1211,35 @@ impl DocSyncController {
           self
             .cloud_status
             .set(format!("端到端加密压实已暂停：{reason}"));
+        }
+        E2eeSyncEffect::ServerRefused { code, message } => {
+          self
+            .cloud_status
+            .set(format!("云端未接受加密同步（{code}）：{message}"));
+        }
+        E2eeSyncEffect::KeyRequired { epoch: needed } => {
+          let Some((cache_origin, ws_id)) = self
+            .inner
+            .borrow()
+            .target
+            .as_ref()
+            .map(|t| (t.cache_origin.clone(), t.workspace_id))
+          else {
+            continue;
+          };
+          // Rotating on this device installs the new key in the key manager
+          // while the page is open; only ask the server when it is not there.
+          let held = self.e2ee_state.as_ref().is_some_and(|e2ee| {
+            e2ee
+              .key_manager
+              .get_key_for_epoch(&cache_origin, ws_id, needed)
+              .is_some()
+          });
+          if held {
+            self.install_e2ee_keys(&cache_origin, ws_id);
+          } else if let Some(cb) = self.on_e2ee_key_required.borrow().clone() {
+            cb(cache_origin, ws_id, needed);
+          }
         }
       }
     }
@@ -1945,7 +2041,7 @@ mod tests {
         ws_id,
         doc_id,
         1,
-        WorkspaceMasterKey::from_bytes(*wmk_peer.as_bytes()),
+        [(1, WorkspaceMasterKey::from_bytes(*wmk_peer.as_bytes()))],
         initial_doc,
         E2eeCompactionConfig::default(),
       );
@@ -2074,6 +2170,17 @@ mod tests {
       .expect("ciphertext cache must decrypt cleanly");
       assert!(decrypted_md.contains("远端密文段-B"));
       assert!(decrypted_md.contains("本地密文段-A"));
+
+      // The frames above never touch a socket: the server answers 426 to an
+      // encrypted document's socket opened without `e2ee=1`.
+      let url = ctrl.inner.borrow().socket_url().unwrap();
+      assert!(
+        url.starts_with(&format!(
+          "wss://mica.example.test/ws/workspaces/{ws_id}/documents/{doc_id}?"
+        )),
+        "{url}"
+      );
+      assert!(url.ends_with("&e2ee=1&client=desktop"), "{url}");
 
       ctrl.close();
     });

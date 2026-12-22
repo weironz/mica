@@ -23,6 +23,7 @@ async function fillNshInput(page, testId, value) {
  *   2. Real Argon2id + XChaCha20-Poly1305 recovery code generation in WASM &
  *      server persistence (`POST /api/workspaces/e2ee`, zero plaintext workspace
  *      name on server, zero key/recovery-code leakage to `localStorage`).
+ *      Then the page body syncs as ciphertext over the document WebSocket.
  *   3. Workspace Settings shows E2EE panel (members/sharing disabled) & manual lock.
  *   4. Full browser reload clears memory-only WMK -> shows `e2ee-locked-pane`;
  *      wrong recovery code rejected; valid recovery code unlocks via
@@ -38,6 +39,19 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     permissions: ['clipboard-read', 'clipboard-write'],
   });
   const page = await ctx.newPage();
+  const socketFrames = [];
+  page.on('websocket', (socket) => {
+    const record = ({ payload }) => {
+      const raw = String(payload);
+      let type = null;
+      try {
+        type = JSON.parse(raw).type;
+      } catch {}
+      socketFrames.push({ type, raw });
+    };
+    socket.on('framesent', record);
+    socket.on('framereceived', record);
+  });
 
   try {
     await signInOnPage(page, opts.base, opts.email, opts.password);
@@ -149,6 +163,25 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     await fillNshInput(page, 'page-title-input', secretPageTitle);
     await page.waitForTimeout(700);
 
+    // 2c. The body syncs over the encrypted socket: the server acknowledges the
+    //     push, and the text never appears in a frame.
+    const secretBody = `绝密正文-${stamp}`;
+    const row0 = page.getByTestId('block-row-0');
+    if (await row0.isVisible().catch(() => false)) {
+      await row0.click();
+    } else {
+      await page.getByTestId('editor-bottom-append-zone').click();
+    }
+    await page.waitForTimeout(250);
+    await page.keyboard.type(secretBody, { delay: 15 });
+    await expect
+      .poll(() => socketFrames.some((f) => f.type === 'e2ee.ack'), { timeout: 15000 })
+      .toBe(true);
+    assert(
+      !socketFrames.some((f) => f.raw.includes(secretBody)),
+      'the page body must never be sent in the clear',
+    );
+
     // 3. Workspace Settings shows E2EE panel (members disabled) & locks immediately.
     await page.getByTestId('open-ws-settings-btn').click();
     await expect(page.getByTestId('e2ee-workspace-settings-section')).toBeVisible({ timeout: 10000 });
@@ -185,6 +218,9 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
       timeout: 15000,
     });
     await expect(page.getByText(secretPageTitle).first()).toBeVisible({ timeout: 15000 });
+    // This browser kept nothing: the body can only come back from the server.
+    await page.getByText(secretPageTitle).first().click();
+    await expect(page.getByText(secretBody).first()).toBeVisible({ timeout: 15000 });
 
     // 4b. Zero-knowledge guard: Workspace AI Q&A is strictly blocked on e2ee_v1 workspaces.
     await page.keyboard.press('Control+Shift+k');

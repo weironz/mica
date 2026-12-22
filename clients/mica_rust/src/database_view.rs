@@ -433,7 +433,7 @@ pub(crate) fn build_database_callbacks(
   active_mode: Signal<u8>,
   workspace_ai_qa: crate::workspace_ai_qa::WorkspaceAiQaState,
   on_select_doc: Rc<dyn Fn(Uuid, String)>,
-  on_save_doc: Rc<dyn Fn(Uuid, String)>,
+  on_update_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)>,
   create_page_in_parent: Rc<dyn Fn(crate::tree_dnd::CreatePlacement, String, String, bool)>,
 ) -> DatabaseViewCallbacks {
   let load_md: Rc<dyn Fn(Uuid) -> String> = {
@@ -451,17 +451,13 @@ pub(crate) fn build_database_callbacks(
       })
     })
   };
-  let load_u = load_md.clone();
   DatabaseViewCallbacks {
     load_doc_markdown: load_md,
     on_open_doc: Rc::new(move |did, title| {
       active_mode.set(crate::MODE_DOC);
       on_select_doc(did, title);
     }),
-    on_update_doc_property: Rc::new(move |did, key, val| {
-      let next_md = update_page_property_in_markdown(&load_u(did), &key, val);
-      on_save_doc(did, next_md);
-    }),
+    on_update_doc_property,
     on_create_record_with_status: Rc::new(move |st| {
       create_page_in_parent(
         crate::tree_dnd::CreatePlacement {

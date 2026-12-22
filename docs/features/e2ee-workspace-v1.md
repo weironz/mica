@@ -4,6 +4,15 @@
 > **适用范围**：`crates/mica-crypto`（新增）、`crates/mica-core`、`crates/mica-sync`、`crates/mica-client`、`crates/api-server`、`clients/mica_rust`（桌面端 / Web / 移动端）  
 > **前置基线**：Migration `0042_plugin_page_creations.sql`、`WS_PROTOCOL_VERSION = 1`、`blob_gc.rs`
 
+> **本文是实现前的设计稿**，下文帧示例与「一期不做多人」等边界以此处为准（2026-12-22 对照代码核对）：
+>
+> - **帧字段**：字段平铺在帧顶层；拉取用 `after_rid`，水位用 `latest_rid`（示例里的 `since_rid` / `head_rid`），每批上限 256 帧。权威定义在 `crates/api-server/src/routes/e2ee/ws_e2ee.rs` 与 `crates/mica-sync/src/e2ee.rs`。
+> - **连接**：加密工作区的文档 WebSocket 必须带 `e2ee=1`（否则 426）与 `client=web|desktop`。
+> - **多人与轮换**：三期已支持成员密钥分发与 `key_epoch` 轮换。历史密文仍以旧 epoch 密钥封装，客户端保留全部已取得的历史密钥；遇到没有的 epoch 先停在该处拉取自己的密钥包裹，不跳过。
+> - **拒收**：`error` 帧为 `key_epoch_mismatch` 时附带当前 `key_epoch`，客户端换用新密钥重新封装未确认的编辑。只读成员不能推送或压实。
+> - **压实**：发起前先拉取追平到最新 `rid`，再提交快照。
+> - **已知缺口**：新设备只凭轮换后的恢复码，只能取得当前 epoch 的密钥，解不开轮换前的历史内容（方案待定）。
+
 ---
 
 ## 1. 目标、安全模型与一期边界
@@ -598,7 +607,7 @@ sequenceDiagram
 
 ### 6.1 风险根源
 
-现有 [blob_gc.rs](file:///c:/data/codes/mica-will-laptop/crates/api-server/src/blob_gc.rs#L156-L231) 的 `referenced_file_ids(db, workspace_id)` 通过读取 `document_yrs_base.file_ids`（或解码 `document_yrs_base.state` 与 `document_yrs_versions.state`）得到存活文件集合。对于 `e2ee_v1` 工作区：
+现有 [blob_gc.rs](../../crates/api-server/src/blob_gc.rs) 的 `referenced_file_ids(db, workspace_id)` 通过读取 `document_yrs_base.file_ids`（或解码 `document_yrs_base.state` 与 `document_yrs_versions.state`）得到存活文件集合。对于 `e2ee_v1` 工作区：
 - `document_yrs_base` 为空；
 - 服务端无法解密 `e2ee_document_snapshots.ciphertext` 与 `e2ee_document_versions.ciphertext`。
 若不改造，GC 会将所有加密图片判定为 `unreferenced`，30 天宽限期后物理删除！

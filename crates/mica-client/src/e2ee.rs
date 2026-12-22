@@ -10,7 +10,7 @@
 //!   `MCE1` ciphertext for both view metadata (`name`, `icon`) and document
 //!   bodies; plaintext exists solely in memory while the workspace is unlocked.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -18,8 +18,8 @@ use mica_api_types::{
   View,
   e2ee::{
     ApprovePairingRequest, CreateE2eeWorkspaceRequest, E2eeFileBlockMeta, E2eeMemberWrapPayload,
-    E2eeMyWrapsResponse, E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest, PairingRecord,
-    RegisterE2eeIdentityRequest, RotateE2eeEpochRequest, StartPairingRequest,
+    E2eeMemberWrapRecord, E2eeMyWrapsResponse, E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest,
+    PairingRecord, RegisterE2eeIdentityRequest, RotateE2eeEpochRequest, StartPairingRequest,
     UpdateE2eeWorkspaceRequest,
   },
 };
@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::doc_markdown::{doc_from_markdown, markdown_from_doc};
 use crate::search::extract_document_search_text;
 use crate::storage::{VaultSearchHit, VaultStore};
 
@@ -69,6 +70,36 @@ pub struct StoredKeyEntry {
   pub workspace_id: Uuid,
   pub key_epoch: u32,
   pub wmk_b64: String,
+  /// Keys of earlier epochs. Rotation does not re-encrypt what is already
+  /// stored, so losing these on restart would lose everything written before it.
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub previous_wmks_b64: BTreeMap<u32, String>,
+}
+
+/// Write a secret so that it never exists with wider permissions than `0600`,
+/// and so that a crash midway leaves the previous file intact.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+  use std::io::Write;
+  if let Some(parent) = path.parent() {
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+  }
+  let tmp = path.with_extension(format!("tmp-{}", Uuid::new_v4().simple()));
+  let mut options = std::fs::OpenOptions::new();
+  options.write(true).create_new(true);
+  #[cfg(unix)]
+  std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+  let written = options
+    .open(&tmp)
+    .and_then(|mut file| {
+      file.write_all(bytes)?;
+      file.sync_all()
+    })
+    .and_then(|()| std::fs::rename(&tmp, path));
+  if written.is_err() {
+    let _ = std::fs::remove_file(&tmp);
+  }
+  written.map_err(|e| e.to_string())
 }
 
 /// Pluggable persistence backend for unlocked workspace master keys.
@@ -132,17 +163,8 @@ impl DesktopFileKeyPersistence {
   }
 
   fn write_entries_unlocked(&self, entries: &[StoredKeyEntry]) -> Result<(), String> {
-    if let Some(parent) = self.path.parent() {
-      std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let json = serde_json::to_string(entries).map_err(|e| e.to_string())?;
-    std::fs::write(&self.path, json).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-      use std::os::unix::fs::PermissionsExt;
-      let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    let json = serde_json::to_vec(entries).map_err(|e| e.to_string())?;
+    write_private_file(&self.path, &json)
   }
 }
 
@@ -199,6 +221,49 @@ impl UnlockedEntry {
     }
   }
 
+  fn from_stored(entry: &StoredKeyEntry) -> Option<Self> {
+    let mut unlocked = Self::single(entry.key_epoch, decode_wmk(&entry.wmk_b64)?);
+    for (epoch, wmk_b64) in &entry.previous_wmks_b64 {
+      if let Some(wmk) = decode_wmk(wmk_b64) {
+        unlocked.epoch_keys.entry(*epoch).or_insert(wmk);
+      }
+    }
+    Some(unlocked)
+  }
+
+  fn to_stored(&self, origin: &str, workspace_id: Uuid) -> StoredKeyEntry {
+    StoredKeyEntry {
+      origin: origin.to_string(),
+      workspace_id,
+      key_epoch: self.key_epoch,
+      wmk_b64: STANDARD.encode(self.wmk.as_bytes()),
+      previous_wmks_b64: self
+        .epoch_keys
+        .iter()
+        .filter(|(epoch, _)| **epoch != self.key_epoch)
+        .map(|(epoch, wmk)| (*epoch, STANDARD.encode(wmk.as_bytes())))
+        .collect(),
+    }
+  }
+
+  fn copy_epoch_keys(&self) -> Vec<(u32, WorkspaceMasterKey)> {
+    self
+      .epoch_keys
+      .iter()
+      .map(|(epoch, wmk)| (*epoch, WorkspaceMasterKey::from_bytes(*wmk.as_bytes())))
+      .collect()
+  }
+
+  fn insert(&mut self, key_epoch: u32, wmk: WorkspaceMasterKey) {
+    self
+      .epoch_keys
+      .insert(key_epoch, WorkspaceMasterKey::from_bytes(*wmk.as_bytes()));
+    if key_epoch >= self.key_epoch {
+      self.key_epoch = key_epoch;
+      self.wmk = wmk;
+    }
+  }
+
   fn key_for_epoch(&self, epoch: u32) -> Option<WorkspaceMasterKey> {
     if epoch == self.key_epoch {
       Some(WorkspaceMasterKey::from_bytes(*self.wmk.as_bytes()))
@@ -209,6 +274,12 @@ impl UnlockedEntry {
         .map(|k| WorkspaceMasterKey::from_bytes(*k.as_bytes()))
     }
   }
+}
+
+fn decode_wmk(wmk_b64: &str) -> Option<WorkspaceMasterKey> {
+  let bytes = STANDARD.decode(wmk_b64.trim()).ok()?;
+  let raw: [u8; 32] = bytes.try_into().ok()?;
+  Some(WorkspaceMasterKey::from_bytes(raw))
 }
 
 const IDENTITY_SEAL_ORIGIN_PREFIX: &str = "identity-seal:";
@@ -258,15 +329,8 @@ impl E2eeKeyManager {
       if item.origin.starts_with(IDENTITY_SEAL_ORIGIN_PREFIX) {
         continue;
       }
-      if let Ok(bytes) = STANDARD.decode(item.wmk_b64.trim())
-        && bytes.len() == 32
-      {
-        let mut raw = [0u8; 32];
-        raw.copy_from_slice(&bytes);
-        map.insert(
-          (item.origin, item.workspace_id),
-          UnlockedEntry::single(item.key_epoch, WorkspaceMasterKey::from_bytes(raw)),
-        );
+      if let Some(entry) = UnlockedEntry::from_stored(&item) {
+        map.insert((item.origin, item.workspace_id), entry);
       }
     }
     Self {
@@ -351,20 +415,12 @@ impl E2eeKeyManager {
       workspace_id: user_id,
       key_epoch: 1,
       wmk_b64: STANDARD.encode(seal_key.as_bytes()),
+      previous_wmks_b64: BTreeMap::new(),
     })?;
     let plain = serde_json::to_vec(&kp.to_secret_bytes()).map_err(|e| e.to_string())?;
     let aad = aad_member_wrap(Uuid::nil(), user_id, 1);
     let env = encrypt_envelope(seal_key.as_bytes(), 1, &plain, &aad).map_err(|e| e.to_string())?;
-    if let Some(parent) = path.parent() {
-      std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, env).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-      use std::os::unix::fs::PermissionsExt;
-      let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    write_private_file(&path, &env)
   }
 
   #[cfg(target_arch = "wasm32")]
@@ -450,14 +506,12 @@ impl E2eeKeyManager {
         .map_err(E2eeClientError::Storage)?;
       return Ok(());
     }
-    let (key_epoch, wmk) = self
-      .get_key(origin, workspace_id)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
-    let entry = StoredKeyEntry {
-      origin: origin.to_string(),
-      workspace_id,
-      key_epoch,
-      wmk_b64: STANDARD.encode(wmk.as_bytes()),
+    let entry = {
+      let guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+      guard
+        .get(&(origin.to_string(), workspace_id))
+        .ok_or(E2eeClientError::WorkspaceLocked)?
+        .to_stored(origin, workspace_id)
     };
     self
       .persistence
@@ -537,32 +591,48 @@ impl E2eeKeyManager {
     wmk: WorkspaceMasterKey,
     persist: bool,
   ) -> Result<(), E2eeClientError> {
-    if persist {
-      let entry = StoredKeyEntry {
-        origin: origin.to_string(),
-        workspace_id,
-        key_epoch,
-        wmk_b64: STANDARD.encode(wmk.as_bytes()),
-      };
-      self
-        .persistence
-        .save_entry(&entry)
-        .map_err(E2eeClientError::Storage)?;
-    }
     let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
     let key = (origin.to_string(), workspace_id);
-    if let Some(existing) = guard.get_mut(&key) {
-      existing
-        .epoch_keys
-        .insert(key_epoch, WorkspaceMasterKey::from_bytes(*wmk.as_bytes()));
-      if key_epoch >= existing.key_epoch {
-        existing.key_epoch = key_epoch;
-        existing.wmk = wmk;
-      }
-    } else {
-      guard.insert(key, UnlockedEntry::single(key_epoch, wmk));
+    let mut next = match guard.get(&key) {
+      Some(existing) => UnlockedEntry {
+        key_epoch: existing.key_epoch,
+        wmk: WorkspaceMasterKey::from_bytes(*existing.wmk.as_bytes()),
+        epoch_keys: existing.copy_epoch_keys().into_iter().collect(),
+      },
+      None => UnlockedEntry::single(key_epoch, WorkspaceMasterKey::from_bytes(*wmk.as_bytes())),
+    };
+    next.insert(key_epoch, wmk);
+    if persist {
+      self
+        .persistence
+        .save_entry(&next.to_stored(origin, workspace_id))
+        .map_err(E2eeClientError::Storage)?;
     }
+    guard.insert(key, next);
     Ok(())
+  }
+
+  /// Every key held for a workspace, one per epoch.
+  pub fn epoch_keys(&self, origin: &str, workspace_id: Uuid) -> Vec<(u32, WorkspaceMasterKey)> {
+    let guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+      .get(&(origin.to_string(), workspace_id))
+      .map(UnlockedEntry::copy_epoch_keys)
+      .unwrap_or_default()
+  }
+
+  /// Bring back the keys remembered on this device for `origin`, after
+  /// [`Self::lock_origin`] cleared them from memory at sign-out.
+  pub fn reload_persisted_origin(&self, origin: &str) {
+    let stored = self.persistence.load_all();
+    let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+    for item in stored.iter().filter(|e| e.origin == origin) {
+      if let Some(entry) = UnlockedEntry::from_stored(item) {
+        guard
+          .entry((item.origin.clone(), item.workspace_id))
+          .or_insert(entry);
+      }
+    }
   }
 
   /// Phase 3: Unlock a workspace using the collaborator's own hybrid identity
@@ -579,32 +649,36 @@ impl E2eeKeyManager {
     let kcv = STANDARD
       .decode(my_wraps.kcv_b64.trim())
       .map_err(|_| E2eeClientError::InvalidBase64("kcv_b64"))?;
-    let mut installed_latest = 0u32;
-    for rec in &my_wraps.wraps {
-      let ep = rec.key_epoch.max(1) as u32;
-      let eph_pk = STANDARD
-        .decode(rec.ephemeral_pk_x25519_b64.trim())
-        .map_err(|_| E2eeClientError::InvalidBase64("ephemeral_pk_x25519_b64"))?;
-      let ct_kem = STANDARD
-        .decode(rec.ct_kem_b64.trim())
-        .map_err(|_| E2eeClientError::InvalidBase64("ct_kem_b64"))?;
-      let wrapped_wmk = STANDARD
-        .decode(rec.wrapped_wmk_b64.trim())
-        .map_err(|_| E2eeClientError::InvalidBase64("wrapped_wmk_b64"))?;
+    let unwrap = |rec: &E2eeMemberWrapRecord| -> Result<WorkspaceMasterKey, E2eeClientError> {
+      let field = |b64: &str, name: &'static str| {
+        STANDARD
+          .decode(b64.trim())
+          .map_err(|_| E2eeClientError::InvalidBase64(name))
+      };
       let expected_kcv = (rec.key_epoch == my_wraps.current_epoch).then_some(kcv.as_slice());
-      let wmk = identity.unwrap_wmk_for_member(
+      Ok(identity.unwrap_wmk_for_member(
         my_wraps.workspace_id,
         my_user_id,
-        ep,
+        rec.key_epoch.max(1) as u32,
         expected_kcv,
         &MemberKeyWrap {
-          ephemeral_pk_x25519: eph_pk,
-          ct_mlkem768: ct_kem,
-          wrapped_wmk,
+          ephemeral_pk_x25519: field(&rec.ephemeral_pk_x25519_b64, "ephemeral_pk_x25519_b64")?,
+          ct_mlkem768: field(&rec.ct_kem_b64, "ct_kem_b64")?,
+          wrapped_wmk: field(&rec.wrapped_wmk_b64, "wrapped_wmk_b64")?,
         },
-      )?;
-      let persist_this = persist && rec.key_epoch == my_wraps.current_epoch;
-      self.install_key(origin, my_wraps.workspace_id, ep, wmk, persist_this)?;
+      )?)
+    };
+    let mut installed_latest = 0u32;
+    for rec in &my_wraps.wraps {
+      let wmk = match unwrap(rec) {
+        Ok(wmk) => wmk,
+        Err(err) if rec.key_epoch == my_wraps.current_epoch => return Err(err),
+        // Sealed to an identity this device no longer has. That costs the pages
+        // of one epoch; failing here would cost the whole workspace.
+        Err(_) => continue,
+      };
+      let ep = rec.key_epoch.max(1) as u32;
+      self.install_key(origin, my_wraps.workspace_id, ep, wmk, persist)?;
       installed_latest = installed_latest.max(ep);
     }
     if installed_latest == 0 {
@@ -1124,13 +1198,13 @@ impl E2eeKeyManager {
     key_epoch: i32,
     ciphertext_b64: &str,
   ) -> Result<Vec<u8>, E2eeClientError> {
-    let (_cur_epoch, wmk) = self
-      .get_key(origin, workspace_id)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
     let bytes = STANDARD
       .decode(ciphertext_b64.trim())
       .map_err(|_| E2eeClientError::InvalidBase64("e2ee_board"))?;
     let ep = key_epoch.max(1) as u32;
+    let wmk = self
+      .get_key_for_epoch(origin, workspace_id, ep)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
     Ok(wmk.decrypt_workspace_board(workspace_id, ep, &bytes)?)
   }
 
@@ -1177,10 +1251,10 @@ impl E2eeKeyManager {
     workspace_id: Uuid,
     entry: &mica_api_types::e2ee::E2eeVersionEntry,
   ) -> Result<(Option<String>, String), E2eeClientError> {
-    let (_cur_epoch, wmk) = self
-      .get_key(origin, workspace_id)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
     let ep = entry.key_epoch.max(1) as u32;
+    let wmk = self
+      .get_key_for_epoch(origin, workspace_id, ep)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
     let state_ct = STANDARD
       .decode(entry.ciphertext_b64.trim())
       .map_err(|_| E2eeClientError::InvalidBase64("e2ee_version_ciphertext"))?;
@@ -1188,7 +1262,7 @@ impl E2eeKeyManager {
       wmk.decrypt_doc_version(workspace_id, entry.document_id, entry.id, ep, &state_ct)?;
     let doc = MicaDoc::from_update(&state_plain)
       .map_err(|e| E2eeClientError::Storage(format!("corrupt decrypted version doc: {e}")))?;
-    let md = mica_md::serialize_body(&doc.to_blocks(), &mica_md::SerializeOptions::default());
+    let md = markdown_from_doc(&doc);
     let label = match entry.encrypted_label_b64.as_deref() {
       Some(b64) if !b64.trim().is_empty() => {
         let lbl_ct = STANDARD
@@ -1350,15 +1424,19 @@ impl E2eeVaultBridge {
     doc_id: Uuid,
     key_manager: &E2eeKeyManager,
   ) -> Result<Option<MicaDoc>, E2eeClientError> {
-    let (epoch, wmk) = key_manager
-      .get_key(origin, workspace_id)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    if !key_manager.is_unlocked(origin, workspace_id) {
+      return Err(E2eeClientError::WorkspaceLocked);
+    }
     let Some(b64) = vault.get_pref(&Self::doc_ct_key(origin, doc_id)) else {
       return Ok(None);
     };
     let bytes = STANDARD
       .decode(b64.trim())
       .map_err(|_| E2eeClientError::InvalidBase64("e2ee_doc_cache"))?;
+    // A page last saved before a rotation is still under the older key.
+    let (epoch, wmk) = key_manager
+      .get_key_for_envelope(origin, workspace_id, &bytes)
+      .ok_or(E2eeClientError::WorkspaceLocked)?;
     let plain = wmk.decrypt_doc_snapshot(workspace_id, doc_id, epoch, 0, 0, &bytes)?;
     let doc = MicaDoc::from_update(&plain)
       .map_err(|e| E2eeClientError::Storage(format!("corrupt decrypted yrs doc: {e}")))?;
@@ -1376,11 +1454,7 @@ impl E2eeVaultBridge {
     let doc = Self::load_doc_decrypted(vault, origin, workspace_id, doc_id, key_manager)
       .ok()
       .flatten()?;
-    let blocks = doc.to_blocks();
-    Some(mica_md::serialize_body(
-      &blocks,
-      &mica_md::SerializeOptions::default(),
-    ))
+    Some(markdown_from_doc(&doc))
   }
 
   /// Parse Markdown into a `MicaDoc`, seal with `MCE1`, and persist ONLY ciphertext
@@ -1393,8 +1467,7 @@ impl E2eeVaultBridge {
     markdown: &str,
     key_manager: &E2eeKeyManager,
   ) -> Result<(), E2eeClientError> {
-    let blocks = mica_md::parse_body(markdown, mica_md::ParseMode::Document);
-    let doc = MicaDoc::from_blocks("root", &blocks);
+    let doc = doc_from_markdown(markdown, None);
     Self::save_doc_ciphertext(vault, origin, workspace_id, doc_id, &doc, key_manager)
   }
 
@@ -1420,12 +1493,17 @@ impl E2eeVaultBridge {
     workspace_id: Uuid,
     key_manager: &E2eeKeyManager,
   ) -> Result<Option<Vec<u8>>, E2eeClientError> {
-    let (epoch, _wmk) = key_manager
-      .get_key(origin, workspace_id)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
+    if !key_manager.is_unlocked(origin, workspace_id) {
+      return Err(E2eeClientError::WorkspaceLocked);
+    }
     let Some(b64) = vault.get_pref(&Self::board_ct_key(origin, workspace_id)) else {
       return Ok(None);
     };
+    let epoch = STANDARD
+      .decode(b64.trim())
+      .ok()
+      .and_then(|bytes| peek_envelope_epoch(&bytes).ok())
+      .ok_or(E2eeClientError::InvalidBase64("e2ee_board"))?;
     let plain =
       key_manager.decrypt_workspace_board_b64(origin, workspace_id, epoch as i32, &b64)?;
     Ok(Some(plain))
@@ -1458,9 +1536,7 @@ impl E2eeVaultBridge {
       if let Some(doc) =
         Self::load_doc_decrypted(vault, origin, workspace_id, v.object_id, key_manager)?
       {
-        let blocks = doc.to_blocks();
-        let md = mica_md::serialize_body(&blocks, &mica_md::SerializeOptions::default());
-        docs.insert(v.object_id, md);
+        docs.insert(v.object_id, markdown_from_doc(&doc));
       }
     }
     Ok((views, docs))
@@ -1738,6 +1814,110 @@ mod tests {
     assert_eq!(locked_views[0].name, "🔒 加密页面");
     assert!(
       E2eeVaultBridge::search_workspace_local(&vault, origin, ws_id, "Alpha-99", &km).is_empty()
+    );
+  }
+
+  #[derive(Default)]
+  struct SharedPersistence(Mutex<Vec<StoredKeyEntry>>);
+
+  impl KeyPersistence for SharedPersistence {
+    fn load_all(&self) -> Vec<StoredKeyEntry> {
+      self.0.lock().unwrap().clone()
+    }
+    fn save_entry(&self, entry: &StoredKeyEntry) -> Result<(), String> {
+      self.remove_entry(&entry.origin, entry.workspace_id)?;
+      self.0.lock().unwrap().push(entry.clone());
+      Ok(())
+    }
+    fn remove_entry(&self, origin: &str, workspace_id: Uuid) -> Result<(), String> {
+      let mut all = self.0.lock().unwrap();
+      all.retain(|e| !(e.origin == origin && e.workspace_id == workspace_id));
+      Ok(())
+    }
+    fn remove_origin(&self, origin: &str) -> Result<(), String> {
+      self.0.lock().unwrap().retain(|e| e.origin != origin);
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn pages_cached_before_a_rotation_open_after_it_and_after_a_restart() {
+    let store = Arc::new(SharedPersistence::default());
+    let km = E2eeKeyManager::with_persistence(store.clone());
+    let vault = VaultStore::in_memory();
+    let (origin, ws, doc) = ("https://mica.test::u1", Uuid::new_v4(), Uuid::new_v4());
+    km.install_key(origin, ws, 1, WorkspaceMasterKey::generate(), true)
+      .unwrap();
+    let page = "---\nstatus: todo\n---\n# Before";
+    E2eeVaultBridge::save_markdown_ciphertext(&vault, origin, ws, doc, page, &km).unwrap();
+    km.install_key(origin, ws, 2, WorkspaceMasterKey::generate(), true)
+      .unwrap();
+
+    let restarted = E2eeKeyManager::with_persistence(store);
+    for km in [&km, &restarted] {
+      assert_eq!(km.get_key(origin, ws).unwrap().0, 2);
+      let md = E2eeVaultBridge::load_doc_markdown_decrypted(&vault, origin, ws, doc, km);
+      assert_eq!(md.as_deref(), Some(page));
+    }
+
+    // Signing out clears memory; signing back in restores what was remembered.
+    restarted.lock_origin(origin, false);
+    assert!(!restarted.is_unlocked(origin, ws));
+    restarted.reload_persisted_origin("https://other.test::u1");
+    assert!(!restarted.is_unlocked(origin, ws));
+    restarted.reload_persisted_origin(origin);
+    assert_eq!(restarted.epoch_keys(origin, ws).len(), 2);
+  }
+
+  #[test]
+  fn keys_saved_by_earlier_versions_still_load() {
+    let entry: StoredKeyEntry = serde_json::from_value(serde_json::json!({
+      "origin": "o", "workspace_id": Uuid::nil(), "key_epoch": 3,
+      "wmk_b64": STANDARD.encode([7u8; 32]),
+    }))
+    .unwrap();
+    assert_eq!(UnlockedEntry::from_stored(&entry).unwrap().key_epoch, 3);
+  }
+
+  #[test]
+  fn one_unreadable_old_wrap_does_not_keep_the_workspace_locked() {
+    let (ws, user) = (Uuid::new_v4(), Uuid::new_v4());
+    let (current, replaced) = (
+      MemberIdentityKeypair::generate(),
+      MemberIdentityKeypair::generate(),
+    );
+    let wmk = WorkspaceMasterKey::generate();
+    let record = |epoch: u32, to: &MemberIdentityKeypair| {
+      let wrap = wrap_wmk_for_member(ws, user, epoch, &wmk, to.public_bundle()).unwrap();
+      E2eeMemberWrapRecord {
+        workspace_id: ws,
+        user_id: user,
+        granter_user_id: user,
+        created_at: chrono::Utc::now(),
+        key_epoch: epoch as i32,
+        ephemeral_pk_x25519_b64: STANDARD.encode(&wrap.ephemeral_pk_x25519),
+        ct_kem_b64: STANDARD.encode(&wrap.ct_mlkem768),
+        wrapped_wmk_b64: STANDARD.encode(&wrap.wrapped_wmk),
+      }
+    };
+    let mut wraps = E2eeMyWrapsResponse {
+      workspace_id: ws,
+      current_epoch: 2,
+      kcv_b64: STANDARD.encode(wmk.kcv(ws)),
+      wraps: vec![record(1, &replaced), record(2, &current)],
+    };
+    let km = E2eeKeyManager::in_memory();
+    assert_eq!(
+      km.unlock_with_member_wraps("o", user, &current, &wraps, false)
+        .unwrap(),
+      2
+    );
+    // The current epoch is the one that must work.
+    wraps.wraps = vec![record(1, &current), record(2, &replaced)];
+    let km = E2eeKeyManager::in_memory();
+    assert!(
+      km.unlock_with_member_wraps("o", user, &current, &wraps, false)
+        .is_err()
     );
   }
 

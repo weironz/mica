@@ -1064,7 +1064,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
             {
               return;
             }
-            let Some(blocks) = br_a.take_pending_export_blocks() else {
+            let Some((front_matter, blocks)) = br_a.take_pending_export() else {
               return;
             };
             let write_seq = seqs_a
@@ -1092,7 +1092,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
             let md = net::run_blocking(move || {
               let image_map =
                 image_blocks::build_blocks_image_urls(&blocks, ws_id, cloud_origin_bg.as_deref());
-              let md = mica_editor::export_blocks_markdown(&blocks, &image_map);
+              let md = mica_editor::join_front_matter(
+                &front_matter,
+                mica_editor::export_blocks_markdown(&blocks, &image_map),
+              );
               let still_latest = seqs_bg
                 .lock()
                 .ok()
@@ -1618,7 +1621,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     doc_dirty_gen,
     active_folder_id,
     on_open_doc: on_select_doc.clone(),
-    on_save_doc_md: split_handlers.on_save_right_md.clone(),
+    on_set_doc_property: split_handlers.on_set_doc_property.clone(),
   });
   provide_context(templates::OpenTemplatesAction(
     split_handlers.on_open_templates.clone(),
@@ -1638,6 +1641,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     });
     *on_cloud_expired_slot.borrow_mut() = Some(on_expired.clone());
     doc_sync.set_on_session_expired(on_expired.clone());
+    let cs_keys = cloud_session.clone();
+    doc_sync.set_on_e2ee_key_required(Rc::new(move |cache_origin, ws_id, epoch| {
+      cs_keys.fetch_missing_e2ee_key(cache_origin, ws_id, epoch);
+    }));
     views_watcher.set_on_session_expired(on_expired);
   }
 
@@ -3085,7 +3092,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       settings_modal_open.set(false);
       account_menu_open.set(false);
       let cs_run = cs.clone();
-      app_owner.run(move || cs_run.logout_to_local());
+      app_owner.run(move || cs_run.sign_out());
     })
   };
 
@@ -3236,6 +3243,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     on_open_settings: on_open_settings.clone(),
     on_open_usage_stats: on_open_usage_stats.clone(),
     run_check_update: run_check_update.clone(),
+    settings_modal_open,
     do_cloud_logout: do_cloud_logout.clone(),
     do_cloud_login,
   });

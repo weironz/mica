@@ -13,6 +13,7 @@
 
 pub mod cache_origin;
 pub mod claim;
+pub mod doc_markdown;
 pub mod doc_preview;
 pub mod e2ee;
 #[cfg(not(target_arch = "wasm32"))]

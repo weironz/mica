@@ -293,14 +293,7 @@ impl EditorSession {
           .map(str::to_owned)
       })
       .unwrap_or_default();
-    let fm_clean = fm.trim_end_matches('\n');
-    if fm_clean.is_empty() {
-      body
-    } else if body.is_empty() {
-      format!("---\n{fm_clean}\n---")
-    } else {
-      format!("---\n{fm_clean}\n---\n{body}")
-    }
+    join_front_matter(&fm, body)
   }
 
   /// Export the live document body as HTML via `mica_md`.
@@ -2626,6 +2619,18 @@ pub fn find_all_matches(
     }
   }
   out
+}
+
+/// Put a page's raw YAML properties back in front of its exported body.
+pub fn join_front_matter(front_matter: &str, body: String) -> String {
+  let yaml = front_matter.trim_end_matches('\n');
+  if yaml.is_empty() {
+    body
+  } else if body.is_empty() {
+    format!("---\n{yaml}\n---")
+  } else {
+    format!("---\n{yaml}\n---\n{body}")
+  }
 }
 
 /// Export a cloned slice of [`EditorBlock`]s as canonical Markdown via `mica_md`.

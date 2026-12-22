@@ -1,4 +1,4 @@
-//! Data for the folder / workspace overview pane (`workspace_views::overview_pane_view`):
+//! Data for the folder / workspace overview pane (`workspace_views::overview_pane_view_with_db`):
 //! a folder's direct children and its breadcrumb, derived from the page tree.
 //! Opened by double-clicking a folder in the sidebar.
 

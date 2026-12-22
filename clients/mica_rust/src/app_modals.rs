@@ -784,6 +784,7 @@ pub(crate) struct WorldAccountCtx {
   pub(crate) on_open_settings: Rc<dyn Fn()>,
   pub(crate) on_open_usage_stats: Rc<dyn Fn()>,
   pub(crate) run_check_update: Rc<dyn Fn(bool)>,
+  pub(crate) settings_modal_open: Signal<bool>,
   pub(crate) do_cloud_logout: Rc<dyn Fn()>,
   pub(crate) do_cloud_login: Rc<dyn Fn(String, String, String)>,
 }
@@ -820,14 +821,18 @@ pub(crate) fn build_world_and_account_states(
     on_open_settings,
     on_open_usage_stats,
     run_check_update,
+    settings_modal_open,
     do_cloud_logout,
     do_cloud_login,
   } = ctx;
 
   let on_enter_local_world: Rc<dyn Fn()> = {
-    let logout = do_cloud_logout.clone();
+    let cs = cloud_session.clone();
     Rc::new(move || {
-      logout();
+      settings_modal_open.set(false);
+      account_menu_open.set(false);
+      let cs_run = cs.clone();
+      app_owner.run(move || cs_run.switch_to_local());
       world_start_in_auth.set(false);
       world_switcher_open.set(false);
     })

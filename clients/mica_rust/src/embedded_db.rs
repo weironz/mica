@@ -24,7 +24,7 @@ use crate::{
   block_views::BlockRenderEnv,
   database_view::{
     CANONICAL_STATUSES, DatabaseRecord, extract_database_record, next_status_value,
-    status_badge_colors, update_page_property_in_markdown,
+    status_badge_colors,
   },
   mica_theme::palette,
   tags::split_front_matter_and_body,
@@ -43,7 +43,7 @@ pub struct EmbeddedDbContext {
   pub doc_dirty_gen: Signal<u64>,
   pub active_folder_id: Signal<Uuid>,
   pub on_open_doc: Rc<dyn Fn(Uuid, String)>,
-  pub on_save_doc_md: Rc<dyn Fn(Uuid, String)>,
+  pub on_set_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)>,
 }
 
 /// One resolved page targeted by a Relation property.
@@ -966,14 +966,11 @@ pub(crate) fn render_embedded_db_block_view(
                     return;
                   }
                   if let Some(ref c) = ctx_st {
-                    let cur_md = c.docs_store.borrow().get(&did).cloned().unwrap_or_default();
-                    let next_st = next_status_value(&cur_st);
-                    let updated = update_page_property_in_markdown(
-                      &cur_md,
-                      "status",
-                      PropertyValue::Text(next_st.to_string()),
+                    (c.on_set_doc_property)(
+                      did,
+                      "status".to_string(),
+                      PropertyValue::Text(next_status_value(&cur_st).to_string()),
                     );
-                    (c.on_save_doc_md)(did, updated);
                   }
                 })
                 .child(

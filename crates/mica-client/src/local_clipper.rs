@@ -688,7 +688,15 @@ fn handle_rehost_image(
     obj.insert("url".to_string(), json!(file_uri));
     obj.remove("src");
   }
-  let updated_md = serialize_body(&blocks, &SerializeOptions::default());
+  let front_matter = mica_md::parse(&existing_md, &mica_md::ParseOptions::default())
+    .blocks
+    .iter()
+    .find_map(|b| b.data.get("front_matter")?.as_str().map(str::to_owned))
+    .unwrap_or_default();
+  let updated_md = mica_editor::join_front_matter(
+    &front_matter,
+    serialize_body(&blocks, &SerializeOptions::default()),
+  );
   if let Err(err) = ctx.vault.save_markdown(DEFAULT_ORIGIN, doc_id, &updated_md) {
     return HttpResponse::err(500, "Internal Server Error", "save_markdown_failed", err);
   }

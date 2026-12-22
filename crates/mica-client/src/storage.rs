@@ -13,11 +13,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::doc_markdown::{doc_from_markdown, markdown_from_doc};
 use chrono::DateTime;
 use mica_api_types::View;
 use mica_core::tree_rules::dedup_sibling_name;
 use mica_core::{Block, MicaDoc};
-use mica_md::{ParseMode, SerializeOptions, parse_body, serialize_body};
 use mica_sync::SyncStorage;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -1727,21 +1727,6 @@ impl VaultStore {
     {
       let _ = origin;
     }
-  }
-
-  /// Run [`Self::search_origin`] on a background OS thread (native) so SQLite
-  /// full-text scans never block the UI thread; executes directly in-memory on
-  /// `wasm32`.
-  pub async fn search_origin_async(
-    &self,
-    origin: String,
-    prefer_workspace: Option<Uuid>,
-    query: String,
-    limit: usize,
-  ) -> Vec<VaultSearchHit> {
-    self
-      .search_origin_scoped_async(origin, None, prefer_workspace, query, limit)
-      .await
   }
 
   /// Run [`Self::search_origin_scoped`] on a background OS thread (native) so

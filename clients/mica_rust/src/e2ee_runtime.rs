@@ -9,8 +9,12 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use chrono::{DateTime, Local, Utc};
 use mica_api_types::View;
-use mica_client::{E2eeVaultBridge, storage::VaultStore};
-use mica_core::MicaDoc;
+use mica_client::{
+  E2eeVaultBridge,
+  doc_markdown::{apply_todo_marks, set_doc_property},
+  storage::VaultStore,
+};
+use mica_md::properties::PropertyValue;
 use nsh_core::prelude::*;
 use uuid::Uuid;
 
@@ -519,8 +523,7 @@ pub(crate) fn create_e2ee_checkpoint(
     label,
   } = target;
   let md = bridge.export_markdown();
-  let blocks = mica_md::parse_body(&md, mica_md::ParseMode::Document);
-  let doc = MicaDoc::from_blocks("root", &blocks);
+  let doc = mica_client::doc_markdown::doc_from_markdown(&md, None);
   let Ok(req) = cs.e2ee_state.key_manager.prepare_create_e2ee_version(
     &origin,
     ws_id,
@@ -560,48 +563,45 @@ pub(crate) fn create_e2ee_checkpoint(
   }
 }
 
-/// Persist a background document edit (e.g. from Database Table/Board view,
-/// Split View, or Popout Window) on a non-active cloud page to the server:
-/// - Plaintext cloud workspace: `PATCH /api/workspaces/{ws}/documents/{doc}/markdown`
-/// - E2EE cloud workspace: encrypts a CRDT yrs update (`MCE1`) locally and posts
-///   to `POST /api/workspaces/{ws}/documents/{doc}/e2ee/updates`.
+/// An edit to a page that is not open in the main editor.
+pub(crate) enum BackgroundEdit {
+  /// One front-matter property, from a database table or board.
+  Property(String, PropertyValue),
+  /// The page's Markdown with to-dos toggled, from a split pane or window.
+  TodoMarks(String),
+}
+
+/// Send a [`BackgroundEdit`] of a cloud page to the server.
+///
+/// Encrypted pages have no server-side Markdown path, so the edit is applied to
+/// this device's cached CRDT copy and only the resulting update is sent. Without
+/// a cached copy there is nothing to edit, and the user is asked to open the page.
 ///
 /// Always checks `(auth_epoch, origin, ws_id)` across `await` and surfaces an
 /// error toast if cloud persistence fails.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn persist_background_doc_to_cloud(
+pub(crate) fn persist_background_edit_to_cloud(
   cs: &CloudSessionHandles,
   e2ee: &E2eeAppState,
   toast_host: crate::toast::ToastHost,
   origin: String,
   ws_id: Uuid,
   doc_id: Uuid,
-  next_md: String,
+  edit: BackgroundEdit,
 ) {
   if !is_cloud_origin(&origin) || !cs.is_cloud_signed_in.get_untracked() || ws_id.is_nil() {
     return;
   }
   let auth_epoch = cs.active_auth_epoch.get_untracked();
-  let is_e2ee = e2ee.is_workspace_encrypted(ws_id);
   let mut conn = cs.cloud_connector.borrow().clone();
   let cs_c = cs.clone();
 
-  if is_e2ee {
-    let session = mica_editor::EditorSession::from_markdown(&next_md);
-    let yrs_bytes = session.doc().encode_state();
-    let client_op_id = Uuid::new_v4();
-    let Ok((key_epoch, ciphertext_b64)) =
-      e2ee
-        .key_manager
-        .encrypt_doc_update_b64(&origin, ws_id, doc_id, client_op_id, &yrs_bytes)
-    else {
-      toast_host.show("加密工作区已锁定，无法同步此页修改到云端");
-      return;
-    };
-    let req = mica_api_types::e2ee::E2eePushUpdateRequest {
-      key_epoch,
-      client_op_id,
-      ciphertext_b64,
+  if e2ee.is_workspace_encrypted(ws_id) {
+    let req = match seal_background_edit(&cs.vault, e2ee, &origin, ws_id, doc_id, &edit) {
+      Ok(req) => req,
+      Err(message) => {
+        toast_host.show(message);
+        return;
+      }
     };
     cs.spawn_on_app(async move {
       let res = with_auto_refresh(&mut conn, move |c| {
@@ -619,22 +619,64 @@ pub(crate) fn persist_background_doc_to_cloud(
         toast_host.show(format!("云端加密同步失败：{err}"));
       }
     });
-  } else {
-    cs.spawn_on_app(async move {
-      let res = with_auto_refresh(&mut conn, move |c| {
-        let md = next_md.clone();
-        async move { c.save_document_markdown(ws_id, doc_id, &md).await }
-      })
-      .await;
-      if cs_c.active_auth_epoch.get_untracked() != auth_epoch
-        || cs_c.active_origin.get_untracked() != origin
-        || cs_c.active_workspace_id.get_untracked() != ws_id
-      {
-        return;
-      }
-      if let Err(err) = res {
-        toast_host.show(format!("云端属性同步失败：{err}"));
-      }
-    });
+    return;
   }
+  cs.spawn_on_app(async move {
+    let edit = Rc::new(edit);
+    let res = with_auto_refresh(&mut conn, move |c| {
+      let edit = edit.clone();
+      async move {
+        match edit.as_ref() {
+          BackgroundEdit::Property(key, value) => {
+            c.set_document_property(ws_id, doc_id, key, value).await
+          }
+          BackgroundEdit::TodoMarks(md) => c.save_document_markdown(ws_id, doc_id, md).await,
+        }
+      }
+    })
+    .await;
+    if cs_c.active_auth_epoch.get_untracked() != auth_epoch
+      || cs_c.active_origin.get_untracked() != origin
+      || cs_c.active_workspace_id.get_untracked() != ws_id
+    {
+      return;
+    }
+    if let Err(err) = res {
+      toast_host.show(format!("云端属性同步失败：{err}"));
+    }
+  });
+}
+
+/// Apply `edit` to the cached encrypted page and seal the CRDT update it makes.
+fn seal_background_edit(
+  vault: &VaultStore,
+  e2ee: &E2eeAppState,
+  origin: &str,
+  ws_id: Uuid,
+  doc_id: Uuid,
+  edit: &BackgroundEdit,
+) -> Result<mica_api_types::e2ee::E2eePushUpdateRequest, &'static str> {
+  const LOCKED: &str = "加密工作区已锁定，无法同步此页修改到云端";
+  const OPEN_FIRST: &str = "这台设备还没有该加密页面的内容，请先打开页面再修改";
+  let km = &e2ee.key_manager;
+  let mut doc = E2eeVaultBridge::load_doc_decrypted(vault, origin, ws_id, doc_id, km)
+    .map_err(|_| LOCKED)?
+    .ok_or(OPEN_FIRST)?;
+  let update = match edit {
+    BackgroundEdit::Property(key, value) => set_doc_property(&mut doc, key, value),
+    BackgroundEdit::TodoMarks(md) => apply_todo_marks(&mut doc, md),
+  }
+  .ok_or(OPEN_FIRST)?;
+  let client_op_id = Uuid::new_v4();
+  let (key_epoch, ciphertext_b64) = km
+    .encrypt_doc_update_b64(origin, ws_id, doc_id, client_op_id, &update)
+    .map_err(|_| LOCKED)?;
+  // Same CRDT lineage plus our own update. If the push fails, the next time the
+  // page opens the sync engine finds this edit missing upstream and sends it.
+  let _ = E2eeVaultBridge::save_doc_ciphertext(vault, origin, ws_id, doc_id, &doc, km);
+  Ok(mica_api_types::e2ee::E2eePushUpdateRequest {
+    key_epoch,
+    client_op_id,
+    ciphertext_b64,
+  })
 }

@@ -14,7 +14,9 @@ use std::{
 };
 
 use mica_client::storage::VaultStore;
-use mica_md::{Block, ParseMode, SerializeOptions, parse_body, serialize_body};
+use mica_md::{
+  Block, ParseMode, SerializeOptions, parse_body, properties::PropertyValue, serialize_body,
+};
 use nsh_base::{button, input};
 use nsh_core::{
   DragEvent, DragValue, PointerEvents, PressEvent,
@@ -106,7 +108,12 @@ pub fn toggle_todo_block_in_markdown(md: &str, block_idx: usize) -> Option<Strin
   } else {
     blk.data = serde_json::json!({ "checked": !cur });
   }
-  Some(serialize_body(&blocks, &SerializeOptions::default()))
+  // `parse_body` / `serialize_body` cover the body only; keep the properties.
+  let (front_matter, _) = crate::tags::split_front_matter_and_body(md);
+  Some(mica_editor::join_front_matter(
+    &front_matter,
+    serialize_body(&blocks, &SerializeOptions::default()),
+  ))
 }
 
 /// Single open tab inside the right split-pane tab group.
@@ -1302,6 +1309,8 @@ pub struct SplitHandlers {
   pub on_toggle_split: Rc<dyn Fn()>,
   pub on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
   pub on_save_right_md: Rc<dyn Fn(Uuid, String)>,
+  /// Set one property of any page, open or not.
+  pub on_set_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)>,
   pub on_open_in_new_window: Rc<dyn Fn(Uuid, String)>,
   pub on_save_as_template: Rc<dyn Fn(Uuid, String)>,
   pub on_save_active_as_template: Rc<dyn Fn()>,
@@ -1415,20 +1424,22 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
   };
 
   let on_save_right_md: Rc<dyn Fn(Uuid, String)> = {
-    let br = bridge;
-    let docs = docs_store;
-    let v = vault;
-    let e2 = e2ee_state;
-    let cs = cloud_session;
+    let br = bridge.clone();
+    let docs = docs_store.clone();
+    let v = vault.clone();
+    let e2 = e2ee_state.clone();
+    let cs = cloud_session.clone();
     Rc::new(move |doc_id: Uuid, next_md: String| {
       docs.borrow_mut().insert(doc_id, next_md.clone());
       doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
       let orig = active_origin.get_untracked();
       let ws_id = active_workspace_id.get_untracked();
       let is_cloud = cloud_sync::is_cloud_origin(&orig);
-      e2ee_runtime::save_local_doc_for_workspace(
-        &v, &e2, &orig, ws_id, doc_id, &next_md, !is_cloud,
-      );
+      // A cloud page's cache row is the sync engine's own CRDT state. Replacing it
+      // with a document parsed from Markdown would duplicate the page on reopen.
+      if !is_cloud {
+        e2ee_runtime::save_local_doc_for_workspace(&v, &e2, &orig, ws_id, doc_id, &next_md, true);
+      }
       state.sync_from_main(doc_id, None, &next_md);
       popout_windows.sync_doc_content(doc_id, None, &next_md);
       if active_doc.get_untracked() == Some(doc_id) {
@@ -1443,10 +1454,59 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
           }
         }
       } else if is_cloud {
-        e2ee_runtime::persist_background_doc_to_cloud(
-          &cs, &e2, toast_host, orig, ws_id, doc_id, next_md,
+        e2ee_runtime::persist_background_edit_to_cloud(
+          &cs,
+          &e2,
+          toast_host,
+          orig,
+          ws_id,
+          doc_id,
+          e2ee_runtime::BackgroundEdit::TodoMarks(next_md),
         );
       }
+    })
+  };
+
+  let on_set_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)> = {
+    let save_md = on_save_right_md.clone();
+    Rc::new(move |doc_id: Uuid, key: String, value: PropertyValue| {
+      if active_doc.get_untracked() == Some(doc_id) {
+        let front_matter = bridge.front_matter_signal().get_untracked();
+        bridge.set_front_matter(&mica_md::properties::upsert_property(
+          &front_matter,
+          &key,
+          &value,
+        ));
+        return;
+      }
+      let orig = active_origin.get_untracked();
+      let ws_id = active_workspace_id.get_untracked();
+      let cached = docs_store.borrow().get(&doc_id).cloned().or_else(|| {
+        e2ee_runtime::load_local_doc_for_workspace(&vault, &e2ee_state, &orig, ws_id, doc_id)
+      });
+      let next_md =
+        |md: &str| crate::database_view::update_page_property_in_markdown(md, &key, value.clone());
+      if !cloud_sync::is_cloud_origin(&orig) {
+        save_md(doc_id, next_md(&cached.unwrap_or_default()));
+        return;
+      }
+      // Send the one property, never the page: this device may hold an old copy
+      // of a page it has not opened lately, or no copy at all.
+      if let Some(md) = cached.as_deref().map(next_md) {
+        docs_store.borrow_mut().insert(doc_id, md.clone());
+        doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
+        state.sync_from_main(doc_id, None, &md);
+        popout_windows.sync_doc_content(doc_id, None, &md);
+      }
+      e2ee_runtime::persist_background_edit_to_cloud(
+        &cloud_session,
+        &e2ee_state,
+        toast_host,
+        orig,
+        ws_id,
+        doc_id,
+        e2ee_runtime::BackgroundEdit::Property(key, value),
+      );
     })
   };
 
@@ -1455,6 +1515,7 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
     on_toggle_split,
     on_swap_to_main,
     on_save_right_md,
+    on_set_doc_property,
     on_open_in_new_window,
     on_save_as_template,
     on_save_active_as_template,

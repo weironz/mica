@@ -560,12 +560,14 @@ mod tests {
       workspace_id: ws_a,
       key_epoch: 1,
       wmk_b64: STANDARD.encode([0x42u8; 32]),
+      previous_wmks_b64: Default::default(),
     };
     let entry_b = StoredKeyEntry {
       origin: "https://other.test".to_string(),
       workspace_id: ws_b,
       key_epoch: 2,
       wmk_b64: STANDARD.encode([0x99u8; 32]),
+      previous_wmks_b64: Default::default(),
     };
 
     // RAII cleanup even if an assertion panics.

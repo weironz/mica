@@ -18,7 +18,7 @@
 - **`CAP-12-03` 页面 `⋯` 菜单（顶层浮层锚定）**：挂载在顶层 `overlay()` 并通过触发按钮位置锚定弹出，点击菜单外部空白、再次点击 `⋯` 按钮或按 `Esc` 立即自动收起；集中提供 `✓ 阅读模式`、`✓ 全宽页面`（记忆切换前的预设/自定义宽度）、`✓ 评论`、`✓ 属性`、「复制页面内容」、「导出(ZIP,含图片)」、「导出为 HTML」、「导出为 PDF」、「导入 Markdown…」、「版本历史」、「保存检查点」、「移入回收站」。
 
 ### 属性、大纲、反向链接与评论
-- **`CAP-12-04` YAML Front-Matter 属性面板**：挂载在标题正下方（由 `✓ 属性` 开关控制）；支持文本、数字、复选框、日期、标签列表 5 类属性及自动类型推断；支持折叠为紧凑摘要；点击标签直接拉起全局 `#tag` 搜索。
+- **`CAP-12-04` YAML Front-Matter 属性面板**：挂载在标题正下方（由 `✓ 属性` 开关控制）；支持文本、数字、复选框、日期、标签列表 5 类属性及自动类型推断；支持折叠为紧凑摘要；点击标签直接拉起全局 `#tag` 搜索。在数据库视图中修改未打开页面的属性时，只提交这一项属性，绝不用本机缓存覆盖整页；加密页面在本机没有内容时提示先打开该页。
 - **`CAP-12-05` 右侧可调宽双栏边栏（大纲 / 评论）**：默认宽 `300px`（`220..480px` 可拖宽）；「大纲」实时提取文档所有 `H1–H6` 标题并按层级缩进，点击一键平滑跳转对应块；「评论」按未解决优先展示锚点评论卡片、支持引用定位、孤儿/已解决标记、行内回复、解决/重开与删除。
 - **`CAP-12-06` 页底反向链接（Backlinks）**：挂载在正文末尾，自动列出工作区内通过 `[[WikiLink]]` 或 `mica://page/<id>` 指向当前页的文档，点击直接跳转；0 条反链时完全隐藏不占空间。
 
@@ -61,3 +61,4 @@
 - **2026-12-10（`CAP-12-01`）**：修复长标题下面包屑将「复制路径」挤出裁剪区看似被格式工具栏覆盖的问题（补齐 `flex_shrink(1.0)` + `min_w(0)` + `overflow_hidden()`），保留宽屏 `≥1240px` 单行合排（方案 B）；为「复制路径」按钮新增零占宽双模式（单击目录路径、`Shift+单击` 完整路径、右键浮层菜单双项预览与选择，窄屏 `⋯` 菜单同步补齐「复制完整路径」）；支持点击面包屑末尾页面名称原地内联重命名（Enter/失焦保存、Esc 取消）。补充单元测试 `format_page_path_supports_directory_and_full_paths` 与无头回归测试 `regression_long_title_tab_truncates_copy_path_dual_mode_and_breadcrumb_rename`。
 - **2026-12-12（`CAP-12-01` 可点击上级路径面包屑）**：编辑器页头面包屑升级为逐段可点击导航——`resolve_ancestor_folders` 按 `parent_view_id` 推导有序上级文件夹链 `(folder_view_id, name)` 并随 `active_doc` / `tree_rev` 响应式同步，点击工作区名（`ed-breadcrumb-root`）直达工作区根目录概览页，点击任意一级上级文件夹（`ed-breadcrumb-folder-{i}`）直达对应文件夹概览页；在 `<640px` 移动端或展开右侧边栏时自动切换为紧凑型返回按钮（`ed-breadcrumb-mobile-back`，显示 `< 上级文件夹` 且不挤出右侧 `⋯` 按钮）；保留末尾页面名称内联重命名与双模式路径复制不变。补充无头回归测试 `regression_editor_breadcrumb_click_navigates_to_parent_folder_and_root` 与 `regression_mobile_compact_breadcrumb_back_card_menu_and_long_press_touch_drag`。
 - **2026-12-13（`CAP-12-06` 评论 `@成员` 自动补全）**：在新建评论弹窗（`comment_panel.rs`）与右侧评论回复框（`right_sidebar.rs`）中接入共享 `@成员` 提及候选浮层（`notifications_panel::mention_picker_view`），输入 `@` 即按显示名与邮箱前缀模糊匹配工作区成员，点击插入 `@名称 ` 并联动服务端 `@提及` 未读通知提醒。
+- **2026-12-22（`CAP-12-04` 属性丢失与正文清空）**：① 数据库视图修改本机未缓存的云端页属性时，旧实现以空正文整页覆盖，会清空云端正文，改为 `PATCH .../properties` 只写该属性（回归：`restore_tests::changing_a_property_of_an_unopened_cloud_page_sends_only_that_property`）；② 本地自动保存、加密页缓存、导出与分屏待办勾选统一保留 Front-Matter，此前经过正文序列化即丢失。

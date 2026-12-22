@@ -241,10 +241,13 @@ impl MicaDocumentBridge {
   }
 
   /// If edits are waiting to be persisted, clears the dirty flag and returns a
-  /// cloned block snapshot so Markdown serialization can run off the UI thread.
-  pub fn take_pending_export_blocks(&self) -> Option<Vec<EditorBlock>> {
+  /// snapshot of `(front matter, blocks)` so Markdown serialization can run off
+  /// the UI thread.
+  pub fn take_pending_export(&self) -> Option<(String, Vec<EditorBlock>)> {
     if self.pending_persist.replace(false) {
-      Some(self.session.borrow().blocks().to_vec())
+      let session = self.session.borrow();
+      let front_matter = read_root_front_matter(session.doc(), session.root_block_id());
+      Some((front_matter, session.blocks().to_vec()))
     } else {
       None
     }
@@ -3197,13 +3200,20 @@ mod tests {
       assert_synced(&bridge);
       assert_eq!(bridge.outline_signal().get_untracked().len(), 1);
 
-      // 4. take_pending_export_blocks matches export_markdown byte-for-byte.
+      // 4. take_pending_export matches export_markdown byte-for-byte, properties
+      // included: this is what the debounced autosave writes to disk.
+      bridge.set_front_matter("status: todo");
+      bridge.dispatch(EditorCommand::InsertText { text: "!".into() });
       let expected_md = bridge.export_markdown();
-      let cloned_blocks = bridge
-        .take_pending_export_blocks()
-        .expect("dirty flag should yield cloned blocks once");
-      assert!(bridge.take_pending_export_blocks().is_none());
-      let off_thread_md = mica_editor::export_blocks_markdown(&cloned_blocks, &BTreeMap::new());
+      assert!(expected_md.starts_with("---\nstatus: todo\n---\n"));
+      let (front_matter, cloned_blocks) = bridge
+        .take_pending_export()
+        .expect("dirty flag should yield a snapshot once");
+      assert!(bridge.take_pending_export().is_none());
+      let off_thread_md = mica_editor::join_front_matter(
+        &front_matter,
+        mica_editor::export_blocks_markdown(&cloned_blocks, &BTreeMap::new()),
+      );
       assert_eq!(off_thread_md, expected_md);
     });
   }

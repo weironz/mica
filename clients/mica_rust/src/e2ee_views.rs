@@ -185,16 +185,22 @@ impl E2eeAppState {
     if !self.encrypted_workspaces.get().contains_key(&ws_id) {
       return false;
     }
-    !self.key_manager.is_unlocked(origin, ws_id)
+    // Holding only an older epoch's key (the workspace was rotated elsewhere)
+    // is locked too: nothing new can be read, and nothing written is accepted.
+    let current = self
+      .encrypted_workspaces
+      .get()
+      .get(&ws_id)
+      .map_or(1, |meta| meta.key_epoch.max(1) as u32);
+    self
+      .key_manager
+      .get_key(origin, ws_id)
+      .is_none_or(|(held, _)| held < current)
   }
 
   pub fn workspace_meta(&self, ws_id: Uuid) -> Option<E2eeWorkspaceUiMeta> {
     let _ = self.unlock_rev.get();
     self.encrypted_workspaces.get().get(&ws_id).cloned()
-  }
-
-  pub fn open_create_wizard(&self) {
-    self.open_create_wizard_with_name(String::new());
   }
 
   pub fn open_create_wizard_with_name(&self, initial_name: String) {

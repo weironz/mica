@@ -404,27 +404,6 @@ fn fit_viewport_transform(vp_w: f32, vp_h: f32) -> (f32, (f32, f32)) {
   (zoom, (pan_x, pan_y))
 }
 
-/// Centered `900×640` Knowledge Graph modal (`关系图`).
-pub fn graph_dialog_modal(
-  open: Signal<bool>,
-  graph: Signal<PageGraphData>,
-  current_doc: Signal<Option<Uuid>>,
-  dark_mode: Signal<bool>,
-  on_open_page: Rc<dyn Fn(Uuid)>,
-  on_close: Rc<dyn Fn()>,
-) -> impl IntoElement {
-  let tag_filter: Signal<Option<String>> = signal(None);
-  graph_dialog_modal_with_tag_filter(
-    open,
-    graph,
-    tag_filter,
-    current_doc,
-    dark_mode,
-    on_open_page,
-    on_close,
-  )
-}
-
 /// Centered `900×640` Knowledge Graph modal (`关系图`) with interactive `#tag`
 /// subgraph filtering and deterministic color-by-tag rendering.
 pub fn graph_dialog_modal_with_tag_filter(

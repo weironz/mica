@@ -76,6 +76,158 @@ fn reply_rotation(stream: TcpStream, user: Uuid) {
   reply(stream, "200 OK", &body.to_string());
 }
 
+/// Vaults of the apps under test, by server. The app owns the other handle.
+static APP_VAULTS: std::sync::Mutex<Vec<(String, VaultStore)>> = std::sync::Mutex::new(Vec::new());
+
+struct DatabaseApp;
+
+/// A cloud folder holding one page this device has never opened.
+impl Component for DatabaseApp {
+  type Props = CachedAppProps;
+  type Event = NoEvent;
+
+  fn view(props: Self::Props, _scope: Scope<Self::Event>) -> impl IntoElement {
+    crate::install_mica_theme();
+    let vault = VaultStore::in_memory();
+    vault.set_active_origin(&props.server).unwrap();
+    vault
+      .save_server_credential_full(&props.server, "a@example.test", &props.user, "tok", "r0")
+      .unwrap();
+    APP_VAULTS
+      .lock()
+      .unwrap()
+      .push((props.server, vault.clone()));
+    crate::render_mica_app(vault, true)
+  }
+}
+
+/// Serve [`DatabaseApp`]'s workspace, recording `(method, path)` of every write.
+fn start_database_app() -> (
+  Headless,
+  String,
+  std::sync::mpsc::Receiver<(String, String)>,
+) {
+  let (user, ws, folder, doc, first) = (
+    Uuid::new_v4(),
+    Uuid::new_v4(),
+    Uuid::new_v4(),
+    Uuid::new_v4(),
+    Uuid::new_v4(),
+  );
+  let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+  let server = format!("http://{}", listener.local_addr().unwrap());
+  let (send, writes) = std::sync::mpsc::channel();
+  std::thread::spawn(move || {
+    let at = "2026-01-01T00:00:00Z";
+    while let Ok((stream, _)) = listener.accept() {
+      let (method, path, _) = request_full(&stream);
+      if method != "GET" {
+        let _ = send.send((method, path));
+        reply(stream, "200 OK", "{}");
+        continue;
+      }
+      let view = |id: Uuid, parent: Option<Uuid>, kind: &str, name: &str| {
+        serde_json::json!({
+          "id": id, "workspace_id": ws, "parent_view_id": parent, "object_id": id,
+          "object_type": kind, "name": name, "position": "0000000010", "is_deleted": false,
+          "created_by": user, "created_at": at, "updated_at": at
+        })
+      };
+      let body = match path.as_str() {
+        "/api/auth/me" => serde_json::json!({ "id": user, "display_name": "A" }),
+        "/api/workspaces" => serde_json::json!({ "workspaces": [{
+          "id": ws, "name": "test", "owner_id": user, "role": "owner",
+          "created_at": at, "updated_at": at, "page_count": 1
+        }]}),
+        p if p == format!("/api/workspaces/{ws}/views") => serde_json::json!({ "views": [
+          view(folder, None, "folder", "任务库"),
+          view(doc, Some(folder), "document", "没打开过的页面"),
+          view(first, None, "document", "首页"),
+        ]}),
+        p if p.ends_with("/trash") => serde_json::json!({ "views": [] }),
+        _ => {
+          reply(stream, "404 Not Found", "{}");
+          continue;
+        }
+      };
+      reply(stream, "200 OK", &body.to_string());
+    }
+  });
+  let url = server.clone();
+  let mut cfg = EngineConfig::new(windowed_root_with::<DatabaseApp>(move || CachedAppProps {
+    server: url.clone(),
+    user: user.to_string(),
+  }));
+  cfg.viewport = size(px(1280.0), px(800.0));
+  let mut app = Headless::start(cfg).unwrap();
+  app
+    .wait_for_within("任务库", Duration::from_secs(8))
+    .unwrap();
+  (app, server, writes)
+}
+
+fn wait_for_write(
+  app: &mut Headless,
+  writes: &std::sync::mpsc::Receiver<(String, String)>,
+  wanted: impl Fn(&str) -> bool,
+) -> (String, String) {
+  let deadline = Instant::now() + Duration::from_secs(5);
+  while Instant::now() < deadline {
+    app.settle();
+    if let Ok(write) = writes.recv_timeout(Duration::from_millis(10))
+      && wanted(&write.1)
+    {
+      return write;
+    }
+  }
+  panic!("the expected request was never sent");
+}
+
+/// The database view used to answer this with `replace_all` over the page's
+/// Markdown, which on this device is empty: one click wiped the page.
+#[test]
+fn changing_a_property_of_an_unopened_cloud_page_sends_only_that_property() {
+  let (mut app, _server, writes) = start_database_app();
+  app.press("id:ed-breadcrumb-root").unwrap();
+  app.wait_for("id:overview-mode-db-table").unwrap();
+  app.press("id:overview-mode-db-table").unwrap();
+  app.wait_for("id:db-row-status-0").unwrap();
+  app.press("id:db-row-status-0").unwrap();
+  let (method, path) = wait_for_write(&mut app, &writes, |p| p.contains("/documents/"));
+  assert_eq!(method, "PATCH");
+  assert!(path.ends_with("/properties"), "{path}");
+}
+
+/// Signing out only switched to the local world: the credential stayed on disk
+/// and one click in the server list was signed in again, with no password.
+#[test]
+fn signing_out_revokes_the_session_while_switching_to_local_keeps_it() {
+  let (mut app, server, writes) = start_database_app();
+  let has_credential = || {
+    let vaults = APP_VAULTS.lock().unwrap();
+    let (_, vault) = vaults.iter().find(|(s, _)| *s == server).unwrap();
+    vault.saved_server_credential_record(&server).is_some()
+  };
+  let open_menu = |app: &mut Headless, item: &str| {
+    app.press("id:account-menu-btn").unwrap();
+    app.wait_for(item).unwrap();
+    app.press(item).unwrap();
+  };
+  open_menu(&mut app, "id:account-quick-local-btn");
+  app.wait_for("Mica 本地工作区").unwrap();
+  assert!(has_credential(), "switching environments stays signed in");
+
+  open_menu(&mut app, "id:account-quick-server-0");
+  app
+    .wait_for_within("任务库", Duration::from_secs(8))
+    .unwrap();
+  open_menu(&mut app, "id:account-menu-signout-btn");
+  let (method, _) = wait_for_write(&mut app, &writes, |p| p == "/api/auth/logout");
+  assert_eq!(method, "POST");
+  app.wait_for("Mica 本地工作区").unwrap();
+  assert!(!has_credential());
+}
+
 const SECOND_PAGE: Uuid = Uuid::from_u128(2);
 
 fn cached_vault(server: &str, user: Uuid) -> VaultStore {

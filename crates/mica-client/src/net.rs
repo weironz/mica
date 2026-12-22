@@ -1243,6 +1243,32 @@ impl CloudConnector {
     Ok(())
   }
 
+  /// Set one page property, leaving the body and other properties alone
+  /// (`PATCH /api/workspaces/{ws}/documents/{doc}/properties`).
+  pub async fn set_document_property(
+    &self,
+    workspace_id: Uuid,
+    document_id: Uuid,
+    key: &str,
+    value: &mica_md::properties::PropertyValue,
+  ) -> Result<(), String> {
+    use mica_md::properties::PropertyValue as P;
+    let value = match value {
+      P::Text(s) | P::Date(s) => json!(s),
+      P::Number(n) => json!(n),
+      P::Checkbox(b) => json!(b),
+      P::List(items) => json!(items),
+    };
+    self
+      .authed_patch_json(
+        &format!("/api/workspaces/{workspace_id}/documents/{document_id}/properties"),
+        &json!({ "properties": { key: value } }),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    Ok(())
+  }
+
   /// Create a new page in a cloud workspace (`POST /api/workspaces/{ws}/documents`).
   pub async fn create_document(
     &self,

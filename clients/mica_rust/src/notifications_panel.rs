@@ -259,67 +259,6 @@ fn action_badge_label(action: &str) -> (&'static str, &'static str) {
   }
 }
 
-/// Compact notification bell button with red unread count badge for the sidebar/header.
-#[allow(dead_code)]
-pub fn notifications_bell_button(
-  ctl: NotificationsController,
-  dark_mode: Signal<bool>,
-) -> impl IntoElement {
-  let ctl_click = ctl.clone();
-  crate::tooltip::with_tooltip(
-    button()
-      .test_id("notifications-bell-btn")
-      .accessibility_label("协作通知与工作区动态")
-      .relative()
-      .w(px(26.0))
-      .h(px(26.0))
-      .items_center()
-      .justify_center()
-      .rounded(px(6.0))
-      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-      .on_press(move || {
-        let next = !ctl_click.open.get_untracked();
-        ctl_click.open.set(next);
-        if next {
-          ctl_click.refresh();
-        }
-      })
-      .child(text("🔔").text_size(px(13.0)))
-      .child(dynamic(move || {
-        let count = ctl.unread_count.get();
-        if count <= 0 {
-          return view().into_element();
-        }
-        let p = palette(dark_mode.get());
-        let label = if count > 99 {
-          "99+".to_string()
-        } else {
-          count.to_string()
-        };
-        view()
-          .test_id("notifications-unread-badge")
-          .absolute()
-          .top(px(-2.0))
-          .right(px(-2.0))
-          .px(px(4.0))
-          .h(px(14.0))
-          .min_w(px(14.0))
-          .rounded(px(999.0))
-          .bg(p.danger)
-          .items_center()
-          .justify_center()
-          .child(
-            text(label)
-              .text_size(px(9.0))
-              .font_weight(FontWeight::BOLD)
-              .text_color(p.on_primary),
-          )
-          .into_element()
-      })),
-    "协作通知与工作区动态",
-  )
-}
-
 /// Centered/floating `480×540` Collaboration Notifications & Workspace Activity panel.
 pub fn notifications_panel_modal(
   ctl: NotificationsController,

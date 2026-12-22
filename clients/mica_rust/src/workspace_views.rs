@@ -1053,45 +1053,6 @@ pub fn save_folder_overview_mode(
   }
 }
 
-/// Workspace / folder overview pane with breadcrumb (`全部页面 › Folder`),
-/// `内容` header with sort menu (`排序`) + Cards / List toggle (`卡片视图` / `列表视图`),
-/// responsive 2D card grid with top-right `⋯` action menu vs multi-column directory list,
-/// and empty state.
-///
-/// `on_open_item` receives `(id, is_folder)` where `id` is `view_id` for folders
-/// and `object_id` for pages.
-#[allow(clippy::too_many_arguments)]
-pub fn overview_pane_view(
-  breadcrumb: Signal<Vec<(Option<Uuid>, String)>>,
-  items: Signal<Vec<OverviewItem>>,
-  sort_order: Signal<TreeSortOrder>,
-  dark_mode: Signal<bool>,
-  on_open_item: Rc<dyn Fn(Uuid, bool)>,
-  on_nav_folder: Rc<dyn Fn(Option<Uuid>)>,
-  on_new_page: Rc<dyn Fn()>,
-  on_reorder_current: Rc<dyn Fn(Vec<Uuid>)>,
-  on_move_into_folder: Rc<dyn Fn(Uuid, Uuid)>,
-  on_change_sort: Rc<dyn Fn(TreeSortOrder)>,
-  sidebar_cb: Rc<SidebarCallbacks>,
-) -> impl IntoElement {
-  overview_pane_view_with_db(
-    breadcrumb,
-    items,
-    sort_order,
-    dark_mode,
-    on_open_item,
-    on_nav_folder,
-    on_new_page,
-    on_reorder_current,
-    on_move_into_folder,
-    on_change_sort,
-    sidebar_cb,
-    None,
-    None,
-    None,
-  )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn overview_pane_view_with_db(
   breadcrumb: Signal<Vec<(Option<Uuid>, String)>>,

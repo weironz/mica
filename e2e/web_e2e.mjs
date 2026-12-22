@@ -444,7 +444,7 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     const page = await mobCtx.newPage();
     await signInOnPage(page, opts.base, opts.email, opts.password);
     // Open the page created in scenario 8 via the mobile drawer if needed.
-    const tailOnPage = page.getByText('中文触摸选区测试段落', { exact: false }).first();
+    const tailOnPage = renderedText(page, '中文触摸选区测试段落');
     if (!(await tailOnPage.isVisible().catch(() => false))) {
       const toggleBtn = page.locator('[data-testid="toggle-sidebar-btn"]');
       if (await toggleBtn.isVisible().catch(() => false)) {
@@ -455,7 +455,13 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
       await waitForSyncBadge(page, 15000);
     }
     await tailOnPage.waitFor({ state: 'visible', timeout: 15000 });
-    const box = await tailOnPage.boundingBox();
+    // The page is drawn from Markdown first; the synced document then replaces
+    // its rows, so the paragraph can be between two elements right now.
+    let box = null;
+    for (let i = 0; i < 40 && !box; i += 1) {
+      await page.waitForTimeout(50);
+      box = await tailOnPage.boundingBox();
+    }
     assert(box, 'expected visible CJK paragraph on mobile viewport');
 
     const cdp = await mobCtx.newCDPSession(page);

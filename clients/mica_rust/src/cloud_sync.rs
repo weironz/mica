@@ -679,7 +679,7 @@ impl CloudSessionHandles {
         let is_web = h.e2ee_state.is_web_client.get_untracked();
         let persist = !is_web && h.e2ee_state.remember_on_device.get_untracked();
         for (ws_id, enc_name_b64) in locked_e2ee_ws_ids {
-          if h.e2ee_state.key_manager.is_unlocked(&cache_origin, ws_id) {
+          if !h.e2ee_state.is_workspace_locked(&cache_origin, ws_id) {
             continue;
           }
           if is_web
@@ -748,6 +748,69 @@ impl CloudSessionHandles {
     });
   }
 
+  /// The open encrypted page needs the key of `epoch`: fetch the wraps granted to
+  /// this account (they cover every epoch) and hand the page what they contain.
+  pub(crate) fn fetch_missing_e2ee_key(&self, cache_origin: String, ws_id: Uuid, epoch: u32) {
+    let Ok(user_id) = Uuid::parse_str(self.account_id.get_untracked().trim()) else {
+      return;
+    };
+    let Ok((identity, _)) = self
+      .e2ee_state
+      .key_manager
+      .ensure_member_identity(&cache_origin, user_id)
+    else {
+      return;
+    };
+    let meta = self.e2ee_state.workspace_meta(ws_id);
+    let is_web = self.e2ee_state.is_web_client.get_untracked();
+    let may_unlock = !is_web || meta.as_ref().is_none_or(|m| m.allow_web_unlock);
+    let persist = self.e2ee_state.should_persist_key();
+    let mut conn = self.cloud_connector.borrow().clone();
+    let claim = conn.claims().capture();
+    let shared_conn = self.cloud_connector.clone();
+    let h = self.clone();
+    self.spawn_on_app(async move {
+      if may_unlock {
+        let wraps = with_auto_refresh(&mut conn, move |c| async move {
+          c.get_my_e2ee_wraps(ws_id).await
+        })
+        .await;
+        if !shared_conn.borrow().claims().is_current(&claim) {
+          return;
+        }
+        if let Ok((wraps, _)) = wraps {
+          let _ = h.e2ee_state.key_manager.unlock_with_member_wraps(
+            &cache_origin,
+            user_id,
+            &identity,
+            &wraps,
+            persist,
+          );
+        }
+      }
+      let km = &h.e2ee_state.key_manager;
+      if km.get_key_for_epoch(&cache_origin, ws_id, epoch).is_some() {
+        h.e2ee_state.bump_rev();
+        h.doc_sync.install_e2ee_keys(&cache_origin, ws_id);
+        return;
+      }
+      let held = km.get_key(&cache_origin, ws_id).map_or(0, |(held, _)| held);
+      if epoch > held {
+        // Rotated elsewhere and not (yet) granted to this account: record the new
+        // epoch so the unlock screen appears.
+        if let Some(mut meta) = meta {
+          meta.key_epoch = meta.key_epoch.max(epoch as i32);
+          h.e2ee_state.register_encrypted_workspace(meta);
+        }
+      }
+      h.doc_sync.report_missing_e2ee_key(
+        &cache_origin,
+        ws_id,
+        &format!("缺少第 {epoch} 版工作区密钥，部分加密内容暂时无法解密或上传"),
+      );
+    });
+  }
+
   /// Re-hydrate decrypted sidebar views and reopen the active workspace after a
   /// locked `e2ee_v1` workspace unlocks via recovery code or hybrid pairing.
   pub(crate) fn refresh_after_e2ee_unlock(&self, origin: String, ws_id: Uuid, ws_name: String) {
@@ -756,6 +819,7 @@ impl CloudSessionHandles {
     {
       return;
     }
+    self.doc_sync.install_e2ee_keys(&origin, ws_id);
     let views = self.load_workspace_views(&origin, ws_id);
     if !views.is_empty() {
       self.apply_workspace_views_with_options(
@@ -943,6 +1007,11 @@ impl CloudSessionHandles {
       .active_auth_epoch
       .set(Some(self.auth_gen.get_untracked()));
     *self.cloud_connector.borrow_mut() = conn;
+    // Signing out wiped these from memory; the remembered ones come back.
+    self
+      .e2ee_state
+      .key_manager
+      .reload_persisted_origin(&cache_origin);
 
     // Web (`!self.allow_local`) relies strictly on server `HttpOnly` cookies
     // and never stores tokens in `window.localStorage`.
@@ -1022,7 +1091,7 @@ impl CloudSessionHandles {
               .decrypt_workspace_name(&cache_origin, w.id, &enc_name)
         {
           display_name = dec;
-        } else if !self.e2ee_state.key_manager.is_unlocked(&cache_origin, w.id) {
+        } else if self.e2ee_state.is_workspace_locked(&cache_origin, w.id) {
           locked_e2ee_ws.push((w.id, enc_name));
         }
       }
@@ -1342,91 +1411,126 @@ impl CloudSessionHandles {
     });
   }
 
-  /// Leave the cloud world: restore local SQLite workspaces on Desktop, or
-  /// clear cloud session & return to the full-screen Cloud Sign-In gate on Web.
-  pub(crate) fn logout_to_local(&self) {
+  /// End the signed-in session: revoke it on the server, forget its credential,
+  /// and wipe its encryption keys from memory. Desktop then returns to the local
+  /// vault, Web to the full-screen sign-in gate.
+  ///
+  /// Keys the user chose to remember stay in the OS keychain; signing in again
+  /// as the same account brings them back.
+  pub(crate) fn sign_out(&self) {
+    let server = canonicalize_cloud_url(&self.server_url.get_untracked());
+    let cache_origin =
+      mica_client::cloud_cache_origin(&server, &self.account_id.get_untracked()).ok();
+    let forget_keys = |h: &Self| {
+      if let Some(origin) = cache_origin.as_deref() {
+        h.e2ee_state.key_manager.lock_origin(origin, false);
+        h.e2ee_state.bump_rev();
+      }
+    };
+    if self.allow_local {
+      let conn = self.cloud_connector.borrow().clone();
+      self.switch_to_local();
+      forget_keys(self);
+      if is_cloud_origin(&server) {
+        let _ = self.vault.clear_server_credential(&server);
+        let mut creds = self.signed_in_origins_sig.get_untracked();
+        creds.retain(|(origin, _)| origin != &server);
+        self.signed_in_origins_sig.set(creds);
+        self.spawn_on_app(async move {
+          // Best effort: signing out must work offline too.
+          let _ = conn.logout_server().await;
+        });
+      }
+      self
+        .cloud_status
+        .set("已退出登录，回到本地工作区".to_string());
+      return;
+    }
+    self.leave_cloud_session();
+    forget_keys(self);
+    let logout_conn = self.cloud_connector.borrow().clone();
+    let auth_epoch = self.auth_gen.get_untracked();
+    let h = self.clone();
+    self.world_busy.set(true);
+    self.spawn_on_app(async move {
+      // Await non-blocking `POST /api/auth/logout` so the server revokes the
+      // refresh family and clears HttpOnly cookies BEFORE the sign-in gate
+      // becomes interactive (immune to immediate reload).
+      let _ = logout_conn.logout_server().await;
+      if h.auth_gen.get_untracked() != auth_epoch {
+        return;
+      }
+      let web_origin = {
+        let cur = h.selected_cloud_origin.get_untracked();
+        if cur.is_empty() {
+          h.server_url.get_untracked()
+        } else {
+          cur
+        }
+      };
+      let prev_server = h.server_url.get_untracked();
+      if is_cloud_origin(&prev_server) {
+        clear_refresh_gate_for_server(&prev_server);
+        let _ = h.vault.clear_server_credential(&prev_server);
+      }
+      if is_cloud_origin(&web_origin) {
+        clear_refresh_gate_for_server(&web_origin);
+        let _ = h.vault.clear_server_credential(&web_origin);
+      }
+      let mut creds = h.signed_in_origins_sig.get_untracked();
+      creds.retain(|(o, _)| o != &prev_server && o != &web_origin);
+      h.signed_in_origins_sig.set(creds);
+      *h.cloud_connector.borrow_mut() = CloudConnector::new(CloudConfig {
+        server_url: web_origin.clone(),
+        access_token: None,
+        email: None,
+      });
+      h.is_cloud_signed_in.set(false);
+      h.world_active_origin.set(web_origin.clone());
+      h.account_id.set(String::new());
+      h.account_email.set(String::new());
+      h.account_name.set("未登录".to_string());
+      h.account_avatar_version.set(None);
+      h.avatar_cache_bust_rev.set(0);
+      h.cloud_status.set("请登录云端账户".to_string());
+      h.world_error.set(String::new());
+      h.world_info.set(String::new());
+      h.workspaces.set(Vec::new());
+      h.apply_workspace_views(
+        web_origin,
+        Uuid::nil(),
+        String::new(),
+        Vec::new(),
+        None,
+        false,
+      );
+      h.world_busy.set(false);
+      h.world_can_close.set(false);
+      h.world_switcher_open.set(true);
+    });
+  }
+
+  /// Stop everything bound to the current cloud session.
+  fn leave_cloud_session(&self) {
     self.active_auth_epoch.set(None);
     clear_cloud_markdown_cache();
     self.doc_sync.close();
     self.views_watcher.stop();
-    self
-      .auth_gen
-      .set(self.auth_gen.get_untracked().wrapping_add(1));
-    self
-      .cloud_load_gen
-      .set(self.cloud_load_gen.get_untracked().wrapping_add(1));
-    self
-      .doc_fetch_gen
-      .set(self.doc_fetch_gen.get_untracked().wrapping_add(1));
-    self
-      .doc_save_gen
-      .set(self.doc_save_gen.get_untracked().wrapping_add(1));
-    self.world_busy.set(false);
-
-    if !self.allow_local {
-      let logout_conn = self.cloud_connector.borrow().clone();
-      let auth_epoch = self.auth_gen.get_untracked();
-      let h = self.clone();
-      self.world_busy.set(true);
-      self.spawn_on_app(async move {
-        // Await non-blocking `POST /api/auth/logout` so the server revokes the
-        // refresh family and clears HttpOnly cookies BEFORE the sign-in gate
-        // becomes interactive (immune to immediate reload).
-        let _ = logout_conn.logout_server().await;
-        if h.auth_gen.get_untracked() != auth_epoch {
-          return;
-        }
-        let web_origin = {
-          let cur = h.selected_cloud_origin.get_untracked();
-          if cur.is_empty() {
-            h.server_url.get_untracked()
-          } else {
-            cur
-          }
-        };
-        let prev_server = h.server_url.get_untracked();
-        if is_cloud_origin(&prev_server) {
-          clear_refresh_gate_for_server(&prev_server);
-          let _ = h.vault.clear_server_credential(&prev_server);
-        }
-        if is_cloud_origin(&web_origin) {
-          clear_refresh_gate_for_server(&web_origin);
-          let _ = h.vault.clear_server_credential(&web_origin);
-        }
-        let mut creds = h.signed_in_origins_sig.get_untracked();
-        creds.retain(|(o, _)| o != &prev_server && o != &web_origin);
-        h.signed_in_origins_sig.set(creds);
-        *h.cloud_connector.borrow_mut() = CloudConnector::new(CloudConfig {
-          server_url: web_origin.clone(),
-          access_token: None,
-          email: None,
-        });
-        h.is_cloud_signed_in.set(false);
-        h.world_active_origin.set(web_origin.clone());
-        h.account_id.set(String::new());
-        h.account_email.set(String::new());
-        h.account_name.set("未登录".to_string());
-        h.account_avatar_version.set(None);
-        h.avatar_cache_bust_rev.set(0);
-        h.cloud_status.set("请登录云端账户".to_string());
-        h.world_error.set(String::new());
-        h.world_info.set(String::new());
-        h.workspaces.set(Vec::new());
-        h.apply_workspace_views(
-          web_origin,
-          Uuid::nil(),
-          String::new(),
-          Vec::new(),
-          None,
-          false,
-        );
-        h.world_busy.set(false);
-        h.world_can_close.set(false);
-        h.world_switcher_open.set(true);
-      });
-      return;
+    for generation in [
+      self.auth_gen,
+      self.cloud_load_gen,
+      self.doc_fetch_gen,
+      self.doc_save_gen,
+    ] {
+      generation.set(generation.get_untracked().wrapping_add(1));
     }
+    self.world_busy.set(false);
+  }
 
+  /// Desktop: show the local SQLite workspaces, staying signed in to the server
+  /// so switching back needs no password.
+  pub(crate) fn switch_to_local(&self) {
+    self.leave_cloud_session();
     clear_refresh_gate_for_server(&self.server_url.get_untracked());
     self.doc_load_error.set(None);
     let _ = self.vault.set_active_origin(DEFAULT_ORIGIN);

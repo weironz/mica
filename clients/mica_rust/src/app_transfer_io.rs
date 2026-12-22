@@ -149,9 +149,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
               )
               .ok()
               .flatten()
-              .map(|doc| {
-                mica_md::serialize_body(&doc.to_blocks(), &mica_md::SerializeOptions::default())
-              })
+              .map(|doc| mica_client::doc_markdown::markdown_from_doc(&doc))
             } else {
               v.load_markdown(&orig, doc_id)
             }
@@ -227,9 +225,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
               )
               .ok()
               .flatten()
-              .map(|doc| {
-                mica_md::serialize_body(&doc.to_blocks(), &mica_md::SerializeOptions::default())
-              })
+              .map(|doc| mica_client::doc_markdown::markdown_from_doc(&doc))
             } else {
               v.load_markdown(&orig, doc_id)
             }

@@ -192,28 +192,6 @@ pub(super) fn board_doc_key(board_id: &str) -> Result<String, String> {
   Ok(format!("{BOARD_DOC_PREFIX}{trimmed}"))
 }
 
-pub(super) fn doc_from_markdown(markdown: &str, client_id: Option<u64>) -> MicaDoc {
-  let body_blocks = parse_body(markdown, ParseMode::Document);
-  let child_ids: Vec<String> = body_blocks.iter().map(|b| b.id.clone()).collect();
-  let mut all_blocks = Vec::with_capacity(body_blocks.len() + 1);
-  all_blocks.push(Block::new(ROOT_BLOCK_ID, "page").with_children(child_ids));
-  all_blocks.extend(body_blocks);
-  MicaDoc::from_blocks_with_client_id(ROOT_BLOCK_ID, &all_blocks, client_id)
-}
-
-pub(super) fn markdown_from_doc(doc: &MicaDoc) -> String {
-  let root_id = doc.root_block_id();
-  let body: Vec<Block> = doc
-    .to_blocks()
-    .into_iter()
-    .filter(|b| !(b.id == root_id && b.kind == "page"))
-    .collect();
-  if body.is_empty() {
-    return String::new();
-  }
-  serialize_body(&body, &SerializeOptions::default())
-}
-
 pub(super) fn doc_from_board_json(
   board_id: &str,
   board_json: &str,
