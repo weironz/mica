@@ -59,7 +59,7 @@ impl Default for ExportThemeProfile {
       border_hex: "#E9E9E7".into(),
       code_bg_hex: "#F7F6F3".into(),
       quote_hex: "#D3D2CE".into(),
-      table_header_hex: "#F7F7F5".into(),
+      table_header_hex: "#F4F4F1".into(),
       body_font_css:
         "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif"
           .into(),
@@ -599,11 +599,19 @@ fn rgba(value: &mica_client::plugins::wire::Color) -> Rgba {
 
 fn resolve(mut p: MicaPalette, variant: Option<&ThemeVariant>) -> MicaPalette {
   let Some(v) = variant else { return p };
+  let mut surface_overridden = false;
+  let mut sidebar_overridden = false;
   for (role, value) in &v.colors {
     let color = rgba(value);
     match role.as_str() {
-      "surface" => p.surface_base = color,
-      "sidebar" => p.surface_raised = color,
+      "surface" => {
+        p.surface_base = color;
+        surface_overridden = true;
+      }
+      "sidebar" => {
+        p.surface_raised = color;
+        sidebar_overridden = true;
+      }
       "overlay" => p.surface_overlay = color,
       "text" => {
         p.text_primary = color;
@@ -623,6 +631,18 @@ fn resolve(mut p: MicaPalette, variant: Option<&ThemeVariant>) -> MicaPalette {
       }
       _ => {}
     }
+  }
+  if sidebar_overridden {
+    p.table_header_bg = p.surface_raised;
+  }
+  if surface_overridden || sidebar_overridden {
+    let blend = |a: f32, b: f32| a + (b - a) * 0.45;
+    p.table_stripe_bg = Rgba {
+      r: blend(p.surface_base.r, p.table_header_bg.r),
+      g: blend(p.surface_base.g, p.table_header_bg.g),
+      b: blend(p.surface_base.b, p.table_header_bg.b),
+      a: 1.0,
+    };
   }
   for (role, value) in &v.syntax {
     let color = rgba(value);

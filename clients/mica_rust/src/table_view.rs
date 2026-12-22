@@ -1,7 +1,7 @@
 //! Rich WYSIWYG table block renderer aligned with Mica's legacy table UX (`CAP-05`):
 //! - **Zero visual shift on cell click**: focused & unfocused cells share the exact same
 //!   wrapped rich `text()` (`build_inline_runs` + `EventKind::TextLayout`), inheriting row
-//!   background (`surface_raised` on header) and font weight (`SEMIBOLD` on header) while
+//!   background (`table_header_bg` on header, subtle `table_stripe_bg` zebra striping on even data rows) and font weight (`SEMIBOLD` on header) while
 //!   overlaying a crisp blinking caret, inline selection highlight, and a transparent
 //!   caret-anchored IME `input()` proxy. Inline marks (`**bold**`, `` `code` ``, etc.) are
 //!   preserved and shifted across edits via `splice_cell_marks`.
@@ -654,7 +654,9 @@ pub(crate) fn render_table_block_view(
       .bg(move || {
         let p = palette(dark_mode.get());
         if is_header {
-          p.surface_raised
+          p.table_header_bg
+        } else if r % 2 == 0 {
+          p.table_stripe_bg
         } else {
           p.surface_base
         }

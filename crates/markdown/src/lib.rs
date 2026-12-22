@@ -252,6 +252,8 @@ pub fn static_page_css(width_px: u32) -> String {
      .markdown-alert-caution .markdown-alert-title{{color:#cf222e;}}\n\
      table{{width:100%;border-collapse:collapse;}}\n\
      td,th{{border:1px solid #d0d7de;padding:.4em .6em;}}\n\
+     th{{background:#f4f4f1;font-weight:600;}}\n\
+     tbody tr:nth-child(even){{background:#fafaf8;}}\n\
      hr{{border:none;border-top:1px solid #d0d7de;margin:2rem 0;}}\n\
      h1{{margin-bottom:1.5rem;}}\n\
      .todo input{{margin-right:.4em;}}\n\

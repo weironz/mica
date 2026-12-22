@@ -551,7 +551,7 @@ impl Default for PrintHtmlTheme {
       border_hex: "#E9E9E7".into(),
       code_bg_hex: "#F7F6F3".into(),
       quote_hex: "#D3D2CE".into(),
-      table_header_hex: "#F7F7F5".into(),
+      table_header_hex: "#F4F4F1".into(),
       body_font_css:
         "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif"
           .into(),
@@ -589,6 +589,9 @@ pub fn wrap_themed_print_html(
   } else {
     ""
   };
+
+  let table_stripe_hex = blend_hex(&theme.bg_hex, &theme.table_header_hex, 0.46)
+    .unwrap_or_else(|| "#FAFAF8".to_string());
 
   format!(
     r#"<!DOCTYPE html>
@@ -668,6 +671,7 @@ pub fn wrap_themed_print_html(
       text-align: left;
     }}
     th {{ background: {table_header}; font-weight: 600; }}
+    tbody tr:nth-child(even) td {{ background: {table_stripe}; }}
     img {{ max-width: 100%; border-radius: 6px; }}
     @page {{
       size: A4;
@@ -721,10 +725,38 @@ pub fn wrap_themed_print_html(
     code_bg = theme.code_bg_hex,
     quote = theme.quote_hex,
     table_header = theme.table_header_hex,
+    table_stripe = table_stripe_hex,
     body_font = theme.body_font_css,
     heading_font = theme.heading_font_css,
     code_font = theme.code_font_css,
   )
+}
+
+fn blend_hex(a: &str, b: &str, t: f32) -> Option<String> {
+  let parse = |hex: &str| -> Option<(u8, u8, u8)> {
+    let h = hex.trim().strip_prefix('#')?;
+    if h.len() != 6 {
+      return None;
+    }
+    Some((
+      u8::from_str_radix(&h[0..2], 16).ok()?,
+      u8::from_str_radix(&h[2..4], 16).ok()?,
+      u8::from_str_radix(&h[4..6], 16).ok()?,
+    ))
+  };
+  let (ar, ag, ab) = parse(a)?;
+  let (br, bg, bb) = parse(b)?;
+  let mix = |x: u8, y: u8| -> u8 {
+    (x as f32 + (y as f32 - x as f32) * t)
+      .round()
+      .clamp(0.0, 255.0) as u8
+  };
+  Some(format!(
+    "#{:02X}{:02X}{:02X}",
+    mix(ar, br),
+    mix(ag, bg),
+    mix(ab, bb)
+  ))
 }
 
 /// Build a structured [`WorkspaceBundle`] payload for export or testing.
