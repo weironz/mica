@@ -87,7 +87,7 @@ Chrome 后台审核最看重以下表单，请按表中英文内容原样填写�
   - [x] I do not use or transfer user data for purposes that are unrelated to the item's single purpose
   - [x] I do not use or transfer user data to determine creditworthiness or for lending purposes
 - **Privacy Policy URL（必填）**：
-  - 填写你已部署的 Mica 实例隐私页公开地址，例如：`https://mica.cloudcele.com/legal/privacy`（确认已包含本次更新的「浏览器扩展（Mica Web Clipper）」条款），或 GitHub 仓库中 `crates/api-server/legal/privacy.md` 的公开页面链接。
+  - 填写你已部署的 Mica 实例真实隐私页公开地址：**`https://mica.cloudcele.com/privacy`**（服务端真实渲染路由，发版部署最新服务端后即同步显示本次新增的「浏览器扩展（Mica Web Clipper）」条款），或直接填写 GitHub 仓库的公开隐私页（已包含最新扩展条款）：**`https://github.com/weironz/mica/blob/main/crates/api-server/legal/privacy.md`**。
 
 ---
 
