@@ -362,6 +362,23 @@ pub struct ClipboardPayload {
   pub plain: String,
   pub markdown: String,
   pub html: String,
+  /// When `true`, OS `text/plain` clipboard flavor should receive [`Self::plain`]
+  /// instead of [`Self::markdown`] (single-line text selections, single code
+  /// block selections, or single 1×1 table cells), while [`Self::html`] still
+  /// carries semantic formatting for rich editors (including Mica itself).
+  #[serde(default)]
+  pub prefer_plain_text: bool,
+}
+
+impl ClipboardPayload {
+  /// Returns the string to write into the OS `text/plain` clipboard channel.
+  pub fn text_flavor(&self) -> &str {
+    if self.prefer_plain_text || self.markdown.is_empty() {
+      &self.plain
+    } else {
+      &self.markdown
+    }
+  }
 }
 
 /// Side-effect hints returned by `EditorSession::dispatch` for the UI shell.

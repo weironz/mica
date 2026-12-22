@@ -622,10 +622,12 @@ impl TableModel {
         ..Default::default()
       },
     );
+    let prefer_plain_text = r_lo == r_hi && c_lo == c_hi;
     ClipboardPayload {
       plain,
       markdown,
       html,
+      prefer_plain_text,
     }
   }
 

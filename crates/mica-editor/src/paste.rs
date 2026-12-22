@@ -659,6 +659,7 @@ pub fn build_clipboard_payload(
       plain: selected,
       markdown: String::new(),
       html: String::new(),
+      prefer_plain_text: true,
     });
   }
 
@@ -680,6 +681,20 @@ pub fn build_clipboard_payload(
       profile: mica_md::HtmlProfile::Clipboard,
     },
   );
+  // Align with Typora / Notion: a single-line selection inside one textual
+  // block writes literal plain text to `text/plain` (avoiding `## `, `- `,
+  // `**` noise in Notepad++/terminals/search bars) while keeping full semantic
+  // HTML in `text/html` for rich editors and same-app round-trip. Multi-line
+  // or cross-block selections keep Markdown source in `text/plain`.
+  let prefer_plain_text = matches!(
+    selection.normalized(),
+    NormalizedSelection::Text { start, end }
+      if start.node == end.node
+        && blocks
+          .get(start.node)
+          .is_some_and(|b| !b.is_atomic() && !b.is_unit_block())
+  ) && !plain.contains('\n')
+    && !plain.contains('\r');
   if plain.is_empty() && markdown.is_empty() && html.is_empty() {
     None
   } else {
@@ -687,6 +702,7 @@ pub fn build_clipboard_payload(
       plain,
       markdown,
       html,
+      prefer_plain_text,
     })
   }
 }

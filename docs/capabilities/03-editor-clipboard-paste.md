@@ -5,7 +5,7 @@
 ## 核心不变量
 
 1. **同一套 Markdown 引擎是粘贴与复制的唯一语法来源**：HTML → Markdown 转换、Markdown 解析、规范化序列化全部经由 `crates/md-core`，UI 层不自造正则语法解析器。
-2. **双通道富剪贴板写入**：在 Mica 内复制/剪切文档内容时，同时写入带完整格式的 Markdown 纯文本通道与语义 HTML 通道（Windows 按 `CF_HTML` 封包），既保证本应用内 100% 无损往返，又保证粘贴到 Word / 飞书 / 邮件 / Notion 时保留富文本样式。
+2. **双通道富剪贴板写入**：在 Mica 内复制/剪切文档内容时，同时写入 `text/plain` 通道与语义 HTML 通道（Windows 按 `CF_HTML` 封包）：单行文本选区（及单格 1×1 表格）的 `text/plain` 写入纯文本以对齐 Typora/Notion（粘到纯文本编辑器不带 `##`/`-`/`**` 源码噪音），多行/跨块选区的 `text/plain` 保留 Markdown 源码；两条路径都在 `text/html` 保留完整语义 HTML，既保证同应用及 Word / 飞书 / 邮件 / Notion 粘贴保留富文本样式，又兼顾纯文本编辑器体验。
 3. **粘贴修复启发式只作用于粘贴**：针对 LLM（ChatGPT/Claude）双围栏与误标语言的自动修复仅在粘贴时运行，绝不修改已存储文档、文件导入或导出结果。
 
 ---
@@ -15,7 +15,9 @@
 ### 复制与剪切
 
 - 正文右键菜单的复制、剪切应在菜单关闭时将键盘焦点交还编辑器。单次剪切后直接按 `Mod+Z` 应恢复原文。
-- **`CAP-03-01` 同应用复制/剪切粘贴 100% 保留 Markdown 结构（单代码块内选区除外）**：在页面内选中任意单块或多块（含标题、加粗/斜体/行内代码/删除线/链接、嵌套列表、待办勾选状态、引用与 GFM Callout、表格、带语言标签的代码块、Mermaid、公式、内嵌白板），执行 `Mod+C` / `Mod+X` 后粘贴到同页面或其他页面，所有块类型与行内格式完整保留；**特例**：当选区完全位于单个代码块内部时，复制/剪切仅输出纯代码文本（不附带 ```` ```lang ... ``` ```` Markdown 围栏语法或 `<pre><code>` HTML），便于直接粘贴到终端或 IDE；跨块选区仍完整保留带围栏的 Markdown 与 HTML。
+- **`CAP-03-01` 同应用复制/剪切粘贴 100% 保留 Markdown 结构（含单行纯文本对齐与单代码块去围栏）**：在页面内选中任意单块或多块（含标题、加粗/斜体/高亮/行内代码/删除线/链接/行内公式/脚注、嵌套列表、待办勾选状态、引用与 GFM Callout、表格、带语言标签的代码块、Mermaid、公式、内嵌白板），执行 `Mod+C` / `Mod+X` 后粘贴到同页面或其他页面，所有块类型与行内格式通过 `text/html`（`CF_HTML`）与 Markdown 通道完整保留；**特例**：
+  - 当选区完全位于单个非原子文本块内且仅占单行（不含换行 `\n`）或为表格 1×1 单格时，`text/plain` 通道输出剥离语法的纯文本（粘到 Notepad++ / 终端 / 搜索框不带 `##`、`-`、`**` 等源码），`text/html` 通道仍保留完整语义 HTML（含 `<mark>`、`data-mica-math`、`data-mica-footnote` 等），多行/跨块选区则继续在 `text/plain` 保留 Markdown 源码；
+  - 当选区完全位于单个代码块内部时，无论单行还是多行，复制/剪切仅输出纯代码文本（不附带 ```` ```lang ... ``` ```` Markdown 围栏语法或 `<pre><code>` HTML），便于直接粘贴到终端或 IDE；跨块选区仍完整保留带围栏的 Markdown 与 HTML。
 - **`CAP-03-02` 整页复制 Markdown**：页面右上角 `⋯` 菜单「复制页面内容」将整页导出为规范 Markdown 写入剪贴板，并给出状态提示。
 - **`CAP-03-03` 跨应用导出 HTML 兼容**：复制内容粘贴到外部富文本编辑器（Word、飞书、浏览器编辑器）时，通过 `HtmlProfile::Clipboard` 输出干净语义 HTML。
 
@@ -52,7 +54,7 @@
 
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| `CAP-03-01` 同应用复制/剪切粘贴无损（含单代码块纯代码复制） | P0 | 全端 | ✅ | `editor_bridge::tests::markdown_and_html_paste_round_trip_headings_quotes_lists_tables_and_images` + `mica-editor::copy_inside_single_code_block_outputs_plain_code_without_markdown_fences` + `app_flows::regression_fifteen_editor_ux_fixes` |
+| `CAP-03-01` 同应用复制/剪切粘贴无损（含单行纯文本对齐与单代码块纯代码复制） | P0 | 全端 | ✅ | `editor_bridge::tests::markdown_and_html_paste_round_trip_headings_quotes_lists_tables_and_images` + `editor_bridge::tests::single_line_copy_is_plain_in_text_flavor_and_round_trips_rich_html_in_mica` + `mica-editor::single_line_copy_prefers_plain_text_while_multiline_keeps_markdown` + `mica-editor::copy_inside_single_code_block_outputs_plain_code_without_markdown_fences` + `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-03-02` 整页复制 Markdown | P1 | 全端 | ✅ | `editor_view.rs::page-menu-copy-md` |
 | `CAP-03-03` 跨应用导出 HTML | P1 | 桌面/Web | ✅ | `mica-editor::paste_markdown_copy_cut_and_set_link` |
 | `CAP-03-04` Windows `CF_HTML` 字节偏移切片 | P0 | Windows | ✅ | `clipboard_platform::tests::extract_cf_html_fragment_slices_exact_utf8_byte_offsets` |
@@ -75,3 +77,4 @@
 - **2026-12-19（ChatGPT Web `data-math-source` 块级/行内公式粘贴修复，`CAP-03-05`）**：在 `crates/md-core/src/html/paste.rs` 识别 `data-math-source`（含 `data-math-display="true"`）、`.math-block` 与 `.katex-display`/`<math display="block">`，按块级 `$$...$$` / 行内 `\(...\)` 准确还原并补齐 `editor_bridge.rs` 带引号属性内 `>` 的 HTML 标签闭合解析与 CJK RaTeX SVG 渲染回归测试。
 - **2026-12-19（NSH v0.10.1 剪贴板图片写入精简，`CAP-03-08`）**：升级至 `nsh v0.10.1` 后，`nsh_core::element::set_clipboard_image` 已在 Windows 原生同时写入 `"PNG"` 与白底合成 `CF_DIB`；移除 `clipboard_platform.rs` 中 ~140 行冗余 Win32 `CF_DIB` FFI 写入代码（仅保留右键菜单粘贴所需的 `read_windows_cf_html`）。
 - **2026-12-22（HTML `<pre>` 通用代码语言属性保留与粘贴即刻识别固化，`CAP-03-05`/`10`）**：`crates/md-core/src/html/paste.rs` 的 `pre_code_language` 在 `class="language-*"` / `lang-*` 之外补充读取 `<pre>`/`<code>` 上的通用 `data-language`/`data-lang`/`data-code-language` 以及命中已知代码语言表的 `lang` 属性（忽略 `en`/`zh-CN` 等自然语言）；`crates/mica-editor` 在粘贴无语言标记的代码块或向未指定语言代码块粘贴代码时，即刻固化 `detect_code_language` 识别出的具体语言。
+- **2026-12-22（单行复制 `text/plain` 去 Markdown 源码对齐 Typora/Notion，`CAP-03-01`）**：在 `crates/mica-editor` 的 `ClipboardPayload` 引入 `prefer_plain_text` 与 `text_flavor()`：单行非原子文本块选区与 1×1 表格单格写入 `text/plain = plain`（多行/跨块/原子块保留 Markdown 源码），同时 `text/html` 保留完整语义 HTML；并在 `clients/mica_rust/src/editor_bridge.rs::has_semantic_html_tags` 补齐 `<mark>`、`data-mica-math`、`data-mica-footnote`、`data-mica-fndef`，保证单行复制粘回 Mica 时通过 HTML 通道 100% 还原格式。

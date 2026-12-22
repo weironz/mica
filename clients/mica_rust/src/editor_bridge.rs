@@ -2339,6 +2339,10 @@ fn has_semantic_html_tags(html: &str) -> bool {
     "<del",
     "<s>",
     "<s ",
+    "<mark",
+    "data-mica-math",
+    "data-mica-footnote",
+    "data-mica-fndef",
     "data-math-source",
     "data-math",
     "katex",
@@ -3201,6 +3205,89 @@ mod tests {
       assert!(bridge.take_pending_export_blocks().is_none());
       let off_thread_md = mica_editor::export_blocks_markdown(&cloned_blocks, &BTreeMap::new());
       assert_eq!(off_thread_md, expected_md);
+    });
+  }
+
+  #[test]
+  fn single_line_copy_is_plain_in_text_flavor_and_round_trips_rich_html_in_mica() {
+    with_runtime(|| {
+      let src = MicaDocumentBridge::from_markdown(concat!(
+        "## 配置说明\n\n",
+        "支持 ==高亮== 与 $E=mc^2$ 与 [^1]\n\n",
+        "- [x] 已上线"
+      ));
+
+      // 1. Single heading: plain text flavor has no `## `, pasting back with HTML keeps heading.
+      let h_len = src.block_at(0).unwrap().utf16_len();
+      src.set_selection(DocSelection::from_positions(
+        DocPosition::new(0, 0),
+        DocPosition::new(0, h_len),
+      ));
+      let h_clip = src.copy_selection().expect("heading copy");
+      assert_eq!(h_clip.text_flavor(), "配置说明");
+      let dst_h = MicaDocumentBridge::from_markdown("");
+      assert!(dst_h.paste_clipboard(h_clip.text_flavor(), &h_clip.html, false));
+      let pasted_h = dst_h.block_at(0).unwrap();
+      assert_eq!(pasted_h.kind, "heading");
+      assert_eq!(pasted_h.text, "配置说明");
+
+      // 2. Single line with highlight + inline math + footnote: plain text has no syntax,
+      // pasting back via HTML preserves all three Mica marks.
+      let p_len = src.block_at(1).unwrap().utf16_len();
+      src.set_selection(DocSelection::from_positions(
+        DocPosition::new(1, 0),
+        DocPosition::new(1, p_len),
+      ));
+      let p_clip = src.copy_selection().expect("rich inline copy");
+      assert!(!p_clip.text_flavor().contains("=="));
+      assert!(!p_clip.text_flavor().contains('$'));
+      let dst_p = MicaDocumentBridge::from_markdown("");
+      assert!(dst_p.paste_clipboard(p_clip.text_flavor(), &p_clip.html, false));
+      let pasted_marks: Vec<String> = dst_p
+        .block_at(0)
+        .unwrap()
+        .marks()
+        .into_iter()
+        .map(|m| m.kind)
+        .collect();
+      assert!(
+        pasted_marks.iter().any(|k| k == "highlight"),
+        "expected highlight mark in {pasted_marks:?}"
+      );
+      assert!(
+        pasted_marks.iter().any(|k| k == "math"),
+        "expected math mark in {pasted_marks:?}"
+      );
+      assert!(
+        pasted_marks.iter().any(|k| k == "footnote"),
+        "expected footnote mark in {pasted_marks:?}"
+      );
+
+      // 3. Single checked todo: plain text has no `- [x] `, pasting back keeps checked todo.
+      let t_len = src.block_at(2).unwrap().utf16_len();
+      src.set_selection(DocSelection::from_positions(
+        DocPosition::new(2, 0),
+        DocPosition::new(2, t_len),
+      ));
+      let t_clip = src.copy_selection().expect("todo copy");
+      assert_eq!(t_clip.text_flavor(), "已上线");
+      let dst_t = MicaDocumentBridge::from_markdown("");
+      assert!(dst_t.paste_clipboard(t_clip.text_flavor(), &t_clip.html, false));
+      let pasted_t = dst_t.block_at(0).unwrap();
+      assert_eq!(pasted_t.kind, "todo");
+      assert_eq!(
+        pasted_t.data.get("checked").and_then(|v| v.as_bool()),
+        Some(true)
+      );
+
+      // 4. Multi-line (2 blocks): text flavor retains Markdown syntax even when pasted plain-only.
+      src.set_selection(DocSelection::from_positions(
+        DocPosition::new(0, 0),
+        DocPosition::new(2, t_len),
+      ));
+      let multi = src.copy_selection().expect("multi-block copy");
+      assert!(multi.text_flavor().starts_with("## 配置说明"));
+      assert!(multi.text_flavor().contains("- [x] 已上线"));
     });
   }
 }

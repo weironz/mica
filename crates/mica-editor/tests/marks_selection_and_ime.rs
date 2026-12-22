@@ -269,6 +269,151 @@ fn copy_inside_single_code_block_outputs_plain_code_without_markdown_fences() {
 }
 
 #[test]
+fn single_line_copy_prefers_plain_text_while_multiline_keeps_markdown() {
+  let md = concat!(
+    "## 架构设计\n\n",
+    "包含 **加粗** 与 ==高亮== 的单行\n\n",
+    "- 第一项\n",
+    "- [x] 第二项\n\n",
+    "> 引用行\n\n",
+    "第一软行\\\n第二软行\n\n",
+    "| 列1 | 列2 |\n",
+    "| --- | --- |\n",
+    "| 格A | 格B |\n\n",
+    "$$\nE = mc^2\n$$"
+  );
+  let mut s = EditorSession::from_markdown(md);
+
+  // 1. Single full heading line -> plain text flavor (no `## `), semantic HTML preserved.
+  let h_len = s.blocks()[0].utf16_len();
+  s.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::from_positions(
+      DocPosition::new(0, 0),
+      DocPosition::new(0, h_len),
+    )),
+  });
+  let h_clip = s
+    .dispatch(EditorCommand::CopySelection {
+      image_urls: BTreeMap::new(),
+    })
+    .clipboard_out
+    .expect("heading copy");
+  assert!(h_clip.prefer_plain_text);
+  assert_eq!(h_clip.text_flavor(), "架构设计");
+  assert_eq!(h_clip.markdown, "## 架构设计");
+  assert_eq!(h_clip.html, "<h2>架构设计</h2>");
+
+  // 2. Single paragraph with inline marks -> plain text flavor (no `**`/`==`).
+  let p_len = s.blocks()[1].utf16_len();
+  s.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::from_positions(
+      DocPosition::new(1, 0),
+      DocPosition::new(1, p_len),
+    )),
+  });
+  let p_clip = s
+    .dispatch(EditorCommand::CopySelection {
+      image_urls: BTreeMap::new(),
+    })
+    .clipboard_out
+    .expect("inline paragraph copy");
+  assert!(p_clip.prefer_plain_text);
+  assert_eq!(p_clip.text_flavor(), "包含 加粗 与 高亮 的单行");
+  assert!(p_clip.html.contains("<strong>加粗</strong>"));
+  assert!(p_clip.html.contains("<mark>高亮</mark>"));
+
+  // 3. Single bullet & single quote -> plain text flavor (no `- ` / `> `).
+  let b_len = s.blocks()[2].utf16_len();
+  s.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::from_positions(
+      DocPosition::new(2, 0),
+      DocPosition::new(2, b_len),
+    )),
+  });
+  let b_clip = s
+    .dispatch(EditorCommand::CopySelection {
+      image_urls: BTreeMap::new(),
+    })
+    .clipboard_out
+    .expect("single bullet copy");
+  assert!(b_clip.prefer_plain_text);
+  assert_eq!(b_clip.text_flavor(), "第一项");
+  assert!(b_clip.html.contains("<li>第一项</li>"));
+
+  // 4. Two blocks (heading + paragraph) -> Markdown text flavor preserved.
+  s.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::from_positions(
+      DocPosition::new(0, 0),
+      DocPosition::new(1, p_len),
+    )),
+  });
+  let multi_clip = s
+    .dispatch(EditorCommand::CopySelection {
+      image_urls: BTreeMap::new(),
+    })
+    .clipboard_out
+    .expect("multi-block copy");
+  assert!(!multi_clip.prefer_plain_text);
+  assert!(multi_clip.text_flavor().starts_with("## 架构设计"));
+  assert!(multi_clip.text_flavor().contains("**加粗**"));
+
+  // 5. Single block with hard break (2 visual lines) -> Markdown text flavor preserved.
+  let br_idx = s
+    .blocks()
+    .iter()
+    .position(|b| b.text.contains("第一软行"))
+    .expect("soft-break block");
+  let br_len = s.blocks()[br_idx].utf16_len();
+  s.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::from_positions(
+      DocPosition::new(br_idx, 0),
+      DocPosition::new(br_idx, br_len),
+    )),
+  });
+  let br_clip = s
+    .dispatch(EditorCommand::CopySelection {
+      image_urls: BTreeMap::new(),
+    })
+    .clipboard_out
+    .expect("multi-line single block copy");
+  assert!(!br_clip.prefer_plain_text);
+  assert!(br_clip.text_flavor().contains("第一软行"));
+  assert!(br_clip.text_flavor().contains('\n'));
+
+  // 6. Table 1x1 cell -> plain text; 2x2 area -> GFM Markdown.
+  let tbl_idx = s
+    .blocks()
+    .iter()
+    .position(|b| b.kind == "table")
+    .expect("table block");
+  let tbl = mica_editor::TableModel::from_block_data(&s.blocks()[tbl_idx].data);
+  let cell_clip = tbl.copy_area(1, 0, 1, 0);
+  assert!(cell_clip.prefer_plain_text);
+  assert_eq!(cell_clip.text_flavor(), "格A");
+  let area_clip = tbl.copy_area(0, 0, 1, 1);
+  assert!(!area_clip.prefer_plain_text);
+  assert!(area_clip.text_flavor().contains("| 列1 | 列2 |"));
+
+  // 7. Atomic math block keeps Markdown source.
+  let math_idx = s
+    .blocks()
+    .iter()
+    .position(|b| b.kind == "math_block")
+    .expect("math_block");
+  s.dispatch(EditorCommand::SetSelection {
+    selection: Some(DocSelection::block_atom(math_idx)),
+  });
+  let math_clip = s
+    .dispatch(EditorCommand::CopySelection {
+      image_urls: BTreeMap::new(),
+    })
+    .clipboard_out
+    .expect("math block copy");
+  assert!(!math_clip.prefer_plain_text);
+  assert!(math_clip.text_flavor().contains("$$"));
+}
+
+#[test]
 fn active_marks_reports_formatting_at_caret_and_across_multi_block_selection() {
   let s = EditorSession::from_markdown("**Hello** plain\n\n**World**");
   let inside_bold = active_marks_for_selection(s.blocks(), Some(&DocSelection::caret(0, 2)));

@@ -131,11 +131,7 @@ pub(crate) fn apply_sink_text_diff(
 
 pub(crate) fn write_rich_clipboard(payload: mica_editor::ClipboardPayload) {
   let mut item = ClipboardItem::default();
-  item.text = if !payload.markdown.is_empty() {
-    payload.markdown
-  } else {
-    payload.plain
-  };
+  item.text = payload.text_flavor().to_owned();
   if !payload.html.is_empty() {
     item.html = Some(payload.html);
   }
