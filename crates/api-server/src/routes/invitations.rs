@@ -229,7 +229,7 @@ pub(crate) async fn accept_invitation(
   .await?
   .ok_or(ApiError::NotFound)?;
   // Reads committed memberships only; the new row is not in yet.
-  let position = next_member_position(db, user_id).await?;
+  let position = next_member_position(&mut *tx, user_id).await?;
   sqlx::query(
     "INSERT INTO workspace_members (workspace_id, user_id, role, position)
      VALUES ($1, $2, $3::workspace_role, $4)

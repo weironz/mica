@@ -75,10 +75,14 @@ pub(crate) fn pad_position(n: i64) -> String {
 }
 
 /// The next member `position` for `user_id` — one step past their current max,
-/// so a newly-added workspace lands at the END of that user's switcher. Reads
-/// committed memberships (the caller's own new row isn't inserted yet), so the
-/// pool is fine even mid-transaction.
-pub(crate) async fn next_member_position(db: &PgPool, user_id: Uuid) -> ApiResult<String> {
+/// so a newly-added workspace lands at the END of that user's switcher.
+///
+/// Mid-transaction, pass the transaction: taking a second pooled connection
+/// while holding one deadlocks once enough requests do it at the same time.
+pub(crate) async fn next_member_position(
+  db: impl sqlx::PgExecutor<'_>,
+  user_id: Uuid,
+) -> ApiResult<String> {
   let max: Option<i64> = sqlx::query_scalar(
     "SELECT max(nullif(position, '')::bigint) FROM workspace_members WHERE user_id = $1",
   )
@@ -222,7 +226,7 @@ pub async fn create(
   // New workspace goes to the END of this user's switcher (next position after
   // their current max). Positions are zero-padded numeric text (lexical order ==
   // numeric order).
-  let next_pos = next_member_position(&state.db, user_id).await?;
+  let next_pos = next_member_position(&mut *tx, user_id).await?;
   sqlx::query(
     r#"
       INSERT INTO workspace_members (workspace_id, user_id, role, position)
@@ -749,11 +753,9 @@ mod usage_wire {
   use super::*;
 
   /// The `/usage` body's FIELD NAMES are a contract with
-  /// `clients/mica_flutter/lib/api/client.dart`, which indexes them as string
-  /// literals (`response['max_upload_bytes']`). Renaming one here compiles
-  /// fine and breaks nothing visibly: the Dart side reads null, falls back to
-  /// 0, and the upload error quietly drops to the vaguer sentence with no
-  /// number — a regression nobody would notice until a user complained twice.
+  /// installed clients. Renaming one here compiles fine and breaks nothing
+  /// visibly: the client falls back to 0, and the upload error quietly drops to
+  /// the vaguer sentence with no number.
   ///
   /// `max_upload_bytes` in particular is the per-file cap, NOT the quota. It
   /// rides on this response because the only other place the server states it

@@ -626,8 +626,7 @@ async fn send_bootstrap(
     .map_err(|_| ())?
     .ok_or(())?;
   // `snapshot` is vestigial: this socket carries yrs updates, and the client
-  // reads only `connection_id` out of this frame (`sync_client.dart` — the
-  // session even comments that it ignores the op snapshot). Since S4 stopped
+  // reads only `connection_id` out of this frame. Since S4 stopped
   // writing `document_snapshots` there is usually nothing to put here, and
   // failing the whole bootstrap over its absence — as this did — would close the
   // socket on every document created from then on. Send null and move on;
@@ -1084,7 +1083,7 @@ fn error_message(ack_id: Option<&str>, code: &str, message: &str) -> String {
   .to_string()
 }
 
-fn error_code(error: &ApiError) -> &'static str {
+pub(crate) fn error_code(error: &ApiError) -> &'static str {
   match error {
     ApiError::BadRequest(_) => "invalid_operation",
     // Already carries a specific code; hand it through rather than flattening it
@@ -1199,12 +1198,12 @@ mod tests {
   }
 
   /// The client announces the same number the server calls current. They live in
-  /// two languages and drift silently; this is the cheapest place to notice.
+  /// two crates and drift silently; this is the cheapest place to notice.
   #[test]
   fn the_current_version_is_one() {
     assert_eq!(
       WS_PROTOCOL_VERSION, 1,
-      "bump kSyncProtocolVersion in sync_client.dart in the same commit"
+      "bump WS_PROTOCOL_VERSION in crates/mica-client in the same commit"
     );
   }
 

@@ -4,8 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Encryption mode identifier for Phase 1 optional E2EE workspaces.
-pub const ENCRYPTION_MODE_NONE: &str = "none";
+/// Encryption mode identifier for optional E2EE workspaces.
 pub const ENCRYPTION_MODE_E2EE_V1: &str = "e2ee_v1";
 
 /// Request payload to create an `e2ee_v1` workspace.

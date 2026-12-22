@@ -8,6 +8,8 @@ pub mod members;
 #[cfg(test)]
 mod pg_tests;
 pub mod ws_e2ee;
+#[cfg(test)]
+mod ws_pg_tests;
 
 pub use members::{
   get_my_wraps, get_user_identity, grant_member_wrap, list_e2ee_members, register_identity,
@@ -275,7 +277,7 @@ pub async fn create_workspace(
     return Err(ApiError::Database(err));
   }
 
-  let next_pos = next_member_position(&state.db, user_id).await?;
+  let next_pos = next_member_position(&mut *tx, user_id).await?;
   sqlx::query(
     r#"
       INSERT INTO workspace_members (workspace_id, user_id, role, position)
@@ -415,21 +417,176 @@ pub(crate) enum CompactOutcome {
   },
 }
 
+/// Refuse a write sealed under anything but the workspace's CURRENT epoch.
+///
+/// Runs inside the write's own transaction and holds the row `FOR SHARE`, so a
+/// concurrent `rotate-epoch` (which takes it `FOR UPDATE`) either lands first
+/// and is seen here, or waits. The epoch a socket was opened under is not
+/// evidence of anything: a rotation exists precisely to cut old keys off.
+///
+/// Lock order is workspace → document, the same as workspace deletion.
+async fn ensure_current_epoch_tx(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  workspace_id: Uuid,
+  key_epoch: i32,
+) -> ApiResult<()> {
+  let current: i32 =
+    sqlx::query_scalar("SELECT e2ee_key_epoch FROM workspaces WHERE id = $1 FOR SHARE")
+      .bind(workspace_id)
+      .fetch_optional(&mut **tx)
+      .await?
+      .ok_or(ApiError::NotFound)?;
+  if key_epoch != current {
+    return Err(ApiError::BadRequestCode(
+      "key_epoch_mismatch",
+      format!("key_epoch {key_epoch} does not match workspace epoch {current}"),
+    ));
+  }
+  Ok(())
+}
+
+async fn lock_e2ee_document_tx(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  workspace_id: Uuid,
+  document_id: Uuid,
+) -> ApiResult<()> {
+  sqlx::query_scalar::<_, Uuid>(
+    "SELECT id FROM documents WHERE id = $1 AND workspace_id = $2 FOR UPDATE",
+  )
+  .bind(document_id)
+  .bind(workspace_id)
+  .fetch_optional(&mut **tx)
+  .await?
+  .map(|_| ())
+  .ok_or(ApiError::NotFound)
+}
+
+/// One stored (or replayed) ciphertext update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AppendedUpdate {
+  pub rid: i64,
+  /// `false` when `client_op_id` had already landed — nothing to broadcast.
+  pub is_new: bool,
+}
+
+/// The one way a ciphertext update enters `e2ee_document_updates`, shared by
+/// WebSocket `e2ee.push` and REST `POST .../e2ee/updates`.
+///
+/// The document row is locked BEFORE the insert draws its `rid`. Drawn outside
+/// the lock, a lower `rid` could commit after a higher one: a client that had
+/// already pulled past it would never see that update, and its next compaction
+/// would write a snapshot that claims to cover it.
+///
+/// `added_file_ids` is `Some` when the caller declares its file references, and
+/// only then does the Blob GC watermark advance (absent = GC fails closed).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn append_e2ee_update(
+  db: &PgPool,
+  workspace_id: Uuid,
+  document_id: Uuid,
+  actor_id: Uuid,
+  key_epoch: i32,
+  client_op_id: Uuid,
+  ciphertext: &[u8],
+  added_file_ids: Option<&[Uuid]>,
+) -> ApiResult<AppendedUpdate> {
+  if peek_envelope_epoch(ciphertext) != Ok(key_epoch as u32) {
+    return Err(ApiError::BadRequestCode(
+      "key_epoch_mismatch",
+      "ciphertext envelope key_epoch mismatch".into(),
+    ));
+  }
+
+  let mut tx = db.begin().await?;
+  ensure_current_epoch_tx(&mut tx, workspace_id, key_epoch).await?;
+  lock_e2ee_document_tx(&mut tx, workspace_id, document_id).await?;
+
+  let inserted: Option<i64> = sqlx::query_scalar(
+    r#"
+      INSERT INTO e2ee_document_updates (
+        workspace_id, document_id, actor_id, key_epoch, client_op_id, ciphertext, byte_size
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      ON CONFLICT (document_id, client_op_id) DO NOTHING
+      RETURNING rid
+    "#,
+  )
+  .bind(workspace_id)
+  .bind(document_id)
+  .bind(actor_id)
+  .bind(key_epoch)
+  .bind(client_op_id)
+  .bind(ciphertext)
+  .bind(ciphertext.len() as i32)
+  .fetch_optional(&mut *tx)
+  .await?;
+
+  let Some(rid) = inserted else {
+    let rid: i64 = sqlx::query_scalar(
+      "SELECT rid FROM e2ee_document_updates WHERE document_id = $1 AND client_op_id = $2",
+    )
+    .bind(document_id)
+    .bind(client_op_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    return Ok(AppendedUpdate { rid, is_new: false });
+  };
+
+  if let Some(file_ids) = added_file_ids {
+    if !file_ids.is_empty() {
+      sqlx::query(
+        r#"
+          INSERT INTO e2ee_document_file_refs (workspace_id, document_id, file_id, declared_at_rid)
+          SELECT $1, $2, f.id, $3
+          FROM files f
+          WHERE f.workspace_id = $1 AND f.id = ANY($4::uuid[])
+          ON CONFLICT (document_id, file_id) DO UPDATE
+            SET declared_at_rid = GREATEST(e2ee_document_file_refs.declared_at_rid, EXCLUDED.declared_at_rid)
+        "#,
+      )
+      .bind(workspace_id)
+      .bind(document_id)
+      .bind(rid)
+      .bind(file_ids)
+      .execute(&mut *tx)
+      .await?;
+    }
+    sqlx::query(
+      r#"
+        INSERT INTO e2ee_document_ref_watermarks (
+          document_id, workspace_id, declared_up_to_rid, full_reconciled_rid, updated_at
+        )
+        VALUES ($1, $2, $3, 0, now())
+        ON CONFLICT (document_id) DO UPDATE SET
+          declared_up_to_rid = GREATEST(e2ee_document_ref_watermarks.declared_up_to_rid, EXCLUDED.declared_up_to_rid),
+          updated_at = now()
+      "#,
+    )
+    .bind(document_id)
+    .bind(workspace_id)
+    .bind(rid)
+    .execute(&mut *tx)
+    .await?;
+  }
+
+  sqlx::query("UPDATE documents SET updated_at = now() WHERE id = $1")
+    .bind(document_id)
+    .execute(&mut *tx)
+    .await?;
+
+  tx.commit().await?;
+  Ok(AppendedUpdate { rid, is_new: true })
+}
+
 /// Shared atomic CAS compaction transaction used by both REST `POST .../e2ee/compact`
 /// and WebSocket `e2ee.compact`.
 pub(crate) async fn execute_e2ee_compaction(
   db: &PgPool,
   workspace_id: Uuid,
   document_id: Uuid,
-  expected_epoch: i32,
   req: &E2eeCompactRequest,
 ) -> ApiResult<CompactOutcome> {
-  if req.key_epoch != expected_epoch {
-    return Err(ApiError::BadRequest(format!(
-      "key_epoch {} does not match workspace epoch {}",
-      req.key_epoch, expected_epoch
-    )));
-  }
   if req.compacted_up_to_rid < 0 {
     return Err(ApiError::BadRequest(
       "compacted_up_to_rid must be non-negative".into(),
@@ -453,16 +610,9 @@ pub(crate) async fn execute_e2ee_compaction(
 
   let mut tx = db.begin().await?;
 
-  // 1. Serialize compactions per document via row lock on `documents`.
-  let doc_exists: Option<Uuid> =
-    sqlx::query_scalar("SELECT id FROM documents WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
-      .bind(document_id)
-      .bind(workspace_id)
-      .fetch_optional(&mut *tx)
-      .await?;
-  if doc_exists.is_none() {
-    return Err(ApiError::NotFound);
-  }
+  // 1. Serialize against pushes and other compactions of this document.
+  ensure_current_epoch_tx(&mut tx, workspace_id, req.key_epoch).await?;
+  lock_e2ee_document_tx(&mut tx, workspace_id, document_id).await?;
 
   // 2. CAS check on snapshot_gen.
   let current: Option<(i64, i64)> = sqlx::query_as(
@@ -473,7 +623,6 @@ pub(crate) async fn execute_e2ee_compaction(
   .await?;
   let (cur_gen, cur_base_rid) = current.unwrap_or((0, 0));
   if cur_gen != req.expected_snapshot_gen {
-    tx.rollback().await?;
     return Ok(CompactOutcome::Conflict {
       current_snapshot_gen: cur_gen,
       current_base_rid: cur_base_rid,
@@ -483,6 +632,22 @@ pub(crate) async fn execute_e2ee_compaction(
     return Err(ApiError::BadRequest(
       "compacted_up_to_rid cannot move backwards".into(),
     ));
+  }
+  // A snapshot cannot cover updates that do not exist yet: accepting one would
+  // hand every later, lower-numbered push to the prune below, and tell clients
+  // to start pulling past it.
+  let max_rid: i64 = sqlx::query_scalar(
+    "SELECT GREATEST($2, COALESCE(max(rid), 0)) FROM e2ee_document_updates WHERE document_id = $1",
+  )
+  .bind(document_id)
+  .bind(cur_base_rid)
+  .fetch_one(&mut *tx)
+  .await?;
+  if req.compacted_up_to_rid > max_rid {
+    return Ok(CompactOutcome::Conflict {
+      current_snapshot_gen: cur_gen,
+      current_base_rid: cur_base_rid,
+    });
   }
 
   let next_gen = cur_gen + 1;
@@ -596,16 +761,8 @@ pub async fn compact_document(
   Json(payload): Json<E2eeCompactRequest>,
 ) -> ApiResult<Json<E2eeCompactResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let ws = ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
-  match execute_e2ee_compaction(
-    &state.db,
-    workspace_id,
-    document_id,
-    ws.e2ee_key_epoch,
-    &payload,
-  )
-  .await?
-  {
+  ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
+  match execute_e2ee_compaction(&state.db, workspace_id, document_id, &payload).await? {
     CompactOutcome::Ok {
       snapshot_gen,
       base_rid,
@@ -637,74 +794,25 @@ pub async fn push_document_update(
   Json(payload): Json<E2eePushUpdateRequest>,
 ) -> ApiResult<Json<E2eePushUpdateResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
-  let ws = ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
-  if payload.key_epoch != ws.e2ee_key_epoch {
-    return Err(ApiError::Conflict(format!(
-      "key_epoch mismatch: expected {}",
-      ws.e2ee_key_epoch
-    )));
-  }
+  ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
   let ciphertext = decode_mce1_b64(
     "ciphertext_b64",
     &payload.ciphertext_b64,
     MAX_E2EE_UPDATE_BYTES,
   )?;
-  if peek_envelope_epoch(&ciphertext) != Ok(payload.key_epoch as u32) {
-    return Err(ApiError::BadRequest(
-      "ciphertext envelope key_epoch mismatch".into(),
-    ));
-  }
-
-  let doc_exists: Option<Uuid> =
-    sqlx::query_scalar("SELECT id FROM documents WHERE id = $1 AND workspace_id = $2")
-      .bind(document_id)
-      .bind(workspace_id)
-      .fetch_optional(&state.db)
-      .await?;
-  if doc_exists.is_none() {
-    return Err(ApiError::NotFound);
-  }
-
-  let byte_size = ciphertext.len() as i32;
-  let inserted_rid: Option<i64> = sqlx::query_scalar(
-    r#"
-      INSERT INTO e2ee_document_updates (
-        workspace_id, document_id, actor_id, key_epoch, client_op_id, ciphertext, byte_size
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (document_id, client_op_id) DO NOTHING
-      RETURNING rid
-    "#,
+  let AppendedUpdate { rid, is_new } = append_e2ee_update(
+    &state.db,
+    workspace_id,
+    document_id,
+    user_id,
+    payload.key_epoch,
+    payload.client_op_id,
+    &ciphertext,
+    None,
   )
-  .bind(workspace_id)
-  .bind(document_id)
-  .bind(user_id)
-  .bind(payload.key_epoch)
-  .bind(payload.client_op_id)
-  .bind(&ciphertext)
-  .bind(byte_size)
-  .fetch_optional(&state.db)
   .await?;
 
-  let (rid, is_new) = match inserted_rid {
-    Some(r) => (r, true),
-    None => {
-      let existing: i64 = sqlx::query_scalar(
-        "SELECT COALESCE((SELECT rid FROM e2ee_document_updates WHERE document_id = $1 AND client_op_id = $2), (SELECT COALESCE((SELECT base_rid FROM e2ee_document_snapshots WHERE document_id = $1), 0)))",
-      )
-      .bind(document_id)
-      .bind(payload.client_op_id)
-      .fetch_one(&state.db)
-      .await?;
-      (existing, false)
-    }
-  };
-
   if is_new {
-    let _ = sqlx::query("UPDATE documents SET updated_at = now() WHERE id = $1")
-      .bind(document_id)
-      .execute(&state.db)
-      .await;
     let frame = serde_json::json!({
       "type": "e2ee.update",
       "document_id": document_id,

@@ -11,7 +11,7 @@ use super::{CompactOutcome, execute_e2ee_compaction};
 use crate::blob_gc::referenced_file_ids_for_test;
 use crate::routes::workspaces::LIST_WORKSPACES_SQL;
 
-async fn setup_user(db: &sqlx::PgPool) -> Uuid {
+pub(super) async fn setup_user(db: &sqlx::PgPool) -> Uuid {
   let user_id = Uuid::new_v4();
   sqlx::query(
     "INSERT INTO users(id, email, display_name, password_hash) VALUES($1, $2, 'E2EE Owner', 'x')",
@@ -24,7 +24,10 @@ async fn setup_user(db: &sqlx::PgPool) -> Uuid {
   user_id
 }
 
-async fn setup_e2ee_workspace(db: &sqlx::PgPool, owner_id: Uuid) -> (Uuid, WorkspaceMasterKey) {
+pub(super) async fn setup_e2ee_workspace(
+  db: &sqlx::PgPool,
+  owner_id: Uuid,
+) -> (Uuid, WorkspaceMasterKey) {
   let ws_id = Uuid::new_v4();
   let wmk = WorkspaceMasterKey::generate();
   let code = RecoveryCode::generate();
@@ -395,7 +398,7 @@ async fn e2ee_pg_cas_compaction_preserves_concurrent_file_refs_and_blob_gc_fails
     ciphertext_b64: STANDARD.encode(&snap_ct),
     referenced_file_ids: vec![file_a],
   };
-  let outcome = execute_e2ee_compaction(&db, ws_id, doc_id, 1, &compact_req)
+  let outcome = execute_e2ee_compaction(&db, ws_id, doc_id, &compact_req)
     .await
     .unwrap();
   match outcome {
@@ -412,7 +415,7 @@ async fn e2ee_pg_cas_compaction_preserves_concurrent_file_refs_and_blob_gc_fails
   }
 
   // Replaying with stale expected_snapshot_gen=0 must return Conflict!
-  let stale = execute_e2ee_compaction(&db, ws_id, doc_id, 1, &compact_req)
+  let stale = execute_e2ee_compaction(&db, ws_id, doc_id, &compact_req)
     .await
     .unwrap();
   assert!(matches!(

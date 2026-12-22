@@ -1322,7 +1322,7 @@ async fn create_workspace(state: &AppState, user_id: Uuid, name: &str) -> ApiRes
   .bind(user_id)
   .fetch_one(&mut *tx)
   .await?;
-  let next_pos = crate::routes::workspaces::next_member_position(&state.db, user_id).await?;
+  let next_pos = crate::routes::workspaces::next_member_position(&mut *tx, user_id).await?;
   sqlx::query(
     r#"
       INSERT INTO workspace_members (workspace_id, user_id, role, position)

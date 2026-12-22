@@ -14,16 +14,19 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mica_api_types::{WS_CLOSE_TOKEN_EXPIRED, e2ee::E2eeCompactRequest};
 use mica_app_core::AppState;
-use mica_crypto::peek_envelope_epoch;
+use mica_infra::ApiError;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::FromRow;
+use sqlx::{FromRow, PgPool};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use super::{CompactOutcome, MAX_E2EE_UPDATE_BYTES, decode_mce1_b64, execute_e2ee_compaction};
+use super::{
+  AppendedUpdate, CompactOutcome, MAX_E2EE_UPDATE_BYTES, append_e2ee_update, decode_mce1_b64,
+  ensure_e2ee_workspace_writer, execute_e2ee_compaction,
+};
 use crate::routes::documents::workspace_role;
-use crate::routes::ws::WS_CLOSE_NOT_A_MEMBER;
+use crate::routes::ws::{WS_CLOSE_NOT_A_MEMBER, error_code};
 
 const E2EE_WS_PROTOCOL_VERSION: u32 = 1;
 const E2EE_PULL_BATCH_LIMIT: i64 = 256;
@@ -102,6 +105,39 @@ async fn send_json(socket: &mut WebSocket, value: Value) -> bool {
     .send(Message::Text(value.to_string().into()))
     .await
     .is_ok()
+}
+
+/// Refuse one frame without dropping the socket. Never followed by an ack: a
+/// client keeps an unacknowledged update and offers it again.
+async fn send_api_error(
+  socket: &mut WebSocket,
+  state: &AppState,
+  workspace_id: Uuid,
+  reply_id: Option<String>,
+  document_id: Uuid,
+  op: &str,
+  error: &ApiError,
+) -> bool {
+  if matches!(error, ApiError::Database(_) | ApiError::Internal(_)) {
+    tracing::error!(%document_id, %error, op, "e2ee: write failed");
+  }
+  let mut frame = json!({
+    "type": "error",
+    "id": reply_id,
+    "code": error_code(error),
+    "message": error.public_message(),
+  });
+  // Say which epoch to use, so the client can reseal without reconnecting.
+  if error_code(error) == "key_epoch_mismatch"
+    && let Ok(Some(epoch)) =
+      sqlx::query_scalar::<_, i32>("SELECT e2ee_key_epoch FROM workspaces WHERE id = $1")
+        .bind(workspace_id)
+        .fetch_optional(&state.db)
+        .await
+  {
+    frame["key_epoch"] = json!(epoch);
+  }
+  send_json(socket, frame).await
 }
 
 /// Main loop for an upgraded `e2ee_v1` document WebSocket connection.
@@ -190,7 +226,6 @@ pub(crate) async fn run_e2ee_connection(
               workspace_id,
               document_id,
               user_id,
-              key_epoch,
               connection_id,
               &text,
             ).await {
@@ -217,7 +252,6 @@ async fn handle_client_text(
   workspace_id: Uuid,
   document_id: Uuid,
   user_id: Uuid,
-  key_epoch: i32,
   connection_id: Uuid,
   text: &str,
 ) -> bool {
@@ -267,7 +301,6 @@ async fn handle_client_text(
         workspace_id,
         document_id,
         user_id,
-        key_epoch,
         connection_id,
         frame.id,
         req,
@@ -295,7 +328,7 @@ async fn handle_client_text(
         state,
         workspace_id,
         document_id,
-        key_epoch,
+        user_id,
         frame.id,
         req,
       )
@@ -316,14 +349,21 @@ async fn handle_client_text(
   }
 }
 
-async fn handle_pull(
-  socket: &mut WebSocket,
-  state: &AppState,
+/// Read the snapshot and the tail behind it as ONE point in time.
+///
+/// Two separate reads let a compaction commit in between: the client got the
+/// old snapshot (up to rid 100) and then only what survived the prune (from
+/// 231), so 101..230 were missing for good — its cursor had moved past them.
+async fn read_pull_page(
+  db: &PgPool,
   document_id: Uuid,
-  reply_id: Option<String>,
   after_rid: Option<i64>,
-) -> bool {
-  let snapshot = match sqlx::query_as::<_, SnapshotRow>(
+) -> Result<(Option<SnapshotRow>, i64, Vec<UpdateRow>), sqlx::Error> {
+  let mut tx = db.begin().await?;
+  sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    .execute(&mut *tx)
+    .await?;
+  let snapshot = sqlx::query_as::<_, SnapshotRow>(
     r#"
       SELECT key_epoch, base_rid, stream_pruned_rid, snapshot_gen, ciphertext
       FROM e2ee_document_snapshots
@@ -331,41 +371,14 @@ async fn handle_pull(
     "#,
   )
   .bind(document_id)
-  .fetch_optional(&state.db)
-  .await
-  {
-    Ok(s) => s,
-    Err(e) => {
-      tracing::error!(%document_id, %e, "e2ee.pull: snapshot query failed");
-      return send_json(
-        socket,
-        json!({ "type": "error", "id": reply_id, "code": "internal", "message": "pull failed" }),
-      )
-      .await;
-    }
+  .fetch_optional(&mut *tx)
+  .await?
+  .filter(|snap| after_rid.is_none_or(|rid| rid < snap.stream_pruned_rid));
+  let cursor_rid = match &snapshot {
+    Some(snap) => snap.base_rid,
+    None => after_rid.unwrap_or(0),
   };
-
-  let mut cursor_rid = after_rid.unwrap_or(0);
-  if let Some(snap) = snapshot {
-    let needs_snapshot = after_rid.is_none() || cursor_rid < snap.stream_pruned_rid;
-    if needs_snapshot {
-      let snap_msg = json!({
-        "type": "e2ee.snapshot",
-        "id": reply_id,
-        "document_id": document_id,
-        "key_epoch": snap.key_epoch,
-        "base_rid": snap.base_rid,
-        "snapshot_gen": snap.snapshot_gen,
-        "ciphertext": STANDARD.encode(&snap.ciphertext),
-      });
-      if !send_json(socket, snap_msg).await {
-        return false;
-      }
-      cursor_rid = snap.base_rid;
-    }
-  }
-
-  let updates = match sqlx::query_as::<_, UpdateRow>(
+  let updates = sqlx::query_as::<_, UpdateRow>(
     r#"
       SELECT rid, actor_id, key_epoch, client_op_id, ciphertext
       FROM e2ee_document_updates
@@ -377,19 +390,46 @@ async fn handle_pull(
   .bind(document_id)
   .bind(cursor_rid)
   .bind(E2EE_PULL_BATCH_LIMIT + 1)
-  .fetch_all(&state.db)
-  .await
-  {
-    Ok(rows) => rows,
-    Err(e) => {
-      tracing::error!(%document_id, %e, "e2ee.pull: updates query failed");
-      return send_json(
-        socket,
-        json!({ "type": "error", "id": reply_id, "code": "internal", "message": "pull failed" }),
-      )
-      .await;
+  .fetch_all(&mut *tx)
+  .await?;
+  tx.commit().await?;
+  Ok((snapshot, cursor_rid, updates))
+}
+
+async fn handle_pull(
+  socket: &mut WebSocket,
+  state: &AppState,
+  document_id: Uuid,
+  reply_id: Option<String>,
+  after_rid: Option<i64>,
+) -> bool {
+  let (snapshot, cursor_rid, updates) =
+    match read_pull_page(&state.db, document_id, after_rid).await {
+      Ok(page) => page,
+      Err(e) => {
+        tracing::error!(%document_id, %e, "e2ee.pull failed");
+        return send_json(
+          socket,
+          json!({ "type": "error", "id": reply_id, "code": "internal", "message": "pull failed" }),
+        )
+        .await;
+      }
+    };
+
+  if let Some(snap) = snapshot {
+    let snap_msg = json!({
+      "type": "e2ee.snapshot",
+      "id": reply_id,
+      "document_id": document_id,
+      "key_epoch": snap.key_epoch,
+      "base_rid": snap.base_rid,
+      "snapshot_gen": snap.snapshot_gen,
+      "ciphertext": STANDARD.encode(&snap.ciphertext),
+    });
+    if !send_json(socket, snap_msg).await {
+      return false;
     }
-  };
+  }
 
   let has_more = (updates.len() as i64) > E2EE_PULL_BATCH_LIMIT;
   let page: Vec<UpdateRow> = updates
@@ -431,24 +471,10 @@ async fn handle_push(
   workspace_id: Uuid,
   document_id: Uuid,
   user_id: Uuid,
-  key_epoch: i32,
   connection_id: Uuid,
   reply_id: Option<String>,
   req: E2eePushPayload,
 ) -> bool {
-  if req.key_epoch != key_epoch {
-    return send_json(
-      socket,
-      json!({
-        "type": "error",
-        "id": reply_id,
-        "code": "key_epoch_mismatch",
-        "message": format!("expected key_epoch {key_epoch}"),
-      }),
-    )
-    .await;
-  }
-
   let ciphertext = match decode_mce1_b64("ciphertext", &req.ciphertext, MAX_E2EE_UPDATE_BYTES) {
     Ok(b) => b,
     Err(e) => {
@@ -459,141 +485,37 @@ async fn handle_push(
       .await;
     }
   };
-  if peek_envelope_epoch(&ciphertext) != Ok(key_epoch as u32) {
-    return send_json(
-      socket,
-      json!({
-        "type": "error",
-        "id": reply_id,
-        "code": "key_epoch_mismatch",
-        "message": "envelope key_epoch does not match workspace epoch",
-      }),
-    )
-    .await;
-  }
-
-  let byte_size = ciphertext.len() as i32;
-  let mut tx = match state.db.begin().await {
-    Ok(t) => t,
-    Err(_) => {
-      return send_json(
-        socket,
-        json!({ "type": "error", "id": reply_id, "code": "internal", "message": "db error" }),
+  let appended = match ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await {
+    Ok(_) => {
+      append_e2ee_update(
+        &state.db,
+        workspace_id,
+        document_id,
+        user_id,
+        req.key_epoch,
+        req.client_op_id,
+        &ciphertext,
+        Some(&req.added_file_ids),
       )
-      .await;
-    }
-  };
-
-  let inserted_rid: Option<i64> = match sqlx::query_scalar(
-    r#"
-      INSERT INTO e2ee_document_updates (
-        workspace_id, document_id, actor_id, key_epoch, client_op_id, ciphertext, byte_size
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (document_id, client_op_id) DO NOTHING
-      RETURNING rid
-    "#,
-  )
-  .bind(workspace_id)
-  .bind(document_id)
-  .bind(user_id)
-  .bind(req.key_epoch)
-  .bind(req.client_op_id)
-  .bind(&ciphertext)
-  .bind(byte_size)
-  .fetch_optional(&mut *tx)
-  .await
-  {
-    Ok(r) => r,
-    Err(e) => {
-      tracing::error!(%document_id, %e, "e2ee.push insert failed");
-      return send_json(
-        socket,
-        json!({ "type": "error", "id": reply_id, "code": "internal", "message": "push failed" }),
-      )
-      .await;
-    }
-  };
-
-  let (rid, is_new) = match inserted_rid {
-    Some(r) => (r, true),
-    None => {
-      let existing: Option<i64> = sqlx::query_scalar(
-        "SELECT rid FROM e2ee_document_updates WHERE document_id = $1 AND client_op_id = $2",
-      )
-      .bind(document_id)
-      .bind(req.client_op_id)
-      .fetch_optional(&mut *tx)
       .await
-      .ok()
-      .flatten();
-      match existing {
-        Some(r) => (r, false),
-        None => {
-          // Already pruned by a subsequent compaction; return latest base_rid idempotently.
-          let base: i64 = sqlx::query_scalar(
-            "SELECT COALESCE((SELECT base_rid FROM e2ee_document_snapshots WHERE document_id = $1), 0)",
-          )
-          .bind(document_id)
-          .fetch_one(&mut *tx)
-          .await
-          .unwrap_or(0);
-          (base, false)
-        }
-      }
+    }
+    Err(e) => Err(e),
+  };
+  let AppendedUpdate { rid, is_new } = match appended {
+    Ok(a) => a,
+    Err(e) => {
+      return send_api_error(
+        socket,
+        state,
+        workspace_id,
+        reply_id,
+        document_id,
+        "push",
+        &e,
+      )
+      .await;
     }
   };
-
-  if is_new {
-    if !req.added_file_ids.is_empty() {
-      let _ = sqlx::query(
-        r#"
-          INSERT INTO e2ee_document_file_refs (workspace_id, document_id, file_id, declared_at_rid)
-          SELECT $1, $2, f.id, $3
-          FROM files f
-          WHERE f.workspace_id = $1 AND f.id = ANY($4::uuid[])
-          ON CONFLICT (document_id, file_id) DO UPDATE
-            SET declared_at_rid = GREATEST(e2ee_document_file_refs.declared_at_rid, EXCLUDED.declared_at_rid)
-        "#,
-      )
-      .bind(workspace_id)
-      .bind(document_id)
-      .bind(rid)
-      .bind(&req.added_file_ids)
-      .execute(&mut *tx)
-      .await;
-    }
-
-    let _ = sqlx::query(
-      r#"
-        INSERT INTO e2ee_document_ref_watermarks (
-          document_id, workspace_id, declared_up_to_rid, full_reconciled_rid, updated_at
-        )
-        VALUES ($1, $2, $3, 0, now())
-        ON CONFLICT (document_id) DO UPDATE SET
-          declared_up_to_rid = GREATEST(e2ee_document_ref_watermarks.declared_up_to_rid, EXCLUDED.declared_up_to_rid),
-          updated_at = now()
-      "#,
-    )
-    .bind(document_id)
-    .bind(workspace_id)
-    .bind(rid)
-    .execute(&mut *tx)
-    .await;
-
-    let _ = sqlx::query("UPDATE documents SET updated_at = now() WHERE id = $1")
-      .bind(document_id)
-      .execute(&mut *tx)
-      .await;
-  }
-
-  if tx.commit().await.is_err() {
-    return send_json(
-      socket,
-      json!({ "type": "error", "id": reply_id, "code": "internal", "message": "commit failed" }),
-    )
-    .await;
-  }
 
   if is_new {
     let broadcast = json!({
@@ -628,7 +550,7 @@ async fn handle_compact(
   state: &AppState,
   workspace_id: Uuid,
   document_id: Uuid,
-  key_epoch: i32,
+  user_id: Uuid,
   reply_id: Option<String>,
   req: E2eeCompactWsPayload,
 ) -> bool {
@@ -640,15 +562,11 @@ async fn handle_compact(
     referenced_file_ids: req.referenced_file_ids,
   };
 
-  match execute_e2ee_compaction(
-    &state.db,
-    workspace_id,
-    document_id,
-    key_epoch,
-    &compact_req,
-  )
-  .await
-  {
+  let outcome = match ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await {
+    Ok(_) => execute_e2ee_compaction(&state.db, workspace_id, document_id, &compact_req).await,
+    Err(e) => Err(e),
+  };
+  match outcome {
     Ok(CompactOutcome::Ok {
       snapshot_gen,
       base_rid,
@@ -684,14 +602,14 @@ async fn handle_compact(
       .await
     }
     Err(e) => {
-      send_json(
+      send_api_error(
         socket,
-        json!({
-          "type": "error",
-          "id": reply_id,
-          "code": "compact_failed",
-          "message": e.public_message(),
-        }),
+        state,
+        workspace_id,
+        reply_id,
+        document_id,
+        "compact",
+        &e,
       )
       .await
     }

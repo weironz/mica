@@ -485,12 +485,13 @@ fn strip_html_tags(raw: &str) -> String {
       _ => {}
     }
   }
+  // `&amp;` last, or a heading that spells out `&lt;` is unescaped twice.
   out
-    .replace("&amp;", "&")
     .replace("&lt;", "<")
     .replace("&gt;", ">")
     .replace("&quot;", "\"")
     .replace("&#39;", "'")
+    .replace("&amp;", "&")
 }
 
 fn render_toc_aside(toc: &[TocEntry]) -> String {
@@ -935,6 +936,14 @@ mod tests {
     assert!(page.contains("概览"));
     assert!(page.contains("细节"));
     assert!(!render_share_shell("T", "", true).contains("noindex"));
+  }
+
+  #[test]
+  fn toc_label_unescapes_a_heading_exactly_once() {
+    assert_eq!(
+      strip_html_tags("<code>&amp;lt;</code> &lt;b&gt; &amp;"),
+      "&lt; <b> &"
+    );
   }
 
   #[test]
