@@ -31,6 +31,11 @@
 
 ### Vault 本地文件模式与外部集成
 - **`CAP-15-04` 开放接口（CLI / HTTP API / MCP）**：文档读写同时通过 `mica-cli`、REST API 与 `mica-mcp` 暴露给外部脚本与 AI Agent（如 Claude Code / Antigravity），所有写入口遵守同一份树规则与 Markdown 规范。
+- **`CAP-15-05` 浏览器网页剪藏（Mica Web Clipper，Chrome / Edge / Firefox MV3）**：
+  - 采用薄 TypeScript 外壳 + 复用同仓 Rust `crates/md-wasm`（`htmlToMarkdown` + `properties`），确保剪藏结果与编辑器粘贴/导出 100% 语法同源；
+  - 默认仅申请 `activeTab`、`scripting`、`storage`、`contextMenus` 最小权限，按需动态申请用户自托管服务器域名权限（零 `<all_urls>` 全站警告）；
+  - 内置 `SiteAdapterRegistry` 站点适配器注册表与**微信公众号（`mp.weixin.qq.com`）专项适配器**：自动还原未滚动懒加载 `data-src` 图片、剥离 `.code-snippet__fix` 行号节点、合并拆散列表、隔离文末合集/推荐噪点并检测 `#js_pay_panel` 付费截断提醒；
+  - 采用两阶段异步入库（先秒级调用 `POST .../documents/import/markdown` 落库，后台 Worker 再并发转存外链图片——优先服务端空 Referer `rehost-image?source_url=...` 直拉微信 `mmbiz.qpic.cn` 防盗链原图，失败时按需回退浏览器抓取字节直传），严格遵循 `folder` 唯一容器与 `e2ee_v1` 加密工作区禁止扩展明文写入红线，并提供「一键复制规范 Markdown」离线桌面端兜底。
 
 ---
 
@@ -42,6 +47,7 @@
 | `CAP-15-02` 文件夹/工作区 `.mica.zip` 与 Markdown ZIP 导出 | P0 | 桌面/Web | ✅ | `transfer::tests::mica_zip_backup_and_markdown_zip_round_trip` |
 | `CAP-15-03` Markdown / 文件夹 / ZIP / Notion 导入 | P0 | 桌面/Web | ✅ | `transfer::tests::import_folder_walks_nested_markdown_and_wraps_root` + `markdown_export_and_import_round_trip` |
 | `CAP-15-04` CommonMark / GFM Round-Trip 记分牌 | P0 | 全端/后端 | ✅ | `crates/md-core` 测试套件与 [commonmark-scoreboard.md](../architecture/commonmark-scoreboard.md) |
+| `CAP-15-05` 浏览器网页剪藏与微信公众号采集（Web Clipper） | P1 | 扩展/后端 | 🟡 | `Web-Clipper/tests/*.test.mjs`（真 `md-wasm` 联动 6/6）+ `mica-api-server` 扩展回归单测（待 Chrome/Edge/Firefox 真机加载端到端验收后升 `✅`） |
 
 ---
 
@@ -53,3 +59,4 @@
 - **2026-12-13（内置文档主题预设 & Word / PDF 导出精修）**：在 `extension_themes.rs` 内置 4 套开箱即用的明暗双色文档主题预设（纸质衬线 `Paper Serif` / 极简无衬线 `Nordic Minimal` / 技术等宽 `Tech Mono` / 墨韵青绿 `Botanical Ink`），并导出 `ExportThemeProfile` 联动导出链路：`crates/mica-docx` 新增 `DocxThemeStyle` / `write_docx_with_style` 继承当前主题字体、标题/引用配色、代码块底纹、表头底色与清晰边框；`transfer::wrap_themed_print_html` 补齐 A4 `@page` 与 `@media print` 防断块分页及外链 URL 注解。
 - **2026-12-13（文件夹/ZIP/多文件导入非阻塞化与右下角导入进度条 HUD）**：修复导入文件夹时在 UI 线程同步遍历磁盘与批量写库导致界面假死、无任何反馈的问题——新增 [import_progress.rs](../../clients/mica_rust/src/import_progress.rs) 非阻塞悬浮进度卡片（`import-progress-card`），将目录扫描与 ZIP/文件解析下沉至后台线程（`mica_client::net::run_blocking`），本地 SQLite 导入改用每 4 篇让出事件循环的分批异步写入、云端导入（`cloud_sync::import_cloud_pages`）逐篇上报进度与单篇容错，全程界面保持可交互并支持一键「取消」与完成摘要自动收起。
 - **2026-12-13（文件夹/ZIP 导入本地图片附件自动上传与 E2EE `MCEF` 密文上传）**：`transfer.rs` 扩展目录遍历与 `ImportPlan` 附件解析，自动抽取相对路径图片（`assets/...`、`./img.png`、`../img.png`）与 Obsidian `![[img.png]]`（单图 ≤ 20 MiB），提供按 SHA-256 批次去重；云端明文工作区自动上传对象存储并重写为持久 Mica Blob URL，云端 `e2ee_v1` 工作区自动走 `E2eeKeyManager::encrypt_file_for_upload` + `upload_encrypted_blob` 上传 `MCEF` 密文并将 `file_id` + `e2ee_file` 写入 `MicaDoc` 后经 `push_e2ee_document_update` 推送 `MCE1` 密文（零明文泄露）；桌面端本地库自动落盘至本地 CAS（加密库同样只落 `MCEF` 密文）。已通过 `transfer::tests::import_folder_collects_relative_and_obsidian_images_and_rewrites_cleanly` 验证。
+- **2026-12-22（Mica Web Clipper MVP 落地：`CAP-15-05`）**：在 `Web-Clipper/` 落地跨 Chrome / Edge / Firefox 的 Manifest V3 剪藏扩展（薄 TypeScript 外壳 + 复用同仓 Rust `crates/md-wasm` + 微信公众号 `WeChatAdapter` + `defuddle` 通用提取 + 两阶段异步图片防盗链转存 + Firefox AMO 含 Rust 源码可复现打包脚本），并在服务端补齐 `ImportMarkdownRequest.icon`、`rehost-image` 可选 `source_url` 服务端空 Referer 安全拉图及生产 `CorsLayer` 扩展 `Origin` 回归测试。

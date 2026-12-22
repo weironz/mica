@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mica Web Clipper 设置</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="header">
+        <div class="brand">
+          <img src="icons/icon-48.png" alt="Mica" class="brand-logo" />
+          <div>
+            <h1>Mica Web Clipper</h1>
+            <p class="subtitle">连接你的 Mica 云端或自托管服务器，支持微信公众号与通用网页高保真剪藏。</p>
+          </div>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2>添加或编辑 Mica 服务器</h2>
+        <div id="form-banner" class="banner hidden"></div>
+        <form id="server-form" class="form-grid">
+          <input type="hidden" id="srv-id" />
+          <div class="field">
+            <label for="srv-name">显示名称</label>
+            <input id="srv-name" class="input" type="text" placeholder="例如：Mica 主站 / 公司自托管" />
+          </div>
+          <div class="field">
+            <label for="srv-url">服务器地址（URL）</label>
+            <input id="srv-url" class="input" type="url" required placeholder="https://mica.cloudcele.com" />
+          </div>
+          <div class="field field-full">
+            <label for="srv-token">API 令牌（PAT）</label>
+            <input id="srv-token" class="input" type="password" required placeholder="在 Mica「设置 → 账户 → API 令牌」生成并粘贴到此处" />
+            <span class="hint">令牌仅保存在当前浏览器本地扩展存储中，绝不注入任何第三方网页。</span>
+          </div>
+          <div class="field">
+            <label for="srv-tags">默认标签（逗号分隔）</label>
+            <input id="srv-tags" class="input" type="text" value="剪藏" />
+          </div>
+          <div class="field check-field">
+            <label class="check-label">
+              <input id="srv-rehost" type="checkbox" checked />
+              <span>默认自动转存外链图片到 Mica（推荐）</span>
+            </label>
+          </div>
+          <div class="actions field-full">
+            <button id="btn-test" class="btn btn-secondary" type="button">测试连接与令牌</button>
+            <button id="btn-submit" class="btn btn-primary" type="submit">保存服务器</button>
+            <button id="btn-cancel-edit" class="btn btn-secondary hidden" type="button">取消编辑</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>已配置服务器</h2>
+        <div id="server-list" class="list-empty">尚未添加任何 Mica 服务器。</div>
+      </section>
+
+      <section class="card">
+        <h2>高级图片转存选项</h2>
+        <label class="check-label">
+          <input id="opt-browser-fallback" type="checkbox" />
+          <span>允许浏览器回退抓取跨域图片（仅当服务端无法访问内网或海外图床时启用；启用时会向浏览器申请按需跨域权限）</span>
+        </label>
+        <p class="hint">微信公众号图片默认由 Mica 服务端空 Referer 直接转存，无需开启此项权限。</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>最近剪藏记录</h2>
+          <button id="btn-refresh-history" class="btn btn-secondary btn-sm" type="button">刷新状态</button>
+        </div>
+        <div id="history-list" class="list-empty">暂无剪藏记录。</div>
+      </section>
+    </div>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

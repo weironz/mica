@@ -17,6 +17,7 @@
 | [`plans/`](#plans--规划与路线图) | 路线图与存档、阶段计划、迁移评估、同类产品对标 |
 | [`ops/`](#ops--部署发版与运维) | 部署、发版、备份与容灾、基础设施升级、生产事件定位 |
 | [`dev/`](#dev--开发工具与接入) | 开发环境、CLI / HTTP API / MCP、踩坑记录 |
+| [`../Web-Clipper/`](../Web-Clipper/README.md) | **Mica Web Clipper 浏览器剪藏扩展**（Chrome / Edge / Firefox MV3，复用 `crates/md-wasm` 与微信公众号专项适配器，含调研与架构设计） |
 | [`performance/`](#performance--性能分析) | 性能分析与优化记录 |
 | [`reviews/`](#reviews--代码评审与修复) | 全项目代码评审、修复计划与验证 |
 | [`single-source/`](#single-source--单一实现专项) | 专项:Markdown 引擎单一实现(背景、契约、分阶段代码级方案、并行计划、审核清单) |

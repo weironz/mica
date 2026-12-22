@@ -163,8 +163,8 @@ Trashing is a soft delete and reversible; purging is neither.
 | GET | `/workspaces/{ws}/documents/{doc}/bootstrap` | CRDT snapshot the editor opens with |
 | POST | `/workspaces/{ws}/documents/{doc}/updates` | Apply CRDT updates |
 | GET | `/workspaces/{ws}/documents/{doc}/outline` | Headings + block ids + `seq` (same-snapshot pair; a write pinned to that `seq` 409s on concurrent edits), cheap |
-| POST | `/workspaces/{ws}/documents/import/markdown` | Create a page from Markdown |
-| POST | `/workspaces/{ws}/documents/{doc}/rehost-image` | Store an image's bytes and repoint a block |
+| POST | `/workspaces/{ws}/documents/import/markdown` | Create a page from Markdown (`{name, parent_view_id?, markdown, icon?}`) |
+| POST | `/workspaces/{ws}/documents/{doc}/rehost-image` | Store an image (raw bytes body + `file_name`, or empty body + `source_url` for SSRF-guarded server fetch) and repoint a block |
 | GET | `/workspaces/{ws}/documents/{doc}/history` | Edit history |
 | POST | `/workspaces/{ws}/documents/{doc}/versions` | Name a restore point |
 | GET | `/workspaces/{ws}/documents/{doc}/versions/{version_id}` | One version |

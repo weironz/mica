@@ -21,8 +21,15 @@ use crate::routes::ws;
 pub struct RehostImageParams {
   /// The image block whose external `url` is replaced by the stored file.
   block_id: String,
-  /// Original filename (with extension) — sets the stored file's name + mime.
+  /// Original filename (with extension) — sets the stored file's name + mime
+  /// when uploading raw image bytes in the request body.
+  #[serde(default)]
   file_name: String,
+  /// Optional external image URL for server-side SSRF-guarded fetch when the
+  /// request body is empty (e.g. Web Clipper default least-privilege mode for
+  /// WeChat `mmbiz.qpic.cn` images).
+  #[serde(default)]
+  source_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -122,18 +129,31 @@ pub async fn rehost_image(
 ) -> ApiResult<Json<DocumentUpdateResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
 
-  let client = crate::http_client::outbound_client();
-  let file = crate::routes::files::store_bytes(
-    &state,
-    &client,
-    workspace_id,
-    user_id,
-    &params.file_name,
-    &body,
-  )
-  .await?;
+  let file = if !body.is_empty() {
+    let file_name = if params.file_name.trim().is_empty() {
+      "image.png"
+    } else {
+      params.file_name.trim()
+    };
+    let client = crate::http_client::outbound_client();
+    crate::routes::files::store_bytes(&state, &client, workspace_id, user_id, file_name, &body)
+      .await?
+  } else if let Some(source_url) = params
+    .source_url
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+  {
+    crate::routes::files::fetch_and_store_image_url(&state, workspace_id, user_id, source_url)
+      .await?
+  } else {
+    return Err(ApiError::BadRequest(
+      "rehost-image requires image bytes or source_url".into(),
+    ));
+  };
   let file_id = file.id.to_string();
   let name = file.original_name.clone();
   let block_id = params.block_id;
@@ -172,4 +192,33 @@ pub async fn rehost_image(
     snapshot: applied.snapshot,
     update: applied.update,
   }))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::RehostImageParams;
+
+  #[test]
+  fn rehost_image_params_accepts_bytes_or_source_url_modes() {
+    let bytes_mode: RehostImageParams = serde_json::from_value(serde_json::json!({
+      "block_id": "img-1",
+      "file_name": "cover.png"
+    }))
+    .unwrap();
+    assert_eq!(bytes_mode.block_id, "img-1");
+    assert_eq!(bytes_mode.file_name, "cover.png");
+    assert_eq!(bytes_mode.source_url, None);
+
+    let url_mode: RehostImageParams = serde_json::from_value(serde_json::json!({
+      "block_id": "img-2",
+      "source_url": "https://mmbiz.qpic.cn/sz_mmbiz_png/abc/640"
+    }))
+    .unwrap();
+    assert_eq!(url_mode.block_id, "img-2");
+    assert_eq!(url_mode.file_name, "");
+    assert_eq!(
+      url_mode.source_url.as_deref(),
+      Some("https://mmbiz.qpic.cn/sz_mmbiz_png/abc/640")
+    );
+  }
 }

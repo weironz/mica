@@ -466,3 +466,65 @@ mod not_found_body_tests {
     );
   }
 }
+
+#[cfg(test)]
+mod cors_layer_extension_origin_tests {
+  use axum::{
+    Router,
+    body::Body,
+    http::{Method, Request, StatusCode, header},
+    routing::{get, post},
+  };
+  use mica_infra::{AppConfig, Environment};
+  use tower::ServiceExt;
+
+  use super::cors_layer;
+
+  fn prod_config_no_allowlist() -> AppConfig {
+    let mut cfg = AppConfig::from_env().expect("default AppConfig");
+    cfg.environment = Environment::Production;
+    cfg.cors_allowed_origins.clear();
+    cfg
+  }
+
+  /// Browser extensions (Chrome / Edge / Firefox) holding host permission for a
+  /// Mica server send `Origin: chrome-extension://...` or `moz-extension://...`
+  /// alongside `Authorization: Bearer <PAT>`. Production `CorsLayer::new()` must
+  /// not reject these requests (it simply omits ACAO headers, which host-granted
+  /// extension background fetches do not require).
+  #[tokio::test]
+  async fn production_cors_layer_allows_extension_origin_requests() {
+    let app = Router::new()
+      .route("/api/health", get(|| async { StatusCode::OK }))
+      .route(
+        "/api/workspaces/demo/documents/import/markdown",
+        post(|| async { StatusCode::OK }),
+      )
+      .layer(cors_layer(&prod_config_no_allowlist()));
+
+    for origin in [
+      "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+      "moz-extension://12345678-1234-1234-1234-123456789abc",
+    ] {
+      let get_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/health")
+        .header(header::ORIGIN, origin)
+        .body(Body::empty())
+        .unwrap();
+      let get_res = app.clone().oneshot(get_req).await.unwrap();
+      assert_eq!(get_res.status(), StatusCode::OK, "GET from {origin}");
+
+      let post_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/workspaces/demo/documents/import/markdown")
+        .header(header::ORIGIN, origin)
+        .header(header::AUTHORIZATION, "Bearer mica_pat_test")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+      let post_res = app.clone().oneshot(post_req).await.unwrap();
+      assert_eq!(post_res.status(), StatusCode::OK, "POST from {origin}");
+    }
+  }
+}

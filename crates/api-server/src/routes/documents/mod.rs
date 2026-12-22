@@ -104,6 +104,9 @@ pub struct ImportMarkdownRequest {
   name: String,
   parent_view_id: Option<Uuid>,
   markdown: String,
+  /// Optional page icon (emoji, up to 8 Unicode scalar values).
+  #[serde(default)]
+  icon: Option<String>,
 }
 
 /// What emptying the recycle bin actually removed.

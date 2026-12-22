@@ -231,6 +231,16 @@ pub async fn import_document_markdown(
   crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
 
   let name = normalize_view_name(&payload.name)?;
+  let icon = payload
+    .icon
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty());
+  if let Some(ic) = icon
+    && ic.chars().count() > 8
+  {
+    return Err(ApiError::BadRequest("icon is too long".into()));
+  }
   reject_mangled_latex(&payload.markdown)?;
 
   if let Some(parent_view_id) = payload.parent_view_id {
@@ -254,7 +264,7 @@ pub async fn import_document_markdown(
       view_id: None,
       parent_view_id: payload.parent_view_id,
       name: &name,
-      icon: None,
+      icon,
       seed: imported,
       source: mica_core::ActivitySource::Import,
     },
@@ -1638,6 +1648,24 @@ mod tests {
   // `contracts/batch_read.json` is decoded by the cli (raw `["documents"]`
   // navigation) and the mcp suite (its batch-read result rows). Per item,
   // exactly one of `markdown` / `error` is present — never both, never neither.
+
+  #[test]
+  fn import_markdown_request_icon_defaults_to_none_and_accepts_emoji() {
+    let without_icon: ImportMarkdownRequest = serde_json::from_value(serde_json::json!({
+      "name": "Clipped Page",
+      "markdown": "hello"
+    }))
+    .unwrap();
+    assert_eq!(without_icon.icon, None);
+
+    let with_icon: ImportMarkdownRequest = serde_json::from_value(serde_json::json!({
+      "name": "Clipped Page",
+      "markdown": "hello",
+      "icon": "🔖"
+    }))
+    .unwrap();
+    assert_eq!(with_icon.icon.as_deref(), Some("🔖"));
+  }
 
   #[test]
   fn gold_batch_read_response() {

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mica Web Clipper</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <img src="icons/icon-32.png" alt="Mica" class="brand-icon" />
+          <span class="brand-title">Mica Clipper</span>
+          <span id="adapter-badge" class="badge hidden"></span>
+        </div>
+        <div class="topbar-actions">
+          <select id="server-select" class="server-select hidden" title="切换 Mica 服务器"></select>
+          <button id="btn-options" class="icon-btn" type="button" title="服务器与剪藏设置">⚙</button>
+        </div>
+      </header>
+
+      <div id="status-banner" class="banner hidden"></div>
+      <div id="warning-banner" class="banner banner-warn hidden"></div>
+
+      <div id="setup-card" class="setup-card hidden">
+        <p class="setup-text">尚未连接 Mica 服务器。可先点击下方「复制 Markdown」离线使用，或前往设置填写服务器地址与 API 令牌（PAT）。</p>
+        <button id="btn-go-setup" class="btn btn-secondary btn-sm" type="button">配置 Mica 服务器…</button>
+      </div>
+
+      <main class="body">
+        <div class="segmented" role="tablist" aria-label="剪藏模式">
+          <button type="button" class="seg-btn active" data-mode="article">智能正文</button>
+          <button type="button" class="seg-btn" data-mode="selection" id="mode-selection">选中内容</button>
+          <button type="button" class="seg-btn" data-mode="bookmark">纯书签</button>
+        </div>
+
+        <section class="field">
+          <label class="label" for="title-input">页面标题</label>
+          <div class="title-row">
+            <input id="icon-input" class="input icon-input" type="text" maxlength="8" value="🔖" title="页面图标" />
+            <input id="title-input" class="input" type="text" placeholder="页面标题" />
+          </div>
+        </section>
+
+        <section id="destination-section" class="dest-grid">
+          <div class="field">
+            <label class="label" for="workspace-select">工作区</label>
+            <select id="workspace-select" class="input"></select>
+          </div>
+          <div class="field">
+            <label class="label" for="folder-select">目标文件夹</label>
+            <select id="folder-select" class="input">
+              <option value="">工作区根目录</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="field">
+          <label class="label" for="tags-input">标签（逗号分隔，写入页面属性）</label>
+          <input id="tags-input" class="input" type="text" placeholder="例如：剪藏, 阅读, 技术" />
+        </section>
+
+        <details class="meta-details">
+          <summary class="meta-summary">
+            <span>元数据与选项</span>
+            <span id="clip-stats" class="stats-pill">提取中…</span>
+          </summary>
+          <div class="meta-panel">
+            <div class="meta-row"><span class="meta-k">站点</span><span id="meta-site" class="meta-v">-</span></div>
+            <div class="meta-row"><span class="meta-k">作者</span><span id="meta-author" class="meta-v">-</span></div>
+            <div class="meta-row"><span class="meta-k">日期</span><span id="meta-date" class="meta-v">-</span></div>
+            <div class="meta-row"><span class="meta-k">链接</span><span id="meta-url" class="meta-v meta-url">-</span></div>
+            <label class="check-row">
+              <input id="opt-rehost" type="checkbox" checked />
+              <span>自动转存外链图片到 Mica（防盗链推荐）</span>
+            </label>
+            <label class="check-row" id="cover-opt-row">
+              <input id="opt-cover" type="checkbox" />
+              <span>正文顶部附带封面图</span>
+            </label>
+          </div>
+        </details>
+      </main>
+
+      <footer class="footer">
+        <button id="btn-copy-md" class="btn btn-secondary" type="button">复制 Markdown</button>
+        <button id="btn-save" class="btn btn-primary" type="button">保存到 Mica</button>
+      </footer>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
