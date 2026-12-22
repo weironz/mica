@@ -180,14 +180,13 @@ pub fn extract_mentioned_user_ids(
   out
 }
 
+/// A failed lookup counts as encrypted: the callers store plaintext otherwise.
 async fn is_e2ee_workspace(db: &PgPool, workspace_id: Uuid) -> bool {
   sqlx::query_scalar::<_, String>("SELECT encryption_mode FROM workspaces WHERE id = $1")
     .bind(workspace_id)
     .fetch_optional(db)
     .await
-    .ok()
-    .flatten()
-    .is_some_and(|m| m == "e2ee_v1")
+    .map_or(true, |mode| mode.is_some_and(|m| m == "e2ee_v1"))
 }
 
 /// Best-effort workspace activity recorder. For `e2ee_v1` workspaces, scrubs

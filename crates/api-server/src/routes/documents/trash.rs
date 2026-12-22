@@ -317,11 +317,9 @@ batch_view_handler! {
   /// items meant 200 round trips, which is exactly the loop the batch endpoints
   /// exist to remove.
   ///
-  /// **Only touches views that are ALREADY in the recycle bin**, and that is a
-  /// deliberate difference from [purge_view], which has no such filter and will
-  /// permanently destroy a LIVE page. Reproducing that here would mean one call
-  /// could erase 300 pages that were never deleted, with no recoverable step
-  /// anywhere — a new capability, not a batching of an old one. Anything not
+  /// **Only touches views that are ALREADY in the recycle bin**: otherwise one
+  /// call could erase 300 pages that were never deleted, with no recoverable
+  /// step anywhere. [purge_view] follows the same rule. Anything not
   /// trashed comes back in `skipped`, so the caller is told what did not happen
   /// rather than quietly getting less than it asked for.
   ///

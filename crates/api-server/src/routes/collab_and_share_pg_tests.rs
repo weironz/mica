@@ -567,6 +567,32 @@ async fn mention_and_reply_notifications_and_activity_feed_work_and_scrub_e2ee_p
   assert_eq!(alice_feed.unread_count, 1);
   assert_eq!(alice_feed.notifications[0].kind, "comment_reply");
 
+  // 3b. Alice answers -> Bob, who replied but did not start the thread, hears it.
+  let _ = comments::reply(
+    State(state.clone()),
+    alice_headers.clone(),
+    Path((ws, doc, thread.id)),
+    Json(ReplyRequest {
+      body: "谢谢".into(),
+      mentioned_user_ids: Vec::new(),
+    }),
+  )
+  .await
+  .expect("Alice reply must succeed");
+  let Json(bob_feed) =
+    notifications::list_notifications(State(state.clone()), bob_headers.clone(), Path(ws))
+      .await
+      .expect("Bob notifications list must succeed");
+  assert_eq!(
+    bob_feed
+      .notifications
+      .iter()
+      .filter(|n| n.kind == "comment_reply")
+      .count(),
+    1,
+    "an earlier replier must be told about the next reply"
+  );
+
   // 4. Bob marks all notifications read -> unread_count drops to 0.
   let Json(mark_val) = notifications::mark_notifications_read(
     State(state.clone()),

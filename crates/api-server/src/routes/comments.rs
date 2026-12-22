@@ -317,14 +317,17 @@ pub async fn reply(
   let thread = thread_in_document(&state, document_id, thread_id).await?;
   let row = store::add_reply(&state.db, thread_id, user_id, &req.body).await?;
   let mut participants = vec![thread.created_by];
-  if let Ok(existing) = sqlx::query_scalar::<_, Uuid>(
-    "SELECT DISTINCT author_id FROM document_comments WHERE thread_id = $1",
+  // The reply is saved either way; a failure here only costs notifications, but
+  // it must be visible: swallowed, a wrong query looks like nobody replied.
+  match sqlx::query_scalar::<_, Uuid>(
+    "SELECT DISTINCT author_id FROM comments WHERE thread_id = $1",
   )
   .bind(thread_id)
   .fetch_all(&state.db)
   .await
   {
-    participants.extend(existing);
+    Ok(existing) => participants.extend(existing),
+    Err(error) => tracing::warn!(%error, %thread_id, "could not list a thread's participants"),
   }
   crate::routes::notifications::notify_comment_events(
     &state.db,
