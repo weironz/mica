@@ -8,10 +8,16 @@ export type HtmlNode =
   | { e: string; a?: Record<string, string>; c?: HtmlNode[] }
   | { m: string };
 
-export type ClipMode = 'article' | 'selection' | 'bookmark';
+export type ClipMode = 'article' | 'selection' | 'highlights' | 'bookmark';
+
+export interface PageHighlight {
+  id: string;
+  text: string;
+  createdAt: string;
+}
 
 export interface ClipWarning {
-  code: 'wechat_paywall_truncated' | 'empty_content' | 'fallback_used' | string;
+  code: 'wechat_paywall_truncated' | 'feishu_virtual_scroll' | 'empty_content' | 'fallback_used' | string;
   message: string;
 }
 
@@ -142,4 +148,9 @@ export type RuntimeMessage =
   | { type: 'GET_WORKSPACES'; payload: { serverId: string } }
   | { type: 'GET_FOLDERS'; payload: { serverId: string; workspaceId: string } }
   | { type: 'CHECK_SERVER_HEALTH'; payload: { baseUrl: string; token?: string } }
+  | { type: 'START_WEB_AUTH'; payload: { baseUrl: string; name?: string } }
+  | { type: 'GET_PAGE_HIGHLIGHTS'; payload: { url: string } }
+  | { type: 'ADD_PAGE_HIGHLIGHT'; payload: { url: string; text: string } }
+  | { type: 'REMOVE_PAGE_HIGHLIGHT'; payload: { url: string; id: string } }
+  | { type: 'CLEAR_PAGE_HIGHLIGHTS'; payload: { url: string } }
   | { type: 'GET_HISTORY' };

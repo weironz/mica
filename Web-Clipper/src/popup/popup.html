@@ -16,6 +16,7 @@
         </div>
         <div class="topbar-actions">
           <select id="server-select" class="server-select hidden" title="切换 Mica 服务器"></select>
+          <button id="btn-highlighter" class="icon-btn" type="button" title="开启页面荧光笔划线高亮">🖍</button>
           <button id="btn-options" class="icon-btn" type="button" title="服务器与剪藏设置">⚙</button>
         </div>
       </header>
@@ -29,9 +30,10 @@
       </div>
 
       <main class="body">
-        <div class="segmented" role="tablist" aria-label="剪藏模式">
+        <div class="segmented segmented-4" role="tablist" aria-label="剪藏模式">
           <button type="button" class="seg-btn active" data-mode="article">智能正文</button>
           <button type="button" class="seg-btn" data-mode="selection" id="mode-selection">选中内容</button>
+          <button type="button" class="seg-btn" data-mode="highlights" id="mode-highlights" disabled>高亮</button>
           <button type="button" class="seg-btn" data-mode="bookmark">纯书签</button>
         </div>
 

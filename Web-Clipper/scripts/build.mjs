@@ -65,10 +65,13 @@ function mergeManifest(target) {
 }
 
 async function bundleExtensionScripts(outDir) {
-  // Content script MUST be self-contained IIFE for `scripting.executeScript`.
+  // Content & Highlighter scripts MUST be self-contained IIFEs for `scripting.executeScript`.
   await esbuild.build({
-    entryPoints: [path.join(rootDir, 'src', 'content', 'index.ts')],
-    outfile: path.join(outDir, 'content.js'),
+    entryPoints: {
+      content: path.join(rootDir, 'src', 'content', 'index.ts'),
+      highlighter: path.join(rootDir, 'src', 'content', 'highlighter.ts'),
+    },
+    outdir: outDir,
     bundle: true,
     format: 'iife',
     target: ['chrome116', 'firefox121'],

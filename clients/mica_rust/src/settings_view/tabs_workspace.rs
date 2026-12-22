@@ -285,6 +285,7 @@ pub(super) fn data_tab(
           block
         })),
     );
+    col = col.child(crate::local_clipper_runtime::settings_card(dm));
   }
   col.child(
     view()

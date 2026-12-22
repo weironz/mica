@@ -10,6 +10,7 @@ mod ai_ws;
 pub mod auth;
 mod avatar;
 mod boards;
+mod clipper_auth;
 #[cfg(test)]
 mod collab_and_share_pg_tests;
 mod comments;
@@ -52,7 +53,7 @@ pub fn ws_router() -> Router<AppState> {
 /// they have an account, and to open the link someone sent them. Needs an nginx
 /// rule like the pages below (see `legal.rs`).
 pub fn legal_router() -> Router<AppState> {
-  legal::router()
+  legal::router().merge(clipper_auth::router())
 }
 
 /// The public share page, mounted OUTSIDE `/api` so it never sees the auth

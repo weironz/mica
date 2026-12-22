@@ -3,8 +3,11 @@
 面向 **Chrome、Microsoft Edge、Firefox**（Manifest V3）的 Mica 官方网页剪藏扩展。
 
 - **架构方案**：薄 TypeScript 壳 + 复用同仓 Rust Markdown 引擎（`crates/md-core` → `crates/md-wasm`），保证剪藏结果与 Mica 编辑器、CommonMark/GFM Round-Trip 契约完全同源。
-- **开箱支持微信公众号（`mp.weixin.qq.com`）**：内置 `WeChatAdapter`，自动还原未滚动懒加载 `data-src` 图片、通过 Mica 服务端空 Referer 安全转存 `mmbiz.qpic.cn` 防盗链原图、剥离 `.code-snippet__fix` 代码块行号、隔离文末合集/推荐噪点并提示付费截断。
+- **中文高频站点专项适配**：内置微信公众号（`mp.weixin.qq.com`）、知乎、CSDN、稀土掘金、飞书文档适配器 + `defuddle` 通用兜底；自动还原懒加载图片、剥离代码块行号与推荐噪点、还原数学公式，并通过 Mica 服务端空 Referer 安全转存微信防盗链原图。
+- **多段荧光笔划线高亮（Highlighter）**：按需注入 Shadow DOM 浮动胶囊，零 `<all_urls>` 权限支持网页多段划线摘录并一键汇总剪藏为引用块列表。
+- **一键网页授权 & 本地离线直连**：支持点击「一键网页授权连接」（走 `/clipper/authorize` 自动签发 PAT），亦可在 Mica 桌面端「设置 → 数据」开启 `127.0.0.1:27124` 本地桥接，纯离线直存 SQLite 库。
 - **最小权限零警告**：默认仅声明 `activeTab`、`scripting`、`storage`、`contextMenus`，绝不申请常驻 `<all_urls>`，仅在配置自托管服务器时按需申请该单一域名权限。
+- **自动化发布流水线**：推送 tag `mica-clipper-v*` 或手动触发 `.github/workflows/web-clipper-release.yml` 即可自动构建测试、发布 GitHub Release（含 Chromium / Firefox / AMO 源码包与校验和），并在配置密钥时自动提审三大商店。
 
 相关文档：
 - 可行性与竞品调研：[evaluation.md](evaluation.md)

@@ -1,0 +1,196 @@
+name: Web Clipper Release & Store Publish
+
+on:
+  push:
+    tags:
+      - "mica-clipper-v*"
+  workflow_dispatch:
+    inputs:
+      publish_stores:
+        description: "Upload & submit to Chrome / Edge / Firefox stores when secrets are configured"
+        type: boolean
+        default: false
+      create_release:
+        description: "Create / update GitHub Release with chromium, firefox, and AMO source zip artifacts"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build, Test, Release & Publish Web Clipper
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "Web-Clipper/package-lock.json"
+
+      - name: Install exact wasm-bindgen-cli pinned in Cargo.lock
+        run: |
+          WASM_BINDGEN_VER=$(awk '/^name = "wasm-bindgen"$/ { found=1; next } found && /^version = / { gsub(/"/, "", $3); print $3; found=0 }' Cargo.lock)
+          echo "Installing wasm-bindgen-cli ${WASM_BINDGEN_VER}"
+          cargo install wasm-bindgen-cli --version "${WASM_BINDGEN_VER}" --locked
+
+      - name: Build Rust md-wasm engine
+        run: bash scripts/build-md-npm.sh
+
+      - name: Install Web-Clipper dependencies, typecheck, build, and test
+        working-directory: Web-Clipper
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+
+      - name: Package Firefox AMO reproducible source archive
+        run: bash Web-Clipper/scripts/package-amo-source.sh
+
+      - name: Verify version & generate SHA-256 checksums
+        id: meta
+        run: |
+          VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('Web-Clipper/package.json','utf8')).version)")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" == refs/tags/mica-clipper-v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            if [[ "${TAG}" != "mica-clipper-v${VERSION}" ]]; then
+              echo "::error::Tag ${TAG} does not match Web-Clipper/package.json version ${VERSION}"
+              exit 1
+            fi
+          else
+            TAG="mica-clipper-v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          (cd Web-Clipper/dist && sha256sum \
+            "mica-web-clipper-chromium-v${VERSION}.zip" \
+            "mica-web-clipper-firefox-v${VERSION}.zip" \
+            "mica-web-clipper-amo-source-v${VERSION}.zip" > "SHA256SUMS.txt")
+          cat Web-Clipper/dist/SHA256SUMS.txt
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mica-web-clipper-v${{ steps.meta.outputs.version }}
+          path: |
+            Web-Clipper/dist/mica-web-clipper-chromium-v${{ steps.meta.outputs.version }}.zip
+            Web-Clipper/dist/mica-web-clipper-firefox-v${{ steps.meta.outputs.version }}.zip
+            Web-Clipper/dist/mica-web-clipper-amo-source-v${{ steps.meta.outputs.version }}.zip
+            Web-Clipper/dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/mica-clipper-v') || inputs.create_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          NOTES=$(cat <<EOF
+          ## Mica Web Clipper v${VERSION}
+
+          - **Chrome / Microsoft Edge (Chromium MV3)**: \`mica-web-clipper-chromium-v${VERSION}.zip\`
+          - **Firefox (MV3)**: \`mica-web-clipper-firefox-v${VERSION}.zip\`
+          - **Firefox AMO Reproducible Source Archive**: \`mica-web-clipper-amo-source-v${VERSION}.zip\`
+
+          Powered by Mica's single-source Rust Markdown WebAssembly engine (\`crates/md-wasm\`).
+          EOF
+          )
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" --clobber \
+              "Web-Clipper/dist/mica-web-clipper-chromium-v${VERSION}.zip" \
+              "Web-Clipper/dist/mica-web-clipper-firefox-v${VERSION}.zip" \
+              "Web-Clipper/dist/mica-web-clipper-amo-source-v${VERSION}.zip" \
+              "Web-Clipper/dist/SHA256SUMS.txt"
+          else
+            gh release create "${TAG}" \
+              --title "Mica Web Clipper v${VERSION}" \
+              --notes "${NOTES}" \
+              "Web-Clipper/dist/mica-web-clipper-chromium-v${VERSION}.zip" \
+              "Web-Clipper/dist/mica-web-clipper-firefox-v${VERSION}.zip" \
+              "Web-Clipper/dist/mica-web-clipper-amo-source-v${VERSION}.zip" \
+              "Web-Clipper/dist/SHA256SUMS.txt"
+          fi
+
+      - name: Publish to Chrome Web Store (optional, when secrets are configured)
+        if: ${{ startsWith(github.ref, 'refs/tags/mica-clipper-v') || inputs.publish_stores }}
+        env:
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          ZIP_FILE: Web-Clipper/dist/mica-web-clipper-chromium-v${{ steps.meta.outputs.version }}.zip
+        run: |
+          if [[ -z "${CWS_CLIENT_ID}" || -z "${CWS_CLIENT_SECRET}" || -z "${CWS_REFRESH_TOKEN}" || -z "${CWS_EXTENSION_ID}" ]]; then
+            echo "Chrome Web Store secrets not configured — skipping CWS auto-submit."
+            exit 0
+          fi
+          ACCESS_TOKEN=$(curl -fsS -X POST https://oauth2.googleapis.com/token \
+            -d "client_id=${CWS_CLIENT_ID}" \
+            -d "client_secret=${CWS_CLIENT_SECRET}" \
+            -d "refresh_token=${CWS_REFRESH_TOKEN}" \
+            -d "grant_type=refresh_token" | jq -er .access_token)
+          curl -fsS -X PUT \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "x-goog-api-version: 2" \
+            -T "${ZIP_FILE}" \
+            "https://www.googleapis.com/upload/chromewebstore/v1.1/items/${CWS_EXTENSION_ID}"
+          curl -fsS -X POST \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "x-goog-api-version: 2" \
+            -H "Content-Length: 0" \
+            "https://www.googleapis.com/chromewebstore/v1.1/items/${CWS_EXTENSION_ID}/publish"
+
+      - name: Publish to Microsoft Edge Add-ons (optional, when secrets are configured)
+        if: ${{ startsWith(github.ref, 'refs/tags/mica-clipper-v') || inputs.publish_stores }}
+        env:
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          ZIP_FILE: Web-Clipper/dist/mica-web-clipper-chromium-v${{ steps.meta.outputs.version }}.zip
+        run: |
+          if [[ -z "${EDGE_PRODUCT_ID}" || -z "${EDGE_CLIENT_ID}" || -z "${EDGE_API_KEY}" ]]; then
+            echo "Microsoft Edge Add-ons secrets not configured — skipping Edge auto-submit."
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+            -H "X-ClientID: ${EDGE_CLIENT_ID}" \
+            -H "Content-Type: application/zip" \
+            --data-binary "@${ZIP_FILE}" \
+            "https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions/draft/package"
+          curl -fsS -X POST \
+            -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+            -H "X-ClientID: ${EDGE_CLIENT_ID}" \
+            -H "Content-Type: application/json" \
+            -d '{"notes":"Automated release from GitHub Actions"}' \
+            "https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions"
+
+      - name: Publish to Firefox AMO (optional, when secrets are configured)
+        if: ${{ startsWith(github.ref, 'refs/tags/mica-clipper-v') || inputs.publish_stores }}
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if [[ -z "${AMO_JWT_ISSUER}" || -z "${AMO_JWT_SECRET}" ]]; then
+            echo "Firefox AMO secrets not configured — skipping AMO auto-submit."
+            exit 0
+          fi
+          npx --yes web-ext@8 sign \
+            --channel=listed \
+            --source-dir="Web-Clipper/dist/firefox" \
+            --artifacts-dir="Web-Clipper/dist/amo-signed" \
+            --api-key="${AMO_JWT_ISSUER}" \
+            --api-secret="${AMO_JWT_SECRET}" \
+            --upload-source-code="Web-Clipper/dist/mica-web-clipper-amo-source-v${VERSION}.zip"

@@ -1,8 +1,10 @@
 import { getExtApi } from './browser.js';
-import type { ClipHistoryItem, ExtensionSettings, ServerProfile } from './types.js';
+import type { ClipHistoryItem, ExtensionSettings, PageHighlight, ServerProfile } from './types.js';
 
 const STORAGE_KEY = 'mica_clipper_settings_v1';
+const HIGHLIGHTS_STORAGE_KEY = 'mica_clipper_highlights_v1';
 const MAX_HISTORY_ITEMS = 30;
+const MAX_HIGHLIGHT_PAGES = 50;
 
 export function defaultSettings(): ExtensionSettings {
   return {
@@ -109,4 +111,85 @@ export async function upsertHistoryItem(item: ClipHistoryItem): Promise<Extensio
   const rest = settings.history.filter((h) => h.id !== item.id);
   const nextHistory = [item, ...rest].slice(0, MAX_HISTORY_ITEMS);
   return saveSettings({ ...settings, history: nextHistory });
+}
+
+interface HighlightBucket {
+  updatedAt: string;
+  items: PageHighlight[];
+}
+
+export function normalizeHighlightUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
+async function loadAllHighlights(): Promise<Record<string, HighlightBucket>> {
+  const api = getExtApi();
+  if (!api?.storage?.local) return {};
+  const data = await api.storage.local.get(HIGHLIGHTS_STORAGE_KEY);
+  const map = data?.[HIGHLIGHTS_STORAGE_KEY];
+  return map && typeof map === 'object' ? (map as Record<string, HighlightBucket>) : {};
+}
+
+async function saveAllHighlights(map: Record<string, HighlightBucket>): Promise<void> {
+  const api = getExtApi();
+  if (!api?.storage?.local) return;
+  const entries = Object.entries(map)
+    .filter(([, bucket]) => bucket.items.length > 0)
+    .sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt))
+    .slice(0, MAX_HIGHLIGHT_PAGES);
+  await api.storage.local.set({ [HIGHLIGHTS_STORAGE_KEY]: Object.fromEntries(entries) });
+}
+
+export async function getPageHighlights(rawUrl: string): Promise<PageHighlight[]> {
+  const key = normalizeHighlightUrl(rawUrl);
+  const all = await loadAllHighlights();
+  return all[key]?.items ?? [];
+}
+
+export async function addPageHighlight(rawUrl: string, rawText: string): Promise<PageHighlight[]> {
+  const text = rawText.trim();
+  const key = normalizeHighlightUrl(rawUrl);
+  const all = await loadAllHighlights();
+  const existing = all[key]?.items ?? [];
+  if (!text) return existing;
+
+  const duplicate = existing.some((item) => item.text === text);
+  if (duplicate) return existing;
+
+  const item: PageHighlight = {
+    id: `hl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    text,
+    createdAt: new Date().toISOString(),
+  };
+  const nextItems = [...existing, item];
+  all[key] = { updatedAt: item.createdAt, items: nextItems };
+  await saveAllHighlights(all);
+  return nextItems;
+}
+
+export async function removePageHighlight(rawUrl: string, id: string): Promise<PageHighlight[]> {
+  const key = normalizeHighlightUrl(rawUrl);
+  const all = await loadAllHighlights();
+  const existing = all[key]?.items ?? [];
+  const nextItems = existing.filter((item) => item.id !== id);
+  if (nextItems.length === 0) {
+    delete all[key];
+  } else {
+    all[key] = { updatedAt: new Date().toISOString(), items: nextItems };
+  }
+  await saveAllHighlights(all);
+  return nextItems;
+}
+
+export async function clearPageHighlights(rawUrl: string): Promise<void> {
+  const key = normalizeHighlightUrl(rawUrl);
+  const all = await loadAllHighlights();
+  delete all[key];
+  await saveAllHighlights(all);
 }

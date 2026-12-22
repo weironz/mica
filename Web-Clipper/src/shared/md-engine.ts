@@ -6,7 +6,7 @@
  */
 
 import { runtimeUrl } from './browser.js';
-import type { ClipMode, ExtractedPage, HtmlNode } from './types.js';
+import type { ClipMode, ExtractedPage, HtmlNode, PageHighlight } from './types.js';
 
 export interface MdWasmNative {
   htmlToMarkdown(domJson: string): string;
@@ -19,6 +19,7 @@ export interface ComposeMarkdownOptions {
   clippedDate?: string;
   includeMetadata?: boolean;
   includeCoverImage?: boolean;
+  highlights?: PageHighlight[];
 }
 
 let cachedEngine: MdWasmNative | null = null;
@@ -150,6 +151,25 @@ export function composeClippedMarkdown(
     if (fm) {
       parts.push(`---\n${fm}\n---`);
     }
+  }
+
+  if (options.mode === 'highlights') {
+    const items = (options.highlights ?? []).filter((h) => h.text.trim().length > 0);
+    const linkTitle = extracted.title.replace(/[\[\]]/g, '\\$&');
+    const blocks: string[] = [`摘录自 [${linkTitle}](${extracted.url})`];
+    for (const item of items) {
+      const quoted = item.text
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => (line.trim() ? `> ${line}` : '>'))
+        .join('\n');
+      blocks.push(quoted);
+    }
+    if (items.length === 0) {
+      blocks.push('> （暂无高亮摘录）');
+    }
+    parts.push(blocks.join('\n\n'));
+    return parts.join('\n\n').trim() + '\n';
   }
 
   if (options.mode === 'bookmark') {

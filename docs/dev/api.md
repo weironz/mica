@@ -353,6 +353,7 @@ the handler is there), where an undeployed path answers 404. The authenticated
 half on production needs a client on 0.13.31 or later; the desktop app only
 gets it after updating.
 | GET | `/s/{token}` | **public** — a shared page, rendered server-side |
+| GET | `/clipper/authorize` | **public** — server-rendered one-click Web Clipper PAT authorization page (uses same-origin session cookie) |
 | GET | `/health` | **public** — reports the running version |
 | GET | `/ready` | **public** — readiness |
 | POST | `/api/csp-report` | **public**, per-IP throttled, 16 KiB cap — browsers post Report-Only CSP violations here; logged (target `mica::csp`, query strings stripped), never stored; always 204 |

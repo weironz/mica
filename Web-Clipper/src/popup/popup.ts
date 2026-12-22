@@ -15,6 +15,7 @@ import type {
   ExtractedPage,
   ExtensionSettings,
   FolderOption,
+  PageHighlight,
   SaveClipResponse,
   ServerProfile,
   WorkspaceSummary,
@@ -24,6 +25,7 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const serverSelect = $<HTMLSelectElement>('server-select');
 const adapterBadge = $<HTMLSpanElement>('adapter-badge');
+const btnHighlighter = $<HTMLButtonElement>('btn-highlighter');
 const btnOptions = $<HTMLButtonElement>('btn-options');
 const btnGoSetup = $<HTMLButtonElement>('btn-go-setup');
 const setupCard = $<HTMLDivElement>('setup-card');
@@ -50,12 +52,14 @@ const coverOptRow = $<HTMLLabelElement>('cover-opt-row');
 const btnCopyMd = $<HTMLButtonElement>('btn-copy-md');
 const btnSave = $<HTMLButtonElement>('btn-save');
 const modeSelectionBtn = $<HTMLButtonElement>('mode-selection');
+const modeHighlightsBtn = $<HTMLButtonElement>('mode-highlights');
 const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.seg-btn'));
 
 let settings: ExtensionSettings;
 let activeTabId: number | null = null;
 let currentMode: ClipMode = 'article';
 let extracted: ExtractedPage | null = null;
+let pageHighlights: PageHighlight[] = [];
 let currentWorkspaces: WorkspaceSummary[] = [];
 let currentFolders: FolderOption[] = [];
 let selectedFolderId: string | null = null;
@@ -324,6 +328,20 @@ async function extractFromActiveTab(mode: ClipMode): Promise<ExtractedPage> {
   return payload;
 }
 
+const ADAPTER_LABELS: Record<string, string> = {
+  wechat: '微信公众号',
+  zhihu: '知乎',
+  csdn: 'CSDN',
+  juejin: '稀土掘金',
+  feishu: '飞书文档',
+};
+
+function updateHighlightButton(): void {
+  const count = pageHighlights.length;
+  modeHighlightsBtn.disabled = count === 0;
+  modeHighlightsBtn.textContent = count > 0 ? `高亮 (${count})` : '高亮';
+}
+
 async function renderExtractedPreview(page: ExtractedPage): Promise<void> {
   extracted = page;
 
@@ -331,14 +349,17 @@ async function renderExtractedPreview(page: ExtractedPage): Promise<void> {
     titleInput.value = page.title;
   }
 
-  if (page.adapterId.startsWith('wechat')) {
-    adapterBadge.textContent = '微信公众号';
+  const baseAdapterId = page.adapterId.split(':')[0] ?? '';
+  const badgeLabel = ADAPTER_LABELS[baseAdapterId];
+  if (badgeLabel) {
+    adapterBadge.textContent = badgeLabel;
     adapterBadge.classList.remove('hidden');
   } else {
     adapterBadge.classList.add('hidden');
   }
 
   modeSelectionBtn.disabled = !page.hasSelection;
+  updateHighlightButton();
 
   if (page.warnings.length > 0) {
     warningBanner.textContent = page.warnings.map((w) => w.message).join(' ');
@@ -366,10 +387,14 @@ async function renderExtractedPreview(page: ExtractedPage): Promise<void> {
       mode: currentMode,
       tags: parseTags(),
       includeCoverImage: optCover.checked,
+      highlights: pageHighlights,
     });
     const charCount = md.replace(/\s+/g, '').length;
-    const imgCount = currentMode === 'bookmark' ? 0 : page.imageUrls.length;
-    clipStats.textContent = `${charCount} 字 · ${imgCount} 图`;
+    const imgCount = currentMode === 'bookmark' || currentMode === 'highlights' ? 0 : page.imageUrls.length;
+    clipStats.textContent =
+      currentMode === 'highlights'
+        ? `${pageHighlights.length} 条高亮 · ${charCount} 字`
+        : `${charCount} 字 · ${imgCount} 图`;
   } catch (err) {
     clipStats.textContent = '引擎加载失败';
     showStatus('err', err instanceof Error ? err.message : String(err));
@@ -534,11 +559,30 @@ async function switchMode(mode: ClipMode): Promise<void> {
   for (const btn of modeButtons) {
     btn.classList.toggle('active', btn.dataset.mode === mode);
   }
+  if (mode === 'highlights' && extracted) {
+    await renderExtractedPreview(extracted);
+    return;
+  }
   try {
     const page = await extractFromActiveTab(mode);
     await renderExtractedPreview(page);
   } catch (err) {
     showStatus('err', err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function togglePageHighlighter(): Promise<void> {
+  if (activeTabId === null) return;
+  const api = getExtApi();
+  if (!api?.scripting?.executeScript) return;
+  try {
+    await api.scripting.executeScript({
+      target: { tabId: activeTabId },
+      files: ['highlighter.js'],
+    });
+    window.close();
+  } catch (err) {
+    showStatus('err', `无法在此页面开启高亮：${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -550,6 +594,7 @@ async function copyMarkdownToClipboard(): Promise<void> {
       mode: currentMode,
       tags: parseTags(),
       includeCoverImage: optCover.checked,
+      highlights: pageHighlights,
     });
     await navigator.clipboard.writeText(md);
     const oldText = btnCopyMd.textContent;
@@ -582,6 +627,7 @@ async function saveClip(): Promise<void> {
       mode: currentMode,
       tags: parseTags(),
       includeCoverImage: optCover.checked,
+      highlights: pageHighlights,
     });
 
     const res = await sendRuntimeMessage<SaveClipResponse | ErrorResponse>({
@@ -595,7 +641,7 @@ async function saveClip(): Promise<void> {
         icon: iconInput.value.trim() || settings.defaultIcon,
         sourceUrl: extracted.url,
         markdown,
-        rehostImages: optRehost.checked && currentMode !== 'bookmark',
+        rehostImages: optRehost.checked && currentMode !== 'bookmark' && currentMode !== 'highlights',
       },
     });
 
@@ -629,6 +675,7 @@ async function init(): Promise<void> {
   iconInput.value = settings.defaultIcon || '🔖';
   renderServerSelector();
 
+  btnHighlighter.addEventListener('click', () => void togglePageHighlighter());
   btnOptions.addEventListener('click', openOptions);
   btnGoSetup.addEventListener('click', openOptions);
   titleInput.addEventListener('input', () => {
@@ -705,8 +752,16 @@ async function init(): Promise<void> {
 
   try {
     const page = await extractFromActiveTab('article');
+    if (tab?.url) {
+      const hlRes = await sendRuntimeMessage<{ ok: true; highlights: PageHighlight[] } | ErrorResponse>({
+        type: 'GET_PAGE_HIGHLIGHTS',
+        payload: { url: tab.url },
+      }).catch(() => null);
+      if (hlRes && hlRes.ok) {
+        pageHighlights = hlRes.highlights;
+      }
+    }
     await wasmTask;
-    // If user selected text on the page, keep article as default but enable selection mode.
     await renderExtractedPreview(page);
     if (activeServer && workspaceSelect.value && !workspaceSelect.disabled) {
       btnSave.disabled = false;

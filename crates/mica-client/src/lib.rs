@@ -19,6 +19,8 @@ pub mod e2ee;
 pub mod e2ee_keychain;
 pub mod e2ee_net;
 pub mod extension_packages;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod local_clipper;
 pub mod net;
 pub mod protocol;
 pub mod runtime;

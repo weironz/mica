@@ -6,8 +6,17 @@
 
 import { getExtApi } from '../shared/browser.js';
 import { composeClippedMarkdown, ensureMdEngine } from '../shared/md-engine.js';
-import { checkServerHealth, listFolders, listWorkspaces } from '../shared/mica-api.js';
-import { loadSettings, updateServerDefaults, upsertHistoryItem } from '../shared/storage.js';
+import { checkServerHealth, listFolders, listWorkspaces, normalizeBaseUrl } from '../shared/mica-api.js';
+import {
+  addPageHighlight,
+  clearPageHighlights,
+  getPageHighlights,
+  loadSettings,
+  removePageHighlight,
+  updateServerDefaults,
+  upsertHistoryItem,
+  upsertServerProfile,
+} from '../shared/storage.js';
 import type {
   ClipHistoryItem,
   ClipMode,
@@ -22,6 +31,7 @@ import { rehostImageBatch, runClipStage1AndScheduleStage2 } from './clip-pipelin
 
 const MENU_ARTICLE = 'mica-clip-article';
 const MENU_SELECTION = 'mica-clip-selection';
+const MENU_HIGHLIGHT = 'mica-add-highlight';
 const MENU_BOOKMARK = 'mica-clip-bookmark';
 
 function setupContextMenus(): void {
@@ -40,6 +50,11 @@ function setupContextMenus(): void {
         contexts: ['selection'],
       });
       api.contextMenus.create({
+        id: MENU_HIGHLIGHT,
+        title: '添加到 Mica 荧光笔高亮',
+        contexts: ['selection'],
+      });
+      api.contextMenus.create({
         id: MENU_BOOKMARK,
         title: '保存网页书签到 Mica',
         contexts: ['page', 'link'],
@@ -48,6 +63,105 @@ function setupContextMenus(): void {
   } catch {
     // Ignore duplicate menu registration during worker restarts.
   }
+}
+
+function generateAuthState(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function startOneClickWebAuth(
+  rawBaseUrl: string,
+  preferredName?: string,
+): Promise<{ ok: true; tabId: number }> {
+  const api = getExtApi();
+  if (!api?.tabs?.create || !api?.scripting?.executeScript) {
+    throw new Error('当前浏览器不支持一键网页授权');
+  }
+  const cleanUrl = normalizeBaseUrl(rawBaseUrl);
+  const expectedOrigin = new URL(cleanUrl).origin;
+  const state = generateAuthState();
+  const authUrl = `${cleanUrl}/clipper/authorize?state=${encodeURIComponent(state)}&client=${encodeURIComponent('Mica Web Clipper')}`;
+
+  const tab = await api.tabs.create({ url: authUrl });
+  const tabId = tab?.id as number | undefined;
+  if (typeof tabId !== 'number') {
+    throw new Error('无法打开授权标签页');
+  }
+
+  const deadline = Date.now() + 5 * 60 * 1000;
+  let stopped = false;
+
+  const timer = setInterval(() => {
+    if (stopped || Date.now() > deadline) {
+      stopped = true;
+      clearInterval(timer);
+      return;
+    }
+    void (async () => {
+      try {
+        const currentTab = await api.tabs.get(tabId);
+        if (!currentTab?.url) return;
+        const curOrigin = new URL(currentTab.url).origin;
+        if (curOrigin !== expectedOrigin) return;
+
+        const results = await api.scripting.executeScript({
+          target: { tabId },
+          func: (expectedState: string) => {
+            const el = document.getElementById('mica-clipper-auth-result');
+            if (!el?.textContent) return null;
+            try {
+              const data = JSON.parse(el.textContent);
+              if (data?.state !== expectedState || !data?.token) return null;
+              el.remove();
+              const hint = document.getElementById('done-hint');
+              if (hint) {
+                hint.textContent = '✓ 已自动完成 Mica Web Clipper 连接配置，现在可以关闭此页面。';
+              }
+              return data;
+            } catch {
+              return null;
+            }
+          },
+          args: [state],
+        });
+
+        const harvested = results?.[0]?.result as
+          | { state: string; baseUrl: string; token: string; email?: string; name?: string }
+          | null
+          | undefined;
+        if (!harvested?.token) return;
+
+        stopped = true;
+        clearInterval(timer);
+
+        const settings = await loadSettings();
+        const existing = settings.servers.find((s) => normalizeBaseUrl(s.baseUrl) === cleanUrl);
+        await upsertServerProfile({
+          id: existing?.id ?? `srv_${Date.now().toString(36)}`,
+          name: preferredName?.trim() || existing?.name || harvested.name || new URL(cleanUrl).host,
+          baseUrl: cleanUrl,
+          token: harvested.token,
+          defaultWorkspaceId: existing?.defaultWorkspaceId,
+          defaultFolderId: existing?.defaultFolderId ?? null,
+          defaultTags: existing?.defaultTags ?? ['剪藏'],
+          rehostImages: existing?.rehostImages ?? true,
+        });
+        await setActionBadge('OK', '#2e7d32');
+      } catch {
+        // Tab closed or navigating before auth page finishes.
+        try {
+          await api.tabs.get(tabId);
+        } catch {
+          stopped = true;
+          clearInterval(timer);
+        }
+      }
+    })();
+  }, 1000);
+
+  return { ok: true, tabId };
 }
 
 async function extractFromTab(tabId: number, mode: ClipMode): Promise<ExtractedPage> {
@@ -152,6 +266,25 @@ async function handleMessage(msg: RuntimeMessage): Promise<unknown> {
       const info = await checkServerHealth(msg.payload.baseUrl, msg.payload.token);
       return { ok: true, ...info };
     }
+    case 'START_WEB_AUTH': {
+      return await startOneClickWebAuth(msg.payload.baseUrl, msg.payload.name);
+    }
+    case 'GET_PAGE_HIGHLIGHTS': {
+      const highlights = await getPageHighlights(msg.payload.url);
+      return { ok: true, highlights };
+    }
+    case 'ADD_PAGE_HIGHLIGHT': {
+      const highlights = await addPageHighlight(msg.payload.url, msg.payload.text);
+      return { ok: true, highlights };
+    }
+    case 'REMOVE_PAGE_HIGHLIGHT': {
+      const highlights = await removePageHighlight(msg.payload.url, msg.payload.id);
+      return { ok: true, highlights };
+    }
+    case 'CLEAR_PAGE_HIGHLIGHTS': {
+      await clearPageHighlights(msg.payload.url);
+      return { ok: true, highlights: [] };
+    }
     case 'GET_WORKSPACES': {
       const server = await resolveServer(msg.payload.serverId);
       const workspaces = await listWorkspaces(server);
@@ -241,16 +374,26 @@ function bootBackground(): void {
   });
   setupContextMenus();
 
-  api.contextMenus?.onClicked?.addListener((info: { menuItemId?: string }, tab?: { id?: number }) => {
-    if (!tab?.id) return;
-    if (info.menuItemId === MENU_ARTICLE) {
-      void handleContextMenuClip(tab.id, 'article');
-    } else if (info.menuItemId === MENU_SELECTION) {
-      void handleContextMenuClip(tab.id, 'selection');
-    } else if (info.menuItemId === MENU_BOOKMARK) {
-      void handleContextMenuClip(tab.id, 'bookmark');
-    }
-  });
+  api.contextMenus?.onClicked?.addListener(
+    (info: { menuItemId?: string; selectionText?: string; pageUrl?: string }, tab?: { id?: number; url?: string }) => {
+      if (!tab?.id) return;
+      if (info.menuItemId === MENU_ARTICLE) {
+        void handleContextMenuClip(tab.id, 'article');
+      } else if (info.menuItemId === MENU_SELECTION) {
+        void handleContextMenuClip(tab.id, 'selection');
+      } else if (info.menuItemId === MENU_HIGHLIGHT) {
+        const text = info.selectionText?.trim();
+        const pageUrl = tab.url || info.pageUrl;
+        if (text && pageUrl) {
+          void addPageHighlight(pageUrl, text).then((list) =>
+            setActionBadge(`+${list.length}`, '#d97706'),
+          );
+        }
+      } else if (info.menuItemId === MENU_BOOKMARK) {
+        void handleContextMenuClip(tab.id, 'bookmark');
+      }
+    },
+  );
 
   api.runtime?.onMessage?.addListener(
     (

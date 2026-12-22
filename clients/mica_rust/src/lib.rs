@@ -69,6 +69,7 @@ pub mod graph_dialog;
 pub mod image_blocks;
 pub mod import_progress;
 pub mod inline_math;
+mod local_clipper_runtime;
 pub mod mica_icons;
 pub mod mica_theme;
 pub mod notifications_panel;
@@ -241,6 +242,7 @@ impl Component for MicaAppInMemory {
 }
 
 fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement {
+  local_clipper_runtime::init_for_app(vault.clone(), in_memory_test);
   let vault = Rc::new(vault);
   let allow_local = !web_runtime::is_web();
   let initial_origin = if allow_local {

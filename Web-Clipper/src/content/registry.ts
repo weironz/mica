@@ -5,9 +5,13 @@
  */
 
 import type { ClipMode, ExtractedPage } from '../shared/types.js';
+import { csdnAdapter } from './adapters/csdn.js';
+import { feishuAdapter } from './adapters/feishu.js';
 import { genericAdapter } from './adapters/generic.js';
+import { juejinAdapter } from './adapters/juejin.js';
 import { extractSelectionPage, hasNonEmptySelection } from './adapters/selection.js';
 import { wechatAdapter } from './adapters/wechat.js';
+import { zhihuAdapter } from './adapters/zhihu.js';
 
 export interface SiteAdapter {
   readonly id: string;
@@ -15,7 +19,14 @@ export interface SiteAdapter {
   extract(doc: Document, url: URL): ExtractedPage;
 }
 
-const ADAPTERS: SiteAdapter[] = [wechatAdapter, genericAdapter];
+const ADAPTERS: SiteAdapter[] = [
+  wechatAdapter,
+  zhihuAdapter,
+  csdnAdapter,
+  juejinAdapter,
+  feishuAdapter,
+  genericAdapter,
+];
 
 export function selectAdapter(url: URL, doc: Document): SiteAdapter {
   for (const adapter of ADAPTERS) {

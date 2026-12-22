@@ -27,6 +27,8 @@ const srvUrl = $<HTMLInputElement>('srv-url');
 const srvToken = $<HTMLInputElement>('srv-token');
 const srvTags = $<HTMLInputElement>('srv-tags');
 const srvRehost = $<HTMLInputElement>('srv-rehost');
+const btnWebAuth = $<HTMLButtonElement>('btn-web-auth');
+const btnLocalDesktop = $<HTMLButtonElement>('btn-local-desktop');
 const btnTest = $<HTMLButtonElement>('btn-test');
 const btnCancelEdit = $<HTMLButtonElement>('btn-cancel-edit');
 const serverList = $<HTMLDivElement>('server-list');
@@ -261,6 +263,41 @@ form.addEventListener('submit', async (e) => {
   } catch (err) {
     setBanner('err', err instanceof Error ? err.message : String(err));
   }
+});
+
+btnWebAuth.addEventListener('click', async () => {
+  clearBanner();
+  try {
+    const cleanUrl = normalizeBaseUrl(srvUrl.value || 'https://mica.cloudcele.com');
+    srvUrl.value = cleanUrl;
+    await ensurePermissionForUrl(cleanUrl);
+    const res = await sendRuntimeMessage<{ ok: true; tabId: number } | ErrorResponse>({
+      type: 'START_WEB_AUTH',
+      payload: { baseUrl: cleanUrl, name: srvName.value.trim() || undefined },
+    });
+    if (!res.ok) throw new Error(res.error);
+    setBanner('ok', '已打开 Mica 授权确认页：请在新标签页点击「确认授权并连接」，完成后本页将自动更新。');
+    const poll = setInterval(async () => {
+      const latest = await loadSettings();
+      if (latest.servers.some((s) => s.baseUrl === cleanUrl)) {
+        clearInterval(poll);
+        settings = latest;
+        renderServers();
+        setBanner('ok', `已完成一键授权并添加服务器「${cleanUrl}」！`);
+      }
+    }, 1500);
+    setTimeout(() => clearInterval(poll), 120000);
+  } catch (err) {
+    setBanner('err', err instanceof Error ? err.message : String(err));
+  }
+});
+
+btnLocalDesktop.addEventListener('click', () => {
+  clearBanner();
+  srvName.value = '本地桌面端 (离线库)';
+  srvUrl.value = 'http://127.0.0.1:27124';
+  srvToken.focus();
+  setBanner('warn', '请在 Mica 桌面端「设置 → 浏览器剪藏本地桥接」开启服务并复制配对令牌粘贴到下方，然后点击保存。');
 });
 
 btnTest.addEventListener('click', () => void testCurrentForm());
