@@ -447,6 +447,15 @@ pub(crate) fn render_code_block_view(
     let br_sel = bridge.clone();
     let br_find = bridge.clone();
     let preedit_overlay_sig = bridge.ime_preedit_signal();
+    let local_preedit = computed(move || {
+      if !editor_focused.get() {
+        return None;
+      }
+      let idx = at.index();
+      preedit_overlay_sig
+        .get()
+        .and_then(|(bi, off, comp)| (bi == idx && !comp.is_empty()).then_some((off, comp)))
+    });
     let measure: TextMeasureFn = Rc::new(text_measurer());
     let measure_sel = measure.clone();
     let measure_click = measure.clone();
@@ -753,15 +762,13 @@ pub(crate) fn render_code_block_view(
                 } else {
                   false
                 };
-                let preedit = if has_caret && focused {
-                  preedit_overlay_sig
-                    .get()
-                    .filter(|(bi, _, comp)| *bi == idx && !comp.is_empty())
+                let has_preedit = if has_caret && focused {
+                  local_preedit.get().is_some()
                 } else {
-                  None
+                  false
                 };
                 if has_range || focused {
-                  Some((sel, focused, preedit))
+                  Some((sel, focused, has_preedit))
                 } else {
                   None
                 }
@@ -907,7 +914,7 @@ pub(crate) fn render_code_block_view(
                 );
               }
             }
-            if sel.is_collapsed() && focus_p.node == idx && focused {
+            if sel.is_collapsed() && focus_p.node == idx && focused && !active_preedit {
               let (cx, cy, ch) = caret_rect_for_offset(
                 lines,
                 focus_p.offset,
@@ -915,55 +922,31 @@ pub(crate) fn render_code_block_view(
                 code_line_h,
                 &|f, t| measure_sel(f, t),
               );
-              if let Some((_, _, comp)) = active_preedit {
-                layer = layer.child(
-                  view()
-                    .test_id("mica-ime-preedit")
-                    .absolute()
-                    .left(px(cx))
-                    .top(px(cy))
-                    .h(px(ch.max(code_line_h)))
-                    .px(px(2.0))
-                    .rounded(px(2.0))
-                    .bg(p.surface_raised)
-                    .border_b_1()
-                    .border_color(p.accent)
-                    .justify_center()
-                    .child(
-                      text(comp)
-                        .text_size(px(code_font_px))
-                        .line_height(px(code_line_h))
-                        .font_family(crate::mica_theme::CODE_MONO_FONT_FAMILY)
-                        .text_color(p.text_primary),
-                    ),
-                );
-              } else {
-                layer = layer.child(
-                  view()
-                    .test_id("mica-active-caret")
-                    .absolute()
-                    .left(px(cx))
-                    .top(px(cy + 1.5))
-                    .w(px(2.0))
-                    .h(px((ch - 3.0).max(14.0)))
-                    .rounded(px(1.0))
-                    .bg(move || {
-                      if caret_blink_on.get() {
-                        palette(dark_mode.get()).accent
-                      } else {
-                        TRANSPARENT_RGBA
-                      }
-                    }),
-                );
-              }
+              layer = layer.child(
+                view()
+                  .test_id("mica-active-caret")
+                  .absolute()
+                  .left(px(cx))
+                  .top(px(cy + 1.5))
+                  .w(px(2.0))
+                  .h(px((ch - 3.0).max(14.0)))
+                  .rounded(px(1.0))
+                  .bg(move || {
+                    if caret_blink_on.get() {
+                      palette(dark_mode.get()).accent
+                    } else {
+                      TRANSPARENT_RGBA
+                    }
+                  }),
+              );
             }
           }
           layer
         })
       })
-      // 2. Ghost placeholder when empty (pointer-events none so caret stays at (0, 0))
+      // 2. Ghost placeholder when empty (hidden while IME preedit is active so it never overlaps)
       .child(when(
-        move || live_src.get().is_empty(),
+        move || live_src.get().is_empty() && local_preedit.get().is_none(),
         move || {
           view()
             .absolute()
@@ -980,11 +963,13 @@ pub(crate) fn render_code_block_view(
         },
       ))
       // 3. Single unified syntax-highlighted code text (updates in-place on typing /
-      //    Backspace without tearing down the outer card, toolbar, or overlays!)
+      //    Backspace / inline IME preedit without tearing down the outer card!)
       .child(dynamic(move || {
         let text_render = live_src.get();
         let (lang_hl, _) = live_lang.get();
         let wrap = live_wrap.get();
+        let preedit = local_preedit.get();
+        let has_preedit = preedit.is_some();
         render_highlighted_code_text(
           &text_render,
           &lang_hl,
@@ -992,12 +977,16 @@ pub(crate) fn render_code_block_view(
           code_font_px,
           code_line_h,
           dark_mode,
+          preedit.as_ref(),
         )
         .on(EventKind::TextLayout, {
           let layouts_tl = layouts_l.clone();
           let bid_tl = bid_l.clone();
           let cf_tl = code_font_tl.clone();
           move |p: &EventPayload| {
+            if has_preedit {
+              return;
+            }
             if let EventPayload::TextLayout(lines) = p
               && layouts_tl.borrow_mut().update_lines(
                 &bid_tl,
@@ -1797,6 +1786,52 @@ fn plain_code(mut root: Text, text_run: &str, p: &crate::mica_theme::MicaPalette
   root
 }
 
+fn push_code_preedit_span(root: Text, comp: &str, p: &crate::mica_theme::MicaPalette) -> Text {
+  root.child(
+    text(comp.to_owned())
+      .test_id("mica-ime-preedit")
+      .underline()
+      .rounded(px(2.0))
+      .bg(p.accent_soft)
+      .text_color(p.text_primary),
+  )
+}
+
+fn push_code_slice_with_preedit(
+  mut root: Text,
+  code: &str,
+  seg: (u32, u32),
+  color: Option<nsh_core::Rgba>,
+  preedit: &mut Option<(u32, &str)>,
+  p: &crate::mica_theme::MicaPalette,
+) -> Text {
+  let (seg_start, seg_end) = seg;
+  let emit = |r: Text, s: u32, e: u32| -> Text {
+    if e <= s {
+      return r;
+    }
+    let slice = utf16_slice(code, s, e);
+    if slice.is_empty() {
+      return r;
+    }
+    match color {
+      Some(c) => r.child(text(slice.to_owned()).text_color(c)),
+      None => plain_code(r, slice, p),
+    }
+  };
+  if let Some((poff, comp)) = *preedit
+    && poff >= seg_start
+    && poff <= seg_end
+  {
+    *preedit = None;
+    root = emit(root, seg_start, poff);
+    root = push_code_preedit_span(root, comp, p);
+    root = emit(root, poff, seg_end);
+    return root;
+  }
+  emit(root, seg_start, seg_end)
+}
+
 fn render_highlighted_code_text(
   code: &str,
   lang: &str,
@@ -1804,6 +1839,7 @@ fn render_highlighted_code_text(
   font_px: f32,
   line_h: f32,
   dark_mode: Signal<bool>,
+  preedit: Option<&(u32, String)>,
 ) -> Text {
   let p = palette(dark_mode.get());
   let mut root = text("")
@@ -1816,12 +1852,22 @@ fn render_highlighted_code_text(
   } else {
     root.min_w(relative(1.0)).whitespace_nowrap()
   };
+  let total_u16 = utf16_len(code);
+  let mut pending_preedit = preedit
+    .filter(|(_, s)| !s.is_empty())
+    .map(|(off, s)| ((*off).min(total_u16), s.as_str()));
   if code.is_empty() {
+    if let Some((_, comp)) = pending_preedit {
+      root = push_code_preedit_span(root, comp, &p);
+    }
     return root;
   }
   // Skip tokenizing gigantic snippets (>12KB) to keep 60fps virtual scrolling.
   if code.len() > 12_000 {
-    root = root.child(text(code.to_owned()));
+    root = push_code_slice_with_preedit(root, code, (0, total_u16), None, &mut pending_preedit, &p);
+    if let Some((_, comp)) = pending_preedit {
+      root = push_code_preedit_span(root, comp, &p);
+    }
     if code.ends_with('\n') {
       root = root.child(text("\u{200B}"));
     }
@@ -1829,22 +1875,21 @@ fn render_highlighted_code_text(
   }
   let tokens = mica_md::highlight::highlight_code(code, lang);
   if tokens.is_empty() {
-    root = plain_code(root, code, &p);
+    root = push_code_slice_with_preedit(root, code, (0, total_u16), None, &mut pending_preedit, &p);
+    if let Some((_, comp)) = pending_preedit {
+      root = push_code_preedit_span(root, comp, &p);
+    }
     if code.ends_with('\n') {
       root = root.child(text("\u{200B}"));
     }
     return root;
   }
-  let total_u16 = utf16_len(code);
   let mut cursor = 0u32;
   for tok in tokens {
     let s = tok.start.min(total_u16);
     let e = tok.end.min(total_u16);
     if s > cursor {
-      let plain = utf16_slice(code, cursor, s);
-      if !plain.is_empty() {
-        root = plain_code(root, plain, &p);
-      }
+      root = push_code_slice_with_preedit(root, code, (cursor, s), None, &mut pending_preedit, &p);
     }
     if e > s {
       let seg = utf16_slice(code, s, e);
@@ -1877,16 +1922,24 @@ fn render_highlighted_code_text(
           mica_md::highlight::Role::Function => p.code_function,
           mica_md::highlight::Role::Key => p.code_key,
         };
-        root = root.child(text(seg.to_owned()).text_color(color));
+        root =
+          push_code_slice_with_preedit(root, code, (s, e), Some(color), &mut pending_preedit, &p);
       }
     }
     cursor = cursor.max(e);
   }
   if cursor < total_u16 {
-    let tail = utf16_slice(code, cursor, total_u16);
-    if !tail.is_empty() {
-      root = plain_code(root, tail, &p);
-    }
+    root = push_code_slice_with_preedit(
+      root,
+      code,
+      (cursor, total_u16),
+      None,
+      &mut pending_preedit,
+      &p,
+    );
+  }
+  if let Some((_, comp)) = pending_preedit {
+    root = push_code_preedit_span(root, comp, &p);
   }
   if code.ends_with('\n') {
     root = root.child(text("\u{200B}"));

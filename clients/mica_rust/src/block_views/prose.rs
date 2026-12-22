@@ -92,46 +92,13 @@ pub(super) fn render_prose_block_view(
   let text_str = block.text.clone();
   let is_muted_ink =
     (kind == "quote" && callout.is_none()) || (kind == "heading" && heading_level == 6);
-  let (span_children, math_map) = {
-    let dark_now = dark_mode.get_untracked();
-    let runs = build_inline_runs(&text_str, &marks, None);
-    let mut children: Vec<AnyElement> = Vec::with_capacity(runs.len());
-    let mut math_entries: Vec<crate::inline_math::InlineMathReplacement> = Vec::new();
-    let mut visual_pos = 0u32;
-    for run in runs {
-      if run.math
-        && !run.code
-        && let Some(el) = crate::inline_math::render_inline_math_attachment(
-          &run.text,
-          font_px,
-          dark_now,
-          is_muted_ink,
-        )
-      {
-        math_entries.push(crate::inline_math::InlineMathReplacement {
-          model_start: run.model_start,
-          model_end: run.model_end,
-          visual_pos,
-        });
-        visual_pos = visual_pos.saturating_add(1);
-        children.push(el);
-      } else {
-        visual_pos = visual_pos.saturating_add(utf16_len(&run.text));
-        children.push(render_inline_span(run, font_px, dark_mode).into_element());
-      }
-    }
-    (
-      children,
-      Rc::new(crate::inline_math::InlineMathLayoutMap::new(math_entries)),
-    )
-  };
-  let has_rendered_math = !math_map.is_empty();
+  let has_math_mark = marks.iter().any(|m| m.kind == "math" && m.end > m.start);
   let text_ref = element_ref();
   {
     let mut cache = layouts.borrow_mut();
     cache.register_text_ref(&block_id, text_ref);
     cache.update_typography(&block_id, &css_font, line_h);
-    if !has_rendered_math {
+    if !has_math_mark {
       cache.clear_inline_math(&block_id);
     }
   }
@@ -196,6 +163,16 @@ pub(super) fn render_prose_block_view(
     let marquee_origin_lp = env.marquee_origin_page;
     let marks_click = marks.clone();
     let marks_move = marks.clone();
+    let marks_spans = marks.clone();
+    let local_preedit = computed(move || {
+      if !editor_focused.get() {
+        return None;
+      }
+      let idx = at.index();
+      preedit_overlay_sig
+        .get()
+        .and_then(|(bi, off, comp)| (bi == idx && !comp.is_empty()).then_some((off, comp)))
+    });
     let has_links = marks.iter().any(|m| m.kind == "link" && m.end > m.start);
     let open_page_cb = use_context::<OpenMicaPageCallback>();
     let hovering_link = signal(false);
@@ -598,7 +575,7 @@ pub(super) fn render_prose_block_view(
       })
       .on_mouse_move(move |e: &MouseEvent| {
         if e.pressed_button != Some(MouseButton::Left) {
-          if (has_links || has_rendered_math) && e.pressed_button.is_none() {
+          if (has_links || has_math_mark) && e.pressed_button.is_none() {
             let over_link = has_links
               && hit_link(
                 &layouts_move,
@@ -611,7 +588,7 @@ pub(super) fn render_prose_block_view(
                 e.position.y.0,
               )
               .is_some();
-            let over_math = has_rendered_math
+            let over_math = has_math_mark
               && layouts_move
                 .borrow()
                 .inline_math_hit_entry(&bid_move, e.position.x.0, e.position.y.0)
@@ -685,15 +662,13 @@ pub(super) fn render_prose_block_view(
                 } else {
                   false
                 };
-                let preedit = if has_caret && focused {
-                  preedit_overlay_sig
-                    .get()
-                    .filter(|(bi, _, comp)| *bi == idx && !comp.is_empty())
+                let has_preedit = if has_caret && focused {
+                  local_preedit.get().is_some()
                 } else {
-                  None
+                  false
                 };
                 if has_range || focused {
-                  Some((sel, focused, preedit))
+                  Some((sel, focused, has_preedit))
                 } else {
                   None
                 }
@@ -838,7 +813,7 @@ pub(super) fn render_prose_block_view(
                 );
               }
             }
-            if sel.is_collapsed() && focus_p.node == idx && focused {
+            if sel.is_collapsed() && focus_p.node == idx && focused && !active_preedit {
               let (cx, cy, ch) = cache
                 .caret_rect_from_geom(&bid_sel, &sel_text, focus_p.offset, line_h)
                 .unwrap_or_else(|| {
@@ -846,46 +821,23 @@ pub(super) fn render_prose_block_view(
                     measure_sel(f, t)
                   })
                 });
-              if let Some((_, _, comp)) = active_preedit {
-                layer = layer.child(
-                  view()
-                    .test_id("mica-ime-preedit")
-                    .absolute()
-                    .left(px(cx))
-                    .top(px(cy))
-                    .h(px(ch.max(line_h)))
-                    .px(px(2.0))
-                    .rounded(px(2.0))
-                    .bg(p.surface_raised)
-                    .border_b_1()
-                    .border_color(p.accent)
-                    .justify_center()
-                    .child(
-                      text(comp)
-                        .text_size(px(font_px))
-                        .line_height(px(line_h))
-                        .text_color(p.text_primary),
-                    ),
-                );
-              } else {
-                layer = layer.child(
-                  view()
-                    .test_id("mica-active-caret")
-                    .absolute()
-                    .left(px(cx))
-                    .top(px(cy + 1.0))
-                    .w(px(2.0))
-                    .h(px((ch - 2.0).max(14.0)))
-                    .rounded(px(1.0))
-                    .bg(move || {
-                      if caret_blink_on.get() {
-                        palette(dark_mode.get()).accent
-                      } else {
-                        TRANSPARENT_RGBA
-                      }
-                    }),
-                );
-              }
+              layer = layer.child(
+                view()
+                  .test_id("mica-active-caret")
+                  .absolute()
+                  .left(px(cx))
+                  .top(px(cy + 1.0))
+                  .w(px(2.0))
+                  .h(px((ch - 2.0).max(14.0)))
+                  .rounded(px(1.0))
+                  .bg(move || {
+                    if caret_blink_on.get() {
+                      palette(dark_mode.get()).accent
+                    } else {
+                      TRANSPARENT_RGBA
+                    }
+                  }),
+              );
             }
           }
           layer
@@ -894,52 +846,107 @@ pub(super) fn render_prose_block_view(
       // 2. Native rich inline spans backed by `Text::on_text_layout` (`TextGeometry`),
       //    so hit-testing, caret rects, and selection rects use exact platform glyph
       //    positions across inline code `.px(3px)`, highlight `.px(2px)`, bold, emoji,
-      //    footnotes, and inline RaTeX SVG attachments.
+      //    footnotes, inline RaTeX SVG attachments, and inline IME preedit (which flows
+      //    inside the line and pushes subsequent text right instead of ghosting over it).
       .child({
         let base_color_kind = kind_color;
-        let mut t = text("")
-          .w_full()
-          .text_size(px(font_px))
-          .line_height(px(line_h))
-          .font_weight(font_weight)
-          .text_color(move || {
-            let p = palette(dark_mode.get());
-            if (base_color_kind == "quote" && callout.is_none())
-              || (base_color_kind == "heading" && heading_level == 6)
+        let font_family_owned = font_family.to_owned();
+        dynamic(move || {
+          let pre = local_preedit.get();
+          let has_preedit = pre.is_some();
+          let pre_tuple = pre.as_ref().map(|(off, s)| (0usize, *off, s.clone()));
+          let pre_off = pre.as_ref().map(|(off, _)| *off);
+          let dark_now = dark_mode.get_untracked();
+          let runs = build_inline_runs(&text_spans, &marks_spans, pre_tuple.as_ref());
+          let mut span_children: Vec<AnyElement> = Vec::with_capacity(runs.len());
+          let mut math_entries: Vec<crate::inline_math::InlineMathReplacement> = Vec::new();
+          let mut visual_pos = 0u32;
+          for run in runs {
+            let split_by_preedit = pre_off.is_some_and(|poff| {
+              marks_spans.iter().any(|m| {
+                m.kind == "math"
+                  && poff > m.start
+                  && poff < m.end
+                  && run.model_start >= m.start
+                  && run.model_end <= m.end
+              })
+            });
+            if run.math
+              && !run.code
+              && !split_by_preedit
+              && let Some(el) = crate::inline_math::render_inline_math_attachment(
+                &run.text,
+                font_px,
+                dark_now,
+                is_muted_ink,
+              )
             {
-              p.text_muted
+              math_entries.push(crate::inline_math::InlineMathReplacement {
+                model_start: run.model_start,
+                model_end: run.model_end,
+                visual_pos,
+              });
+              visual_pos = visual_pos.saturating_add(1);
+              span_children.push(el);
             } else {
-              p.text_primary
+              visual_pos = visual_pos.saturating_add(utf16_len(&run.text));
+              span_children.push(render_inline_span(run, font_px, dark_mode).into_element());
+            }
+          }
+          let math_map = Rc::new(crate::inline_math::InlineMathLayoutMap::new(math_entries));
+          let has_rendered_math = !math_map.is_empty();
+          let kind_for_color = base_color_kind.clone();
+          let mut t = text("")
+            .w_full()
+            .text_size(px(font_px))
+            .line_height(px(line_h))
+            .font_weight(font_weight)
+            .text_color(move || {
+              let p = palette(dark_mode.get());
+              if (kind_for_color == "quote" && callout.is_none())
+                || (kind_for_color == "heading" && heading_level == 6)
+              {
+                p.text_muted
+              } else {
+                p.text_primary
+              }
+            });
+          let layouts_tl = layouts_l.clone();
+          let bid_tl = bid_l.clone();
+          let font_tl = font_l.clone();
+          let math_map_l = has_rendered_math.then(|| math_map.clone());
+          let text_geom_src = text_spans.clone();
+          t = t.on_text_layout(move |geom: &nsh_core::TextGeometry| {
+            // Keep cached model TextGeometry clean while uncommitted IME preedit
+            // temporarily stretches the visual run.
+            if has_preedit {
+              return;
+            }
+            if layouts_tl.borrow_mut().set_text_geometry(
+              &bid_tl,
+              &text_geom_src,
+              geom.clone(),
+              math_map_l.clone(),
+              font_tl.clone(),
+              line_h,
+            ) {
+              layout_rev.update(|v| *v = v.wrapping_add(1));
             }
           });
-        let math_map_l = has_rendered_math.then(|| math_map.clone());
-        let text_geom_src = text_str.clone();
-        t = t.on_text_layout(move |geom: &nsh_core::TextGeometry| {
-          if layouts_l.borrow_mut().set_text_geometry(
-            &bid_l,
-            &text_geom_src,
-            geom.clone(),
-            math_map_l.clone(),
-            font_l.clone(),
-            line_h,
-          ) {
-            layout_rev.update(|v| *v = v.wrapping_add(1));
-          }
-        });
 
-        if !font_family.is_empty() {
-          t = t.font_family(font_family.to_owned());
-        }
-        let _ = &text_spans;
-        if span_children.is_empty() {
-          // Keep 1 line height even on blank paragraphs (no placeholder hint text)
-          t = t.child(text("\u{200B}"));
-        } else {
-          for child in span_children {
-            t = t.child(child);
+          if !font_family_owned.is_empty() {
+            t = t.font_family(font_family_owned.clone());
           }
-        }
-        t
+          if span_children.is_empty() {
+            // Keep 1 line height even on blank paragraphs (no placeholder hint text)
+            t = t.child(text("\u{200B}"));
+          } else {
+            for child in span_children {
+              t = t.child(child);
+            }
+          }
+          t
+        })
       })
       .child(crate::peer_cursors::layer(
         env.presence_users,

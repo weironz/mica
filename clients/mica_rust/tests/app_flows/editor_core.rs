@@ -1193,6 +1193,101 @@ fn regression_ime_sink_single_line_width_and_title_enter_no_extra_blank_line() {
 }
 
 #[test]
+fn regression_ime_preedit_flows_inline_without_ghosting_over_existing_prose() {
+  use nsh_core::{EventKind, EventPayload, PayloadValue, ViewKind};
+
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:sidebar-root-drop-zone").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:page-title-input").unwrap();
+  app
+    .type_text("id:page-title-input", "重影回归测试")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.settle();
+
+  // Type existing prose into block 0, then move caret between "网络" and "实施方".
+  app
+    .type_text("id:mica-editor-ime-sink", "网络实施方")
+    .unwrap();
+  app.settle();
+  for _ in 0..3 {
+    app.press_key("left").unwrap();
+  }
+  app.settle();
+
+  let sink_id = app
+    .screen()
+    .layout_nodes()
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("mica-editor-ime-sink"))
+    .expect("mica-editor-ime-sink missing")
+    .id;
+
+  // Start IME composition mid-line (before pressing Enter/Space to commit).
+  app.engine().control().dispatch_event(
+    sink_id,
+    EventKind::CompositionChange,
+    EventPayload::Map(vec![
+      ("composing", PayloadValue::Bool(true)),
+      ("text", PayloadValue::Str("wangl".to_owned())),
+    ]),
+  );
+  app.settle();
+
+  let nodes = app.screen().layout_nodes();
+  assert!(
+    !nodes
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some("mica-ime-preedit") && n.kind == ViewKind::View),
+    "IME preedit must NOT render as a floating absolute View overlay"
+  );
+
+  // The visible block text must flow as a single inline run "网络wangl实施方"
+  // (pushing "实施方" right) rather than painting an overlay over "网络实施方".
+  let texts = app.screen().texts();
+  assert!(
+    texts.contains(&"网络wangl实施方"),
+    "expected single inline text '网络wangl实施方' in rendered texts, got: {texts:?}"
+  );
+  assert!(
+    !nodes
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some("mica-active-caret")),
+    "blinking caret must stay hidden while inline IME preedit is active"
+  );
+
+  // End composition cleanly -> preedit disappears and caret returns.
+  app.engine().control().dispatch_event(
+    sink_id,
+    EventKind::CompositionChange,
+    EventPayload::Map(vec![
+      ("composing", PayloadValue::Bool(false)),
+      ("text", PayloadValue::Str(String::new())),
+    ]),
+  );
+  app.settle();
+
+  let after = app.screen().layout_nodes();
+  let after_texts = app.screen().texts();
+  assert!(
+    after_texts.contains(&"网络实施方"),
+    "expected original prose '网络实施方' after composition ends, got: {after_texts:?}"
+  );
+  assert!(
+    after
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some("mica-active-caret")),
+    "active caret must return after composition ends"
+  );
+}
+
+#[test]
 fn regression_editor_body_context_menu_opens_and_selects_all() {
   use nsh_core::{EventKind, EventPayload, PointerType, geometry::point, keymap::Modifiers};
 

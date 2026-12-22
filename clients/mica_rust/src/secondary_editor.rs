@@ -551,8 +551,8 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
               };
               if c.composing && !c.text.is_empty() {
                 if let Some(sel) = br_comp.selection() {
-                  let fp = sel.focus_pos();
-                  br_comp.set_ime_preedit(Some((fp.node, fp.offset, c.text.clone())));
+                  let sp = sel.start_pos();
+                  br_comp.set_ime_preedit(Some((sp.node, sp.offset, c.text.clone())));
                 }
               } else {
                 br_comp.set_ime_preedit(None);

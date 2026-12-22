@@ -322,6 +322,12 @@ pub(crate) fn render_inline_span(
   if run.underline || run.link || run.preedit {
     t = t.underline();
   }
+  if run.preedit {
+    t = t
+      .test_id("mica-ime-preedit")
+      .rounded(px(2.0))
+      .bg(move || palette(dark_mode.get()).accent_soft);
+  }
   if run.footnote {
     t = t
       .align_super()
@@ -476,4 +482,47 @@ pub(crate) fn render_divider_block_view(env: &BlockRenderEnv, at: Position) -> i
           .pointer_events(nsh_core::PointerEvents::None)
       },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn build_inline_runs_inserts_ime_preedit_inline_and_pushes_trailing_text() {
+    let pre = (0usize, 2u32, "wangl".to_string());
+    let runs = build_inline_runs("网络实施方", &[], Some(&pre));
+    let summary: Vec<(&str, bool)> = runs.iter().map(|r| (r.text.as_str(), r.preedit)).collect();
+    assert_eq!(
+      summary,
+      vec![("网络", false), ("wangl", true), ("实施方", false)]
+    );
+
+    // At start of line
+    let pre_start = (0usize, 0u32, "ce".to_string());
+    let runs_start = build_inline_runs("实施方", &[], Some(&pre_start));
+    let summary_start: Vec<(&str, bool)> = runs_start
+      .iter()
+      .map(|r| (r.text.as_str(), r.preedit))
+      .collect();
+    assert_eq!(summary_start, vec![("ce", true), ("实施方", false)]);
+
+    // At end of line
+    let pre_end = (0usize, 3u32, "ce".to_string());
+    let runs_end = build_inline_runs("实施方", &[], Some(&pre_end));
+    let summary_end: Vec<(&str, bool)> = runs_end
+      .iter()
+      .map(|r| (r.text.as_str(), r.preedit))
+      .collect();
+    assert_eq!(summary_end, vec![("实施方", false), ("ce", true)]);
+
+    // Empty paragraph
+    let pre_empty = (0usize, 0u32, "wangl".to_string());
+    let runs_empty = build_inline_runs("", &[], Some(&pre_empty));
+    let summary_empty: Vec<(&str, bool)> = runs_empty
+      .iter()
+      .map(|r| (r.text.as_str(), r.preedit))
+      .collect();
+    assert_eq!(summary_empty, vec![("wangl", true)]);
+  }
 }
