@@ -946,24 +946,11 @@ impl Converter {
     writeln(out, "");
   }
 
-  /// `<pre>` → a fenced block at `indent`; the language comes from a
-  /// `language-*` / `lang-*` class on `<pre>` or its `<code>`.
+  /// `<pre>` → a fenced block at `indent`; the language comes from standard
+  /// `language-*` / `lang-*` classes or generic `data-language` / `data-lang`
+  /// / known-language `lang` attributes on `<pre>` or its `<code>`.
   fn fenced_code(&mut self, pre: &HtmlNode, out: &mut String, indent: &str) {
-    let class = format!(
-      "{} {}",
-      pre.attr("class").unwrap_or(""),
-      pre
-        .find_descendant(&["code"])
-        .and_then(|c| c.attr("class"))
-        .unwrap_or("")
-    );
-    let lang = code_language(&class);
-    writeln(out, &format!("{indent}```{lang}"));
-    let text = code_text(pre);
-    for line in text.trim_end_matches(is_trim_ws).split('\n') {
-      writeln(out, &format!("{indent}{line}"));
-    }
-    writeln(out, &format!("{indent}```"));
+    self.fenced_code_with_fallback(pre, out, indent, None);
   }
 
   fn cap_quote_indent(&self, indent: String) -> String {
@@ -1062,15 +1049,7 @@ impl Converter {
     indent: &str,
     fallback_lang: Option<&str>,
   ) {
-    let class = format!(
-      "{} {}",
-      pre.attr("class").unwrap_or(""),
-      pre
-        .find_descendant(&["code"])
-        .and_then(|c| c.attr("class"))
-        .unwrap_or("")
-    );
-    let mut lang = code_language(&class);
+    let mut lang = pre_code_language(pre);
     if lang.is_empty()
       && let Some(fb) = fallback_lang
     {
@@ -1301,6 +1280,67 @@ impl Converter {
       }
     }
   }
+}
+
+/// Extract a fenced code block's language from `<pre>` and its first `<code>`
+/// descendant using editor-agnostic HTML conventions:
+/// 1. `class` token `language-*` / `lang-*`
+/// 2. Explicit code-language attributes (`data-language`, `data-lang`, `data-code-language`)
+/// 3. Generic `lang` attribute ONLY when its token resolves to a known
+///    programming language or alias (ignoring natural-language tags like `en` / `zh-CN`).
+fn pre_code_language(pre: &HtmlNode) -> String {
+  let code = pre.find_descendant(&["code"]);
+  let class = format!(
+    "{} {}",
+    pre.attr("class").unwrap_or(""),
+    code.and_then(|c| c.attr("class")).unwrap_or("")
+  );
+  let from_class = code_language(&class);
+  if !from_class.is_empty() {
+    return from_class;
+  }
+
+  let nodes = [Some(pre), code];
+  for attr_name in ["data-language", "data-lang", "data-code-language"] {
+    for node in nodes.into_iter().flatten() {
+      if let Some(raw) = node.attr(attr_name)
+        && let Some(tok) = clean_code_lang_token(raw)
+      {
+        return tok;
+      }
+    }
+  }
+
+  for node in nodes.into_iter().flatten() {
+    if let Some(raw) = node.attr("lang")
+      && let Some(tok) = clean_code_lang_token(raw)
+    {
+      let canon = crate::highlight::canonical_code_language(&tok);
+      if !canon.is_empty()
+        && canon != "auto"
+        && canon != "plaintext"
+        && crate::highlight::code_languages()
+          .iter()
+          .any(|l| l == &canon)
+      {
+        return tok;
+      }
+    }
+  }
+  String::new()
+}
+
+fn clean_code_lang_token(raw: &str) -> Option<String> {
+  let first = raw.split_whitespace().next()?;
+  let stripped = first
+    .strip_prefix("language-")
+    .or_else(|| first.strip_prefix("lang-"))
+    .unwrap_or(first);
+  let tok: String = stripped
+    .chars()
+    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '#' | '-'))
+    .collect();
+  (!tok.is_empty()).then_some(tok)
 }
 
 /// `(?:language-|lang-)([\w+#-]+)` — the first match in a class string.
@@ -1644,5 +1684,73 @@ mod tests {
     assert_eq!(blocks.len(), 3, "{blocks:?}");
     assert_eq!(blocks[1].kind, "math_block");
     assert_eq!(blocks[1].text, tex);
+  }
+
+  #[test]
+  fn pre_generic_code_language_attrs_preserve_code_lang_and_ignore_natural_lang() {
+    let el = |tag: &str, attrs: &[(&str, &str)], children: Vec<HtmlNode>| HtmlNode::Element {
+      e: tag.into(),
+      a: attrs
+        .iter()
+        .map(|(k, v)| ((*k).into(), (*v).into()))
+        .collect(),
+      c: children,
+    };
+    let txt = |t: &str| HtmlNode::Text { t: t.into() };
+
+    let body = el(
+      "body",
+      &[],
+      vec![
+        // Known code language in `lang` attribute (Typora/CodeMirror/generic editors).
+        el(
+          "pre",
+          &[("lang", "shell")],
+          vec![txt("containerlab version")],
+        ),
+        // Explicit `data-lang` / `data-language` attributes.
+        el(
+          "pre",
+          &[("data-lang", "python")],
+          vec![el("code", &[], vec![txt("x = 1")])],
+        ),
+        el(
+          "pre",
+          &[],
+          vec![el(
+            "code",
+            &[("data-language", "rust")],
+            vec![txt("let a = 1;")],
+          )],
+        ),
+        // Natural-language `lang="en"` / `lang="zh-CN"` must NOT be mistaken for a code language.
+        el("pre", &[("lang", "en")], vec![txt("plain text block")]),
+        el("pre", &[("lang", "zh-CN")], vec![txt("普通中文文本")]),
+      ],
+    );
+
+    let md = html_to_markdown(&body);
+    let blocks = crate::parse_body(&md, crate::ParseMode::Fragment);
+    assert_eq!(blocks.len(), 5, "{md}");
+    assert_eq!(
+      blocks[0].data.get("language").and_then(|v| v.as_str()),
+      Some("shell")
+    );
+    assert_eq!(
+      blocks[1].data.get("language").and_then(|v| v.as_str()),
+      Some("python")
+    );
+    assert_eq!(
+      blocks[2].data.get("language").and_then(|v| v.as_str()),
+      Some("rust")
+    );
+    assert_eq!(
+      blocks[3].data.get("language").and_then(|v| v.as_str()),
+      None
+    );
+    assert_eq!(
+      blocks[4].data.get("language").and_then(|v| v.as_str()),
+      None
+    );
   }
 }

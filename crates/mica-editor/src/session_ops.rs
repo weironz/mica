@@ -8,9 +8,9 @@ use crate::diff_ops::{compute_move_blocks_target, diff_block_ops};
 use crate::marks::{marks_from_data, marks_to_json, shift_marks};
 use crate::model::{BlockSpec, DocOp, EditorBlock, MAX_NESTING_DEPTH, normalize_data_object};
 use crate::paste::{
-  html_nodes_to_markdown, looks_like_image_url, looks_like_url, normalize_line_endings,
-  parse_paste_blocks, paste_merges_inline, pasted_formula_source, retag_mislabeled_fences,
-  single_line_paste_inline, unwrap_nested_fences,
+  html_nodes_to_markdown, looks_like_image_url, looks_like_url, materialize_pasted_code_languages,
+  normalize_line_endings, parse_paste_blocks, paste_merges_inline, pasted_formula_source,
+  retag_mislabeled_fences, single_line_paste_inline, unwrap_nested_fences,
 };
 use crate::selection::{DocPosition, DocSelection, NormalizedSelection};
 use crate::session::{DispatchCtx, EditorSession};
@@ -734,6 +734,23 @@ impl EditorSession {
       sel.clone()
     };
     self.splice_range(&effective_sel, raw, &[], false, false, ctx);
+    if idx < self.blocks.len() && self.blocks[idx].kind == "code_block" {
+      let current = self.blocks[idx]
+        .data
+        .get("language")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+      if current.is_empty() || current.eq_ignore_ascii_case("auto") {
+        let detected = mica_md::highlight::detect_code_language(&self.blocks[idx].text);
+        if !detected.is_empty() && detected != "plaintext" {
+          self.blocks[idx]
+            .data_map_mut()
+            .insert("language".to_string(), Value::String(detected));
+          ctx.ops.push(Self::update_text_data_op(&self.blocks[idx]));
+        }
+      }
+    }
   }
 
   fn paste_markdown_or_plain(
@@ -857,7 +874,8 @@ impl EditorSession {
 
     // Multi-line or block-level paste via `mica_md::parse_body`.
     if rich || markdown.contains('\n') {
-      let specs = parse_paste_blocks(&markdown);
+      let mut specs = parse_paste_blocks(&markdown);
+      materialize_pasted_code_languages(&mut specs);
       if !specs.is_empty() {
         self.insert_blocks_replacing_selection(&specs, ctx);
       }

@@ -1090,7 +1090,11 @@ mod tests {
     );
     assert_eq!(
       resolve_code_block_language_display("", ""),
-      ("plaintext".to_string(), "auto".to_string())
+      ("plaintext".to_string(), "plain".to_string())
+    );
+    assert_eq!(
+      resolve_code_block_language_display("plain", bash_cmd),
+      ("plain".to_string(), "plain".to_string())
     );
     assert_eq!(
       resolve_code_block_language_display("python", bash_cmd),

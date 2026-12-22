@@ -482,7 +482,12 @@ fn detect(c: &str) -> &'static str {
   // Shell, tiers B/C: weaker syntax, checked LAST so real Python/Ruby/Perl/JS
   // (`#` comments, `$` sigils, template literals, backticks) win first. A
   // strong signal stands alone; weak ones need two together.
-  let strong_shell = has(r"\|\s*(?:grep|awk|sed|xargs|head|tail|sort|uniq|wc|cut|tr|tee|less)\b")
+  let strong_shell = has(r"\|\s*(?:sudo\s+)?(?:ba|z|k)?sh\b")
+    || has(r"\|\s*(?:grep|awk|sed|xargs|head|tail|sort|uniq|wc|cut|tr|tee|less)\b")
+    || has_line(r"^\s*(?:sudo\s+)?(?:ba|z|k)?sh\s+-[a-z]*c\s")
+    || has_line(
+      r"^\s*(?:sudo\s+)?(?:docker\s+(?:pull|push|run|exec|build|ps|images|logs|stop|rm|rmi|compose|network|volume|inspect)\b|kubectl\s+(?:get|apply|delete|describe|logs|exec|port-forward|config|rollout|scale|top|cordon|drain)\b|systemctl\s+(?:start|stop|restart|reload|status|enable|disable|daemon-reload|is-active)\b|apt(?:-get)?\s+(?:update|upgrade|install|remove|purge|autoremove)\b|yum\s+(?:install|update|remove)\b|dnf\s+(?:install|update|remove)\b|git\s+(?:clone|pull|push|fetch|checkout|switch|commit|merge|rebase|status|diff|log|add|branch|tag|stash|init)\b|helm\s+(?:install|upgrade|uninstall|repo|list|template)\b|pip3?\s+(?:install|uninstall|freeze|list)\b|npm\s+(?:install|i|run|ci|test|build)\b|cargo\s+(?:build|test|run|check|clippy|fmt|add|install)\b|sudo\s+(?:usermod|dpkg|rpm|chmod|chown|mkdir|rm|cp|mv|ln|mount|umount|ip|iptables|ufw|sysctl|journalctl|service|crontab|visudo|tee)\b)",
+    )
     || has(r"2>&1")
     || has(r">\s*/dev/null")
     || has(r"&>")
@@ -569,5 +574,37 @@ mod tests {
         role: Role::Keyword
       }
     );
+  }
+
+  #[test]
+  fn detects_common_shell_commands_without_false_positiving_on_prose() {
+    assert_eq!(
+      detect_code_language(
+        "curl -fsSL https://get.docker.com | sh\nsudo usermod -aG docker $USER\nnewgrp docker"
+      ),
+      "bash"
+    );
+    assert_eq!(
+      detect_code_language(r#"bash -c "$(curl -sL https://get.containerlab.dev)""#),
+      "bash"
+    );
+    assert_eq!(
+      detect_code_language("docker pull quay.io/frrouting/frr:latest"),
+      "bash"
+    );
+    assert_eq!(
+      detect_code_language("kubectl get pods -n kube-system"),
+      "bash"
+    );
+    // Plain prose mentioning tool names or short ambiguous phrases stay plaintext.
+    assert_eq!(
+      detect_code_language("docker is a container runtime"),
+      "plaintext"
+    );
+    assert_eq!(
+      detect_code_language("git helps teams collaborate"),
+      "plaintext"
+    );
+    assert_eq!(detect_code_language("containerlab version"), "plaintext");
   }
 }

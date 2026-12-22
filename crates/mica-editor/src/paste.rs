@@ -306,6 +306,40 @@ pub fn parse_paste_blocks(markdown: &str) -> Vec<BlockSpec> {
     .collect()
 }
 
+/// For pasted `code_block` specs carrying no explicit language (or legacy
+/// `"auto"`), run `mica_md::highlight::detect_code_language` immediately at
+/// paste time and materialize concrete detected languages into `data.language`.
+/// Unrecognized blocks stay untagged so Markdown stays clean and the UI falls
+/// back to plain text (`纯文本`).
+pub fn materialize_pasted_code_languages(specs: &mut [BlockSpec]) {
+  for spec in specs.iter_mut() {
+    if spec.kind != "code_block" {
+      continue;
+    }
+    let current = spec
+      .data
+      .get("language")
+      .and_then(Value::as_str)
+      .map(str::trim)
+      .unwrap_or("");
+    if !current.is_empty() && !current.eq_ignore_ascii_case("auto") {
+      continue;
+    }
+    let detected = mica_md::highlight::detect_code_language(&spec.text);
+    if !detected.is_empty() && detected != "plaintext" {
+      if let Some(map) = spec.data.as_object_mut() {
+        map.insert("language".to_string(), Value::String(detected));
+      } else {
+        spec.data = serde_json::json!({ "language": detected });
+      }
+    } else if current.eq_ignore_ascii_case("auto")
+      && let Some(map) = spec.data.as_object_mut()
+    {
+      map.remove("language");
+    }
+  }
+}
+
 /// Language label to emit on a code block leaving Mica (clipboard / interchange).
 /// Mirrors `controller.dart::_copyLanguage`.
 pub fn copy_language(block: &EditorBlock) -> String {
@@ -666,4 +700,82 @@ pub fn document_md_blocks(blocks: &[EditorBlock]) -> Vec<mica_md::Block> {
 /// Helper: check UTF-16 length of a string slice when calculating paste merges.
 pub fn text_u16_len(s: &str) -> u32 {
   utf16_len(s)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{DocSelection, EditorCommand, EditorSession, PasteInput};
+  use serde_json::json;
+
+  #[test]
+  fn materialize_pasted_code_languages_assigns_concrete_and_keeps_explicit_pin() {
+    let mut specs = vec![
+      BlockSpec::new(
+        "code_block",
+        "curl -fsSL https://get.docker.com | sh",
+        json!({}),
+      ),
+      BlockSpec::new("code_block", "just plain notes", json!({})),
+      BlockSpec::new(
+        "code_block",
+        "just plain notes",
+        json!({ "language": "auto" }),
+      ),
+      BlockSpec::new(
+        "code_block",
+        "curl -fsSL https://get.docker.com | sh",
+        json!({ "language": "plain" }),
+      ),
+      BlockSpec::new(
+        "code_block",
+        "containerlab version",
+        json!({ "language": "shell" }),
+      ),
+    ];
+    materialize_pasted_code_languages(&mut specs);
+    assert_eq!(specs[0].data["language"], json!("bash"));
+    assert_eq!(specs[1].data.get("language"), None);
+    assert_eq!(specs[2].data.get("language"), None);
+    assert_eq!(specs[3].data["language"], json!("plain"));
+    assert_eq!(specs[4].data["language"], json!("shell"));
+  }
+
+  #[test]
+  fn paste_into_untagged_code_block_materializes_detected_language_but_respects_plain_pin() {
+    let mut session = EditorSession::from_markdown("```\n\n```");
+    session.dispatch(EditorCommand::SetSelection {
+      selection: Some(DocSelection::caret(0, 0)),
+    });
+    session.dispatch(EditorCommand::Paste {
+      input: PasteInput::Plain {
+        text: "docker pull quay.io/frrouting/frr:latest".into(),
+      },
+    });
+    assert_eq!(
+      session.blocks()[0]
+        .data_map()
+        .get("language")
+        .and_then(Value::as_str),
+      Some("bash")
+    );
+
+    // Explicitly pinned `plain` code block must NOT be overwritten on paste.
+    let mut pinned = EditorSession::from_markdown("```plain\n\n```");
+    pinned.dispatch(EditorCommand::SetSelection {
+      selection: Some(DocSelection::caret(0, 0)),
+    });
+    pinned.dispatch(EditorCommand::Paste {
+      input: PasteInput::Plain {
+        text: "docker pull quay.io/frrouting/frr:latest".into(),
+      },
+    });
+    assert_eq!(
+      pinned.blocks()[0]
+        .data_map()
+        .get("language")
+        .and_then(Value::as_str),
+      Some("plain")
+    );
+  }
 }

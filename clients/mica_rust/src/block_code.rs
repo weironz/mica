@@ -41,9 +41,9 @@ struct CodeLanguageOption {
 
 const CODE_LANGUAGES: &[CodeLanguageOption] = &[
   CodeLanguageOption {
-    id: "auto",
-    label: "自动识别",
-    aliases: &["detect"],
+    id: "plain",
+    label: "纯文本",
+    aliases: &["plaintext", "text", "txt"],
   },
   CodeLanguageOption {
     id: "bash",
@@ -235,11 +235,6 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     label: "YAML",
     aliases: &["yml"],
   },
-  CodeLanguageOption {
-    id: "plain",
-    label: "纯文本",
-    aliases: &["plaintext", "text", "txt"],
-  },
 ];
 
 fn code_language_matches_query(opt: &CodeLanguageOption, query_lower: &str) -> bool {
@@ -258,6 +253,9 @@ fn code_language_is_selected(opt: &CodeLanguageOption, current: &str) -> bool {
 
 fn code_language_badge_label(raw_badge: &str) -> &str {
   let norm = raw_badge.trim().to_ascii_lowercase();
+  if norm.is_empty() || norm == "auto" {
+    return "纯文本";
+  }
   CODE_LANGUAGES
     .iter()
     .find(|opt| opt.id == norm || opt.aliases.contains(&norm.as_str()))
@@ -266,11 +264,12 @@ fn code_language_badge_label(raw_badge: &str) -> &str {
 }
 
 /// Resolves `(highlight_lang, toolbar_badge_label)` for a code block:
-/// - Explicit user choice (non-empty and not `"auto"`) is preserved verbatim.
-/// - Empty / `"auto"` runs `mica_md::highlight::detect_code_language` on a bounded
-///   prefix of `source`: whenever a concrete language (other than `"plaintext"`) is
-///   detected, both syntax highlighting and the badge show that detected language
-///   instead of `"auto"`.
+/// - Explicit user choice (non-empty and not legacy `"auto"`) is preserved verbatim.
+/// - Empty / legacy `"auto"` runs `mica_md::highlight::detect_code_language` on a bounded
+///   prefix of `source` silently in the background: whenever a concrete language (other
+///   than `"plaintext"`) is detected, both syntax highlighting and the badge show that
+///   detected language; otherwise fall back to `"plain"` (`纯文本`) so `"auto"` /
+///   `"自动识别"` never leaks into the toolbar or language picker.
 pub fn resolve_code_block_language_display(raw_lang: &str, source: &str) -> (String, String) {
   let trimmed = raw_lang.trim();
   if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
@@ -289,7 +288,7 @@ pub fn resolve_code_block_language_display(raw_lang: &str, source: &str) -> (Str
   if !detected.is_empty() && detected != "plaintext" {
     (detected.clone(), detected)
   } else {
-    ("plaintext".to_string(), "auto".to_string())
+    ("plaintext".to_string(), "plain".to_string())
   }
 }
 
@@ -1417,12 +1416,11 @@ pub(crate) fn render_code_block_view(
                         .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
                         .on_press(move || {
                           lang_open.set(false);
-                          let val = if lang_id == "auto" {
-                            Value::Null
-                          } else {
-                            Value::String(lang_id.to_string())
-                          };
-                          br_item.update_block_data_attr_at(live_index(at), "language", val);
+                          br_item.update_block_data_attr_at(
+                            live_index(at),
+                            "language",
+                            Value::String(lang_id.to_string()),
+                          );
                         })
                         .child(
                           text(opt.label)
@@ -1905,8 +1903,15 @@ mod tests {
     assert_eq!(code_language_badge_label("sh"), "Shell");
     assert_eq!(code_language_badge_label("bash"), "Bash");
     assert_eq!(code_language_badge_label("plain"), "纯文本");
-    assert_eq!(code_language_badge_label("auto"), "自动识别");
+    assert_eq!(code_language_badge_label("auto"), "纯文本");
+    assert_eq!(code_language_badge_label(""), "纯文本");
     assert_eq!(code_language_badge_label("customlang"), "customlang");
+    assert!(
+      !CODE_LANGUAGES
+        .iter()
+        .any(|o| o.id == "auto" || o.label == "自动识别"),
+      "auto-detect is a background capability and must not appear in the language picker"
+    );
 
     let shell = CODE_LANGUAGES.iter().find(|o| o.id == "shell").unwrap();
     assert!(code_language_is_selected(shell, "sh"));

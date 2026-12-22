@@ -889,11 +889,29 @@ fn regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons() {
   app.press("id:new-page-btn").unwrap();
   app.wait_for("新页面").unwrap();
 
-  // 1. Auto language detection in code block: inserting a code block starts as `自动识别 ▾`,
-  //    and typing/pasting a shell pipeline immediately switches the badge to `Bash ▾`.
+  // 1. Background auto language detection in code block: inserting an empty code
+  //    block falls back to `纯文本 ▾` (never showing `自动识别`), the language picker
+  //    omits `自动识别`, and typing/pasting a shell pipeline immediately switches
+  //    the badge to `Bash ▾`.
   app.press("id:ed-code-block").unwrap();
   app.wait_for("id:code-block-editor").unwrap();
-  app.wait_for("自动识别 ▾").unwrap();
+  app.wait_for("纯文本 ▾").unwrap();
+  assert!(
+    !app.shows("自动识别 ▾"),
+    "unrecognized/empty code block must fall back to '纯文本 ▾' instead of '自动识别 ▾'"
+  );
+  app.press("id:code-lang-btn").unwrap();
+  app.wait_for("id:code-lang-picker").unwrap();
+  assert!(
+    !app.shows("自动识别"),
+    "language dropdown must not expose '自动识别' as a selectable option"
+  );
+  app.press("id:code-lang-btn").unwrap();
+  app
+    .wait_for_gone("id:code-lang-picker", std::time::Duration::from_millis(800))
+    .unwrap();
+  app.press("id:code-block-editor").unwrap();
+  app.settle();
   let cmd = "ping -D 8.8.8.8 | tee -a /tmp/out.log";
   app.type_text("id:mica-editor-ime-sink", cmd).unwrap();
   app.wait_for("Bash ▾").unwrap();
@@ -901,6 +919,40 @@ fn regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons() {
     !app.shows("自动识别 ▾"),
     "recognized code language must display detected language instead of '自动识别'"
   );
+
+  // 1b. Pasting rich HTML with `<pre lang="shell">` preserves `Shell ▾`, and pasting
+  //     an untagged shell fence immediately materializes `Bash ▾` on paste.
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  let mut html_paste = nsh_core::PasteEvent::default();
+  html_paste.html =
+    r#"<pre class="md-fences" lang="shell"><span>containerlab version</span></pre>"#.into();
+  html_paste.text = "```shell\ncontainerlab version\n```".into();
+  app.paste("id:mica-editor-ime-sink", &html_paste).unwrap();
+  app.wait_for("containerlab version").unwrap();
+  app.press("id:code-block-editor").unwrap();
+  app.wait_for("Shell ▾").unwrap();
+
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  let mut untagged_paste = nsh_core::PasteEvent::default();
+  untagged_paste.text = "```\ncurl -fsSL https://get.docker.com | sh\n```".into();
+  app
+    .paste("id:mica-editor-ime-sink", &untagged_paste)
+    .unwrap();
+  app
+    .wait_for("curl -fsSL https://get.docker.com | sh")
+    .unwrap();
+  app.press("id:code-block-editor").unwrap();
+  app.wait_for("Bash ▾").unwrap();
+
+  // Re-open fresh empty code block for Step 2 (rapid Backspace test below).
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.press("id:ed-code-block").unwrap();
+  app.wait_for("id:code-block-editor").unwrap();
+  app.type_text("id:mica-editor-ime-sink", cmd).unwrap();
+  app.wait_for("Bash ▾").unwrap();
 
   // 2. Rapid Backspace inside the stably-mounted code block deletes characters smoothly
   //    without dropping focus or stalling.
