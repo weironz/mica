@@ -108,6 +108,7 @@ async function bundleTestModules() {
       mdEngine: path.join(rootDir, 'src', 'shared', 'md-engine.ts'),
       micaApi: path.join(rootDir, 'src', 'shared', 'mica-api.ts'),
       pipeline: path.join(rootDir, 'src', 'background', 'clip-pipeline.ts'),
+      storage: path.join(rootDir, 'src', 'shared', 'storage.ts'),
     },
     outdir: testOut,
     bundle: true,

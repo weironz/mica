@@ -8,7 +8,7 @@ import {
   sendRuntimeMessage,
 } from '../shared/browser.js';
 import { composeClippedMarkdown, ensureMdEngine } from '../shared/md-engine.js';
-import { loadSettings, saveSettings } from '../shared/storage.js';
+import { loadSettings, updateSettings } from '../shared/storage.js';
 import type {
   ClipMode,
   ErrorResponse,
@@ -696,7 +696,7 @@ async function init(): Promise<void> {
   });
 
   serverSelect.addEventListener('change', async () => {
-    settings = await saveSettings({ ...settings, activeServerId: serverSelect.value });
+    settings = await updateSettings((s) => ({ ...s, activeServerId: serverSelect.value }));
     const srv = getActiveServer();
     if (srv) {
       tagsInput.value = srv.defaultTags.join(', ');

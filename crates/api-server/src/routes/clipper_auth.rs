@@ -63,6 +63,7 @@ async fn authorize_page() -> Response {
     .ok {{ background:#edf7f0; border:1px solid #b6dfc2; color:#1c6b36; padding:10px 12px; border-radius:8px; font-size:13px; margin-bottom:12px; }}
     .err {{ background:#fef0f0; border:1px solid #f3bcbc; color:#a52424; padding:10px 12px; border-radius:8px; font-size:13px; margin-bottom:12px; }}
     .token-box {{ font-family:Consolas,monospace; font-size:12px; word-break:break-all; background:#f3f2ee; padding:8px 10px; border-radius:6px; margin-top:8px; }}
+    .note {{ margin-top:4px; color:var(--muted); }}
     .hidden {{ display:none !important; }}
   </style>
 </head>
@@ -84,7 +85,7 @@ async fn authorize_page() -> Response {
     <section id="view-confirm" class="hidden">
       <div class="box">
         <div><strong>账号：</strong><span id="user-email">-</span></div>
-        <div style="margin-top:4px;color:#6c6860;">授权后将签发一个仅用于网页剪藏的个人 API 令牌（可随时在「设置 → 账户 → API 令牌」吊销）。</div>
+        <div class="note">授权后将签发一个仅用于网页剪藏的个人 API 令牌（可随时在「设置 → 账户 → API 令牌」吊销）。</div>
       </div>
       <label for="token-name">令牌名称</label>
       <input id="token-name" type="text" maxlength="64" />
@@ -133,6 +134,25 @@ async fn authorize_page() -> Response {
         errEl.textContent = '';
       }}
 
+      const getMe = () => fetch('/api/auth/me', {{ credentials: 'include' }});
+
+      // The refresh cookie is single-use and shared with every open Mica tab, so
+      // take the web app's own lock and leave its timestamp: two tabs spending
+      // the same cookie reads as token theft and signs the user out everywhere.
+      async function refreshSession() {{
+        const current = await getMe();
+        if (current.status !== 401) return current;
+        const refreshed = await fetch('/api/auth/refresh', {{
+          method: 'POST',
+          credentials: 'include',
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: '{{}}',
+        }});
+        if (!refreshed.ok) return current;
+        try {{ localStorage.setItem('mica_auth_refreshed_at', String(Date.now())); }} catch {{}}
+        return getMe();
+      }}
+
       let currentEmail = '';
 
       async function checkSession() {{
@@ -141,10 +161,11 @@ async fn authorize_page() -> Response {
         viewConfirm.classList.add('hidden');
         subtitle.textContent = '正在检查当前浏览器的 Mica 登录状态…';
 
-        let res = await fetch('/api/auth/me', {{ credentials: 'include' }});
+        let res = await getMe();
         if (res.status === 401) {{
-          await fetch('/api/auth/refresh', {{ method: 'POST', credentials: 'include' }}).catch(() => null);
-          res = await fetch('/api/auth/me', {{ credentials: 'include' }});
+          res = navigator.locks
+            ? await navigator.locks.request('mica_auth_refresh:' + window.location.origin, refreshSession)
+            : await refreshSession();
         }}
         if (!res.ok) {{
           subtitle.textContent = '请先登录你的 Mica 账号以完成一键授权。';
@@ -277,5 +298,7 @@ mod tests {
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("/api/auth/tokens"));
     assert!(html.contains("mica-clipper-auth-result"));
+    // The nonce CSP drops inline style attributes.
+    assert!(!html.contains("style=\""));
   }
 }

@@ -7,7 +7,7 @@ import { normalizeBaseUrl } from '../shared/mica-api.js';
 import {
   deleteServerProfile,
   loadSettings,
-  saveSettings,
+  updateSettings,
   upsertServerProfile,
 } from '../shared/storage.js';
 import type {
@@ -95,7 +95,7 @@ function renderServers(): void {
       btnUse.className = 'btn btn-secondary btn-sm';
       btnUse.textContent = '设为默认';
       btnUse.onclick = async () => {
-        settings = await saveSettings({ ...settings, activeServerId: srv.id });
+        settings = await updateSettings((s) => ({ ...s, activeServerId: srv.id }));
         renderServers();
       };
       actions.appendChild(btnUse);
@@ -320,10 +320,8 @@ optBrowserFallback.addEventListener('change', async () => {
       return;
     }
   }
-  settings = await saveSettings({
-    ...settings,
-    allowBrowserImageFallback: optBrowserFallback.checked,
-  });
+  const allowBrowserImageFallback = optBrowserFallback.checked;
+  settings = await updateSettings((s) => ({ ...s, allowBrowserImageFallback }));
 });
 
 async function init(): Promise<void> {
