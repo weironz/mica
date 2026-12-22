@@ -2149,7 +2149,44 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
         move || {
           let br_c2 = br_c.clone();
           let br_s2 = br_s.clone();
+          let br_sa = br_s.clone();
           let bid_n2 = bid_n.clone();
+          let bid_sa = bid_n.clone();
+          // Progressive `Mod+A` inside a focused table cell:
+          // 1st press selects all text inside the cell; 2nd press (when already
+          // fully selected or cell is empty) expands to the entire table (and a
+          // 3rd press in `editor_view.rs` promotes to the full document).
+          on_key_with(
+            "mod+a",
+            KeyOptions {
+              when: When::Always,
+              for_focus: true,
+              ..KeyOptions::default()
+            },
+            move |_| {
+              let text_len = utf16_len(&live_text.get_untracked());
+              let (vs, ve) = visual_sel.get_untracked();
+              let (lo, hi) = (vs.min(ve), vs.max(ve));
+              if text_len > 0 && (lo > 0 || hi < text_len) {
+                desired_sel.set((0, text_len));
+                visual_sel.set((0, text_len));
+                sel_push_rev.update(|v| *v = v.wrapping_add(1));
+                cell_input_ref.set_selection(0, text_len);
+              } else {
+                let (rows, cols) = br_sa
+                  .block_at(live_index(at))
+                  .map(|blk| {
+                    let m = TableModel::from_block_data(&blk.data);
+                    (m.row_count(), m.columns())
+                  })
+                  .unwrap_or((row_count, live_col_pxs.get_untracked().len()));
+                let max_r = rows.saturating_sub(1);
+                let max_c = cols.saturating_sub(1);
+                focused_cell.set(None);
+                table_selection.set(Some((bid_sa.clone(), (0, 0), (max_r, max_c))));
+              }
+            },
+          );
           let init_val = live_text.get_untracked();
           let mount_synced = Rc::new(Cell::new(false));
           let mount_synced_sel = mount_synced.clone();

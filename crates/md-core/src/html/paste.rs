@@ -175,6 +175,9 @@ struct Converter {
   /// columns, because the quote-side parser has no list stack and 4+ leading
   /// columns inside a quote become an indented CODE block.
   in_quote: bool,
+  /// Inside a `<td>` / `<th>`: `<br>` is preserved as `<br>` (GFM pipe table
+  /// line break) instead of collapsing into a space.
+  in_table_cell: bool,
   /// Word/WPS flat-list run state, see [`Converter::mso_list_item`].
   mso_indents: Option<Vec<String>>,
   mso_ordered: Vec<bool>,
@@ -1159,10 +1162,13 @@ impl Converter {
       if cells.is_empty() {
         continue;
       }
+      let prev_cell = self.in_table_cell;
+      self.in_table_cell = true;
       let texts: Vec<String> = cells
         .iter()
-        .map(|c| self.inline(c).replace('|', r"\|").replace('\n', " "))
+        .map(|c| self.inline(c).replace('|', r"\|").replace('\n', "<br>"))
         .collect();
+      self.in_table_cell = prev_cell;
       writeln(out, &format!("| {} |", texts.join(" | ")));
       if !header_written {
         let sep: Vec<&str> = cells.iter().map(|_| "---").collect();
@@ -1249,7 +1255,7 @@ impl Converter {
       return;
     }
     match tag {
-      "br" => sb.push(' '),
+      "br" => sb.push_str(if self.in_table_cell { "<br>" } else { " " }),
       "a" => {
         let href = clean_href(child.attr("href"));
         let mut inner = String::new();

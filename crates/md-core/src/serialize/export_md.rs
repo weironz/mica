@@ -454,14 +454,146 @@ pub(crate) fn append_markdown_block_content(
   }
 }
 
+fn is_html_br_tag(raw: &str) -> bool {
+  let bytes = raw.as_bytes();
+  if bytes.len() < 4 || bytes[0] != b'<' || bytes[bytes.len() - 1] != b'>' {
+    return false;
+  }
+  let inner = raw[1..raw.len() - 1].trim();
+  if inner.len() < 2 || !inner[..2].eq_ignore_ascii_case("br") {
+    return false;
+  }
+  let rest = inner[2..].trim();
+  rest.is_empty() || rest == "/"
+}
+
+/// Replace inline HTML `<br>` / `<br/>` / `<br />` marks inside a table cell
+/// with literal `'\n'` line breaks while shifting all surrounding UTF-16 mark
+/// offsets accurately. Code spans like `` `<br>` `` carry `type = "code"`, not
+/// `"html"`, so they stay untouched.
+fn normalize_table_cell_br_marks(text: String, data: Value) -> (String, Value, bool) {
+  let Some(raw_marks) = data.get("marks").and_then(Value::as_array) else {
+    return (text, data, false);
+  };
+  let units: Vec<u16> = text.encode_utf16().collect();
+  let mut br_spans: Vec<(usize, usize)> = Vec::new();
+  for m in raw_marks {
+    if m.get("type").and_then(Value::as_str) != Some("html") {
+      continue;
+    }
+    let Some(s) = m.get("start").and_then(Value::as_u64).map(|v| v as usize) else {
+      continue;
+    };
+    let Some(e) = m.get("end").and_then(Value::as_u64).map(|v| v as usize) else {
+      continue;
+    };
+    if s < e && e <= units.len() {
+      let slice = String::from_utf16_lossy(&units[s..e]);
+      if is_html_br_tag(&slice) {
+        br_spans.push((s, e));
+      }
+    }
+  }
+  if br_spans.is_empty() {
+    return (text, data, false);
+  }
+  br_spans.sort_unstable();
+  // Deduplicate any overlapping `<br>` spans defensively.
+  let mut spans: Vec<(usize, usize)> = Vec::with_capacity(br_spans.len());
+  for (s, e) in br_spans {
+    if spans.last().is_none_or(|&(_, prev_e)| s >= prev_e) {
+      spans.push((s, e));
+    }
+  }
+
+  let mut out_units: Vec<u16> = Vec::with_capacity(units.len());
+  let mut cursor = 0usize;
+  for &(s, e) in &spans {
+    out_units.extend_from_slice(&units[cursor..s]);
+    out_units.push(b'\n' as u16);
+    cursor = e;
+  }
+  out_units.extend_from_slice(&units[cursor..]);
+  let new_text = String::from_utf16_lossy(&out_units);
+
+  let remap = |pos: usize| -> usize {
+    let mut delta = 0usize;
+    for &(s, e) in &spans {
+      if pos >= e {
+        delta += (e - s) - 1;
+      } else if pos > s {
+        return s - delta;
+      } else {
+        break;
+      }
+    }
+    pos - delta
+  };
+
+  let mut new_marks: Vec<Value> = Vec::with_capacity(raw_marks.len());
+  for m in raw_marks {
+    let is_html = m.get("type").and_then(Value::as_str) == Some("html");
+    let s = m.get("start").and_then(Value::as_u64).map(|v| v as usize);
+    let e = m.get("end").and_then(Value::as_u64).map(|v| v as usize);
+    if is_html
+      && let (Some(s), Some(e)) = (s, e)
+      && spans.contains(&(s, e))
+    {
+      continue;
+    }
+    let mut cloned = m.clone();
+    if let (Some(obj), Some(s), Some(e)) = (cloned.as_object_mut(), s, e) {
+      let ns = remap(s);
+      let ne = remap(e);
+      if ne > ns {
+        obj.insert("start".into(), json!(ns));
+        obj.insert("end".into(), json!(ne));
+        new_marks.push(cloned);
+      }
+    }
+  }
+
+  let mut new_data = serde_json::Map::new();
+  if !new_marks.is_empty() {
+    new_data.insert("marks".into(), Value::Array(new_marks));
+  }
+  (
+    new_text,
+    if new_data.is_empty() {
+      Value::Null
+    } else {
+      Value::Object(new_data)
+    },
+    true,
+  )
+}
+
 /// Encode a table cell from its raw inline-Markdown source into the unified
 /// stored form: a cell with inline marks becomes `{"text","marks"}` (matching
 /// paragraphs); a mark-free cell stays the plain source string (keeps simple
-/// tables and the conformance golds byte-identical).
+/// tables and the conformance golds byte-identical). Inline HTML `<br>` tags
+/// are normalized to literal `'\n'` line breaks so GFM multi-line cells render
+/// cleanly and round-trip with `table_cell_markdown`.
 pub(crate) fn encode_table_cell(raw: &str, defs: &RefDefs) -> Value {
   let (text, data) = apply_inline_marks(raw.to_string(), Value::Null, defs);
+  let (text, data, br_replaced) = normalize_table_cell_br_marks(text, data);
   match data.get("marks").and_then(Value::as_array) {
     Some(marks) if !marks.is_empty() => json!({ "text": text, "marks": marks }),
+    _ if br_replaced => {
+      // Keep plain string form only if re-decoding is exact (e.g. avoids
+      // `apply_inline_marks` collapsing spaces before `\n` into `\\\n`).
+      let candidate = Value::String(text.clone());
+      let (re_text, re_data) = decode_table_cell(&candidate);
+      let re_has_marks = re_data
+        .get("marks")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty());
+      if re_text == text && !re_has_marks {
+        candidate
+      } else {
+        json!({ "text": text, "marks": [] })
+      }
+    }
     _ => Value::String(raw.to_string()),
   }
 }
@@ -470,10 +602,15 @@ pub(crate) fn encode_table_cell(raw: &str, defs: &RefDefs) -> Value {
 /// either a JSON string — legacy / mark-free raw inline-Markdown source, parsed
 /// on read so old documents keep rendering their `**bold**` — or the unified
 /// `{"text","marks"}` object. `null`/other → empty (a missing cell must never
-/// leak the literal word "null").
+/// leak the literal word "null"). Stored HTML `<br>` marks are also normalized
+/// to `'\n'` so previously saved documents immediately display line breaks.
 pub(crate) fn decode_table_cell(cell: &Value) -> (String, Value) {
   match cell {
-    Value::String(s) => apply_inline_marks(s.clone(), Value::Null, &RefDefs::new()),
+    Value::String(s) => {
+      let (text, data) = apply_inline_marks(s.clone(), Value::Null, &RefDefs::new());
+      let (text, data, _) = normalize_table_cell_br_marks(text, data);
+      (text, data)
+    }
     Value::Object(map) => {
       let text = map
         .get("text")
@@ -486,14 +623,15 @@ pub(crate) fn decode_table_cell(cell: &Value) -> (String, Value) {
       {
         data.insert("marks".into(), marks.clone());
       }
-      (text, Value::Object(data))
+      let (text, data, _) = normalize_table_cell_br_marks(text, Value::Object(data));
+      (text, data)
     }
     _ => (String::new(), Value::Null),
   }
 }
 
 /// Render a decoded cell's `(text, marks)` back to inline Markdown, then apply
-/// GFM cell escaping: literal `|` → `\|`, and a soft line break (which a
+/// GFM cell escaping: literal `|` → `\|`, and a soft/hard line break (which a
 /// single-line pipe row can't hold) → `<br>`.
 pub(crate) fn table_cell_markdown(cell: &Value) -> String {
   let (text, data) = decode_table_cell(cell);
@@ -505,6 +643,7 @@ pub(crate) fn table_cell_markdown(cell: &Value) -> String {
     children: Vec::new(),
   });
   md.replace('|', "\\|")
+    .replace("\\\n", "<br>")
     .replace('\n', "<br>")
     .trim()
     .to_string()

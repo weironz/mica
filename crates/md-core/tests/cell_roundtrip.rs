@@ -205,3 +205,144 @@ fn blocks_are_the_public_migration_type() {
   let block = Block::new("b", "paragraph").with_text("x");
   assert_eq!(block.kind, "paragraph");
 }
+
+#[test]
+fn table_cell_br_tags_decode_to_newlines_and_round_trip_without_affecting_code_spans() {
+  // 1. GFM pipe table with `<br>`, `<br/>`, bold/code marks, and inline code `` `<br>` ``.
+  let md = "| 项目 | 内容 |\n| --- | --- |\n| 合格标准 | ① **驱动**：`eth0` <br>② **双归**：0 偏差 <br/>③ 保留 `<br>` 代码 |\n";
+  let blocks = mica_md::parse_body(md, mica_md::ParseMode::Document);
+  let table = &blocks[0];
+  assert_eq!(table.kind, "table");
+  let rows = table.data["rows"].as_array().expect("rows");
+  let cell = decode_cell(&rows[1][1]);
+  assert!(
+    cell.text.contains('\n'),
+    "expected <br> tags to decode into newlines, got: {:?}",
+    cell.text
+  );
+  assert_eq!(
+    cell.text,
+    "① 驱动：eth0 \n② 双归：0 偏差 \n③ 保留 <br> 代码"
+  );
+  // Marks around `<br>` shifted accurately; `` `<br>` `` stayed a code mark.
+  let units: Vec<u16> = cell.text.encode_utf16().collect();
+  let slices: Vec<(String, String)> = cell
+    .marks
+    .iter()
+    .map(|m| {
+      (
+        m.kind.clone(),
+        String::from_utf16_lossy(&units[m.start..m.end]),
+      )
+    })
+    .collect();
+  assert!(
+    slices.contains(&("bold".into(), "驱动".into())),
+    "bold mark before <br> broken: {slices:?}"
+  );
+  assert!(
+    slices.contains(&("code".into(), "eth0".into())),
+    "code mark before <br> broken: {slices:?}"
+  );
+  assert!(
+    slices.contains(&("bold".into(), "双归".into())),
+    "bold mark after <br> shifted wrong: {slices:?}"
+  );
+  assert!(
+    slices.contains(&("code".into(), "<br>".into())),
+    "inline code `<br>` must stay literal code: {slices:?}"
+  );
+  assert!(
+    !slices.iter().any(|(k, _)| k == "html"),
+    "converted <br> html marks must be stripped: {slices:?}"
+  );
+
+  // 2. Round-trip back to GFM Markdown -> `<br>` for line breaks, `` `<br>` `` preserved.
+  let exported = mica_md::serialize_body(&blocks, &mica_md::SerializeOptions::default());
+  assert!(
+    exported.contains("<br>② **双归**"),
+    "expected newline to export back as <br>: {exported}"
+  );
+  assert!(
+    exported.contains("`<br>`"),
+    "expected inline code `<br>` to survive export: {exported}"
+  );
+
+  // 3. HTML export & Clipboard HTML render line breaks as `<br />` / `<br>`.
+  let export_html = mica_md::render_html_body(
+    &blocks,
+    &mica_md::HtmlOptions {
+      profile: mica_md::HtmlProfile::Export,
+      ..Default::default()
+    },
+  );
+  assert!(
+    export_html.contains("<br />② <strong>双归</strong>"),
+    "expected <br /> in Export HTML table cell: {export_html}"
+  );
+  let clip_html = mica_md::render_html_body(
+    &blocks,
+    &mica_md::HtmlOptions {
+      profile: mica_md::HtmlProfile::Clipboard,
+      ..Default::default()
+    },
+  );
+  assert!(
+    clip_html.contains("<br>② <strong>双归</strong>"),
+    "expected <br> in Clipboard HTML table cell: {clip_html}"
+  );
+
+  // 4. Legacy stored JSON object that already persisted `<br>` with an `html` mark
+  //    decodes cleanly to `'\n'` on read without needing DB migration.
+  let legacy_obj = serde_json::json!({
+    "text": "第一行<br>第二行",
+    "marks": [
+      { "start": 0, "end": 3, "type": "bold" },
+      { "start": 3, "end": 7, "type": "html" },
+      { "start": 7, "end": 10, "type": "bold" }
+    ]
+  });
+  let legacy_decoded = decode_cell(&legacy_obj);
+  assert_eq!(legacy_decoded.text, "第一行\n第二行");
+  assert_eq!(legacy_decoded.marks.len(), 2);
+  assert_eq!(
+    (legacy_decoded.marks[0].start, legacy_decoded.marks[0].end),
+    (0, 3)
+  );
+  assert_eq!(
+    (legacy_decoded.marks[1].start, legacy_decoded.marks[1].end),
+    (4, 7)
+  );
+
+  // 5. Pasting HTML table containing `<td>a<br>b</td>` preserves `<br>` in Markdown.
+  let html_tbl = mica_md::HtmlNode::Element {
+    e: "body".into(),
+    a: Default::default(),
+    c: vec![mica_md::HtmlNode::Element {
+      e: "table".into(),
+      a: Default::default(),
+      c: vec![mica_md::HtmlNode::Element {
+        e: "tr".into(),
+        a: Default::default(),
+        c: vec![mica_md::HtmlNode::Element {
+          e: "td".into(),
+          a: Default::default(),
+          c: vec![
+            mica_md::HtmlNode::Text { t: "行一".into() },
+            mica_md::HtmlNode::Element {
+              e: "br".into(),
+              a: Default::default(),
+              c: vec![],
+            },
+            mica_md::HtmlNode::Text { t: "行二".into() },
+          ],
+        }],
+      }],
+    }],
+  };
+  let pasted_md = mica_md::html_to_markdown(&html_tbl);
+  assert!(
+    pasted_md.contains("行一<br>行二"),
+    "expected HTML <td><br> to preserve <br>: {pasted_md}"
+  );
+}

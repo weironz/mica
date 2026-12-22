@@ -629,3 +629,102 @@ fn regression_vertical_scroll_over_table_divider_never_triggers_column_resize() 
     "intentional horizontal drag on divider must resize column: {col0_before}->{col0_after_resize}"
   );
 }
+
+#[test]
+fn regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_document() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:sidebar-root-drop-zone").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:page-title-input").unwrap();
+  app
+    .type_text("id:page-title-input", "表格换行与全选回归")
+    .unwrap();
+  app.press_key("enter").unwrap();
+  app.settle();
+
+  let md = concat!(
+    "表前正文段落\n\n",
+    "| 项目 | 内容 |\n",
+    "| --- | --- |\n",
+    "| 合格标准 | ① **驱动**：`eth0` <br>② **双归**：0 偏差 <br/>③ **速率**：`200G` |\n\n",
+    "表后正文段落"
+  );
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = md.to_owned();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:table-cell-1-1-1").unwrap();
+  app.settle();
+
+  // 1. `<br>` and `<br/>` must render as real multi-line breaks, never literal `<br>`.
+  let texts = app.screen().texts();
+  assert!(
+    !texts.iter().any(|t| t.contains("<br")),
+    "table cell must not render literal <br> tags: {texts:?}"
+  );
+  assert!(
+    texts
+      .iter()
+      .any(|t| t.contains("① 驱动：eth0") && t.contains('\n') && t.contains("② 双归：0 偏差")),
+    "table cell must contain real newline breaks between lines: {texts:?}"
+  );
+
+  // 2. Click inside cell (1, 1) and press Ctrl+A progressively:
+  //    1st Ctrl+A -> selects all text inside the cell (cell input stays mounted);
+  //    2nd Ctrl+A -> promotes to whole-table selection (cell input unmounts);
+  //    3rd Ctrl+A -> promotes to full document selection (Delete/Backspace wipes all blocks).
+  app.press("id:table-cell-1-1-1").unwrap();
+  app.wait_for("id:table-cell-input-1-1-1").unwrap();
+  app.settle();
+
+  // 1st Ctrl+A: select all text inside the cell (cell stays focused).
+  app.press_key("ctrl+a").unwrap();
+  app.settle();
+  assert!(
+    app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some("table-cell-input-1-1-1")),
+    "1st Ctrl+A inside a non-empty cell must stay in cell to select cell text"
+  );
+
+  // 2nd Ctrl+A: promote from full-cell text selection to whole-table selection.
+  app.press_key("ctrl+a").unwrap();
+  app.settle();
+  assert!(
+    !app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some("table-cell-input-1-1-1")),
+    "2nd Ctrl+A must exit single cell and promote to whole-table selection"
+  );
+  assert!(
+    app.screen().texts().contains(&"表前正文段落"),
+    "2nd Ctrl+A should only select table, not wipe document"
+  );
+
+  // 3rd Ctrl+A: promote from whole-table selection to full document selection.
+  app.press_key("ctrl+a").unwrap();
+  app.settle();
+  app.press_key("backspace").unwrap();
+  app.settle();
+  let after_texts = app.screen().texts();
+  assert!(
+    !after_texts.contains(&"表前正文段落") && !after_texts.contains(&"表后正文段落"),
+    "3rd Ctrl+A must select the entire document (including prose before & after table), remaining texts: {after_texts:?}"
+  );
+  assert!(
+    !app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some("node-view-table")),
+    "deleting full-document selection after 3x Ctrl+A must also remove the table"
+  );
+}

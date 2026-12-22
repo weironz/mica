@@ -290,7 +290,10 @@ fn table(block: &Block, out: &mut String) {
         let block = Block::new("", "paragraph")
           .with_text(decoded.text)
           .with_data(serde_json::json!({"marks": decoded.marks}));
-        out.push_str(&format!("<{tag}>{}</{tag}>", inline(&block)));
+        out.push_str(&format!(
+          "<{tag}>{}</{tag}>",
+          inline(&block).replace('\n', "<br>")
+        ));
       }
       out.push_str("</tr>");
     }

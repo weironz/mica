@@ -421,6 +421,51 @@ pub fn editor_view(
           },
         );
       }
+      {
+        // Progressive `Mod+A` when rectangular table selection is active:
+        // partial sub-region -> expand to whole table; already whole table ->
+        // exit table selection and select the entire document body.
+        let b_sa = b_tbl.clone();
+        on_key_with(
+          "mod+a",
+          KeyOptions {
+            when: When::Always,
+            ..KeyOptions::default()
+          },
+          move |_| {
+            let Some((bid, a, f)) = table_selection.get_untracked() else {
+              return;
+            };
+            let dims = b_sa
+              .index_of_block_id(&bid)
+              .and_then(|idx| b_sa.block_at(idx))
+              .map(|blk| {
+                let m = mica_editor::TableModel::from_block_data(&blk.data);
+                let rows = m.row_count();
+                let cols = m.columns();
+                let (r0, r1) = (a.0.min(f.0), a.0.max(f.0));
+                let (c0, c1) = (a.1.min(f.1), a.1.max(f.1));
+                (
+                  rows,
+                  cols,
+                  r0 == 0 && c0 == 0 && r1 + 1 >= rows && c1 + 1 >= cols,
+                )
+              });
+            if let Some((rows, cols, is_whole)) = dims
+              && rows > 0
+              && cols > 0
+              && !is_whole
+            {
+              table_selection.set(Some((bid, (0, 0), (rows - 1, cols - 1))));
+              return;
+            }
+            focused_table_cell.set(None);
+            table_selection.set(None);
+            b_sa.select_all();
+            b_sa.request_focus();
+          },
+        );
+      }
     });
   }
 

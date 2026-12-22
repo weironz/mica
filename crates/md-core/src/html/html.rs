@@ -694,6 +694,8 @@ pub(crate) fn append_html_block(
           data,
           children: Vec::new(),
         })
+        .replace("<br />\n", "<br />")
+        .replace('\n', "<br />")
       };
       out.push_str("<table>\n<thead>\n<tr>\n");
       if let Some(head) = rows.first().and_then(Value::as_array) {

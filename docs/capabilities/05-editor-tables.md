@@ -18,7 +18,7 @@
   - 若用户在 `model.widths` 中保存了自定义列宽比例，优先尊重用户调整值。
 - **`CAP-05-02` 自适应页宽与超宽横向滚动**：常规列数表格（`table_width == 1.0` 且 `col_count * 100px <= avail`）默认自适应贴合页面宽度并隐藏横向滚动条；当列数过多导致最小可读总宽超出页面宽度，或用户向右拖拽最右侧边缘/把中间列拖超相邻列最小宽（`table_width > 1.0`，最高 `4.0` 倍页宽）时，实时开启独立横向滚动并在表格底部展示高辨识度的圆角轨道与比例自适应滑块滚动条，向左拖回页宽内后自动隐藏。
   - 手指上下滑动经过列分隔线时优先让外层页面垂直滚动，绝不误触列宽拖拽或锁死滚动；仅当水平位移明显超过阈值（`PanActivation::horizontal` + Web `touch-action: pan-y`）时才进入列宽拖拽预览，松手后保存并可在同一张表上连续再次拖动。提交列宽会重建表格视图，松手回调须先结束本次拖动，再提交文档。
-- **`CAP-05-03` 单元格所见即所得无跳变编辑**：展示态与点击聚焦编辑态共享同一套自动换行富文本渲染（含加粗、斜体、行内代码、删除线、链接、表头加粗与灰底色），仅叠加闪烁光标、浅蓝选区高亮与透明光标锚定 IME 代理；点击多行或表头单元格绝不塌陷为单行、绝不截断、绝不出现白底框或丢粗体，编辑文本时自动偏移保留已有行内 marks。
+- **`CAP-05-03` 单元格所见即所得无跳变编辑与 `<br>` 多行换行**：展示态与点击聚焦编辑态共享同一套自动换行富文本渲染（含加粗、斜体、行内代码、删除线、链接、表头加粗与灰底色），仅叠加闪烁光标、浅蓝选区高亮与透明光标锚定 IME 代理；点击多行或表头单元格绝不塌陷为单行、绝不截断、绝不出现白底框或丢粗体，编辑文本时自动偏移保留已有行内 marks。GFM 表格中的 `<br>` / `<br/>` / `<br />` 行内 HTML 换行标签（行内代码 `` `<br>` `` 除外）在 `md-core` 编解码层统一归一为真实 `\n` 多行渲染并精确偏移周边 marks，导出 Markdown 时往返为 `<br>`、导出/粘贴 HTML 时保留 `<br />` / `<br>`，存量文档加载即生效。
   - 手机轻点单元格定位光标并进入编辑。双击同一处，拉丁字母连续词整词选中，连续中文按正文规则选取 1–2 个字；可见高亮与原生输入框中可编辑的选区一致。从正在编辑的单元格向上慢滑可滚动页面并收起单元格输入。
 
 ### 单元格编辑与多格选择
@@ -26,7 +26,7 @@
   - 在任意单元格按下鼠标左键并向上、下、左、右任意方向拖动跨越到其他单元格时，自动退出单格输入态并实时高亮矩形选区 `[r0..=r1, c0..=c1]`（覆盖 `selection_bg` 背景）。
   - 当继续向上拖出表格顶部或向下拖出表格底部进入相邻块（含标题页头与页尾）时，自动清空表内多格态并无缝升级为跨块文档选区（锚定在表格块并继续向周围标题/正文/代码块扩选），绝不卡死在表格边界。
   - 单纯点击（不跨格拖动）则进入该单元格的实时编辑态；支持从已聚焦的单元格直接拖出跨格多选。
-- **`CAP-05-05` 多单元格批量操作**：选中矩形多格区域后，支持 `Mod+C`（通过 `TableModel::copy_area` 输出 TSV + HTML + Markdown，可直接粘贴进 Excel/飞书或 Mica 其他表格）、`Mod+X`（复制并清空选中格）、`Delete`/`Backspace`（批量清空选中格内容）、`Esc`（取消多格选区）。
+- **`CAP-05-05` 多单元格批量操作与三段式 `Mod+A` 渐进全选**：选中矩形多格区域后，支持 `Mod+C`（通过 `TableModel::copy_area` 输出 TSV + HTML + Markdown，可直接粘贴进 Excel/飞书或 Mica 其他表格）、`Mod+X`（复制并清空选中格）、`Delete`/`Backspace`（批量清空选中格内容）、`Esc`（取消多格选区）；在表格内连续按 `Mod+A` 遵循三段渐进升级：**第 1 次**选中当前单元格内全部文字（空单元格直接跳至整表）→ **第 2 次**（或局部多格选区时）扩选整张表格 → **第 3 次**退出表内态并将选区升级为全文内容（交还正文焦点，可直接 `Mod+C`/`Delete`）。
 - **`CAP-05-06` 单元格键盘导航与实时编辑**：
   - 编辑单个单元格时输入实时同步到 CRDT，不触发整表卸载重建丢焦。
   - 支持 `Enter` / `Tab` / `Shift+Tab` 在单元格间顺序切换，末行末格按 `Tab` 自动追加新行并聚焦首列；到达边界可顺滑退出到上下相邻正文块。
@@ -55,9 +55,9 @@
 | --- | --- | --- | --- | --- |
 | `CAP-05-01` 内容自适应列宽 | P0 | 全端 | ✅ | `table_view::tests::adaptive_table_column_widths_give_long_content_more_space` |
 | `CAP-05-02` 自适应页宽与超宽横向滚动 | P0 | 全端 | ✅ | `table_view::tests::wide_five_column_table_fits_page_width_by_default_and_overflows_only_after_drag` + `app_flows::regression_table_default_fits_page_live_column_drag_and_right_edge_resize` + `app_flows::regression_wide_many_column_table_auto_overflows_with_bottom_scrollbar` |
-| `CAP-05-03` 单元格所见即所得无跳变编辑与 marks 保留 | P0 | 全端 | ✅ | `table_view::tests::splice_cell_marks_preserves_and_shifts_bold_marks_across_edits` + `app_flows::regression_table_wysiwyg_chrome_handles_expand_bars_and_hscroll` |
+| `CAP-05-03` 单元格所见即所得无跳变编辑、`<br>` 换行与 marks 保留 | P0 | 全端 | ✅ | `mica-md::table_cell_br_tags_decode_to_newlines_and_round_trip_without_affecting_code_spans` + `table_view::tests::splice_cell_marks_preserves_and_shifts_bold_marks_across_edits` + `app_flows::regression_table_wysiwyg_chrome_handles_expand_bars_and_hscroll` + `app_flows::regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_document` |
 | `CAP-05-04` 自由上下左右拖选多单元格 | P0 | 桌面/Web | ✅ | `table_view.rs::render_table_cell` |
-| `CAP-05-05` 多格复制/剪切/清空 | P0 | 桌面/Web | ✅ | `mica-editor::table_model_crud_alignment_navigation_and_area_copy` + `editor_view.rs` |
+| `CAP-05-05` 多格复制/剪切/清空与三段式 `Mod+A` | P0 | 桌面/Web | ✅ | `mica-editor::table_model_crud_alignment_navigation_and_area_copy` + `editor_view.rs` + `app_flows::regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_document` |
 | `CAP-05-06` 单元格编辑与 Tab/Enter 导航 | P0 | 全端 | ✅ | `mica-editor::table_ops_through_editor_session_and_undo` + `app_flows::regression_capability_gaps_closed` |
 | `CAP-05-07` 全高实时列宽/右缘拖拽与左上锚点/右下扩展条 | P1 | 全端 | ✅ | `table_view::tests::compute_live_column_drag_handles_inner_dividers_overflow_and_right_edge` + `mica-editor::table_layout_supports_overflow_width_and_atomic_undo` + `app_flows::regression_table_default_fits_page_live_column_drag_and_right_edge_resize` |
 
@@ -74,3 +74,4 @@
 - **2026-12-02** 移动 Web 的单元格沿用正文触摸连击计数。窄屏浏览器回归分别检查英文词和中文词的可见高亮、原生输入焦点和 UTF-16 选区。
 - **2026-12-07**（#205，`CAP-05-02`）列数过多或窄屏下按最小可读列宽（`100px/列`）自动触发超宽横向滚动，同时抬高中间列分隔线拖拽最小列宽下限并在表格底部提供带清晰浅/深色轨道与圆角比例滑块的横向滚动条；新增 10 列表格无头回归测试 `regression_wide_many_column_table_auto_overflows_with_bottom_scrollbar`。
 - **2026-12-10**（#207，`CAP-05-02` / `07`）表格全高列分隔线拖拽由按下即独占（`TouchClaim::on_start()`）改为水平激活门控（`TouchClaim::on_pan(PanActivation::horizontal(10px, 6px))`，Web 端自动附带 `touch-action: pan-y`），并记录按下初始 `page.x` 消除激活死区偏移；上下滑动遇到表格中线时原生优先垂直滚屏不再误触调宽，水平拖动仍实时跟手。新增移动端无头回归测试 `regression_vertical_scroll_over_table_divider_never_triggers_column_resize` 及浏览器测试覆盖。
+- **2026-12-22（表格 `<br>` 多行换行解码与表格内三段式 `Mod+A` 渐进全选，`CAP-05-03` / `05`）**：① 在 `crates/md-core/src/serialize/export_md.rs` 的 `encode_table_cell` 与 `decode_table_cell` 中将行内 HTML `<br>` / `<br/>` / `<br />` 标记统一归一为 `\n` 并精确偏移 UTF-16 marks（保留行内代码 `` `<br>` `` 原文），同步补齐 HTML 导出/剪贴板 `<br />` / `<br>` 渲染与 HTML 表格粘贴保留 `<br>`，使存量与新建表格均正确多行展示且无损往返；② 在 `table_view.rs` 与 `editor_view.rs` 补齐表格内三段式 `Mod+A`（单元格内全选 → 整表全选 → 退出表格选中全文并交还正文焦点）；新增 `mica-md::table_cell_br_tags_decode_to_newlines_and_round_trip_without_affecting_code_spans` 与 `app_flows::regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_document` 回归测试。
