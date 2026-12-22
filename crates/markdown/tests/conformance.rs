@@ -1,8 +1,6 @@
 //! Shared-fixture conformance tests. The gold `.blocks.json` files are the
-//! single source of truth for the markdown grammar: this test pins the Rust
-//! engine to them, and the Dart mirror's
-//! `test/markdown_conformance_test.dart` pins the client to the SAME files —
-//! any grammar drift between the two implementations fails one of the sides.
+//! single source of truth for the markdown grammar, and this test pins the
+//! engine to them.
 //!
 //! Regenerate golds after an intentional grammar change:
 //! `GEN_GOLD=1 cargo test -p mica-markdown --test conformance`
@@ -56,12 +54,8 @@ fn parse_to_gold(markdown: &str) -> Value {
 
 /// The EXPORT direction's gold: `export_markdown(import_markdown(md))`.
 ///
-/// The import gold below pins Dart's parser against Rust's. Nothing pinned the
-/// two SERIALIZERS against each other — Rust's `fixtures_round_trip` exercises
-/// only Rust's own exporter, and Dart's conformance test only ever called
-/// `markdownToBlocks`. So the whole export path (`inlineToMarkdown`,
-/// `escapeBlockLeader`, `escapeInline`) had ZERO cross-engine coverage, and
-/// both drifts that reached users came through exactly there:
+/// The import gold below pins the parser. The export path needs its own: two
+/// bugs that reached users came through exactly there:
 ///
 ///   * `escapeBlockLeader` — a body line `===` exported unescaped, then
 ///     re-imported as a setext heading that ate the previous paragraph.
@@ -69,8 +63,7 @@ fn parse_to_gold(markdown: &str) -> Value {
 ///     `` [`useState`](url) `` exported as `` `useState` ``, URL gone.
 ///
 /// Adding more `.md` fixtures could never have caught either: the corpus was
-/// not the gap, the harness shape was. Dart reads this same file back through
-/// `EditorController.selectionText()`.
+/// not the gap, the harness shape was.
 #[test]
 fn fixtures_export_match_gold() {
   let dir = fixture_dir();

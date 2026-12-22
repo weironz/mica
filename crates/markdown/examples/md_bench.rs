@@ -1,7 +1,7 @@
 //! Rust-side performance baseline for the Markdown engine (S0 T0.3).
 //!
 //! Times `import_markdown`, `export_markdown` and `export_html` over the same
-//! three input sizes the Dart baseline uses: an 87-character single paragraph,
+//! three input sizes of the original baseline: an 87-character single paragraph,
 //! ~10k characters and ~100k characters built from the conformance fixtures.
 //! Deliberately uses `std::time::Instant` and no benchmark harness: the numbers
 //! are a coarse regression gate for the refactor, not a statistic.

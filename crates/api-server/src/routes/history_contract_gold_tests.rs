@@ -1,7 +1,7 @@
 //! Gold-file contract tests (#85) for the version-history DTOs. The mcp
 //! server's `mica_list_versions` reads `versions` from `contracts/history.json`
 //! and its `mica_create_version` reads `version/id` from
-//! `contracts/version.json`; the Flutter history panel decodes the same rows.
+//! `contracts/version.json`.
 
 use chrono::TimeZone;
 use chrono::Utc;

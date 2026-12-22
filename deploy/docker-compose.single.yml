@@ -221,7 +221,7 @@ services:
         condition: service_started
 
   # Self-contained: the image is nginx plus deploy/nginx.conf plus the built
-  # Flutter bundle (see deploy/Dockerfile.web). It serves the app AND proxies
+  # web bundle (see deploy/Dockerfile.web). It serves the app AND proxies
   # /api and /ws to api:8080 — which is why this stack needs no Traefik and no
   # mounted config. Nothing here reads the repo, so the compose file is the only
   # file you need on the server.

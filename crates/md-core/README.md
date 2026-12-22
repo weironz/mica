@@ -96,13 +96,8 @@ browser editors and this engine agree without conversion. Rust callers slicing
 
 - **wasm / npm**: `packages/mica-md-js` wraps the same engine
   (`crates/md-wasm`), `--target web` and `--target nodejs` builds.
-- **FFI**: no binding ships here; Mica's desktop app bridges it through
-  flutter_rust_bridge. The wire format (`mica_md::wire`) is JSON-in/JSON-out
-  and shared by wasm and FFI, so any language can bind the same surface.
-- **Dart / Flutter**: intentionally not published (see the monorepo's
-  single-source project docs) — Mica's `lib/markdown/markdown_codec.dart`
-  facade is the in-repo consumer and the future starting point if a package
-  is ever wanted.
+- **FFI**: no binding ships here. The wire format (`mica_md::wire`) is
+  JSON-in/JSON-out, so any language can bind the same surface.
 
 ## MSRV, License
 

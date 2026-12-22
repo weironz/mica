@@ -1075,7 +1075,7 @@ pub(super) fn markdown_update_ops(
       // parsed children leaves it behind on `tmp_root` — where it used to be
       // thrown away. Exporting a page with properties and replace_all-ing it
       // straight back therefore lost them, silently: a round-trip the dialect
-      // is supposed to hold (CLAUDE.md §4). Carry it onto the real root.
+      // is supposed to hold (AGENTS.md). Carry it onto the real root.
       //
       // Only when the incoming markdown HAS front matter: a body-only
       // replace_all must not wipe properties the caller never mentioned.

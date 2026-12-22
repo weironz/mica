@@ -1,5 +1,4 @@
 //! Image alt marks stay inside the image; equal-range marks must not become outer links.
-//! Mirrored by clients/mica_flutter/test/image_alt_export_test.dart.
 use mica_md::compat::{export_markdown, import_markdown};
 
 #[test]

@@ -3,7 +3,7 @@
 //! gather their own views + document payloads + image bytes, then call
 //! [`build_markdown_tree_zip`] to produce an identically-STRUCTURED archive
 //! (same paths / manifest / relative refs), so the export→import round-trip
-//! stays ONE invariant across worlds (CLAUDE.md #4). (The two worlds hold
+//! stays ONE invariant across worlds (AGENTS.md). (The two worlds hold
 //! different data, so "identical layout", not literally identical bytes — one
 //! rare tiebreak, the `assets/` filename when two docs reference the same blob
 //! under different names, can differ; it's cosmetic and round-trip-neutral.)
@@ -506,7 +506,7 @@ impl<'a> TreeExport<'a> {
     // page takes the fallback — that is the plan, not an unfinished edge.
     //
     // Import strips this again when the manifest says `generator: mica`, which
-    // is what keeps export→import stable (CLAUDE.md #4). The two must move
+    // is what keeps export→import stable (AGENTS.md). The two must move
     // together; changing one alone silently doubles the title per round trip.
     let title = document_title(&payload).unwrap_or(node.name.as_str());
     let md = with_page_title(&body, title).into_bytes();

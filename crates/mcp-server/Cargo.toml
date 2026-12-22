@@ -8,7 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-# The authority on where a math run starts and ends (CLAUDE.md #2). The write
+# The authority on where a math run starts and ends. The write
 # guard must judge formulas by the same rules the parser does, not its own.
 mica-markdown = { path = "../markdown" }
 reqwest = { workspace = true, features = ["json"] }

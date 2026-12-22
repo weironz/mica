@@ -1,6 +1,6 @@
 //! Gold-file contract tests (#85) for the workspace DTOs. The golds live in
-//! `/contracts` and are decoded by the cli (`Workspace`) and Flutter
-//! (`Workspace.fromJson`) test suites. Field renames fail all sides at once.
+//! `/contracts` and are decoded by the cli (`Workspace`) test suite. A field rename
+//! fails both sides at once.
 
 use chrono::TimeZone;
 use chrono::Utc;

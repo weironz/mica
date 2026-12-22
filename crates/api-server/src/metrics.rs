@@ -4,7 +4,7 @@
 //!
 //! The exposition format is a stable, line-oriented text format, and a registry
 //! is counters in a map. That is a few hundred lines with no dependency, and
-//! CLAUDE.md's "use a mature package for glue" caveat is about glue that would
+//! AGENTS.md's allowance for mature crates is about glue that would
 //! otherwise mean re-implementing several platform-native layers (window
 //! management, trays). There is no such multiplier here, so in-house-first
 //! applies plainly.

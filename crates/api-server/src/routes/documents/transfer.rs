@@ -406,7 +406,7 @@ pub struct DanglingLink {
 #[derive(Debug, Serialize)]
 pub struct TransferResponse {
   /// The first root's new id. Kept for the single-view route, whose callers
-  /// (Dart client, CLI, MCP) read exactly this field.
+  /// (installed clients, CLI, MCP) read exactly this field.
   new_root_view_id: Option<Uuid>,
   /// Every root's new id, in the order the roots were given. Empty on a dry run.
   new_root_view_ids: Vec<Uuid>,
@@ -1871,9 +1871,8 @@ mod tests {
 
   // ── Gold-file contract tests (#85) ─────────────────────────────────────────
   //
-  // `contracts/transfer.json` / `contracts/clone.json` are decoded by the
-  // Flutter test suite (TransferReport / CloneReport); the mcp suite asserts
-  // the fields its tools forward. The ids and counts are part of the contract.
+  // The mcp suite asserts the fields its tools forward from
+  // `contracts/transfer.json` / `contracts/clone.json`. The ids and counts are part of the contract.
 
   fn ws(id: u64) -> Uuid {
     Uuid::parse_str(&format!("{id:032x}")).unwrap()

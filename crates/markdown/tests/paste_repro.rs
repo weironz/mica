@@ -3,7 +3,7 @@
 //! Written while chasing a desktop panic (poisoned mutex → blank page) that a
 //! user hit after pasting ChatGPT output into a page. It did NOT reproduce the
 //! panic — the engine handles this content fine — so the root cause lies on the
-//! rich-paste path (HTML→Markdown in Dart, then per-block FFI writes), not here.
+//! rich-paste path of the client of that time, not here.
 //!
 //! The fixture stays because the shape is worth pinning and nothing else pinned
 //! it: nested fences (a ```markdown block whose body is markdown), CJK prose
@@ -23,7 +23,7 @@ fn import_the_pasted_chatgpt_output() {
 fn round_trip_the_pasted_chatgpt_output() {
   let payload = mica_md::compat::import_markdown(PASTE, "root");
   let out = mica_md::compat::export_markdown(&payload).expect("export");
-  // Re-import the export: the round-trip invariant (CLAUDE.md principle #4).
+  // Re-import the export: the round-trip invariant (AGENTS.md).
   let again = mica_md::compat::import_markdown(&out, "root");
   assert_eq!(
     payload.blocks.len(),

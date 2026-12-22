@@ -51,7 +51,7 @@ find_previous_windows_release() {
     printf '%s\n' "$CANARY_UPGRADE_FROM"
     return 0
   fi
-  local tags cand cand_ver cand_assets
+  local tags cand_ver cand_assets
   tags=$(gh release list --repo "$GH_REPO" --exclude-drafts --exclude-pre-releases --limit 30 --json tagName --jq '.[].tagName' \
     | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
     | sed 's/^v//' \

@@ -5,8 +5,8 @@
 //! `Serialize` type and again as the CLI's `Deserialize` copy with string
 //! timestamps and a subset of the fields. The gold files under `contracts/`
 //! caught drift, but only after the fact; now the server and the CLI share one
-//! definition, and the gold files guard the remaining client that cannot share
-//! it (Dart, whose models carry client-only behaviour).
+//! definition, and the gold files guard readers that take the JSON as is (the
+//! MCP server) and already installed clients.
 //!
 //! Rules for what lives here:
 //! - Only types that cross the wire in BOTH directions of the codebase: the

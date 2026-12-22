@@ -142,17 +142,16 @@ def exercise(session):
             **doc, "mode": "append", "markdown": "must not land", "expected_seq": stale,
         }, error=True)
         assert "must not land" not in read()
-        partial = session.call("mica_apply_edits", {
+        before = read()
+        failed = session.call("mica_apply_edits", {
             **doc, "edits": [
-                {"mode": "append", "markdown": "batch landed"},
+                {"mode": "append", "markdown": "must roll back"},
                 {"mode": "delete", "anchor": "block_missing"},
                 {"mode": "append", "markdown": "must not run"},
             ],
         }, error=True)
-        assert partial["applied"] == 1 and partial["failed_index"] == 1, partial
-        assert partial["edits"][0]["block_ids"] and partial["seq"], partial
-        text = read()
-        assert "batch landed" in text and "must not run" not in text, text
+        assert "block_missing" in str(failed), failed
+        assert read() == before, "a failed batch must leave the page untouched"
         full = session.call("mica_apply_edits", {
             **doc, "edits": [
                 {"mode": "append", "markdown": "batch first"},
@@ -165,7 +164,7 @@ def exercise(session):
             "cases": ["filtered-env config", "tool schema", "ordered export", "labeled outline",
                       "inline/list/table matching", "Markdown and literal replacement",
                       "literal code", "stable block ids", "atomic unique", "stale seq",
-                      "partial batch and inserted ids", "complete batch"],
+                      "failed batch rolls back", "complete batch"],
         }))
     finally:
         session.call("mica_delete_workspace", {

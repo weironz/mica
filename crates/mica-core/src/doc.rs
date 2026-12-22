@@ -58,7 +58,7 @@ pub struct MicaDoc {
 }
 
 impl MicaDoc {
-  /// Create the backing yrs doc. UTF-16 offsets (to match Dart string indices);
+  /// Create the backing yrs doc. UTF-16 offsets (the editor's unit);
   /// a fixed `client_id` (the persisted on-device identity) keeps CRDT
   /// authorship stable across restarts — never random per launch (§6).
   fn new_doc_with(client_id: Option<u64>) -> Doc {
@@ -582,8 +582,8 @@ pub struct CommentAnchor {
 }
 
 /// An anchor resolved against the document as it is NOW: UTF-16 offsets the
-/// editor highlights directly (the doc runs `OffsetKind::Utf16`, so these are the
-/// same indices Dart strings use).
+/// editor highlights directly (the doc runs `OffsetKind::Utf16`, the editor's
+/// own unit).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentRange {
   pub start_block: String,

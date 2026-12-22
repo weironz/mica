@@ -73,7 +73,7 @@ Mica 把「blob 落目标 → 建目标树 → 删源」做成原子 + blob 先�
 
 ## 里程碑
 
-- **M1 服务端核心**:`crates/api-server/src/routes/transfer.rs` —— handler + blob 复制 + payload 重写
+- **M1 服务端核心**:`crates/api-server/src/routes/documents/transfer.rs` —— handler + blob 复制 + payload 重写
   (file_id/链接)+ 事务建目标树 + 软删源;路由
   `POST /api/workspaces/{src}/views/{view_id}/transfer` body `{dest_workspace_id, parent_view_id?,
   remove_source, dry_run}`;返回报告。Rust 测:复制保结构+blob+file_id 引用(round-trip)、移动软删源、

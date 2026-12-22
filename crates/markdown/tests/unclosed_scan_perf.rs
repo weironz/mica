@@ -3,8 +3,7 @@
 //! Every shape below has an UNCLOSED (or never-matching) construct repeated n
 //! times: the scan for each opener ran to the end of the text, so total work
 //! was O(n²) on input of size O(n). `import_markdown` runs on user-supplied
-//! markdown (import + MCP), and the client `marks.dart` mirror has the same
-//! shapes, so each costs real availability. Same family as
+//! markdown (import + MCP), so each costs real availability. Same family as
 //! `nested_bracket_perf.rs`; thresholds are deliberately loose (seconds
 //! against a ~0ms actual) so they catch a return to quadratic without flaking
 //! on a loaded CI box.

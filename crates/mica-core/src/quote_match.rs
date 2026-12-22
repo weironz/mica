@@ -46,8 +46,8 @@ const BOUNDARY: usize = usize::MAX;
 struct Span {
   /// Index into `block_ids`, or [`BOUNDARY`].
   block: usize,
-  /// UTF-16 offsets of this character within its block — the units the editor,
-  /// the anchors and Dart strings all use.
+  /// UTF-16 offsets of this character within its block — the units the editor
+  /// and the anchors use.
   start: u32,
   end: u32,
 }

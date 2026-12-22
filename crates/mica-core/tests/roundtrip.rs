@@ -82,9 +82,9 @@ fn link_mark_keeps_href_and_title() {
 }
 
 #[test]
-fn utf16_offsets_align_with_dart_indices() {
+fn utf16_offsets_count_surrogate_pairs() {
   // Chinese chars are 1 UTF-16 unit each; an emoji is a surrogate pair (2).
-  // Marks use Dart UTF-16 string indices, so the Doc's Utf16 offset kind must
+  // Marks use UTF-16 indices, so the Doc's Utf16 offset kind must
   // keep "a😀b" → bold over "😀" = [1,3].
   let a = para("a", "a😀b").with_data(json!({
       "marks": [ {"start": 1, "end": 3, "type": "bold"} ]

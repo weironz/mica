@@ -43,8 +43,6 @@ pub(crate) fn code_span_close(chars: &[char], start: usize) -> Option<usize> {
 /// Public so callers outside the parser can ask "is this offset inside a
 /// formula?" without restating the Pandoc rules and drifting from them (the MCP
 /// write guard needs it to tell a corrupted `\times` from an ordinary tab).
-/// Mirrors Dart `mathRunSpans` in `lib/editor/marks.dart` — CLAUDE.md #2 keeps
-/// the two sides in step, with this one authoritative.
 pub fn math_run_spans(src: &str) -> Vec<(usize, usize)> {
   let chars: Vec<char> = src.chars().collect();
   let mut out = Vec::new();
@@ -324,7 +322,7 @@ pub(crate) fn valid_autolink_domain(domain: &str) -> bool {
 
 /// Parse inline Markdown (`**b**`, `*i*`/`_i_`, `` `c` ``, `~~s~~`, `[t](url)`)
 /// in [text] into clean text plus marks merged into [data] under `"marks"`.
-/// Offsets are UTF-16 code-unit indices to match the Flutter client.
+/// Offsets are UTF-16 code-unit indices, the editor's unit.
 pub(crate) fn apply_inline_marks(text: String, data: Value, defs: &RefDefs) -> (String, Value) {
   let parsed = parse_inline_with(&text, defs);
   if parsed.marks.is_empty() {
@@ -974,7 +972,7 @@ pub(crate) fn label_has_link_cached(label: &str, defs: &RefDefs, cache: &mut Lin
     .any(|m| m.kind == "link")
 }
 
-/// Mirror of the Flutter `parseInline`: returns clean text (no markers) and the
+/// Returns clean text (no markers) and the
 /// marks over it, with offsets in UTF-16 code units.
 pub(crate) fn parse_inline_with(src: &str, defs: &RefDefs) -> ParsedInline {
   let mut cache = LinkCache::new();
@@ -1472,7 +1470,7 @@ pub(crate) fn parse_inline_memo(
         // Exactly the shape of CommonMark's intraword `_` rule, and for the
         // same reason: a delimiter with word characters on BOTH sides is
         // almost always literal. `~struck~` (spaces around it) still works and
-        // `~~` is untouched. Mirrored in Dart `_parseInlineMemo`.
+        // `~~` is untouched.
         let intraword = |at: usize, run: usize| {
           at > 0
             && is_word_char(chars[at - 1])
@@ -1519,8 +1517,7 @@ pub(crate) fn parse_inline_memo(
       // A run that does not open (3+, or no closer) is literal AS A WHOLE.
       // Falling through emitted ONE tilde and re-scanned the rest as a shorter
       // run, so `~~~a~~` struck `a` (GFM keeps it all literal) and `~~a~`
-      // struck too — and the Dart mirror, which already wrote the whole run,
-      // disagreed with this engine.
+      // struck too.
       for _ in 0..n {
         out.push('~');
       }
@@ -1695,7 +1692,7 @@ pub(crate) fn is_md_punct(c: char) -> bool {
 
 /// A CJK character (BMP): ideographs, kana, hangul, bopomofo, AND CJK
 /// punctuation (`。、！？「」…`). Used to make emphasis CJK-friendly — see
-/// [`flanking`]. Kept byte-identical to the Dart `_isCjk` (marks.dart).
+/// [`flanking`].
 pub(crate) fn is_cjk(c: char) -> bool {
   matches!(c,
     '\u{1100}'..='\u{11FF}'   // Hangul Jamo
@@ -1736,8 +1733,7 @@ pub(crate) fn is_word_char(c: char) -> bool {
 /// "punctuation" into NON-CJK punctuation (strict rule kept) and CJK
 /// punctuation/characters, which instead RELAX flanking the way whitespace does
 /// in Latin (a CJK char is a word boundary). ASCII inputs are unaffected
-/// (`is_cjk` is false), so the CommonMark scoreboard stays 641/641. Mirrored in
-/// the Dart `_flanking` (marks.dart).
+/// (`is_cjk` is false), so the CommonMark scoreboard stays 641/641.
 pub(crate) fn flanking(c: char, prev: Option<char>, next: Option<char>) -> (bool, bool) {
   let prev_ws = prev.is_none_or(char::is_whitespace);
   let next_ws = next.is_none_or(char::is_whitespace);
@@ -1956,7 +1952,7 @@ pub(crate) fn marks_from_block(block: &Block) -> Vec<InlineMark> {
   let Some(raw) = block.data.get("marks").and_then(Value::as_array) else {
     return Vec::new();
   };
-  // Mark offsets index into UTF-16 code units (the Flutter client's string
+  // Mark offsets index into UTF-16 code units (the editor's string
   // model); convert against this text's UTF-16 view when slicing.
   let units: Vec<u16> = block.text.encode_utf16().collect();
   let len = units.len();

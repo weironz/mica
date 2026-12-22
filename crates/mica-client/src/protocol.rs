@@ -3,9 +3,7 @@
 //! Keeps URL construction and payload shapes single-source across Rust clients
 //! (desktop, Web WASM, and future pure-Rust shell) without pulling an HTTP runtime.
 
-use mica_api_types::{
-  AuthResponse, BatchOutcome, View, ViewListResponse, Workspace, WorkspaceListResponse,
-};
+use mica_api_types::{AuthResponse, View, ViewListResponse, Workspace, WorkspaceListResponse};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -96,10 +94,6 @@ pub fn decode_workspaces(json: &str) -> Result<Vec<Workspace>, serde_json::Error
 
 pub fn decode_views(json: &str) -> Result<Vec<View>, serde_json::Error> {
   serde_json::from_str::<ViewListResponse>(json).map(|r| r.views)
-}
-
-pub fn decode_batch_outcome(json: &str) -> Result<BatchOutcome, serde_json::Error> {
-  serde_json::from_str(json)
 }
 
 #[cfg(test)]

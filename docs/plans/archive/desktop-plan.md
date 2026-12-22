@@ -89,13 +89,13 @@
 | `lib/editor/pick_file_stub.dart` | ✅ 已实现(批次1) | 桌面文件对话框(file_picker,豁免#3) |
 | `lib/editor/pick_image_stub.dart` | ✅ 已实现(批次1) | 同上 |
 | `lib/editor/image_actions_stub.dart` | ✅ 已实现(批次2a/2b) | 存盘 + 图片剪贴板读写(pasteboard,豁免#4) |
-| `lib/editor/mermaid_preview.dart` | ✅ 已实现 | 统一走纯 Rust `merman` 引擎（桌面经 FFI、Web 经 WASM Worker）→ SVG → CSS 内联 → `flutter_svg` 光栅化；详见 [mermaid.md](../features/mermaid.md) |
+| `lib/editor/mermaid_preview.dart` | ✅ 已实现 | 统一走纯 Rust `merman` 引擎（桌面经 FFI、Web 经 WASM Worker）→ SVG → CSS 内联 → `flutter_svg` 光栅化；详见 [mermaid.md](../../features/mermaid.md) |
 
 公式（`ratex-*`）与 Mermaid 均已统一到纯 Rust 引擎，服务端导出、桌面/移动端与 Web 三端共用同一份实现。
 
 ### Mermaid 渲染
 
-三端统一的纯 Rust `merman` 架构、主题映射、CSS 内联、箭头合成与回归门禁已统一收口至 [docs/features/mermaid.md](../features/mermaid.md)（早期 Dart `merman` 包与 Web `mermaid.min.js` 双实现均已退役）。
+三端统一的纯 Rust `merman` 架构、主题映射、CSS 内联、箭头合成与回归门禁已统一收口至 [docs/features/mermaid.md](../../features/mermaid.md)（早期 Dart `merman` 包与 Web `mermaid.min.js` 双实现均已退役）。
 
 ### 分发(M3,2026-06-07)
 

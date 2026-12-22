@@ -1121,7 +1121,7 @@ ansible 只支持 Linux/macOS 作控制端。于是这个检查的效果是**把
 
 ## 11. 「它没有 X」是断言,不是观察 —— 外部否定式结论要查完整时间轴
 
-`docs/plans/notion-gap-analysis.md` 的 10-18 版写下「Notion 无专门的离线支持」,并拿它当
+`docs/plans/archive/notion-gap-analysis.md` 的 10-18 版写下「Notion 无专门的离线支持」,并拿它当
 「本地优先反超」的**承重论据**。10-19 第三轮复核把它推翻了:Notion **2.53 于 2025-08-19**
 以「offline mode」发版,官方帮助中心有 `use-pages-offline` 页,TechCrunch / 9to5Mac
 在 2025-08-20 同日报道。

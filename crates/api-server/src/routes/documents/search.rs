@@ -793,7 +793,7 @@ mod tests {
 
   // ── Gold-file contract tests (#85) ─────────────────────────────────────────
   //
-  // `contracts/search.json` is decoded by the mcp and Flutter test suites; the
+  // `contracts/search.json` is decoded by the mcp test suite; the
   // ids and strings here are part of that contract.
 
   fn ws(id: u64) -> Uuid {

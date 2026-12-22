@@ -295,7 +295,7 @@ pub(crate) fn push_list_item(
 }
 
 /// Longest run of backticks in the code body + 1 (min 3): the only delimiter
-/// that cannot collide with the content. Mirrored by `_codeFenceFor` in Dart.
+/// that cannot collide with the content.
 pub(crate) fn code_fence_for(text: &str) -> String {
   let mut longest = 0usize;
   let mut cur = 0usize;
@@ -319,7 +319,7 @@ pub(crate) fn append_markdown_block_content(
   // List/todo nesting from `data.indent` (4 spaces per level — valid
   // CommonMark continuation for both `- ` and `1. ` parents); other kinds
   // keep the children-tree depth indent. `list_indent` applies the same 0..=8
-  // cap the Dart editor uses, so both engines indent identically (P1-4).
+  // cap the editor uses (P1-4).
   let level = list_indent(block);
   let indent = if matches!(
     block.kind.as_str(),

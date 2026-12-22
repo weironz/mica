@@ -1,17 +1,17 @@
-//! Code-block syntax highlighting: the one tokenizer behind the editor (desktop
-//! FFI, Web wasm), the share page and the HTML export (gh#178).
+//! Code-block syntax highlighting: the one tokenizer behind the editor (desktop,
+//! Web wasm), the share page and the HTML export (gh#178).
 //!
-//! It used to live in Dart (`lib/editor/highlight.dart`), so the editor coloured
+//! It used to live in the client, so the editor coloured
 //! code and every exported or shared page showed it flat — two products from one
 //! document. Now the grammars are data (`languages.json`) and the scanner is
-//! here; Dart only maps a [`Role`] to a palette colour.
+//! here; the client only maps a [`Role`] to a palette colour.
 //!
 //! The grammars' structural rules are JavaScript regex sources (that is where
 //! they came from, and the parity fixture pins the behaviour they had there),
 //! run by a small JS-semantics matcher (`regex.rs`).
 //!
 //! Offsets are UTF-16 code units, the unit of the editor's text model and of
-//! every other offset the engine hands to Dart.
+//! every other offset the engine hands out.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};

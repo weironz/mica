@@ -219,7 +219,7 @@ pub(crate) fn action_ack(
 
 /// Keep only the fields a model navigates by; drop the storage bookkeeping.
 ///
-/// The `/views` endpoint answers the Flutter client, which needs every column
+/// The `/views` endpoint answers the app, which needs every column
 /// (position for lexo-ordering, icon, timestamps, is_deleted…). A model needs
 /// none of that — just enough to pick a page and hand its ids to another tool.
 /// On a 14-page workspace the full list was 6.3KB, more than half of it

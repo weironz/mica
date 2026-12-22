@@ -14,7 +14,7 @@ use crate::claim::{ClaimTracker, SessionClaim, WorldOrigin};
 use crate::search::{SearchHit, search_cached_documents};
 use crate::tree::PageTreeModel;
 
-/// Pure-Rust headless runtime for any Mica L3 shell (NSH, GPUI, TUI, or Flutter).
+/// Pure-Rust headless runtime for any Mica L3 shell (NSH, GPUI, or TUI).
 pub struct MicaClientRuntime {
   claims: ClaimTracker,
   tree: PageTreeModel,
@@ -48,10 +48,6 @@ impl MicaClientRuntime {
 
   pub fn tree(&self) -> &PageTreeModel {
     &self.tree
-  }
-
-  pub fn tree_mut(&mut self) -> &mut PageTreeModel {
-    &mut self.tree
   }
 
   pub fn active_doc_id(&self) -> Option<Uuid> {
@@ -89,10 +85,6 @@ impl MicaClientRuntime {
 
   pub fn active_editor(&self) -> Option<&EditorSession> {
     self.active_doc_id.and_then(|id| self.editors.get(&id))
-  }
-
-  pub fn active_editor_mut(&mut self) -> Option<&mut EditorSession> {
-    self.active_doc_id.and_then(|id| self.editors.get_mut(&id))
   }
 
   /// Dispatch an editor command on the active document and forward any emitted

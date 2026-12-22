@@ -1,6 +1,6 @@
 //! P1-4: a `data.indent` written past the editor's 0..=8 cap (by an MCP/REST
-//! client or an import) must still export at <=8 levels, matching what the Dart
-//! editor renders — same data, same output across both engines.
+//! client or an import) must still export at <=8 levels, matching what the
+//! editor renders.
 use mica_md::compat::export_markdown;
 use mica_md::{Block, DocumentSnapshotPayload};
 use serde_json::json;

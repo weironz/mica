@@ -1,5 +1,7 @@
 # Block rendering architecture (P2 refactor design)
 
+> **历史设计（Flutter 渲染器，2026-11 随旧客户端退役）**：下文的 `lib/editor/*.dart` 与 `test/*.dart` 已不在仓库。现行实现是 `clients/mica_rust/src/atomic_blocks.rs` 的 `render_atomic_block` 与 `block_atomic_views.rs`，概览见 [architecture.md](architecture.md)；保留本文是因为其中的取舍（同 kind 多渲染器、折叠块零高度）仍有参考价值。
+
 Status: IMPLEMENTED (Phase 1+2). The renderer registry lives in
 `lib/editor/block_renderers.dart` (a part-file of render.dart — renderers
 stay inside the library boundary instead of forcing layout internals

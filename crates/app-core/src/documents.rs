@@ -118,8 +118,7 @@ fn insert_block(
 ) -> DocumentOperationResult<()> {
   validate_block(&block)?;
 
-  // A newly inserted block is ALWAYS a leaf — both clients send `children: []`
-  // (see controller.dart `_insertOp` and workspace_migration.dart). Accepting
+  // A newly inserted block is ALWAYS a leaf — clients send `children: []`. Accepting
   // caller-supplied children is how a crafted op forged a cycle (`{id:X,
   // children:[root]}` → delete_block infinite-loops) or a second parent (a child
   // already owned elsewhere → its subtree silently vanishes on read). Children

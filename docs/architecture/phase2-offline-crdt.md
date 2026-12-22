@@ -1,6 +1,6 @@
 # Phase 2:离线优先 + CRDT(双路线)实施方案
 
-> 2026-06-06 定稿。承接 `docs/plans/desktop-plan.md` 的 Phase 2。**新会话先读 `desktop-plan.md` + 本文 + CLAUDE.md。**
+> 2026-06-06 定稿。承接 `docs/plans/archive/desktop-plan.md` 的 Phase 2。**新会话先读 `desktop-plan.md` + 本文 + CLAUDE.md。**
 > 本文是「深入调研 AppFlowy + AFFiNE 后定的方案」,**写完即开始动代码的依据**。
 
 ## 0. 战略 pivot 与定位

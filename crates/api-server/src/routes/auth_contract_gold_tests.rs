@@ -1,6 +1,6 @@
 //! Gold-file contract tests (#85) for the auth DTOs. `contracts/user.json` is
-//! what `GET /api/auth/me` answers; the cli (`User`) and Flutter
-//! (`User.fromJson`) suites decode the same file.
+//! what `GET /api/auth/me` answers; the cli (`User`) suite decodes
+//! the same file.
 
 use chrono::TimeZone;
 use chrono::Utc;

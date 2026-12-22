@@ -202,7 +202,7 @@ fn plan_core(
   // Our OWN archives now lead each page's text with `# <title>` (2026-08-27, see
   // `docs/features/page-title-plan.md`), so importing one has to take that line back off
   // or every export→import cycle stacks another heading — the round-trip red
-  // line (CLAUDE.md #4).
+  // line (AGENTS.md).
   //
   // Keyed on the manifest's `generator`, not on "there happens to be a
   // manifest": a hand-built or third-party archive with a manifest is not ours,
@@ -447,7 +447,7 @@ fn plan_core(
     // - **Our own exports**, since 2026-08-27 — they now write the title into
     //   the text too (`docs/features/page-title-plan.md`), so this is the other half of
     //   that change. Without it every export→import cycle stacks one more
-    //   heading, which is the round-trip red line (CLAUDE.md #4).
+    //   heading, which is the round-trip red line (AGENTS.md).
     //   〔This reverses the rule that used to live here: "a page's name is a
     //   property of the page, not a line inside it, and our own export writes
     //   the name into the file name, never into the text." The name is still a
@@ -1403,7 +1403,7 @@ mod tests {
   /// COMPOSE — a page exported, imported and exported again produces the same
   /// bytes, with one `# 季度回顾` and not two, and not zero.
   ///
-  /// This is the loop CLAUDE.md #4 calls an invariant, and it is the only test
+  /// This is the loop AGENTS.md calls an invariant, and it is the only test
   /// that walks all of it: half the rule lives in `mica_markdown` and half here,
   /// so either half can be changed alone without any other test noticing.
   #[test]

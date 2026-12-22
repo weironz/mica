@@ -42,7 +42,7 @@
 ## 历史踩坑与反例
 
 - Windows 上，菜单按钮可以在执行剪切后取走键盘焦点。仅通过点击工具栏的撤销验收，会遗漏紧接着按 `Ctrl+Z` 无响应的问题。
-- **反例 1（`nsh-platform-windows v0.6.1` 未读 `CF_HTML`）**：底层框架在 `Ctrl+V` 时只填充了 `PasteEvent.text`、`files`、`uris`，`PasteEvent.html` 永远为空，导致从 v0.14.11、浏览器、Word 粘贴全部丢失格式。已在 [clipboard_platform.rs](file:///c:/data/codes/mica-will-laptop/clients/mica_rust/src/clipboard_platform.rs) 通过 Win32 FFI 补读 `"HTML Format"`。
+- **反例 1（`nsh-platform-windows v0.6.1` 未读 `CF_HTML`）**：底层框架在 `Ctrl+V` 时只填充了 `PasteEvent.text`、`files`、`uris`，`PasteEvent.html` 永远为空，导致从 v0.14.11、浏览器、Word 粘贴全部丢失格式。已在 [clipboard_platform.rs](../../clients/mica_rust/src/clipboard_platform.rs) 通过 Win32 FFI 补读 `"HTML Format"`。
 - **反例 2（复制写 `plain` 丢失 Markdown）**：`Copy` 时将剥离语法的 `payload.plain` 写入纯文本通道，遇到只读纯文本通道的场景就会把全部 Markdown 结构丢光。
 - **反例 3（忽略 `PasteEvent.files` / `uris`）**：只判断 `!p.text.is_empty() || !p.html.is_empty()`，导致纯图片截图 `Ctrl+V` 彻底无响应。
 - **反例 4（Gemini Web `CF_HTML` 内嵌 `<html><body><div>` 纯正文段落被拍成单段）**：Chrome 封包 Gemini Web “复制”按钮的 `text/html` 时，在 `<!--StartFragment-->` 内嵌套了完整 `<html><head></head><body><div class="markdown"><div dir="ltr">...</div><br>...` 且全文不含 `<p>`/标题/列表/代码块；`crates/md-core/src/html/paste.rs` 原未把 `"html"`/`"body"` 列为透明容器且 `_ =>` 的 `BLOCKS` 白名单漏掉 `"div"`，导致 `<html>` 退化为 `self.inline(node)` 将整篇所有段落压成单段、`<br>` 全部变成空格。已在 `md-core` 补齐 `"html" | "body"` 透明容器递归、`STRUCTURAL_BLOCKS`（含 `div`/`hr`/语义区块）与含块级子节点的行内包装解包。

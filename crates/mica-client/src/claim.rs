@@ -90,12 +90,6 @@ impl ClaimTracker {
     self.capture()
   }
 
-  /// Bump sync generation when closing/reconciling a document sync session.
-  pub fn bump_sync(&mut self) -> u64 {
-    self.sync_generation = self.sync_generation.saturating_add(1);
-    self.sync_generation
-  }
-
   /// Exact match across account, origin, workspace, document, and sync epoch.
   pub fn is_current(&self, claim: &SessionClaim) -> bool {
     self.account_generation == claim.account_generation

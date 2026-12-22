@@ -35,7 +35,7 @@
 遵循项目全栈纯 Rust 架构不变量（零 Dart / FFI 桥接）：
 
 - **字数统计单一实现**：权威实现位于 `crates/mica-core/src/word_count.rs`（`count_text` / `count_blocks` / `count_doc`），保证云端 Postgres（`document_yrs_base.word_count` / `char_count`）、本地 SQLite（`doc_snapshot.word_count` / `char_count`）与纯 Rust 编辑器状态栏（`clients/mica_rust/src/editor_bridge.rs`）口径完全一致（CJK 汉字/假名/韩文每字计 1 词，连续非 CJK 字母数字串计 1 词，包含表格单元格文本；`chars` 计全部非空白字符）。
-- **统计模型与聚合复用**：共享 DTO 与 UTC 小时桶折叠函数 `fold_hourly_to_daily` 位于 `crates/mica-core/src/usage_stats.rs`；云端（`crates/app-core` + `crates/api-server/src/routes/stats.rs`）与本地离线（`crates/mica-core/src/store_stats.rs` + `clients/mica_rust/src/storage.rs`）共用同一套模型与口径。
+- **统计模型与聚合复用**：共享 DTO 与 UTC 小时桶折叠函数 `fold_hourly_to_daily` 位于 `crates/mica-core/src/usage_stats.rs`；云端（`crates/app-core` + `crates/api-server/src/routes/stats.rs`）与本地离线（`crates/mica-core/src/store_stats.rs` + `crates/mica-client/src/storage.rs`）共用同一套模型与口径。
 - **前端面板 100% 复用**：独立模块 `clients/mica_rust/src/usage_stats_view.rs` 直接消费统一的 `UsageStatsOverview` / `UsageStatsActivity` 数据模型与加载回调，覆盖桌面原生与 WebAssembly，不区分云端/本地写两套 UI（本地模式将存储配额说明切换为「本地存储 · 无配额上限」）。
 
 ### 2.3 每日统计的「天边界」：业界实践与选型

@@ -3,7 +3,7 @@
 //!
 //! The editor renders a fold for `<details>` and stores the open/closed state in
 //! `data.collapsed` on the OPENING block. That is only safe while two things
-//! hold, and neither is visible from the Dart side:
+//! hold, and neither is visible from the editor's side:
 //!
 //! 1. The blank-line form GitHub recommends parses into a `code_block` opener,
 //!    the body as ordinary Markdown blocks, and a `code_block` holding nothing
@@ -11,7 +11,7 @@
 //!    shape.
 //! 2. `data.collapsed` is not Markdown. Setting it must not move a single byte
 //!    of the exported document — folding a section is a view action, and the
-//!    round-trip fixed point is the invariant (CLAUDE.md principle 4).
+//!    round-trip fixed point is the invariant (AGENTS.md).
 
 use mica_md::compat::{export_markdown, import_markdown};
 use serde_json::json;

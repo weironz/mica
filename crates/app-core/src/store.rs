@@ -36,11 +36,11 @@ pub struct YrsVersionMeta {
   pub created_at: DateTime<Utc>,
 }
 
-/// Metadata for an uploaded file/object.
 fn is_false(v: &bool) -> bool {
   !*v
 }
 
+/// Metadata for an uploaded file/object.
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct FileRecord {
   pub id: Uuid,
@@ -437,8 +437,6 @@ pub async fn current_payload_with_seq(
     .transpose()
 }
 
-/// Export the payload together with a revision of the EXACT bytes decoded.
-/// One statement avoids marking a concurrent edit as already backed up.
 /// Many documents' current payloads in ONE query — a bulk pre-scan (transfer /
 /// clone of a large subtree) otherwise round-trips per document with
 /// [current_payload], paying N sequential DB awaits before any copy work can
@@ -498,6 +496,8 @@ pub async fn current_payloads_with_seq_in_workspace(
   Ok(out)
 }
 
+/// Export the payload together with a revision of the EXACT bytes decoded.
+/// One statement avoids marking a concurrent edit as already backed up.
 pub async fn current_payload_versioned(
   db: &PgPool,
   document_id: Uuid,

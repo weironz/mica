@@ -138,9 +138,6 @@ fn a_url_shaped_label_is_still_a_link() {
 /// mark and the writer cannot recover them by editing the text — while on
 /// GitHub the source stays visible and escapable. See the note at the `~`
 /// branch in `parse_inline_memo`.
-///
-/// **The same table exists in Dart** (`test/tilde_range_test.dart`). Rust is the
-/// authority and Dart is the mirror; a case added here belongs there too.
 #[test]
 fn a_single_tilde_between_word_characters_is_a_range() {
   let one = |md: &str| {

@@ -87,7 +87,7 @@ fn is_list(block: &Block) -> bool {
   )
 }
 
-/// Incoming blocks already represent the selection: the Dart boundary clips
+/// Incoming blocks already represent the selection: the caller clips
 /// marks and removes quote/qbreak from partial selections before calling us.
 pub(crate) fn render(doc: &DocumentSnapshotPayload) -> Result<String, MdError> {
   if doc.schema_version != crate::SCHEMA_VERSION {
@@ -152,7 +152,7 @@ pub(crate) fn render(doc: &DocumentSnapshotPayload) -> Result<String, MdError> {
       }
       "code_block" => {
         set_quote(&mut out, &mut quote, depth(block));
-        // Language detection stays in the Dart boundary; the codec only emits
+        // Language detection stays with the caller; the codec only emits
         // the supplied language, including Mermaid source (never SVG).
         let lang = string(block, "language").unwrap_or("");
         let class = if lang.is_empty() {

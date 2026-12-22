@@ -3,7 +3,7 @@
 //! Until 2026-11-01 the browser ran yjs while desktop and server ran yrs, and
 //! this test shelled out to `node` to run the shipped yjs bundle against a
 //! yrs-written base on every run (P2-M4, W2). The web client now runs this same
-//! Rust core as wasm (`crates/doc-wasm`), so there is no second engine to
+//! Rust core as wasm, so there is no second engine to
 //! check against — but every browser that used the old client still holds
 //! yjs-encoded documents in IndexedDB, and those are read by yrs from now on.
 //!

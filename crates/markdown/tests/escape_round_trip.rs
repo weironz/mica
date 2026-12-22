@@ -1,5 +1,5 @@
 //! Paragraph / quote text that merely LOOKS like block syntax must survive
-//! export → import unchanged (CLAUDE.md principle #4: round-trip is an
+//! export → import unchanged (AGENTS.md: round-trip is an
 //! invariant).
 //!
 //! Each case is text a user can type in the editor. Before the fix:

@@ -1,7 +1,7 @@
 //! Gold-file contract tests (#85) for the view/document DTOs defined in this
 //! module. The golds live in `/contracts` at the repo root and are decoded by
-//! the cli, mcp-server and Flutter test suites — a field rename fails all four
-//! sides at once. Fixed ids/timestamps on purpose: the clients assert them by
+//! the cli and mcp-server test suites — a field rename fails every side
+//! at once. Fixed ids/timestamps on purpose: the clients assert them by
 //! value, so every uuid and instant here is part of the contract.
 
 use chrono::TimeZone;

@@ -65,7 +65,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | **前端 UI 框架** | Flutter / React / Vue | **`nsh`**（`nsh-core` + `nsh-base` `default-features=false` + `nsh-platform-{windows,macos,linux,web}`）：仅管窗口、布局、控件、响应式 `Signal`、原生中文 IME、原生文件弹窗与 2D `Canvas`，不持有业务与数据模型 | `clients/mica_rust/` |
 | **后端 Web 框架** | Spring Boot / FastAPI / Express / Gin | **`Axum`**（`0.8`）+ **`Tokio`** 异步运行时：负责 HTTP REST 路由、鉴权中间件与 WebSocket 实时协作房间 | `crates/api-server/` |
-| **数据库 / 持久化层** | Prisma / MyBatis / GORM | 云端 **`SQLx`**（异步 PostgreSQL + 内嵌自动迁移）；本机离线模式 **`SQLite`**（`mica-core::LocalStore` + `mica-sync`） | `crates/infra/`、`crates/mica-core/`、`clients/mica_rust/src/storage.rs` |
+| **数据库 / 持久化层** | Prisma / MyBatis / GORM | 云端 **`SQLx`**（异步 PostgreSQL + 内嵌自动迁移）；本机离线模式 **`SQLite`**（`mica-core::LocalStore` + `mica-sync`） | `crates/infra/`、`crates/mica-core/`、`crates/mica-client/src/storage.rs` |
 | **对象存储** | OSS / MinIO / S3 | S3 兼容协议（默认自托管 **RustFS**），存放附件与导出归档 | `crates/api-server/`、`deploy/` |
 | **前后端共享核心** | （传统异构栈往往两头重复写） | **`mica-core`**（`yrs` CRDT + 树规则）、**`md-core`**（Markdown + `ratex-*` 公式 + `merman` 图表）、**`interchange`**、**`api-types`**（编译期直接共用） | `crates/` |
 
@@ -141,8 +141,8 @@ flowchart TB
 | 想改的内容 | 对应位置 |
 | --- | --- |
 | 桌面/Web 界面样式、弹窗、快捷键、交互卡顿 | `clients/mica_rust/src/` |
-| 客户端本地 SQLite 存储与偏好 | `clients/mica_rust/src/storage.rs`、`crates/mica-core` |
-| 客户端调用云端 HTTP / 后台同步 | `clients/mica_rust/src/net.rs`、`crates/mica-client`、`crates/mica-sync` |
+| 客户端本地 SQLite 存储与偏好 | `crates/mica-client/src/storage.rs`、`crates/mica-core` |
+| 客户端调用云端 HTTP / 后台同步 | `crates/mica-client/src/net.rs`、`crates/mica-sync`、`clients/mica_rust/src/doc_sync_session.rs` |
 | 无限白板图元、布局与三路合并 | `crates/mica-board`、`clients/mica_rust/src/board_view.rs` |
 | Markdown 解析/导出、公式、Mermaid、高亮 | `crates/md-core` |
 | `.mica.zip` / Markdown / Notion 导入导出 | `crates/interchange`、`clients/mica_rust/src/transfer.rs` |

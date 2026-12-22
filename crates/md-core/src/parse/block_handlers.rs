@@ -698,7 +698,7 @@ pub(crate) fn table(
     // Upgrade each cell from raw inline-Markdown source to the unified
     // marks-over-plain-text form: a cell carrying inline marks (**bold**,
     // `code`, links, …) becomes {"text","marks"} — the SAME representation
-    // paragraphs use (crates/markdown is the authority; Dart mirrors it) —
+    // paragraphs use —
     // while a mark-free cell stays a plain string, so simple tables are
     // byte-identical to before and the grid never bloats. Legacy string
     // cells still round-trip: `decode_table_cell` re-parses them on read.

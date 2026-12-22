@@ -63,7 +63,7 @@ pub struct ResolveRequest {
 }
 
 /// A resolved anchor: where the comment sits in the document RIGHT NOW (UTF-16
-/// offsets, matching Dart string indices). Absent when the thread is orphaned.
+/// offsets, the editor's unit). Absent when the thread is orphaned.
 #[derive(Debug, Serialize)]
 pub struct AnchorDto {
   pub start_block: String,

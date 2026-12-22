@@ -12,7 +12,7 @@
 //! (`MICA_APP_BASE_URL`) or one the operator listed in `CORS_ALLOWED_ORIGINS`.
 //! No `Origin` means no browser (the desktop app, the CLI, MCP) — allowed, they
 //! hold bearer tokens a hostile page cannot read. Enforced in production only,
-//! like CORS: in development the web app runs on a `flutter run` port.
+//! like CORS: in development the web app runs on another port.
 
 use axum::http::{HeaderMap, header};
 use mica_infra::{AppConfig, Environment};

@@ -93,14 +93,9 @@ GET /s/{token}   (无 auth)
 这个 blob 端点是**公开能力 URL**(`is_blob_path`,file_id 本身即凭证,见 `tests/blob_public.rs`),
 所以在**未登录的分享页上也能取到图**。导出 HTML 一并受益(不再空 src)。
 
-## 客户端(Flutter,cloud-only)
+## 客户端(仅云端页面)
 
-- `lib/api/client.dart`:`getShare` → `({bool shared, String? token})`、`createShare` → token、
-  `deleteShare`。
-- `lib/ui/dialogs.dart` `_ShareDialog`:一个 `SwitchListTile`(公开开关)+ `SelectableText`
-  展示 URL + 一键复制(`Clipboard.setData`)。
-- `lib/main.dart`:页面菜单加「分享」项(`Icons.public`),`onShare = local ? null : _openShare`
-  —— 本地工作区灰掉。URL 由客户端拼:`buildUrl: (token) => '${_api.baseUri.origin}/s/$token'`。
+`clients/mica_rust/src/share_dialog.rs`:公开开关、链接展示与一键复制。本地库页面没有分享入口。
 
 ## MCP
 

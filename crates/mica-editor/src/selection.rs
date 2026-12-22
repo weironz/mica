@@ -23,13 +23,6 @@ impl DocPosition {
   pub const fn new(node: usize, offset: u32) -> Self {
     Self { node, offset }
   }
-
-  pub const fn with_offset(self, offset: u32) -> Self {
-    Self {
-      node: self.node,
-      offset,
-    }
-  }
 }
 
 /// Document-wide selection spanning text carets, in-block ranges, cross-block
@@ -126,18 +119,6 @@ impl DocSelection {
       col,
       end_row: None,
       end_col: None,
-      anchor: None,
-      focus: None,
-    }
-  }
-
-  pub const fn table_area(block_index: usize, r0: usize, c0: usize, r1: usize, c1: usize) -> Self {
-    Self::TableCell {
-      block_index,
-      row: r0,
-      col: c0,
-      end_row: Some(r1),
-      end_col: Some(c1),
       anchor: None,
       focus: None,
     }

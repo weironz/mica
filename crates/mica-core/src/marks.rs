@@ -58,7 +58,7 @@ impl Mark {
 }
 
 /// Parse marks from a block's `data` JSON (`data.marks`), skipping malformed or
-/// empty-range entries — mirrors the Dart `marksFromData`.
+/// empty-range entries.
 pub fn marks_from_data(data: &serde_json::Value) -> Vec<Mark> {
   let Some(arr) = data.get("marks").and_then(|v| v.as_array()) else {
     return Vec::new();
@@ -142,9 +142,6 @@ pub fn marks_to_format_ops(marks: &[Mark]) -> Vec<(u32, u32, Attrs)> {
 /// segment a mark either covers all of it or none of it. Adjacent segments with
 /// an identical delta are merged, which keeps a whole-block bold to one op
 /// rather than one per pre-existing run.
-///
-/// Mirrored in Dart (`web/mica_ydoc.dart`, `_marksDiffFormatOps`) — the two
-/// engines have to agree on what an edit MEANS, not just on what it renders to.
 pub fn marks_diff_format_ops(
   runs: &[(u32, Option<Attrs>)],
   target: &[Mark],
@@ -331,9 +328,6 @@ mod diff_tests {
       })
       .collect()
   }
-
-  /// **The same table exists in Dart** (`test/marks_diff_test.dart`). Rust is
-  /// the authority and Dart is the mirror; a case added here belongs there.
 
   #[test]
   fn an_unchanged_block_emits_nothing() {

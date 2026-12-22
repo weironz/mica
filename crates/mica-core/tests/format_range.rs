@@ -2,13 +2,12 @@
 //!
 //! `text_insert` and `text_delete` both clamp their offsets against
 //! `t.len(&txn)`; `text_format` does not — it only rejects `end <= start` and
-//! then hands `(start, len)` straight to yrs. Marks arrive from Dart as UTF-16
+//! then hands `(start, len)` straight to yrs. Marks arrive from the editor as UTF-16
 //! offsets computed against a snapshot of the text, so a stale or concurrently
 //! shortened block yields `end > len`.
 //!
-//! This matters far past one bad call: every FFI entry point holds a
-//! `Mutex<MicaDoc>` and unwraps it, so a panic in here POISONS the lock and
-//! every later read panics too — the document goes permanently blank.
+//! This matters far past one bad call: a panic in here takes the open
+//! document down with it.
 
 use mica_core::marks::Mark;
 use mica_core::{Block, MicaDoc};

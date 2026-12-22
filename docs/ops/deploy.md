@@ -91,12 +91,12 @@ Ansible 控制端运行 `python ansible/tests/test_database_host_pin.py`，可�
 
 ## Single server (IP + port 80)
 
-nginx serves the Flutter bundle and reverse-proxies `/api` + `/ws` to the Rust
+nginx serves the web bundle and reverse-proxies `/api` + `/ws` to the Rust
 backend; PostgreSQL and RustFS run alongside. Ships via
 `deploy/docker-compose.single.yml`.
 
 ```
-browser ── :80 nginx ──┬── /            static Flutter bundle (deploy/web)
+browser ── :80 nginx ──┬── /            static web bundle (deploy/web)
                        ├── /api/...     → api:8080 (REST)
                        └── /ws/...      → api:8080 (WebSocket, upgraded)
         ── :9000 RustFS  (presigned PUT/GET straight from the browser)
@@ -143,8 +143,8 @@ Already have the repo checked out on the server? Then it is just
 the point: the server needs Docker and nothing else.
 
 Nothing is built: `mica-api` and `mica-web` are pulled, and the web image
-already carries nginx, its config and the Flutter bundle. The server needs
-Docker and nothing else — no Rust toolchain, no Flutter SDK.
+already carries nginx, its config and the web bundle. The server needs
+Docker and nothing else — no Rust toolchain.
 
 Then open `http://<SERVER_IP>/`. Database migrations are embedded in the
 binary and run automatically at startup.
@@ -177,10 +177,8 @@ reload picks up new releases (asset files are content-hashed).
 
 ## Why it's wired this way
 
-- **Same-origin API.** The web bundle auto-targets the page's own origin
-  when served from port 80/443 (`_resolveBaseUri`), so one build works on
-  any IP — no per-server `--dart-define`, and no cross-origin request in
-  production. The server therefore denies cross-origin browser reads by
+- **Same-origin API.** The web bundle always targets the page's own origin, so one
+  build works on any IP, with no cross-origin request in production. The server therefore denies cross-origin browser reads by
   default (production); set `CORS_ALLOWED_ORIGINS` (comma-separated) only if a
   separate origin must reach the API.
 - **`S3_ENDPOINT` must be browser-reachable** (`http://<SERVER_IP>:9000`):

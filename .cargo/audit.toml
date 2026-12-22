@@ -21,7 +21,7 @@ ignore = [
   "RUSTSEC-2026-0192",
   # unsafe-libyaml is behind the existing serde_yaml-based Markdown front matter
   # parser. No maintained release exists; replacement needs round-trip regression
-  # work in the sole Rust Markdown engine, not a Dart/parser mirror.
+  # work in the sole Rust Markdown engine.
   "RUSTSEC-2024-0449",
   # rmcp 0.9's affected Streamable HTTP client transports are not compiled.
   # Mica enables only server/transport-io/macros and serves stdio. This is NOT
@@ -31,7 +31,7 @@ ignore = [
   # transport is compiled or exposed. RustSec explicitly excludes stdio.
   "RUSTSEC-2026-0189",
   # chrono 0.4.44 was marked unmaintained on 2026-09-14 with no fixed upgrade.
-  # It is used across sqlx/workspace/FFI; migrating to jiff is a separate effort.
+  # It is used across sqlx and the workspace; migrating to jiff is a separate effort.
   "RUSTSEC-2026-0543",
   # bincode 1.3.3 is unmaintained (no fixed upgrade); transitive via nsh-base -> syntect 5.3.0.
   "RUSTSEC-2025-0141",

@@ -1,11 +1,9 @@
 //! Gold-file contract tests (#85): decode `/contracts/*.json` — produced by
 //! the SERVER's DTO types — into the CLI's own, and assert every field.
 //!
-//! There is deliberately no shared DTO crate between server / cli / mcp /
-//! Flutter (the web client needs a Dart implementation, so a Rust crate could
-//! only cover three of the four). These golds are the drift guard instead: a
-//! server-side rename fails the server's gold test AND this one in the same
-//! CI run, instead of breaking `mica-cli` against a deployed server.
+//! The common payloads are shared with the server (`mica-api-types`). These
+//! golds guard the wire shape itself: a rename compiles on both sides, but
+//! breaks an installed `mica-cli` against a newer deployed server.
 
 use serde_json::Value;
 use uuid::Uuid;

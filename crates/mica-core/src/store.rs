@@ -73,7 +73,7 @@ pub struct LocalBacklink {
   pub name: String,
 }
 
-/// One local search result. Mirrors the cloud's hit shape so the Dart side has
+/// One local search result. Mirrors the cloud's hit shape so the client has
 /// one model, not two.
 #[derive(Debug, Clone)]
 pub struct LocalSearchHit {

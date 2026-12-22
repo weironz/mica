@@ -1924,16 +1924,10 @@ mod tests {
   }
 
   /// The refusal a person reads is chosen off the `code` FIELD OF THE JSON, not
-  /// off the enum variant — `clients/mica_flutter/lib/api/client.dart` `_decode`
-  /// lifts `body['code']` and `main.dart` `_apiMessage` switches on the literal
-  /// strings `file_too_large` / `workspace_quota_exceeded`.
-  ///
-  /// That is a contract across two languages with nothing but this test holding
-  /// the ends together. Rename a code here and nothing in Rust complains; the
-  /// Dart switch just stops matching and silently falls back to relaying the
-  /// English sentence — the exact failure the codes were introduced to end, and
-  /// one no compiler on either side can see. So the serialized bytes are
-  /// asserted, not the variant.
+  /// off the enum variant: clients match the literal strings `file_too_large` /
+  /// `workspace_quota_exceeded`. Rename a code here and no compiler complains;
+  /// installed clients just stop matching and relay the English sentence. So the
+  /// serialized bytes are asserted, not the variant.
   #[tokio::test]
   async fn the_size_refusals_serialize_the_codes_the_client_switches_on() {
     use axum::response::IntoResponse;
@@ -1948,7 +1942,7 @@ mod tests {
     assert_eq!(
       code_of(validate_byte_size(101, 100).unwrap_err()).await,
       "file_too_large",
-      "main.dart `_apiMessage` matches this exact string"
+      "clients match this exact string"
     );
 
     // Its sibling, asserted here too so the pair cannot drift apart: these are

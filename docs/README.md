@@ -22,7 +22,7 @@
 | [`reviews/`](#reviews--代码评审与修复) | 全项目代码评审、修复计划与验证 |
 | [`single-source/`](#single-source--单一实现专项) | 专项:Markdown 引擎单一实现(背景、契约、分阶段代码级方案、并行计划、审核清单) |
 | `design/` | 设计稿 01–19(`.dc.html`),采纳记录见 [`features/design-adoption.md`](features/design-adoption.md) |
-| `brand/` | 品牌标志 |
+| [`brand/`](brand/README.md) | 品牌标志 |
 | `assets/` | 文档里引用的截图与基准数据 |
 
 新增文档时放进对应文件夹并在这里补一行;文件名带日期的是某一时刻的快照(评审、实测、事件定位),
@@ -117,6 +117,10 @@
 | [release.md](ops/release.md) | **发版与构建**(含 Actions 不可用时的本地发布链) |
 | [sdk-release.md](ops/sdk-release.md) | **对外 SDK 发布手册**(`mica-board` / `mica-md` crates.io 与 `mica-md` npm 发版、避坑与验收) |
 | [release-0.14.3-validation.md](ops/release-0.14.3-validation.md) | 0.14.3 发行物、生产与隔离栈验收;入口 404 缺口及修复边界 |
+| [release-0.14.2](ops/release-0.14.2-validation.md) · [0.14.1](ops/release-0.14.1-validation.md) · [0.14.0](ops/release-0.14.0-validation.md) · [0.13.68](ops/release-0.13.68-validation.md) · [0.13.66](ops/release-0.13.66-validation.md) | 更早各版的部署与验收记录 |
+| [release-0.13.67-failure.md](ops/release-0.13.67-failure.md) | 0.13.67 启动失败：SQL 迁移字节漂移 |
+| [windows-startup-2026-10-24.md](ops/windows-startup-2026-10-24.md) | Windows 发布版启动崩溃定位 |
+| [ci-runners.md](ops/ci-runners.md) | CI 与 runner |
 | [traefik-working-set.md](ops/traefik-working-set.md) | 共享入口最终配置、缺页 I/O 根因、部署保留方式与空闲 TLS / 目录验收 |
 | [deploy.md](ops/deploy.md) | 部署、凭据、管理员、删账号 |
 | [aliyun-esa-cdn.md](ops/aliyun-esa-cdn.md) | 阿里云边缘安全加速（ESA）CDN 接入配置、WASM 缓存与 WebSocket 避坑、验收命令与跨区实测基线 |

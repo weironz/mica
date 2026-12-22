@@ -3,7 +3,7 @@
 //! that closes right after a full-width period `。` (or opens right after `：`)
 //! fails to pair — extremely common in Chinese/Japanese/Korean prose. The
 //! amendment relaxes flanking across CJK boundaries; ASCII stays untouched
-//! (the scoreboard is the guard for that). Mirrors the Dart `_flanking`.
+//! (the scoreboard is the guard for that).
 
 use mica_md::compat::{export_html, import_markdown};
 

@@ -42,11 +42,6 @@ impl EditorMark {
     self
   }
 
-  pub fn with_title(mut self, title: Option<String>) -> Self {
-    self.title = title;
-    self
-  }
-
   pub fn with_range(&self, start: u32, end: u32) -> Self {
     Self {
       start,
