@@ -9,6 +9,7 @@
 相关文档：
 - 可行性与竞品调研：[evaluation.md](evaluation.md)
 - 整体架构与详细设计：[design.md](design.md)
+- 商店中英文文案、权限说明与上架指南：[STORE_LISTING.md](STORE_LISTING.md)
 - Firefox AMO 审核构建说明：[BUILD.md](BUILD.md)
 
 ## 本地构建与测试

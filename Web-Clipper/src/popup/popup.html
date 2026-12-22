@@ -48,11 +48,23 @@
             <label class="label" for="workspace-select">工作区</label>
             <select id="workspace-select" class="input"></select>
           </div>
-          <div class="field">
-            <label class="label" for="folder-select">目标文件夹</label>
-            <select id="folder-select" class="input">
-              <option value="">工作区根目录</option>
-            </select>
+          <div class="field folder-field">
+            <label class="label" for="folder-trigger">目标文件夹</label>
+            <button id="folder-trigger" class="input folder-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+              <span class="folder-trigger-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 4.25C2 3.56 2.56 3 3.25 3H6.1c.36 0 .7.16.93.43l.74.88c.19.22.46.35.75.35h4.23c.69 0 1.25.56 1.25 1.25v5.84c0 .69-.56 1.25-1.25 1.25H3.25C2.56 13 2 12.44 2 11.75V4.25Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
+              </span>
+              <span id="folder-trigger-label" class="folder-trigger-label">工作区根目录</span>
+              <span class="folder-trigger-caret" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4.5 6.25L8 9.75L11.5 6.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </button>
+            <div id="folder-popover" class="folder-popover hidden" role="listbox" aria-label="选择目标文件夹">
+              <div class="folder-search-wrap">
+                <input id="folder-search" class="folder-search" type="text" placeholder="搜索文件夹…" autocomplete="off" />
+              </div>
+              <div id="folder-tree" class="folder-tree"></div>
+            </div>
           </div>
         </section>
 

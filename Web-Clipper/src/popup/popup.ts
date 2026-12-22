@@ -33,7 +33,11 @@ const warningBanner = $<HTMLDivElement>('warning-banner');
 const titleInput = $<HTMLInputElement>('title-input');
 const iconInput = $<HTMLInputElement>('icon-input');
 const workspaceSelect = $<HTMLSelectElement>('workspace-select');
-const folderSelect = $<HTMLSelectElement>('folder-select');
+const folderTrigger = $<HTMLButtonElement>('folder-trigger');
+const folderTriggerLabel = $<HTMLSpanElement>('folder-trigger-label');
+const folderPopover = $<HTMLDivElement>('folder-popover');
+const folderSearch = $<HTMLInputElement>('folder-search');
+const folderTreeEl = $<HTMLDivElement>('folder-tree');
 const tagsInput = $<HTMLInputElement>('tags-input');
 const clipStats = $<HTMLSpanElement>('clip-stats');
 const metaSite = $<HTMLSpanElement>('meta-site');
@@ -53,8 +57,208 @@ let activeTabId: number | null = null;
 let currentMode: ClipMode = 'article';
 let extracted: ExtractedPage | null = null;
 let currentWorkspaces: WorkspaceSummary[] = [];
+let currentFolders: FolderOption[] = [];
+let selectedFolderId: string | null = null;
+const expandedFolderIds = new Set<string>();
 let wsRequestSeq = 0;
 let folderRequestSeq = 0;
+
+const SVG_CHEVRON =
+  '<svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M4.25 2.75L7.75 6L4.25 9.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SVG_FOLDER =
+  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 4.25C2 3.56 2.56 3 3.25 3H6.1c.36 0 .7.16.93.43l.74.88c.19.22.46.35.75.35h4.23c.69 0 1.25.56 1.25 1.25v5.84c0 .69-.56 1.25-1.25 1.25H3.25C2.56 13 2 12.44 2 11.75V4.25Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+const SVG_HOME =
+  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 7.4L8 2.8l5.5 4.6M4 6.5v6.25c0 .41.34.75.75.75h6.5c.41 0 .75-.34.75-.75V6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SVG_CHECK =
+  '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5L6.5 11.5L12.5 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function updateFolderTriggerLabel(): void {
+  if (!selectedFolderId) {
+    folderTriggerLabel.textContent = '工作区根目录';
+    folderTrigger.title = '工作区根目录';
+    return;
+  }
+  const found = currentFolders.find((f) => f.id === selectedFolderId);
+  if (found) {
+    folderTriggerLabel.textContent = found.name;
+    folderTrigger.title = found.pathLabel;
+  } else {
+    selectedFolderId = null;
+    folderTriggerLabel.textContent = '工作区根目录';
+    folderTrigger.title = '工作区根目录';
+  }
+}
+
+function expandAncestorsOf(folderId: string | null): void {
+  if (!folderId) return;
+  const byId = new Map(currentFolders.map((f) => [f.id, f]));
+  let cursor = byId.get(folderId)?.parentId ?? null;
+  while (cursor) {
+    expandedFolderIds.add(cursor);
+    cursor = byId.get(cursor)?.parentId ?? null;
+  }
+}
+
+function closeFolderPopover(): void {
+  folderPopover.classList.add('hidden');
+  folderTrigger.setAttribute('aria-expanded', 'false');
+}
+
+function openFolderPopover(): void {
+  if (folderTrigger.disabled) return;
+  folderPopover.classList.remove('hidden');
+  folderTrigger.setAttribute('aria-expanded', 'true');
+  renderFolderTree();
+  folderSearch.focus();
+}
+
+function renderFolderTree(): void {
+  const query = folderSearch.value.trim().toLowerCase();
+  const byId = new Map(currentFolders.map((f) => [f.id, f]));
+  folderTreeEl.innerHTML = '';
+
+  const appendRow = (opts: {
+    id: string | null;
+    name: string;
+    title: string;
+    depth: number;
+    hasChildren: boolean;
+    expanded: boolean;
+    icon?: string | null;
+    isRoot?: boolean;
+    pageCount?: number;
+  }): void => {
+    const row = document.createElement('div');
+    row.className = 'tree-row' + (selectedFolderId === opts.id ? ' selected' : '');
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(selectedFolderId === opts.id));
+    row.style.paddingLeft = `${6 + opts.depth * 14}px`;
+    row.title = opts.title;
+
+    if (opts.hasChildren && opts.id) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'tree-toggle' + (opts.expanded ? ' expanded' : '');
+      toggle.innerHTML = SVG_CHEVRON;
+      toggle.title = opts.expanded ? '收起子文件夹' : '展开子文件夹';
+      toggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (expandedFolderIds.has(opts.id!)) {
+          expandedFolderIds.delete(opts.id!);
+        } else {
+          expandedFolderIds.add(opts.id!);
+        }
+        renderFolderTree();
+      });
+      row.appendChild(toggle);
+    } else {
+      const spacer = document.createElement('span');
+      spacer.className = 'tree-spacer';
+      row.appendChild(spacer);
+    }
+
+    const iconEl = document.createElement('span');
+    iconEl.className = 'tree-icon';
+    if (opts.icon) {
+      iconEl.textContent = opts.icon;
+    } else {
+      iconEl.innerHTML = opts.isRoot ? SVG_HOME : SVG_FOLDER;
+    }
+    row.appendChild(iconEl);
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'tree-name';
+    nameEl.textContent = opts.name;
+    row.appendChild(nameEl);
+
+    if (opts.pageCount && opts.pageCount > 0) {
+      const countEl = document.createElement('span');
+      countEl.className = 'tree-count';
+      countEl.textContent = `${opts.pageCount}`;
+      countEl.title = `包含 ${opts.pageCount} 篇页面`;
+      row.appendChild(countEl);
+    }
+
+    if (selectedFolderId === opts.id) {
+      const checkEl = document.createElement('span');
+      checkEl.className = 'tree-check';
+      checkEl.innerHTML = SVG_CHECK;
+      row.appendChild(checkEl);
+    }
+
+    row.addEventListener('click', () => {
+      selectedFolderId = opts.id;
+      updateFolderTriggerLabel();
+      closeFolderPopover();
+    });
+
+    folderTreeEl.appendChild(row);
+  };
+
+  if (!query || '工作区根目录'.includes(query)) {
+    appendRow({
+      id: null,
+      name: '工作区根目录',
+      title: '保存到工作区顶层',
+      depth: 0,
+      hasChildren: false,
+      expanded: false,
+      isRoot: true,
+    });
+  }
+
+  let visibleIds: Set<string> | null = null;
+  if (query) {
+    visibleIds = new Set<string>();
+    for (const folder of currentFolders) {
+      if (folder.name.toLowerCase().includes(query) || folder.pathLabel.toLowerCase().includes(query)) {
+        visibleIds.add(folder.id);
+        let p = folder.parentId;
+        while (p) {
+          visibleIds.add(p);
+          p = byId.get(p)?.parentId ?? null;
+        }
+      }
+    }
+  }
+
+  let renderedCount = 0;
+  for (const folder of currentFolders) {
+    if (visibleIds) {
+      if (!visibleIds.has(folder.id)) continue;
+    } else {
+      let hidden = false;
+      let p = folder.parentId;
+      while (p) {
+        if (!expandedFolderIds.has(p)) {
+          hidden = true;
+          break;
+        }
+        p = byId.get(p)?.parentId ?? null;
+      }
+      if (hidden) continue;
+    }
+
+    renderedCount += 1;
+    appendRow({
+      id: folder.id,
+      name: folder.name,
+      title: folder.pageCount > 0 ? `${folder.pathLabel}（${folder.pageCount} 篇页面）` : folder.pathLabel,
+      depth: folder.depth,
+      hasChildren: folder.hasChildren,
+      expanded: visibleIds ? true : expandedFolderIds.has(folder.id),
+      icon: folder.icon,
+      pageCount: folder.pageCount,
+    });
+  }
+
+  if (query && renderedCount === 0 && !'工作区根目录'.includes(query)) {
+    const empty = document.createElement('div');
+    empty.className = 'tree-empty';
+    empty.textContent = '未找到匹配的文件夹';
+    folderTreeEl.appendChild(empty);
+  }
+}
 
 function showStatus(kind: 'ok' | 'err' | 'warn', text: string, link?: { label: string; url: string }): void {
   statusBanner.className = `banner banner-${kind}`;
@@ -174,8 +378,12 @@ async function renderExtractedPreview(page: ExtractedPage): Promise<void> {
 
 async function loadFoldersForWorkspace(server: ServerProfile, workspaceId: string): Promise<void> {
   const seq = ++folderRequestSeq;
-  folderSelect.innerHTML = '<option value="">加载文件夹…</option>';
-  folderSelect.disabled = true;
+  currentFolders = [];
+  selectedFolderId = null;
+  expandedFolderIds.clear();
+  closeFolderPopover();
+  folderTriggerLabel.textContent = '加载文件夹…';
+  folderTrigger.disabled = true;
 
   try {
     const res = await sendRuntimeMessage<{ ok: true; folders: FolderOption[] } | ErrorResponse>({
@@ -185,30 +393,25 @@ async function loadFoldersForWorkspace(server: ServerProfile, workspaceId: strin
     if (seq !== folderRequestSeq) return;
     if (!res.ok) throw new Error(res.error);
 
-    folderSelect.innerHTML = '';
-    const rootOpt = document.createElement('option');
-    rootOpt.value = '';
-    rootOpt.textContent = '工作区根目录';
-    folderSelect.appendChild(rootOpt);
-
-    for (const folder of res.folders) {
-      const opt = document.createElement('option');
-      opt.value = folder.id;
-      const prefix = folder.depth > 0 ? `${'　'.repeat(folder.depth)}└ ` : '';
-      opt.textContent = `${prefix}${folder.name}`;
-      opt.title = folder.pathLabel;
-      folderSelect.appendChild(opt);
-    }
+    currentFolders = res.folders;
 
     if (server.defaultWorkspaceId === workspaceId && server.defaultFolderId) {
       const exists = res.folders.some((f) => f.id === server.defaultFolderId);
-      if (exists) folderSelect.value = server.defaultFolderId;
+      if (exists) {
+        selectedFolderId = server.defaultFolderId;
+        expandAncestorsOf(selectedFolderId);
+      }
     }
-    folderSelect.disabled = false;
+
+    folderSearch.value = '';
+    updateFolderTriggerLabel();
+    folderTrigger.disabled = false;
   } catch (err) {
     if (seq !== folderRequestSeq) return;
-    folderSelect.innerHTML = '<option value="">工作区根目录</option>';
-    folderSelect.disabled = false;
+    currentFolders = [];
+    selectedFolderId = null;
+    updateFolderTriggerLabel();
+    folderTrigger.disabled = false;
     showStatus('err', err instanceof Error ? err.message : String(err));
   }
 }
@@ -217,8 +420,11 @@ async function loadWorkspacesForServer(server: ServerProfile): Promise<void> {
   const seq = ++wsRequestSeq;
   workspaceSelect.innerHTML = '<option value="">加载工作区…</option>';
   workspaceSelect.disabled = true;
-  folderSelect.innerHTML = '<option value="">工作区根目录</option>';
-  folderSelect.disabled = true;
+  currentFolders = [];
+  selectedFolderId = null;
+  closeFolderPopover();
+  updateFolderTriggerLabel();
+  folderTrigger.disabled = true;
   btnSave.disabled = true;
 
   const pattern = originPatternFromUrl(server.baseUrl);
@@ -384,7 +590,7 @@ async function saveClip(): Promise<void> {
         serverId: server.id,
         workspaceId,
         workspaceName: wsName,
-        parentFolderId: folderSelect.value || null,
+        parentFolderId: selectedFolderId,
         title: titleInput.value.trim() || extracted.title,
         icon: iconInput.value.trim() || settings.defaultIcon,
         sourceUrl: extracted.url,
@@ -456,6 +662,36 @@ async function init(): Promise<void> {
     const srv = getActiveServer();
     if (srv && workspaceSelect.value) {
       void loadFoldersForWorkspace(srv, workspaceSelect.value);
+    }
+  });
+
+  folderTrigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (folderPopover.classList.contains('hidden')) {
+      openFolderPopover();
+    } else {
+      closeFolderPopover();
+    }
+  });
+
+  folderSearch.addEventListener('input', () => {
+    renderFolderTree();
+  });
+
+  folderPopover.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+
+  document.addEventListener('click', () => {
+    if (!folderPopover.classList.contains('hidden')) {
+      closeFolderPopover();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !folderPopover.classList.contains('hidden')) {
+      closeFolderPopover();
+      folderTrigger.focus();
     }
   });
 

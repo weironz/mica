@@ -99,9 +99,17 @@ export async function listWorkspaces(
  * Filters `/views` strictly to live folders and produces an indented tree list.
  */
 export function buildFolderOptions(views: ViewSummary[]): FolderOption[] {
-  const folders = views.filter((v) => v.object_type === 'folder' && !v.is_deleted);
+  const liveViews = views.filter((v) => !v.is_deleted);
+  const folders = liveViews.filter((v) => v.object_type === 'folder');
   const byParent = new Map<string | null, ViewSummary[]>();
+  const pageCountByParent = new Map<string, number>();
   const idSet = new Set(folders.map((f) => f.id));
+
+  for (const view of liveViews) {
+    if (view.object_type !== 'folder' && view.parent_view_id && idSet.has(view.parent_view_id)) {
+      pageCountByParent.set(view.parent_view_id, (pageCountByParent.get(view.parent_view_id) ?? 0) + 1);
+    }
+  }
 
   for (const folder of folders) {
     const parentKey = folder.parent_view_id && idSet.has(folder.parent_view_id) ? folder.parent_view_id : null;
@@ -124,12 +132,16 @@ export function buildFolderOptions(views: ViewSummary[]): FolderOption[] {
       visited.add(child.id);
       const label = child.name.trim() || '未命名文件夹';
       const trail = [...prefix, label];
+      const subFolders = byParent.get(child.id) ?? [];
       out.push({
         id: child.id,
         name: label,
+        icon: child.icon ?? null,
         parentId,
         depth,
         pathLabel: trail.join(' / '),
+        hasChildren: subFolders.length > 0,
+        pageCount: pageCountByParent.get(child.id) ?? 0,
       });
       walk(child.id, depth + 1, trail);
     }

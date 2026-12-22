@@ -64,9 +64,12 @@ export interface ViewSummary {
 export interface FolderOption {
   id: string;
   name: string;
+  icon?: string | null;
   parentId: string | null;
   depth: number;
   pathLabel: string;
+  hasChildren: boolean;
+  pageCount: number;
 }
 
 export interface ImageBlockRef {

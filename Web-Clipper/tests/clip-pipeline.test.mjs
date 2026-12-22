@@ -4,19 +4,25 @@ import test from 'node:test';
 import { buildFolderOptions, deriveImageFileName } from '../dist/test-bundle/micaApi.js';
 import { runClipStage1AndScheduleStage2 } from '../dist/test-bundle/pipeline.js';
 
-test('buildFolderOptions enforces folder-only container invariant and builds indented paths', () => {
+test('buildFolderOptions enforces folder-only container invariant and computes tree metadata', () => {
   const options = buildFolderOptions([
     { id: 'f-inbox', workspace_id: 'w1', parent_view_id: null, object_id: 'o1', object_type: 'folder', name: '剪藏箱', position: 'a' },
     { id: 'f-sub', workspace_id: 'w1', parent_view_id: 'f-inbox', object_id: 'o2', object_type: 'folder', name: '公众号', position: 'a' },
-    { id: 'p-leaf', workspace_id: 'w1', parent_view_id: 'f-inbox', object_id: 'o3', object_type: 'page', name: '普通页面', position: 'b' },
+    { id: 'p-leaf', workspace_id: 'w1', parent_view_id: 'f-inbox', object_id: 'o3', object_type: 'document', name: '普通页面', position: 'b' },
     { id: 'f-del', workspace_id: 'w1', parent_view_id: null, object_id: 'o4', object_type: 'folder', name: '已删除目录', is_deleted: true },
   ]);
 
   assert.deepEqual(
-    options.map((f) => ({ id: f.id, depth: f.depth, path: f.pathLabel })),
+    options.map((f) => ({
+      id: f.id,
+      depth: f.depth,
+      path: f.pathLabel,
+      hasChildren: f.hasChildren,
+      pageCount: f.pageCount,
+    })),
     [
-      { id: 'f-inbox', depth: 0, path: '剪藏箱' },
-      { id: 'f-sub', depth: 1, path: '剪藏箱 / 公众号' },
+      { id: 'f-inbox', depth: 0, path: '剪藏箱', hasChildren: true, pageCount: 1 },
+      { id: 'f-sub', depth: 1, path: '剪藏箱 / 公众号', hasChildren: false, pageCount: 0 },
     ],
   );
 });
