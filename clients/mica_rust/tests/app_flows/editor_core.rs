@@ -2672,3 +2672,94 @@ fn regression_inline_code_and_bold_caret_selection_hit_test_and_split() {
     app.screen().texts()
   );
 }
+
+#[test]
+fn regression_issue_213_android_soft_keyboard_enter_splits_paragraph_and_confirms_slash_menu() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(390.0), px(844.0));
+  config.environment.os = nsh_core::platform::Os::Android;
+  config.environment.idiom = nsh_core::platform::Idiom::Phone;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  // Create a fresh page from mobile top bar or drawer if needed; focus the body directly.
+  app.wait_for("id:mica-editor-ime-sink").unwrap();
+  app.press("id:block-text-0").unwrap();
+  app.settle();
+
+  let block_count = |app: &Headless| {
+    app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .filter(|n| {
+        n.test_id
+          .as_deref()
+          .is_some_and(|id| id.starts_with("block-text-"))
+      })
+      .count()
+  };
+
+  let initial_blocks = block_count(&app);
+
+  // Type a marker on the active block, then simulate Android soft keyboard Enter
+  // (`InputBox.onEditorAction` -> `KeyPress("Enter")` + `SubmitEditing`, WITHOUT
+  // firing a desktop hardware `KeyDown("enter")` shortcut).
+  app
+    .type_text("id:mica-editor-ime-sink", "MOBILE_LINE_ONE")
+    .unwrap();
+  app.settle();
+  app.submit("id:mica-editor-ime-sink").unwrap();
+  app.settle();
+
+  // Must split into exactly ONE new block (never zero, and never double-split).
+  let after_enter_blocks = block_count(&app);
+  assert_eq!(
+    after_enter_blocks,
+    initial_blocks + 1,
+    "Android soft-keyboard Enter must split into exactly one new block (before={initial_blocks}, after={after_enter_blocks})"
+  );
+
+  // Typing immediately after Android Enter must land on the newly created block.
+  app
+    .type_text("id:mica-editor-ime-sink", "MOBILE_LINE_TWO")
+    .unwrap();
+  app.settle();
+  assert!(
+    app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("MOBILE_LINE_ONE")),
+    "first line text must remain preserved: {:?}",
+    app.screen().texts()
+  );
+  assert!(
+    app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("MOBILE_LINE_TWO")),
+    "second line text must appear on the new block after Android Enter: {:?}",
+    app.screen().texts()
+  );
+  assert!(
+    !app
+      .screen()
+      .texts()
+      .iter()
+      .any(|t| t.contains("MOBILE_LINE_ONEMOBILE_LINE_TWO")),
+    "lines must be split across distinct blocks rather than concatenated: {:?}",
+    app.screen().texts()
+  );
+
+  // Android soft-keyboard Enter must also confirm the `/` slash command menu.
+  app.submit("id:mica-editor-ime-sink").unwrap();
+  app.settle();
+  app.type_text("id:mica-editor-ime-sink", "/h1").unwrap();
+  app.wait_for("id:slash-menu").unwrap();
+  app.submit("id:mica-editor-ime-sink").unwrap();
+  app
+    .wait_for_gone("id:slash-menu", std::time::Duration::from_secs(3))
+    .unwrap();
+}

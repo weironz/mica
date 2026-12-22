@@ -361,6 +361,14 @@ fn decode_search_results(raw: &str) -> Result<Vec<CloudSearchResult>, String> {
   Ok(resp.results)
 }
 
+fn build_search_workspace_path(workspace_id: Uuid, query: &str, include_folders: bool) -> String {
+  format!(
+    "/api/workspaces/{workspace_id}/search?q={}&include_folders={}",
+    percent_encode_path_segment(query),
+    if include_folders { "true" } else { "false" }
+  )
+}
+
 fn build_search_all_path(
   query: &str,
   include_folders: bool,
@@ -1156,6 +1164,23 @@ impl CloudConnector {
       )
       .await?;
     decode_views(&body).map_err(|e| format!("invalid trash views response: {e}"))
+  }
+
+  /// Search pages and folders within a single cloud workspace
+  /// (`GET /api/workspaces/{workspace_id}/search?q=...&include_folders=...`).
+  pub async fn search_workspace(
+    &self,
+    workspace_id: Uuid,
+    query: &str,
+    include_folders: bool,
+  ) -> Result<Vec<CloudSearchResult>, String> {
+    let needle = query.trim();
+    if needle.is_empty() || workspace_id.is_nil() {
+      return Ok(Vec::new());
+    }
+    let path = build_search_workspace_path(workspace_id, needle, include_folders);
+    let body = self.authed_get(&path, API_TIMEOUT_SECS).await?;
+    decode_search_results(&body)
   }
 
   /// Search pages and folders across every cloud workspace the signed-in user

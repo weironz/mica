@@ -1157,6 +1157,20 @@ impl LocalStore {
     query: &str,
     limit: usize,
   ) -> Result<Vec<OriginSearchHit>, StoreError> {
+    self.search_origin_scoped(origin, None, prefer_workspace, query, limit)
+  }
+
+  /// Full-text search under `origin`, optionally restricted to `only_workspace`
+  /// (current-workspace search) or spanning all workspaces while preferring
+  /// `prefer_workspace` inside each relevance tier.
+  pub fn search_origin_scoped(
+    &self,
+    origin: &str,
+    only_workspace: Option<&str>,
+    prefer_workspace: Option<&str>,
+    query: &str,
+    limit: usize,
+  ) -> Result<Vec<OriginSearchHit>, StoreError> {
     let trimmed = query.trim();
     if trimmed.is_empty() || limit == 0 {
       return Ok(Vec::new());
@@ -1177,6 +1191,7 @@ impl LocalStore {
               ON s.doc_id = v.object_id AND s.origin = v.origin
        WHERE v.trashed = 0
          AND v.origin = ?1
+         AND (?7 = '' OR v.workspace_id = ?7)
          AND (v.name LIKE ?2 ESCAPE '\\' OR s.content_text LIKE ?2 ESCAPE '\\')
        ORDER BY (v.name LIKE ?2 ESCAPE '\\') DESC,
                 (v.workspace_id = ?4) DESC,
@@ -1187,8 +1202,17 @@ impl LocalStore {
        LIMIT ?3",
     )?;
     let pref = prefer_workspace.unwrap_or("");
+    let only = only_workspace.unwrap_or("");
     let rows = stmt.query_map(
-      params![origin, pattern, limit as i64, pref, trimmed, prefix_pattern],
+      params![
+        origin,
+        pattern,
+        limit as i64,
+        pref,
+        trimmed,
+        prefix_pattern,
+        only
+      ],
       |r| {
         Ok((
           r.get::<_, String>(0)?,

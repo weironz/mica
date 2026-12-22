@@ -163,6 +163,7 @@ pub fn editor_view(
   let title_drag_anchor = title_drag.anchor;
   let editor_focused = signal(false);
   let suppress_next_enter = signal(false);
+  let enter_dispatched_this_tick = Rc::new(Cell::new(false));
   let body_ctx_menu: Signal<Option<(f32, f32)>> = signal(None);
   let caret_blink_on = signal(true);
   let blink_task: Rc<RefCell<Option<Spawned<()>>>> = Rc::new(RefCell::new(None));
@@ -821,6 +822,7 @@ pub fn editor_view(
     let on_img_k = on_insert_image_key.clone();
     let img_ctx_k = img_ctx_key.clone();
     let rename_k = on_rename_title_key.clone();
+    let enter_tick_k = enter_dispatched_this_tick.clone();
     effect(move || {
       if !editor_focused.get()
         || focused_code_block.get().is_some()
@@ -983,6 +985,7 @@ pub fn editor_view(
         let img_cb = on_img_k.clone();
         let img_ctx_c = img_ctx_k.clone();
         let rename_c = rename_k.clone();
+        let enter_tick_c = enter_tick_k.clone();
         on_key_with(
           stroke,
           KeyOptions {
@@ -995,9 +998,17 @@ pub fn editor_view(
             if st.borrow().composing {
               return;
             }
-            if matches!(action, EditorKeyAction::Enter) && suppress_next_enter.get_untracked() {
-              suppress_next_enter.set(false);
-              return;
+            if matches!(action, EditorKeyAction::Enter) {
+              if suppress_next_enter.get_untracked() {
+                suppress_next_enter.set(false);
+                return;
+              }
+              enter_tick_c.set(true);
+              let reset_flag = enter_tick_c.clone();
+              spawn(async move {
+                timer(Duration::from_millis(0)).await;
+                reset_flag.set(false);
+              });
             }
             // Empty IME sink before structural/navigation commands so the next
             // typed character diffs cleanly against an empty buffer.
@@ -1528,6 +1539,57 @@ pub fn editor_view(
       let st_comp = sink_state.clone();
       let br_key_press = b_body.clone();
       let st_key_press = sink_state.clone();
+      let dispatch_sink_enter: Rc<dyn Fn()> = {
+        let br_e = b_body.clone();
+        let lay_e = layouts.clone();
+        let st_e = sink_state.clone();
+        let ai_e = h_bub.on_inline_ai.clone();
+        let img_e = h_bub.on_insert_image.clone();
+        let img_ctx_e = h_bub.image_ctx.clone();
+        let rename_e = on_rename_title_sink.clone();
+        let enter_tick_e = enter_dispatched_this_tick.clone();
+        Rc::new(move || {
+          if reading_mode.get_untracked() || st_e.borrow().composing {
+            return;
+          }
+          if suppress_next_enter.get_untracked() {
+            suppress_next_enter.set(false);
+            return;
+          }
+          if enter_tick_e.get() {
+            return;
+          }
+          enter_tick_e.set(true);
+          let reset_flag = enter_tick_e.clone();
+          spawn(async move {
+            timer(Duration::from_millis(0)).await;
+            reset_flag.set(false);
+          });
+          empty_ime_sink(&st_e, sink_value);
+          handle_editor_key(
+            EditorKeyAction::Enter,
+            &br_e,
+            &lay_e,
+            preferred_caret_x,
+            slash,
+            ai_enabled,
+            link_prompt_open,
+            link_draft,
+            &ai_e,
+            &img_e,
+            &img_ctx_e,
+            show_page_title,
+            page_title_key,
+            &rename_e,
+            title_selection,
+            title_ref,
+            sink_ref,
+            editor_focused,
+          );
+        })
+      };
+      let dispatch_sink_enter_kp = dispatch_sink_enter.clone();
+      let dispatch_sink_enter_sub = dispatch_sink_enter;
       let br_paste = b_body.clone();
       let st_paste = sink_state.clone();
 
@@ -1930,6 +1992,10 @@ pub fn editor_view(
               }
             })
             .on_key_press(move |k: &str| {
+              if k == "Enter" {
+                dispatch_sink_enter_kp();
+                return;
+              }
               if !st_key_press.borrow().composing && st_key_press.borrow().text.is_empty() {
                 if k == "Backspace" {
                   if try_backspace_to_title(
@@ -1951,6 +2017,9 @@ pub fn editor_view(
                   sync_slash_palette_from_caret(&br_key_press, slash, ai_enabled);
                 }
               }
+            })
+            .on_submit(move |_: &str| {
+              dispatch_sink_enter_sub();
             })
             .on_paste(move |p: &PasteEvent| {
               if copied_link.get_untracked() {

@@ -766,12 +766,14 @@ impl CloudSessionHandles {
     (self.sync_tree_snapshots)();
   }
 
-  /// Run full-text search across every signed-in cloud workspace (`GET /api/search`),
+  /// Run full-text search in the active cloud workspace (`GET /api/workspaces/{ws}/search`)
+  /// or across every signed-in cloud workspace (`GET /api/search`) when `all_workspaces` is true,
   /// guarded by `active_auth_epoch` + `active_origin` ownership checks across await.
-  pub(crate) fn search_cloud_all_workspaces(
+  pub(crate) fn search_cloud(
     &self,
     query: String,
-    prefer_workspace: Option<Uuid>,
+    workspace_id: Option<Uuid>,
+    all_workspaces: bool,
     on_done: Rc<dyn Fn(Result<Vec<mica_client::CloudSearchResult>, String>)>,
   ) {
     let origin = self.active_origin.get_untracked();
@@ -786,7 +788,13 @@ impl CloudSessionHandles {
     self.spawn_on_app(async move {
       let res = with_auto_refresh(&mut conn, move |c| {
         let q = query.clone();
-        async move { c.search_all_workspaces(&q, true, prefer_workspace).await }
+        async move {
+          if !all_workspaces && let Some(ws_id) = workspace_id.filter(|id| !id.is_nil()) {
+            c.search_workspace(ws_id, &q, true).await
+          } else {
+            c.search_all_workspaces(&q, true, workspace_id).await
+          }
+        }
       })
       .await;
       // Async ownership guard: discard results if account/origin changed mid-flight.

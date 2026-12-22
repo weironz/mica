@@ -13,7 +13,7 @@
 
 ### 全局搜索（`Mod+Shift+F` / `Mod+K` 入口）
 - **`CAP-13-01` 空输入态与快捷入口**：空查询时展示「其他工作区快捷切换芯片（最多 8 个）」与「最近编辑页面（最多 6 篇）」，支持直达。
-- **`CAP-13-02` 跨对象检索与键盘循环导航**：输入查询后顶部展示匹配的工作区（最多 5 条），下方展示命中的文件夹与页面（含完整路径 + 关键词高亮片段）；支持 `↑`/`↓` 首尾循环、`Enter` 当前标签打开、`Mod+Enter` 新标签打开、`#tag` 初始查询联动属性标签。
+- **`CAP-13-02` 跨对象检索、工作区范围切换与键盘循环导航**：默认仅检索**当前工作区**内的文件夹与页面（云端走 `GET /api/workspaces/{id}/search`，本地 SQLite 过滤当前 `workspace_id`）；存在多个非 E2EE 工作区时，搜索状态栏右侧提供「全局搜索」范围开关（`search-scope-global-toggle`），开启后即时切换为跨工作区全局检索（云端走 `GET /api/search`，顶部展示最多 5 条匹配的工作区，下方展示全部工作区命中的文件夹与页面）；每条结果展示完整路径与关键词高亮片段；支持 `↑`/`↓` 首尾循环、`Enter` 当前标签打开、`Mod+Enter` 新标签打开、`#tag` 初始查询联动属性标签。
 
 ### 工作区知识关系图谱
 - **`CAP-13-03` 力导向关系图谱**：解析工作区内全部 `[[WikiLink]]` 与 `mica://page/<id>` 链接，使用确定性 Fruchterman–Reingold 力导向布局在画布中渲染节点与有向边；支持滚轮缩放（`0.2x–4x`）、画布平移、悬停高亮相邻节点与连边、点击节点直接打开对应页面、统计并展示未链接页面计数。
@@ -48,3 +48,4 @@
 - **2026-12-14（#210 搜索结果跳转自动展开目录树并滚动定位）**：在 `open_doc_internal`（同工作区打开隐藏在折叠文件夹中的页面）、`search_view::activate_hit`（同工作区/跨工作区页面与文件夹命中）及 `cloud_sync::apply_workspace_views_with_options`（显式目标文档切工作区）统一调用 `tree.reveal(...)` 自动展开所有祖先文件夹，并通过 `SidebarRevealSignal` 驱动侧栏 `list.scroll_to_index` 定位至目标行；补充无头回归测试 `regression_issue_210_search_result_click_auto_expands_sidebar_tree`。
 - **2026-12-14（侧边栏收口：移除常驻 `# 标签` 药丸块并收口至 `视图 → 标签聚合`）**：移除侧边栏页面列表上方的常驻彩色 `# 标签` 面板以保持左侧目录树简洁，桌面端收口至左上角 `M` 应用菜单 `视图 → 标签聚合`（`app-menu-tags`），桌面/Web 继续支持 `Ctrl+K` 命令面板与页面属性面板点击 `#tag` 直达；同时过滤正文 `#2仍草稿` 等数字开头的编号误识别。
 - **2026-12-19（全局搜索统一防抖、IME 组合期保护与本地检索引擎加速，`CAP-13-02`）**：修复输入整词（如 `netbird`）时逐字同步触发全量本地 SQLite + Markdown 解析与 UI 重建导致输入框与结果栏脱节、逐字母累加搜索的问题：① 在 `search_view.rs` 将实时输入态 `query` 与已执行态 `executed_query` 解耦，接入本地（90 ms）/ 云端（180 ms）分层防抖、同弹窗查询缓存（命中时 0 ms 瞬出且零重复请求）与无变化跳过重绘，在 `Enter` / `Mod+Enter` 提交时立即同步 flush，并接入 `on_composition_change` 避免 IME 拼音组合期提前搜索；② 将结果列表升级为 `list()` 虚拟化渲染并拆出单行细粒度 `selected_idx` 订阅（支持 `↑`/`↓` 自动滚屏且零整表重建）；③ 在 `mica-core` / `mica-client` 新增 `warm_origin_projections_async` 与 `search_origin_async`，打开搜索弹窗时异步预热脏投影、本地 SQLite 检索移至后台线程执行不阻塞 UI，并为 `run_rich_workspace_search_in` 增加原文预筛与 `app_overlays.rs` 工作区目录树缓存；补充无头回归测试 `regression_search_typing_word_coalesces_into_single_debounced_query`。
+- **2026-12-22（搜索范围默认收口为当前工作区 + 可选开启「全局搜索」，`CAP-13-02`）**：① `mica-core::LocalStore` 与 `mica-client` 新增 `search_origin_scoped` / `search_origin_scoped_async` 以及 `CloudConnector::search_workspace`（复用 `GET /api/workspaces/{workspace_id}/search`）；② `search_view.rs` 新增 `allow_global_scope` 与状态栏右侧「全局搜索」切换药丸（`search-scope-global-toggle`，默认关闭即仅搜当前工作区，E2EE 工作区自动隐藏不外泄查询），缓存键升级为 `(all_workspaces, query_lower)`，切换范围时跳过防抖即时刷新；③ 扩展 `regression_cloud_search_finds_unopened_and_cross_workspace_pages_and_opens_target` 与 `store::tests::search_origin_scoped_restricts_to_single_workspace_when_requested` 覆盖当前工作区默认过滤与一键切换全局搜索。

@@ -430,8 +430,10 @@ fn regression_cloud_search_finds_unopened_and_cross_workspace_pages_and_opens_ta
   listener.set_nonblocking(true).unwrap();
   let addr = listener.local_addr().unwrap();
   let stop = Arc::new(AtomicBool::new(false));
+  let ws_search_called = Arc::new(AtomicBool::new(false));
   let search_called = Arc::new(AtomicBool::new(false));
   let stop_bg = stop.clone();
+  let ws_search_called_bg = ws_search_called.clone();
   let search_called_bg = search_called.clone();
 
   let now = "2026-12-10T00:00:00Z";
@@ -532,6 +534,27 @@ fn regression_cloud_search_finds_unopened_and_cross_workspace_pages_and_opens_ta
               "200 OK",
               serde_json::json!({ "markdown": "Kea DHCP4 配置与高可用指南" }).to_string(),
             )
+          } else if method == "GET" && path.starts_with(&format!("/api/workspaces/{ws_ai}/search?"))
+          {
+            ws_search_called_bg.store(true, Ordering::Relaxed);
+            (
+              "200 OK",
+              serde_json::json!({
+                "results": [
+                  {
+                    "view_id": v_ai_unopened,
+                    "object_id": d_ai_unopened,
+                    "workspace_id": ws_ai,
+                    "name": "集群笔记",
+                    "snippet": "内网采用 kea 动态分配 IP 地址",
+                    "title_match": false,
+                    "parent_view_id": null,
+                    "is_folder": false
+                  }
+                ]
+              })
+              .to_string(),
+            )
           } else if method == "GET" && path.starts_with("/api/search?") {
             search_called_bg.store(true, Ordering::Relaxed);
             assert!(
@@ -613,18 +636,42 @@ fn regression_cloud_search_finds_unopened_and_cross_workspace_pages_and_opens_ta
     .unwrap();
   app.press("id:settings-close-btn").unwrap();
 
-  // Open global search and type "kea" — must hit `/api/search` and display both
-  // the cross-workspace page (`linux / Kea DHCP 服务`) and the unopened page (`ai / 集群笔记`).
+  // Open search and type "kea" — by default it must search ONLY the active
+  // workspace (`GET /api/workspaces/{ws_ai}/search`), displaying the unopened
+  // page (`ai / 集群笔记`) without leaking hits from `linux`.
   app.press("id:open-search-btn").unwrap();
   app.wait_for("id:search-query-input").unwrap();
+  app.wait_for("id:search-scope-global-toggle").unwrap();
   app.type_text("id:search-query-input", "kea").unwrap();
+  app
+    .wait_for_within("id:search-hit-0", Duration::from_secs(5))
+    .unwrap();
+  app
+    .wait_for_within("找到 1 条与 \"kea\" 相关的结果", Duration::from_secs(5))
+    .unwrap();
+  assert!(
+    ws_search_called.load(Ordering::Relaxed),
+    "default search must query GET /api/workspaces/{{id}}/search"
+  );
+  assert!(
+    !search_called.load(Ordering::Relaxed),
+    "default current-workspace search must not query global GET /api/search"
+  );
+  assert!(
+    !app.shows("Kea DHCP 服务"),
+    "default current-workspace search must not include hits from other workspaces"
+  );
+
+  // Toggling `全局搜索` on must immediately query `GET /api/search` and surface
+  // the cross-workspace page (`linux / Kea DHCP 服务`).
+  app.press("id:search-scope-global-toggle").unwrap();
   app
     .wait_for_within("Kea DHCP 服务", Duration::from_secs(5))
     .unwrap();
   app.wait_for("集群笔记").unwrap();
   assert!(
     search_called.load(Ordering::Relaxed),
-    "cloud search modal must query GET /api/search"
+    "global search toggle must query GET /api/search"
   );
 
   // Clicking the cross-workspace hit must close the modal, switch to `linux`, and open `Kea DHCP 服务`.
@@ -661,7 +708,7 @@ fn regression_search_modal_discards_stale_out_of_order_remote_results() {
       let docs = Rc::new(RefCell::new(HashMap::new()));
       let pending: Rc<RefCell<Vec<(String, PendingCallback)>>> = Rc::new(RefCell::new(Vec::new()));
       let slot = pending.clone();
-      let remote: mica_rust::search_view::RemoteSearchFn = Rc::new(move |q, cb| {
+      let remote: mica_rust::search_view::RemoteSearchFn = Rc::new(move |q, _all_ws, cb| {
         slot.borrow_mut().push((q, cb));
       });
       let deliver_slot = pending;
@@ -675,6 +722,7 @@ fn regression_search_modal_discards_stale_out_of_order_remote_results() {
           current_workspace_id: None,
           current_workspace_name: Some("ai".into()),
           workspaces: Vec::new(),
+          allow_global_scope: false,
           recents: Vec::new(),
           initial_query: Some("old".into()),
           on_open_doc: Rc::new(|_, _| {}),
@@ -772,25 +820,26 @@ fn regression_search_typing_word_coalesces_into_single_debounced_query() {
       let dark_mode = signal(false);
       let tree = Rc::new(RefCell::new(PageTreeModel::new(Vec::new())));
       let docs = Rc::new(RefCell::new(HashMap::new()));
-      let supplemental: mica_rust::search_view::SupplementalLocalSearchFn = Rc::new(|q| {
-        LOCAL_QUERIES
-          .get_or_init(|| Mutex::new(Vec::new()))
-          .lock()
-          .unwrap()
-          .push(q.to_owned());
-        let vid = Uuid::new_v4();
-        vec![RichSearchHit {
-          view_id: vid,
-          document_id: vid,
-          workspace_id: None,
-          title: format!("Hit-{q}"),
-          is_folder: false,
-          title_match: true,
-          snippet: String::new(),
-          ancestor_path: vec!["notes".into()],
-        }]
-      });
-      let remote: mica_rust::search_view::RemoteSearchFn = Rc::new(|q, cb| {
+      let supplemental: mica_rust::search_view::SupplementalLocalSearchFn =
+        Rc::new(|q, _all_ws| {
+          LOCAL_QUERIES
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap()
+            .push(q.to_owned());
+          let vid = Uuid::new_v4();
+          vec![RichSearchHit {
+            view_id: vid,
+            document_id: vid,
+            workspace_id: None,
+            title: format!("Hit-{q}"),
+            is_folder: false,
+            title_match: true,
+            snippet: String::new(),
+            ancestor_path: vec!["notes".into()],
+          }]
+        });
+      let remote: mica_rust::search_view::RemoteSearchFn = Rc::new(|q, _all_ws, cb| {
         REMOTE_QUERIES
           .get_or_init(|| Mutex::new(Vec::new()))
           .lock()
@@ -818,6 +867,7 @@ fn regression_search_typing_word_coalesces_into_single_debounced_query() {
           current_workspace_id: None,
           current_workspace_name: Some("notes".into()),
           workspaces: Vec::new(),
+          allow_global_scope: false,
           recents: Vec::new(),
           initial_query: None,
           on_open_doc: Rc::new(|_, _| {}),

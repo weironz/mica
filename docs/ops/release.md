@@ -15,8 +15,8 @@ GitHub Actions 使用官方 runner。正式发版由人在确认后手动触发�
 gh workflow run ship.yml --repo weironz/mica --ref main -f dry_run=false
 # 指定版本：
 gh workflow run ship.yml --repo weironz/mica --ref main -f dry_run=false -f version=X.Y.Z
-# 同版发布签名 Android APK：
-gh workflow run ship.yml --repo weironz/mica --ref main -f dry_run=false -f build_android=true -f version=X.Y.Z
+# 紧急仅服务端发版时可显式跳过 Android APK：
+gh workflow run ship.yml --repo weironz/mica --ref main -f dry_run=false -f build_android=false -f version=X.Y.Z
 ```
 
 ```mermaid
@@ -25,7 +25,7 @@ flowchart LR
     P["prepare：递增版本 / 更新双 Cargo.lock / 建候选分支"] --> PRE["paths + structure：YAML / 体积 / rustfmt 预检"]
     PRE --> CI["并行 CI + 预构建：rust / client(含 mica_preview 缓存) / windows-installer(Defender 排除) / mcp / server-bins"]
     CI -->|"上传 web-bundle + server-bins"| CON["container：组装三镜像 + Playwright Web E2E"]
-    P --> AND["可选 Android：原生三架构 APK、签名、模拟器覆盖升级"]
+    P --> AND["Android（默认开启）：原生三架构 APK、签名、模拟器覆盖升级"]
   end
 
   subgraph S2["阶段二：推进、推镜像与发布（promote + release-images + release.yml）"]
@@ -54,7 +54,7 @@ flowchart LR
   - **容器镜像（同版本不可变 tag `vX.Y.Z`）**：`mica-api`、`mica-web`（纯 Rust WASM + Nginx）、`mica-cli`（备份 sidecar）同时推送至阿里云 ACR 与 Docker Hub
   - **`mica-cli` 二进制**：`windows-x64.exe`、`linux-x64`（静态 musl）、可选 `macos-arm64`（各自附 `sha256-*.txt`）
   - **可选 Linux 桌面包**：`Mica-X.Y.Z-linux-amd64.deb`（手动勾选 `build_linux_deb` 或变量 `MICA_BUILD_LINUX_DEB=true` 时产出）
-  - **可选原生 Android APK**：在 Ship 勾选 `build_android`，生成 `Mica-X.Y.Z-android.apk` 和 `sha256-android.txt`。同一份 APK 支持 Android 8.0 及以上的 arm64、armv7 和 x86_64 设备，使用正式发布证书（APK Signature Scheme v2 + v3）签名；从 `<= v0.15.13`（历史调试签名）升级至新正式签名版时需先卸载旧版一次，之后版本均支持直接覆盖升级。
+  - **原生 Android APK（Ship 默认随版发布）**：`Mica-X.Y.Z-android.apk` 和 `sha256-android.txt`（`Ship` 中 `build_android` 默认为 `true`，紧急纯服务端热修可手动取消勾选）。同一份 APK 支持 Android 8.0 及以上的 arm64、armv7 和 x86_64 设备，使用正式发布证书（APK Signature Scheme v2 + v3）签名；从 `<= v0.15.13`（历史调试签名）升级至新正式签名版时需先卸载旧版一次，之后版本均支持直接覆盖升级。
 
 从 Flutter 版升级前，请先同步或导出需要保留的本地笔记和草稿。Rust 版使用新的本地数据库，重新登录后可读取已同步到服务端的文档。Android 7.x 用户可继续使用旧版。macOS 桌面安装包仍停更。
 

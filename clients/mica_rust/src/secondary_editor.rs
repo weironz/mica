@@ -311,11 +311,17 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
   let br_comp = bridge.clone();
   let br_key = bridge.clone();
   let br_kpress = bridge.clone();
+  let br_submit = bridge.clone();
   let br_append = bridge.clone();
   let st_chg = sink_state.clone();
   let st_comp = sink_state.clone();
   let st_key = sink_state.clone();
   let st_kpress = sink_state.clone();
+  let st_submit = sink_state.clone();
+  let enter_dispatched_this_tick: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+  let enter_tick_kp = enter_dispatched_this_tick.clone();
+  let enter_tick_sub = enter_dispatched_this_tick.clone();
+  let enter_tick_kd = enter_dispatched_this_tick;
   let layouts_key = layouts.clone();
 
   let toolbar_btn =
@@ -555,12 +561,49 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
                 apply_secondary_sink_diff(&committed, &st_comp, sink_value, &br_comp);
               }
             })
-            .on_key_press(move |k: &str| {
-              if !st_kpress.borrow().composing && st_kpress.borrow().text.is_empty() {
-                if k == "Backspace" {
-                  br_kpress.dispatch(EditorCommand::DeleteBackward);
-                } else if k == "Delete" {
-                  br_kpress.dispatch(EditorCommand::DeleteForward);
+            .on_key_press({
+              let br_kp_enter = br_kpress.clone();
+              let st_kp_enter = st_kpress.clone();
+              let tick_kp = enter_tick_kp;
+              move |k: &str| {
+                if k == "Enter" {
+                  if !st_kp_enter.borrow().composing && !tick_kp.get() {
+                    tick_kp.set(true);
+                    let reset = tick_kp.clone();
+                    spawn(async move {
+                      timer(Duration::from_millis(0)).await;
+                      reset.set(false);
+                    });
+                    empty_ime_sink(&st_kp_enter, sink_value);
+                    ensure_active_caret(&br_kp_enter);
+                    br_kp_enter.dispatch(EditorCommand::SplitBlock);
+                  }
+                  return;
+                }
+                if !st_kpress.borrow().composing && st_kpress.borrow().text.is_empty() {
+                  if k == "Backspace" {
+                    br_kpress.dispatch(EditorCommand::DeleteBackward);
+                  } else if k == "Delete" {
+                    br_kpress.dispatch(EditorCommand::DeleteForward);
+                  }
+                }
+              }
+            })
+            .on_submit({
+              let br_sub = br_submit;
+              let st_sub = st_submit;
+              let tick_sub = enter_tick_sub;
+              move |_: &str| {
+                if !st_sub.borrow().composing && !tick_sub.get() {
+                  tick_sub.set(true);
+                  let reset = tick_sub.clone();
+                  spawn(async move {
+                    timer(Duration::from_millis(0)).await;
+                    reset.set(false);
+                  });
+                  empty_ime_sink(&st_sub, sink_value);
+                  ensure_active_caret(&br_sub);
+                  br_sub.dispatch(EditorCommand::SplitBlock);
                 }
               }
             })
@@ -571,6 +614,12 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
               let mod_key = e.modifiers.ctrl || e.modifiers.cmd;
               match e.key.as_str() {
                 "Enter" => {
+                  enter_tick_kd.set(true);
+                  let reset = enter_tick_kd.clone();
+                  spawn(async move {
+                    timer(Duration::from_millis(0)).await;
+                    reset.set(false);
+                  });
                   empty_ime_sink(&st_key, sink_value);
                   ensure_active_caret(&br_key);
                   if e.modifiers.shift {

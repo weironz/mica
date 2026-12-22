@@ -569,13 +569,14 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           let orig_q = cur_origin.clone();
           let path_q = resolve_hit_path.clone();
           let km_q = cs_s.e2ee_state.key_manager.clone();
-          Some(Rc::new(move |q: &str| {
+          Some(Rc::new(move |q: &str, all_ws: bool| {
             let hits = if is_e2ee_ws {
               mica_client::E2eeVaultBridge::search_workspace_local(
                 &vault_q, &orig_q, cur_ws, q, &km_q,
               )
             } else {
-              vault_q.search_origin(&orig_q, Some(cur_ws), q, 50)
+              let only_ws = (!all_ws && !cur_ws.is_nil()).then_some(cur_ws);
+              vault_q.search_origin_scoped(&orig_q, only_ws, Some(cur_ws), q, 50)
             };
             hits
               .into_iter()
@@ -600,7 +601,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           let orig_a = cur_origin.clone();
           let path_a = resolve_hit_path.clone();
           let km_a = cs_s.e2ee_state.key_manager.clone();
-          Some(Rc::new(move |q: String, on_done| {
+          Some(Rc::new(move |q: String, _all_ws: bool, on_done| {
             let v = vault_a.clone();
             let o = orig_a.clone();
             let path_cb = path_a.clone();
@@ -634,12 +635,15 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           let vault_a = vault_s.clone();
           let orig_a = cur_origin.clone();
           let path_a = resolve_hit_path.clone();
-          Some(Rc::new(move |q: String, on_done| {
+          Some(Rc::new(move |q: String, all_ws: bool, on_done| {
             let v = vault_a.clone();
             let o = orig_a.clone();
             let path_cb = path_a.clone();
+            let only_ws = (!all_ws && !cur_ws.is_nil()).then_some(cur_ws);
             spawn(async move {
-              let hits = v.search_origin_async(o, Some(cur_ws), q, 50).await;
+              let hits = v
+                .search_origin_scoped_async(o, only_ws, Some(cur_ws), q, 50)
+                .await;
               let mapped = hits
                 .into_iter()
                 .map(|h| RichSearchHit {
@@ -665,11 +669,12 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
         {
           let cs_r = cs_s.clone();
           let path_r = resolve_hit_path.clone();
-          Some(Rc::new(move |q: String, on_done| {
+          Some(Rc::new(move |q: String, all_ws: bool, on_done| {
             let path_cb = path_r.clone();
-            cs_r.search_cloud_all_workspaces(
+            cs_r.search_cloud(
               q,
               Some(cur_ws),
+              all_ws,
               Rc::new(move |res| {
                 let mapped = res.map(|rows| {
                   rows
@@ -693,6 +698,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
         } else {
           None
         };
+        let allow_global_scope = !is_e2ee_ws && ws_chips.len() > 1;
         let sw_c = sw.clone();
         let cs_open_doc = cs_s.clone();
         let cs_reveal_folder = cs_s.clone();
@@ -703,6 +709,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
           current_workspace_id: Some(cur_ws),
           current_workspace_name: Some(workspace_name.get_untracked()),
           workspaces: ws_chips,
+          allow_global_scope,
           recents,
           initial_query: search_initial_query.get_untracked(),
           on_open_doc: on_open_primary,

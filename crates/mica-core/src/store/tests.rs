@@ -3560,3 +3560,67 @@ fn a_newer_store_is_refused_before_any_ddl_or_journal_change() {
   );
   std::fs::remove_file(p).ok();
 }
+
+#[test]
+fn search_origin_scoped_restricts_to_single_workspace_when_requested() {
+  let store = LocalStore::open_in_memory().unwrap();
+  let cid = store.identity().unwrap().client_id;
+  let make_doc = |text: &str| {
+    let root = "root".to_string();
+    let blocks = vec![
+      Block::new("root", "page").with_children(vec!["b1".into()]),
+      Block::new("b1", "paragraph").with_text(text),
+    ];
+    MicaDoc::from_blocks_with_client_id(&root, &blocks, Some(cid))
+  };
+
+  store
+    .save_view(&LocalView {
+      id: "v-ws1".into(),
+      workspace_id: "ws-1".into(),
+      parent_id: None,
+      object_id: "d-ws1".into(),
+      name: "Alpha Kea".into(),
+      position: "0000000010".into(),
+      trashed: false,
+      origin: "local".into(),
+      object_type: "document".into(),
+    })
+    .unwrap();
+  store
+    .save_doc("local", "d-ws1", &make_doc("kea inside ws-1"))
+    .unwrap();
+
+  store
+    .save_view(&LocalView {
+      id: "v-ws2".into(),
+      workspace_id: "ws-2".into(),
+      parent_id: None,
+      object_id: "d-ws2".into(),
+      name: "Beta Kea".into(),
+      position: "0000000010".into(),
+      trashed: false,
+      origin: "local".into(),
+      object_type: "document".into(),
+    })
+    .unwrap();
+  store
+    .save_doc("local", "d-ws2", &make_doc("kea inside ws-2"))
+    .unwrap();
+
+  let scoped = store
+    .search_origin_scoped("local", Some("ws-1"), Some("ws-1"), "kea", 20)
+    .unwrap();
+  assert_eq!(scoped.len(), 1);
+  assert_eq!(scoped[0].workspace_id, "ws-1");
+  assert_eq!(scoped[0].view_id, "v-ws1");
+
+  let global = store
+    .search_origin_scoped("local", None, Some("ws-1"), "kea", 20)
+    .unwrap();
+  assert_eq!(global.len(), 2);
+  assert_eq!(
+    global[0].workspace_id, "ws-1",
+    "prefer_workspace should still rank ws-1 first in global search"
+  );
+}

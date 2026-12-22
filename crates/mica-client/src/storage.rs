@@ -1597,17 +1597,38 @@ impl VaultStore {
     query: &str,
     limit: usize,
   ) -> Vec<VaultSearchHit> {
+    self.search_origin_scoped(origin, None, prefer_workspace, query, limit)
+  }
+
+  /// Search cached views and document snapshots under `origin`, optionally
+  /// scoped strictly to `only_workspace` or spanning all workspaces while
+  /// preferring `prefer_workspace`.
+  pub fn search_origin_scoped(
+    &self,
+    origin: &str,
+    only_workspace: Option<Uuid>,
+    prefer_workspace: Option<Uuid>,
+    query: &str,
+    limit: usize,
+  ) -> Vec<VaultSearchHit> {
     let trimmed = query.trim();
     if trimmed.is_empty() || limit == 0 {
       return Vec::new();
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+      let only_str = only_workspace.map(|id| id.to_string());
       let pref_str = prefer_workspace.map(|id| id.to_string());
       let Ok(store) = self.lock_store() else {
         return Vec::new();
       };
-      let Ok(rows) = store.search_origin(origin, pref_str.as_deref(), trimmed, limit) else {
+      let Ok(rows) = store.search_origin_scoped(
+        origin,
+        only_str.as_deref(),
+        pref_str.as_deref(),
+        trimmed,
+        limit,
+      ) else {
         return Vec::new();
       };
       rows
@@ -1634,7 +1655,7 @@ impl VaultStore {
       let needle = trimmed.to_lowercase();
       let mut out = Vec::new();
       for ((orig, _), v) in &mem.views {
-        if orig != origin || v.is_deleted {
+        if orig != origin || v.is_deleted || only_workspace.is_some_and(|w| v.workspace_id != w) {
           continue;
         }
         let is_folder = v.object_type == "folder";
@@ -1718,6 +1739,22 @@ impl VaultStore {
     query: String,
     limit: usize,
   ) -> Vec<VaultSearchHit> {
+    self
+      .search_origin_scoped_async(origin, None, prefer_workspace, query, limit)
+      .await
+  }
+
+  /// Run [`Self::search_origin_scoped`] on a background OS thread (native) so
+  /// SQLite full-text scans never block the UI thread; executes directly
+  /// in-memory on `wasm32`.
+  pub async fn search_origin_scoped_async(
+    &self,
+    origin: String,
+    only_workspace: Option<Uuid>,
+    prefer_workspace: Option<Uuid>,
+    query: String,
+    limit: usize,
+  ) -> Vec<VaultSearchHit> {
     if query.trim().is_empty() || limit == 0 {
       return Vec::new();
     }
@@ -1725,13 +1762,13 @@ impl VaultStore {
     {
       let vault = self.clone();
       crate::net::run_blocking(move || {
-        vault.search_origin(&origin, prefer_workspace, &query, limit)
+        vault.search_origin_scoped(&origin, only_workspace, prefer_workspace, &query, limit)
       })
       .await
     }
     #[cfg(target_arch = "wasm32")]
     {
-      self.search_origin(&origin, prefer_workspace, &query, limit)
+      self.search_origin_scoped(&origin, only_workspace, prefer_workspace, &query, limit)
     }
   }
 
