@@ -337,7 +337,7 @@ fn pending_view_ops_defers_refresh_until_all_mutations_finish_and_protects_title
   // Two overlapping mutations (e.g. rapid delete A + delete B):
   ops.begin_op();
   ops.begin_op();
-  assert!(ops.has_in_flight());
+  assert!(ops.in_flight > 0);
   // Incoming WS `views_changed` after delete A MUST be deferred so delete B doesn't resurrect.
   assert!(ops.defer_if_busy("https://mica.example".into(), "cloud".into(), ws));
   assert!(ops.end_op().is_none(), "still 1 op in flight");
@@ -347,7 +347,17 @@ fn pending_view_ops_defers_refresh_until_all_mutations_finish_and_protects_title
     follow_up,
     Some(("https://mica.example".to_string(), "cloud".to_string(), ws))
   );
-  assert!(!ops.has_in_flight());
+  assert!(ops.in_flight == 0);
+
+  // A page list requested before or during a change here can miss that change.
+  let mark = ops.mark();
+  assert!(!ops.changed_since(mark));
+  ops.begin_op();
+  let during = ops.mark();
+  assert!(ops.changed_since(during));
+  ops.end_op();
+  assert!(ops.changed_since(mark) && ops.changed_since(during));
+  assert!(!ops.changed_since(ops.mark()));
 
   // Pending title rename protects against stale overwrite and only clears when matching committed text.
   ops.set_pending_title(vid, "测试abc标题".to_string());

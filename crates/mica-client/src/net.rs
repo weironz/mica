@@ -1243,6 +1243,55 @@ impl CloudConnector {
     Ok(())
   }
 
+  /// Carry edits made on a Markdown copy of a page over to the page itself,
+  /// leaving everything they did not touch alone.
+  ///
+  /// The changes are worked out against the server's current blocks. When
+  /// someone else writes in between, the server refuses with 409 and they are
+  /// worked out again. Servers before 0.15.20 ignore `expected_seq`.
+  pub async fn save_page_edits(
+    &self,
+    workspace_id: Uuid,
+    document_id: Uuid,
+    edits: &[crate::page_edit::PageEdit],
+  ) -> Result<(), String> {
+    const ATTEMPTS: usize = 4;
+    let base = format!("/api/workspaces/{workspace_id}/documents/{document_id}");
+    let mut attempt = 1;
+    loop {
+      let body = self
+        .authed_get(&format!("{base}/bootstrap"), API_TIMEOUT_SECS)
+        .await?;
+      let page: Value =
+        serde_json::from_str(&body).map_err(|e| format!("invalid document response: {e}"))?;
+      let payload = &page["snapshot"]["payload"];
+      let blocks: Vec<mica_core::Block> = serde_json::from_value(payload["blocks"].clone())
+        .map_err(|e| format!("invalid document blocks: {e}"))?;
+      let root_id = j_str(payload, "root_block_id");
+      let mut doc = mica_core::MicaDoc::from_blocks(&root_id, &blocks);
+      let operations = crate::page_edit::apply_page_edit_ops(&mut doc, edits);
+      if operations.is_empty() {
+        return Ok(());
+      }
+      let sent = self
+        .authed_post_json(
+          &format!("{base}/updates"),
+          &json!({
+            "operations": operations,
+            "expected_seq": page["document"]["current_seq"],
+          }),
+          API_TIMEOUT_SECS,
+        )
+        .await;
+      match sent {
+        Err(err) if attempt < ATTEMPTS && Self::error_http_status(&err) == Some(409) => {
+          attempt += 1
+        }
+        other => return other.map(|_| ()),
+      }
+    }
+  }
+
   /// Set one page property, leaving the body and other properties alone
   /// (`PATCH /api/workspaces/{ws}/documents/{doc}/properties`).
   pub async fn set_document_property(

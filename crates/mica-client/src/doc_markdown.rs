@@ -1,5 +1,6 @@
 //! Whole-page Markdown ⇄ `MicaDoc` for the local caches (plaintext and
-//! `e2ee_v1`), plus the narrow edits a page accepts while it is not open.
+//! `e2ee_v1`), plus the property edit a page accepts while it is not open.
+//! Edited Markdown goes back into an existing page through [`crate::page_edit`].
 //!
 //! Page properties live on the root block (`data.front_matter`), beside the body
 //! rather than in it, so body-only `parse_body` / `serialize_body` drop them.
@@ -78,32 +79,6 @@ pub fn set_doc_property(doc: &mut MicaDoc, key: &str, value: &PropertyValue) -> 
   doc.encode_diff(&before).ok()
 }
 
-/// Copy the to-do check marks of `edited_md` — `doc` exported, then edited —
-/// back onto the blocks they came from. Returns the CRDT update to send, or
-/// `None` when the to-dos no longer line up or none changed.
-pub fn apply_todo_marks(doc: &mut MicaDoc, edited_md: &str) -> Option<Vec<u8>> {
-  let is_todo = |b: &Block| b.kind == "todo";
-  let checked = |b: &Block| b.data.get("checked").and_then(Value::as_bool) == Some(true);
-  let current: Vec<Block> = doc.to_blocks().into_iter().filter(is_todo).collect();
-  let edited: Vec<Block> = mica_md::parse_body(edited_md, ParseMode::Document)
-    .into_iter()
-    .filter(is_todo)
-    .collect();
-  let lines_up =
-    current.len() == edited.len() && current.iter().zip(&edited).all(|(a, b)| a.text == b.text);
-  if !lines_up {
-    return None;
-  }
-  let before = doc.state_vector();
-  let mut changed = false;
-  for (old, new) in current.iter().zip(&edited) {
-    if checked(old) != checked(new) {
-      changed |= doc.set_block_prop(&old.id, "checked", &Value::Bool(checked(new)));
-    }
-  }
-  changed.then(|| doc.encode_diff(&before).ok()).flatten()
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -139,18 +114,5 @@ mod tests {
     // No root, nothing to edit: an uncached page must not be invented here.
     let mut empty = MicaDoc::from_blocks("", &[]);
     assert!(set_doc_property(&mut empty, "k", &PropertyValue::Text("v".into())).is_none());
-  }
-
-  #[test]
-  fn todo_marks_land_on_their_own_blocks_or_not_at_all() {
-    let mut doc = doc_from_markdown(PAGE, None);
-    let state = doc.encode_state();
-    let edited = PAGE.replace("[ ] two", "[x] two");
-    let update = apply_todo_marks(&mut doc, &edited).unwrap();
-    let mut merged = MicaDoc::from_update(&state).unwrap();
-    merged.apply_update(&update).unwrap();
-    assert_eq!(markdown_from_doc(&merged), edited);
-    assert!(apply_todo_marks(&mut doc, &edited).is_none(), "no change");
-    assert!(apply_todo_marks(&mut doc, "- [x] other").is_none());
   }
 }

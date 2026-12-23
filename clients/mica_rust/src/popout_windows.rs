@@ -135,7 +135,7 @@ pub fn render_popout_windows_host(
   dark_mode: Signal<bool>,
   image_ctx: ImageContext,
   on_focus_in_main: Rc<dyn Fn(Uuid, String)>,
-  on_save_markdown: Rc<dyn Fn(Uuid, String)>,
+  on_save_markdown: crate::split_view::SaveCopy,
 ) -> impl IntoElement {
   view()
     .test_id("popout-windows-host")
@@ -278,9 +278,9 @@ pub fn render_popout_windows_host(
                   external_markdown: md_sig,
                   dark_mode,
                   image_ctx: img_ctx.clone(),
-                  on_markdown_change: Rc::new(move |did, next_md| {
-                    md_sig.set(next_md.clone());
-                    on_save_c(did, next_md);
+                  on_markdown_change: Rc::new(move |did, edit| {
+                    md_sig.set(edit.after.clone());
+                    on_save_c(did, edit);
                   }),
                 }))
             }),

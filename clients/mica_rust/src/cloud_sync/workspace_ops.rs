@@ -417,6 +417,7 @@ impl CloudSessionHandles {
     ) {
       return;
     }
+    let views_mark = self.pending_view_ops.borrow().mark();
     let refresh_epoch = self.views_refresh_gen.get_untracked().wrapping_add(1);
     self.views_refresh_gen.set(refresh_epoch);
     let mut conn = self.cloud_connector.borrow().clone();
@@ -433,12 +434,19 @@ impl CloudSessionHandles {
         Ok::<_, String>(merge_live_and_trash(live, trash, ws_id))
       }
       .await;
-      if h.views_refresh_gen.get_untracked() != refresh_epoch
-        || h.pending_view_ops.borrow().has_in_flight()
-        || h.active_origin.get_untracked() != cache_origin
+      if h.active_origin.get_untracked() != cache_origin
         || h.active_workspace_id.get_untracked() != ws_id
         || !h.is_cloud_signed_in.get_untracked()
       {
+        return;
+      }
+      if h.pending_view_ops.borrow().changed_since(views_mark) {
+        // This list can miss a change made here meanwhile: ask again, once any
+        // running change is done.
+        h.refresh_views_only(server_url, cache_origin, ws_id);
+        return;
+      }
+      if h.views_refresh_gen.get_untracked() != refresh_epoch {
         return;
       }
       if let Ok(merged) = res {
@@ -573,6 +581,8 @@ impl CloudSessionHandles {
     let srv_url = self.server_url.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
     let auth_epoch = self.active_auth_epoch.get_untracked();
+    let views_mark = self.pending_view_ops.borrow().mark();
+    let doc_before = self.active_doc.get_untracked();
     let prefetch_doc_id = preferred_doc.filter(|&did| {
       !self.is_workspace_e2ee(ws_id)
         && self
@@ -634,16 +644,29 @@ impl CloudSessionHandles {
                 .map(|md| (did, md))
             })
           });
-          h.apply_workspace_views_with_options(
-            origin,
-            ws_id,
-            ws_name.clone(),
-            merged,
-            initial_hint,
-            preferred_doc,
-            true,
-            false,
-          );
+          // A list requested before the user created, moved or deleted something
+          // here does not know about it. Applying it would hide the new page and
+          // jump away from it, so keep the screen and ask for the list again.
+          let outdated = h.pending_view_ops.borrow().changed_since(views_mark);
+          let shown = h.active_doc.get_untracked();
+          let keep_screen = outdated
+            && shown.is_some()
+            && (shown != doc_before || preferred_doc.is_none() || shown == preferred_doc);
+          if !keep_screen {
+            h.apply_workspace_views_with_options(
+              origin.clone(),
+              ws_id,
+              ws_name.clone(),
+              merged,
+              initial_hint,
+              preferred_doc,
+              true,
+              false,
+            );
+          }
+          if outdated {
+            h.refresh_views_only(srv_url.clone(), origin, ws_id);
+          }
           if let Some(fid) = preferred_folder {
             h.tree.borrow_mut().reveal(fid);
             h.tree.borrow_mut().set_expanded(fid, true);

@@ -604,6 +604,16 @@ impl MicaDocumentBridge {
     }
   }
 
+  /// Merges an edit made on a Markdown copy of this page (split pane, popout
+  /// window) into the live document. Returns the CRDT update to send, if any.
+  pub fn merge_page_edit(&self, edit: &mica_client::page_edit::PageEdit) -> Option<Vec<u8>> {
+    let state = self.session.borrow().doc().encode_state();
+    let mut doc = MicaDoc::from_update(&state).ok()?;
+    let update = mica_client::page_edit::apply_page_edits(&mut doc, std::slice::from_ref(edit))?;
+    self.apply_remote_update(&update).ok()?;
+    Some(update)
+  }
+
   /// Applies a remote peer's yrs CRDT update without echoing it back to `on_persist`.
   pub fn apply_remote_update(&self, update: &[u8]) -> Result<(), String> {
     let patch = self.dispatch_inner(

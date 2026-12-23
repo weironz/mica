@@ -13,6 +13,7 @@ use std::{
   rc::Rc,
 };
 
+use mica_client::page_edit::PageEdit;
 use mica_client::storage::VaultStore;
 use mica_md::{
   Block, ParseMode, SerializeOptions, parse_body, properties::PropertyValue, serialize_body,
@@ -41,6 +42,9 @@ pub const SPLIT_RATIO_MIN: f32 = 0.25;
 pub const SPLIT_RATIO_MAX: f32 = 0.75;
 pub const SPLIT_RATIO_DEFAULT: f32 = 0.50;
 const SPLIT_RATIO_PREF_KEY: &str = "splitViewRatio";
+
+/// Saves an edit made on a Markdown copy of a page.
+pub(crate) type SaveCopy = Rc<dyn Fn(Uuid, PageEdit)>;
 
 const TRANSPARENT: Rgba = Rgba {
   r: 0.0,
@@ -346,7 +350,7 @@ pub struct SplitRightPaneProps {
   pub image_ctx: crate::image_blocks::ImageContext,
   pub on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
   pub on_popout_window: Rc<dyn Fn(Uuid, String)>,
-  pub on_save_markdown: Rc<dyn Fn(Uuid, String)>,
+  pub(crate) on_save_markdown: SaveCopy,
 }
 
 /// Draggable 6px vertical splitter between left main pane and right split pane.
@@ -815,9 +819,9 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
               external_markdown: state.markdown,
               dark_mode,
               image_ctx: image_ctx.clone(),
-              on_markdown_change: Rc::new(move |did, next_md| {
-                state.update_active_markdown(did, next_md.clone());
-                save(did, next_md);
+              on_markdown_change: Rc::new(move |did, edit| {
+                state.update_active_markdown(did, edit.after.clone());
+                save(did, edit);
               }),
             },
           )
@@ -873,10 +877,13 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                       .text_size(px(14.0))
                       .text_color(p.text_primary)
                       .on_change(move |next: &str| {
-                        let next = next.to_string();
                         if let Some(did) = state.doc_id.get_untracked() {
-                          state.update_active_markdown(did, next.clone());
-                          save(did, next);
+                          let edit = PageEdit {
+                            before: state.markdown.get_untracked(),
+                            after: next.to_string(),
+                          };
+                          state.update_active_markdown(did, edit.after.clone());
+                          save(did, edit);
                         }
                       }),
                   )
@@ -930,7 +937,7 @@ fn render_split_block(
   dark: bool,
   p: MicaPalette,
   state: SplitPaneState,
-  on_save: Rc<dyn Fn(Uuid, String)>,
+  on_save: SaveCopy,
 ) -> AnyElement {
   let indent_px = b
     .data
@@ -1098,7 +1105,13 @@ fn render_split_block(
                 toggle_todo_block_in_markdown(&cur_md, block_idx),
               ) {
                 state.update_active_markdown(did, next_md.clone());
-                on_save(did, next_md);
+                on_save(
+                  did,
+                  PageEdit {
+                    before: cur_md,
+                    after: next_md,
+                  },
+                );
               }
             })
             .child(
@@ -1308,7 +1321,7 @@ pub struct SplitHandlers {
   pub on_open_in_split: Rc<dyn Fn(Uuid, String)>,
   pub on_toggle_split: Rc<dyn Fn()>,
   pub on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
-  pub on_save_right_md: Rc<dyn Fn(Uuid, String)>,
+  pub on_save_right_md: SaveCopy,
   /// Set one property of any page, open or not.
   pub on_set_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)>,
   pub on_open_in_new_window: Rc<dyn Fn(Uuid, String)>,
@@ -1423,13 +1436,14 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
     })
   };
 
-  let on_save_right_md: Rc<dyn Fn(Uuid, String)> = {
+  let on_save_right_md: SaveCopy = {
     let br = bridge.clone();
     let docs = docs_store.clone();
     let v = vault.clone();
     let e2 = e2ee_state.clone();
     let cs = cloud_session.clone();
-    Rc::new(move |doc_id: Uuid, next_md: String| {
+    Rc::new(move |doc_id: Uuid, edit: PageEdit| {
+      let next_md = edit.after.clone();
       docs.borrow_mut().insert(doc_id, next_md.clone());
       doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
       let orig = active_origin.get_untracked();
@@ -1442,7 +1456,21 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       }
       state.sync_from_main(doc_id, None, &next_md);
       popout_windows.sync_doc_content(doc_id, None, &next_md);
-      if active_doc.get_untracked() == Some(doc_id) {
+      if is_cloud {
+        // The live document already shares its history with the server: merge
+        // there. Loading the Markdown would cut the page off from sync.
+        if active_doc.get_untracked() == Some(doc_id)
+          && br.is_crdt_synced()
+          && cs.doc_sync.is_ready_for(&orig, ws_id, doc_id)
+        {
+          if let Some(update) = br.merge_page_edit(&edit) {
+            cs.doc_sync.push_local_diff(update);
+          }
+          docs.borrow_mut().insert(doc_id, br.export_markdown());
+        } else {
+          cs.save_page_edit(toast_host, orig, ws_id, doc_id, edit);
+        }
+      } else if active_doc.get_untracked() == Some(doc_id) {
         let cur_md = br.export_markdown();
         if cur_md != next_md {
           let (cur_fm, cur_body) = crate::tags::split_front_matter_and_body(&cur_md);
@@ -1453,16 +1481,6 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
             br.load_markdown(&next_md);
           }
         }
-      } else if is_cloud {
-        e2ee_runtime::persist_background_edit_to_cloud(
-          &cs,
-          &e2,
-          toast_host,
-          orig,
-          ws_id,
-          doc_id,
-          e2ee_runtime::BackgroundEdit::TodoMarks(next_md),
-        );
       }
     })
   };
@@ -1487,7 +1505,9 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       let next_md =
         |md: &str| crate::database_view::update_page_property_in_markdown(md, &key, value.clone());
       if !cloud_sync::is_cloud_origin(&orig) {
-        save_md(doc_id, next_md(&cached.unwrap_or_default()));
+        let before = cached.unwrap_or_default();
+        let after = next_md(&before);
+        save_md(doc_id, PageEdit { before, after });
         return;
       }
       // Send the one property, never the page: this device may hold an old copy
@@ -1498,14 +1518,15 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
         state.sync_from_main(doc_id, None, &md);
         popout_windows.sync_doc_content(doc_id, None, &md);
       }
-      e2ee_runtime::persist_background_edit_to_cloud(
+      e2ee_runtime::save_page_property_to_cloud(
         &cloud_session,
         &e2ee_state,
         toast_host,
         orig,
         ws_id,
         doc_id,
-        e2ee_runtime::BackgroundEdit::Property(key, value),
+        key,
+        value,
       );
     })
   };
@@ -1537,7 +1558,7 @@ pub fn render_split_container(
   on_open_in_split: Rc<dyn Fn(Uuid, String)>,
   on_swap_to_main: Rc<dyn Fn(Uuid, String)>,
   on_popout_window: Rc<dyn Fn(Uuid, String)>,
-  on_save_markdown: Rc<dyn Fn(Uuid, String)>,
+  on_save_markdown: SaveCopy,
   primary_pane: impl IntoElement,
 ) -> impl IntoElement {
   let v_div = vault.clone();

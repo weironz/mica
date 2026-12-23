@@ -27,7 +27,7 @@ impl Component for CachedApp {
   }
 }
 
-fn request_full(stream: &TcpStream) -> (String, String, String) {
+fn request_full(stream: &TcpStream) -> (String, String, String, String) {
   // Windows can inherit nonblocking mode from the listener.
   stream.set_nonblocking(false).unwrap();
   stream
@@ -51,15 +51,16 @@ fn request_full(stream: &TcpStream) -> (String, String, String) {
       body_len = value.trim().parse().unwrap();
     }
   }
-  input.read_exact(&mut vec![0; body_len]).unwrap();
+  let mut body = vec![0; body_len];
+  input.read_exact(&mut body).unwrap();
   let mut parts = first.split_whitespace();
   let method = parts.next().unwrap_or("").to_string();
   let path = parts.next().unwrap_or("").to_string();
-  (method, path, bearer)
+  (method, path, bearer, String::from_utf8(body).unwrap())
 }
 
 fn request(stream: &TcpStream) -> (String, String) {
-  let (_, path, bearer) = request_full(stream);
+  let (_, path, bearer, _) = request_full(stream);
   (path, bearer)
 }
 
@@ -101,11 +102,11 @@ impl Component for DatabaseApp {
   }
 }
 
-/// Serve [`DatabaseApp`]'s workspace, recording `(method, path)` of every write.
+/// Serve [`DatabaseApp`]'s workspace, recording `(method, path, body)` of every write.
 fn start_database_app() -> (
   Headless,
   String,
-  std::sync::mpsc::Receiver<(String, String)>,
+  std::sync::mpsc::Receiver<(String, String, String)>,
 ) {
   let (user, ws, folder, doc, first) = (
     Uuid::new_v4(),
@@ -120,9 +121,9 @@ fn start_database_app() -> (
   std::thread::spawn(move || {
     let at = "2026-01-01T00:00:00Z";
     while let Ok((stream, _)) = listener.accept() {
-      let (method, path, _) = request_full(&stream);
+      let (method, path, _, sent) = request_full(&stream);
       if method != "GET" {
-        let _ = send.send((method, path));
+        let _ = send.send((method, path, sent));
         reply(stream, "200 OK", "{}");
         continue;
       }
@@ -145,6 +146,13 @@ fn start_database_app() -> (
           view(first, None, "document", "首页"),
         ]}),
         p if p.ends_with("/trash") => serde_json::json!({ "views": [] }),
+        p if p.ends_with("/bootstrap") => serde_json::json!({
+          "document": { "id": doc, "current_seq": 7 },
+          "snapshot": { "payload": { "schema_version": 1, "root_block_id": "r", "blocks": [
+            { "id": "r", "type": "page", "text": "", "children": ["p"] },
+            { "id": "p", "type": "paragraph", "text": "别人写的正文", "children": [] },
+          ]}},
+        }),
         _ => {
           reply(stream, "404 Not Found", "{}");
           continue;
@@ -168,9 +176,9 @@ fn start_database_app() -> (
 
 fn wait_for_write(
   app: &mut Headless,
-  writes: &std::sync::mpsc::Receiver<(String, String)>,
+  writes: &std::sync::mpsc::Receiver<(String, String, String)>,
   wanted: impl Fn(&str) -> bool,
-) -> (String, String) {
+) -> (String, String, String) {
   let deadline = Instant::now() + Duration::from_secs(5);
   while Instant::now() < deadline {
     app.settle();
@@ -193,9 +201,120 @@ fn changing_a_property_of_an_unopened_cloud_page_sends_only_that_property() {
   app.press("id:overview-mode-db-table").unwrap();
   app.wait_for("id:db-row-status-0").unwrap();
   app.press("id:db-row-status-0").unwrap();
-  let (method, path) = wait_for_write(&mut app, &writes, |p| p.contains("/documents/"));
+  let (method, path, _) = wait_for_write(&mut app, &writes, |p| p.contains("/documents/"));
   assert_eq!(method, "PATCH");
   assert!(path.ends_with("/properties"), "{path}");
+}
+
+/// The split pane used to answer any edit with `replace_all` over its own copy.
+/// This page's copy never loaded, so one typed character wiped the page.
+#[test]
+fn typing_in_a_split_pane_adds_to_the_page_instead_of_replacing_it() {
+  let (mut app, _server, writes) = start_database_app();
+  app.wait_for("id:toggle-split-pane-btn").unwrap();
+  app.press("id:toggle-split-pane-btn").unwrap();
+  app.wait_for("id:split-pane-edit-toggle-btn").unwrap();
+  app.press("id:split-pane-edit-toggle-btn").unwrap();
+  app.wait_for("id:split-pane-md-editor").unwrap();
+  app.type_text("id:split-pane-md-editor", "补充").unwrap();
+  let (method, path, body) = wait_for_write(&mut app, &writes, |p| p.contains("/documents/"));
+  assert_eq!(method, "POST");
+  assert!(path.ends_with("/updates"), "{path}");
+  let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+  assert_eq!(body["expected_seq"], 7);
+  let operations = body["operations"].as_array().unwrap();
+  assert_eq!(operations.len(), 1, "{body}");
+  assert_eq!(operations[0]["type"], "insert_block", "{body}");
+}
+
+/// Startup shows the cached tree while the real list loads. A page created in
+/// that window was missing from the list and vanished when it arrived.
+#[test]
+fn a_page_created_while_the_first_list_loads_stays_open_and_listed() {
+  let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+  let server = format!("http://{}", listener.local_addr().unwrap());
+  let user = Uuid::new_v4();
+  let (send, held) = std::sync::mpsc::channel();
+  std::thread::spawn(move || {
+    let at = "2026-01-01T00:00:00Z";
+    let made = Uuid::from_u128(9);
+    let mut ws = String::new();
+    let mut created = false;
+    while let Ok((stream, _)) = listener.accept() {
+      let (method, path, ..) = request_full(&stream);
+      if let Some(id) = path
+        .strip_prefix("/api/workspaces/")
+        .and_then(|rest| rest.split('/').next())
+      {
+        ws = id.to_string();
+      }
+      let view = |id: Uuid, name: &str, position: &str| {
+        serde_json::json!({
+          "id": id, "workspace_id": ws, "parent_view_id": null, "object_id": id,
+          "object_type": "document", "name": name, "position": position, "is_deleted": false,
+          "created_by": user, "created_at": at, "updated_at": at
+        })
+      };
+      let old = view(SECOND_PAGE, "第二个缓存页", "0000000020");
+      let body = match (method.as_str(), path.as_str()) {
+        ("GET", "/api/auth/me") => serde_json::json!({ "id": user, "display_name": "A" }),
+        ("GET", "/api/workspaces") => serde_json::json!({ "workspaces": [{
+          "id": cached_workspace(user), "name": "test", "owner_id": user, "role": "owner",
+          "created_at": at, "updated_at": at, "page_count": 1
+        }]}),
+        ("POST", p) if p.ends_with("/documents") => {
+          created = true;
+          serde_json::json!({ "view": view(made, "未命名", "0000000030") })
+        }
+        ("GET", p) if p.ends_with("/views") => {
+          if !created {
+            let list = serde_json::json!({ "views": [old] });
+            send.send((stream, list.to_string())).unwrap();
+            continue;
+          }
+          serde_json::json!({ "views": [
+            old,
+            view(made, "未命名", "0000000030"),
+            view(Uuid::from_u128(10), "同事刚建的", "0000000040"),
+          ]})
+        }
+        ("GET", p) if p.ends_with("/trash") => serde_json::json!({ "views": [] }),
+        ("POST", _) => serde_json::json!({}),
+        _ => {
+          reply(stream, "404 Not Found", "{}");
+          continue;
+        }
+      };
+      reply(stream, "200 OK", &body.to_string());
+    }
+  });
+  let mut app = start_cached_app(server, user);
+  let deadline = Instant::now() + Duration::from_secs(8);
+  let first = loop {
+    app.settle();
+    if let Ok(first) = held.recv_timeout(Duration::from_millis(10)) {
+      break first;
+    }
+    assert!(Instant::now() < deadline, "the list was never requested");
+  };
+  app.wait_for("第二个缓存页").unwrap();
+  assert!(!app.shows("未命名"));
+  app.press("id:new-page-btn").unwrap();
+  app
+    .wait_for_within("未命名", Duration::from_secs(5))
+    .unwrap();
+  // Every list requested before the page existed arrives only now.
+  for (stream, list) in std::iter::once(first).chain(held.try_iter()) {
+    reply(stream, "200 OK", &list);
+  }
+  app
+    .wait_for_within("同事刚建的", Duration::from_secs(5))
+    .unwrap();
+  assert!(app.shows("未命名"), "the new page is still listed");
+  assert!(
+    !app.shows("第二页缓存正文"),
+    "the new page is still the open one"
+  );
 }
 
 /// Signing out only switched to the local world: the credential stayed on disk
@@ -222,7 +341,7 @@ fn signing_out_revokes_the_session_while_switching_to_local_keeps_it() {
     .wait_for_within("任务库", Duration::from_secs(8))
     .unwrap();
   open_menu(&mut app, "id:account-menu-signout-btn");
-  let (method, _) = wait_for_write(&mut app, &writes, |p| p == "/api/auth/logout");
+  let (method, ..) = wait_for_write(&mut app, &writes, |p| p == "/api/auth/logout");
   assert_eq!(method, "POST");
   app.wait_for("Mica 本地工作区").unwrap();
   assert!(!has_credential());
@@ -230,8 +349,12 @@ fn signing_out_revokes_the_session_while_switching_to_local_keeps_it() {
 
 const SECOND_PAGE: Uuid = Uuid::from_u128(2);
 
+fn cached_workspace(user: Uuid) -> Uuid {
+  Uuid::from_u128(user.as_u128() ^ 1)
+}
+
 fn cached_vault(server: &str, user: Uuid) -> VaultStore {
-  let ws = Uuid::new_v4();
+  let ws = cached_workspace(user);
   let doc = Uuid::new_v4();
   let vault = VaultStore::in_memory();
   let origin = mica_client::cloud_cache_origin(server, &user.to_string()).unwrap();
@@ -708,7 +831,7 @@ fn cached_cloud_bootstrap_preserves_crdt_session_and_never_fires_replace_all_pat
   let server_handle = std::thread::spawn(move || {
     let mut boot_signaled = false;
     while let Ok((stream, _)) = listener.accept() {
-      let (method, path, _auth) = request_full(&stream);
+      let (method, path, ..) = request_full(&stream);
       if path == "/api/auth/me" {
         let body = serde_json::json!({
           "id": user, "email": "a@example.test", "display_name": "A", "created_at": "2026-01-01T00:00:00Z"

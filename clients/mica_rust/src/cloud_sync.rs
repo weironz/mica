@@ -81,11 +81,13 @@ pub struct CloudBootstrapPayload {
 }
 
 mod e2ee_account;
+mod page_edits;
 mod refresh_gate;
 mod view_ops;
 mod workspace_ops;
 
 pub(crate) use e2ee_account::{E2eeTask, TaskError};
+pub(crate) use page_edits::PageEditQueue;
 #[cfg(test)]
 use refresh_gate::ACCESS_ONLY_SESSION_EXPIRED;
 pub(crate) use refresh_gate::{
@@ -356,6 +358,8 @@ pub async fn push_cloud_document(
 #[derive(Default)]
 pub(crate) struct PendingViewOps {
   in_flight: usize,
+  /// Moves on whenever a mutation starts or ends.
+  rev: u64,
   deferred_refresh: Option<(String, String, Uuid)>,
   pending_title_renames: HashMap<Uuid, String>,
 }
@@ -363,10 +367,12 @@ pub(crate) struct PendingViewOps {
 impl PendingViewOps {
   pub(crate) fn begin_op(&mut self) {
     self.in_flight = self.in_flight.saturating_add(1);
+    self.rev = self.rev.wrapping_add(1);
   }
 
   pub(crate) fn end_op(&mut self) -> Option<(String, String, Uuid)> {
     self.in_flight = self.in_flight.saturating_sub(1);
+    self.rev = self.rev.wrapping_add(1);
     if self.in_flight == 0 {
       self.deferred_refresh.take()
     } else {
@@ -374,8 +380,14 @@ impl PendingViewOps {
     }
   }
 
-  pub(crate) fn has_in_flight(&self) -> bool {
-    self.in_flight > 0
+  /// Take this before requesting a page list; see [`Self::changed_since`].
+  pub(crate) fn mark(&self) -> u64 {
+    self.rev
+  }
+
+  /// Whether a list requested at `mark` can miss something done here since.
+  pub(crate) fn changed_since(&self, mark: u64) -> bool {
+    self.in_flight > 0 || self.rev != mark
   }
 
   pub(crate) fn defer_if_busy(
@@ -506,6 +518,7 @@ pub(crate) struct CloudSessionHandles {
   pub cloud_load_gen: Signal<u64>,
   pub views_refresh_gen: Signal<u64>,
   pub pending_view_ops: Rc<RefCell<PendingViewOps>>,
+  pub page_edits: Rc<RefCell<PageEditQueue>>,
   pub doc_fetch_gen: Signal<u64>,
   pub doc_save_gen: Signal<u64>,
   pub doc_loading: Signal<bool>,
@@ -817,6 +830,7 @@ impl CloudSessionHandles {
     mut conn: CloudConnector,
     payload: CloudBootstrapPayload,
     is_startup: bool,
+    views_mark: u64,
   ) {
     let server_url = mica_client::normalize_server_url(&raw_server_url)
       .unwrap_or_else(|_| canonicalize_cloud_url(&raw_server_url));
@@ -945,15 +959,27 @@ impl CloudSessionHandles {
         .find(|w| w.id == ws_id)
         .map(|w| w.name.clone())
         .unwrap_or_else(|| "云端工作区".to_string());
-      self.apply_workspace_views_with_mode(
-        cache_origin,
-        ws_id,
-        ws_name,
-        payload.views,
-        payload.initial_doc,
-        true,
-        is_startup,
-      );
+      let outdated = self.pending_view_ops.borrow().changed_since(views_mark);
+      // The cached tree is on screen while this loads. If the user already
+      // created something there, the list predates it: keep what they see.
+      let keep_screen = outdated
+        && self.active_origin.get_untracked() == cache_origin
+        && self.active_workspace_id.get_untracked() == ws_id
+        && self.active_doc.get_untracked().is_some();
+      if !keep_screen {
+        self.apply_workspace_views_with_mode(
+          cache_origin.clone(),
+          ws_id,
+          ws_name,
+          payload.views,
+          payload.initial_doc,
+          true,
+          is_startup,
+        );
+      }
+      if outdated {
+        self.refresh_views_only(server_url.clone(), cache_origin, ws_id);
+      }
       self.cloud_status.set(format!(
         "已连接云端：{}（{} 个工作区）",
         world_switcher::server_label(&server_url),
@@ -990,6 +1016,7 @@ impl CloudSessionHandles {
       .cloud_status
       .set("正在登录并加载云端工作区…".to_string());
 
+    let views_mark = self.pending_view_ops.borrow().mark();
     let h = self.clone();
     let url_req = url.clone();
     let email_req = email.clone();
@@ -1010,7 +1037,9 @@ impl CloudSessionHandles {
         return;
       }
       match outcome {
-        Ok((conn, logged_email, boot)) => h.apply_bootstrap(url, logged_email, conn, boot, false),
+        Ok((conn, logged_email, boot)) => {
+          h.apply_bootstrap(url, logged_email, conn, boot, false, views_mark)
+        }
         Err(err) => {
           h.cloud_status.set(format!("登录失败：{err}"));
           h.world_error.set(err);
@@ -1144,6 +1173,7 @@ impl CloudSessionHandles {
       }
     }
 
+    let views_mark = self.pending_view_ops.borrow().mark();
     let h = self.clone();
     self.spawn_on_app(async move {
       let outcome = async {
@@ -1163,7 +1193,7 @@ impl CloudSessionHandles {
         return;
       }
       match outcome {
-        Ok((conn, boot)) => h.apply_bootstrap(origin, email, conn, boot, !interactive),
+        Ok((conn, boot)) => h.apply_bootstrap(origin, email, conn, boot, !interactive, views_mark),
         Err(err) => {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&origin, interactive);
@@ -1199,6 +1229,7 @@ impl CloudSessionHandles {
     self.world_error.set(String::new());
     self.world_info.set(String::new());
 
+    let views_mark = self.pending_view_ops.borrow().mark();
     let h = self.clone();
     let url_req = url.clone();
     let email_req = email.clone();
@@ -1225,7 +1256,7 @@ impl CloudSessionHandles {
       }
       match outcome {
         Ok(Some((conn, logged_email, boot))) => {
-          h.apply_bootstrap(url, logged_email, conn, boot, false)
+          h.apply_bootstrap(url, logged_email, conn, boot, false, views_mark)
         }
         Ok(None) => {
           h.world_info
@@ -1428,6 +1459,7 @@ impl CloudSessionHandles {
     self.world_error.set(String::new());
     self.cloud_status.set("正在恢复云端会话…".to_string());
 
+    let views_mark = self.pending_view_ops.borrow().mark();
     let h = self.clone();
     let origin_req = origin.clone();
     let preauth_json = crate::web_runtime::take_web_preauth_json();
@@ -1455,7 +1487,7 @@ impl CloudSessionHandles {
         return;
       }
       match outcome {
-        Ok((conn, email, boot)) => h.apply_bootstrap(origin, email, conn, boot, true),
+        Ok((conn, email, boot)) => h.apply_bootstrap(origin, email, conn, boot, true, views_mark),
         Err(_) => {
           h.is_cloud_signed_in.set(false);
           h.cloud_status.set("请登录云端账户".to_string());

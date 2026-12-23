@@ -2,6 +2,7 @@
 //! - [`cache_origin`]: Account-scoped `#111` cloud cache origin keys
 //! - [`claim`]: Account/workspace/document/sync generation guards
 //! - [`net`]: Async HTTP `CloudConnector` (`ureq` on desktop, `fetch` on Web)
+//! - [`page_edit`]: Merges edits made on a Markdown copy into the current page
 //! - [`protocol`]: Single-source API endpoints & decoders over `mica-api-types`
 //! - [`runtime`]: Headless client runtime shell
 //! - [`search`]: Unified document + `mica-board` search & backlink graph
@@ -23,6 +24,7 @@ pub mod extension_packages;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local_clipper;
 pub mod net;
+pub mod page_edit;
 pub mod protocol;
 pub mod runtime;
 pub mod search;

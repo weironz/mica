@@ -1582,6 +1582,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     cloud_load_gen,
     views_refresh_gen: signal(0u64),
     pending_view_ops: Rc::new(RefCell::new(cloud_sync::PendingViewOps::default())),
+    page_edits: Rc::default(),
     doc_fetch_gen,
     doc_save_gen,
     doc_loading,

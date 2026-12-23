@@ -22,9 +22,9 @@ use uuid::Uuid;
 
 use super::{
   BatchCreateDocumentsRequest, BatchEditsRequest, BatchReadRequest, ResolvePathQuery,
-  UpdateMarkdownRequest, UpdatePropertiesRequest, apply_document_edits, batch_create_documents,
-  batch_read_documents, export_document_markdown, resolve_path, update_document_markdown,
-  update_document_properties,
+  UpdateMarkdownRequest, UpdatePropertiesRequest, apply_document_edits, apply_document_update,
+  batch_create_documents, batch_read_documents, bootstrap_document, export_document_markdown,
+  resolve_path, update_document_markdown, update_document_properties,
 };
 
 const JWT_SECRET: &str = "mcp-v2-pg-test-secret";
@@ -390,4 +390,67 @@ async fn mcp_v2_pg_resolve_path_and_batch_create_conflict_and_folder_guard() {
     bad.to_string().contains("not a folder"),
     "must refuse nesting under a page: {bad}"
   );
+}
+
+/// Operations worked out against an older version of the page are refused
+/// instead of undoing what someone else wrote in between.
+#[tokio::test]
+async fn mcp_v2_pg_document_updates_check_the_version_and_keep_image_references() {
+  let Some(db) = pool().await else { return };
+  let user = seed_user(&db).await;
+  let ws = seed_workspace(&db, user, &format!("ws-{}", Uuid::new_v4().simple())).await;
+  let state = test_state(&db);
+  let headers = bearer_headers(user);
+  let request = serde_json::from_value::<BatchCreateDocumentsRequest>(json!({
+    "items": [{ "name": "Plan", "markdown": "- [ ] ship" }]
+  }))
+  .unwrap();
+  let created = batch_create_documents(
+    State(state.clone()),
+    headers.clone(),
+    Path(ws),
+    Json(request),
+  )
+  .await
+  .unwrap()
+  .0;
+  let doc: Uuid = serde_json::from_value(created["results"][0]["document_id"].clone()).unwrap();
+
+  let page = bootstrap_document(State(state.clone()), headers.clone(), Path((ws, doc)))
+    .await
+    .unwrap()
+    .0;
+  let page = serde_json::to_value(page).unwrap();
+  let seq = page["document"]["current_seq"].as_i64().unwrap();
+  let root = page["snapshot"]["payload"]["root_block_id"].clone();
+  let file = Uuid::new_v4();
+  let send = |expected: Option<i64>, id: &str| {
+    let body = json!({
+      "expected_seq": expected,
+      "operations": [{
+        "type": "insert_block", "parent_id": root, "index": 0,
+        "block": { "id": id, "type": "image", "children": [], "data": {
+          "url": format!("/api/workspaces/{ws}/files/{file}/blob/a.png")
+        }}
+      }]
+    });
+    apply_document_update(
+      State(state.clone()),
+      headers.clone(),
+      Path((ws, doc)),
+      Json(serde_json::from_value(body).unwrap()),
+    )
+  };
+  let done = serde_json::to_value(send(Some(seq), "img1").await.unwrap().0).unwrap();
+  let blocks = done["snapshot"]["payload"]["blocks"].as_array().unwrap();
+  let image = blocks.iter().find(|b| b["id"] == "img1").unwrap();
+  assert_eq!(image["data"]["file_id"], json!(file), "{image}");
+
+  let stale = send(Some(seq), "img2").await.unwrap_err();
+  assert!(
+    matches!(stale, mica_infra::ApiError::Conflict(_)),
+    "{stale:?}"
+  );
+  // Clients that do not send a version keep working.
+  assert!(send(None, "img3").await.is_ok());
 }

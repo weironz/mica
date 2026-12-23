@@ -41,6 +41,7 @@
  *   node web_e2e.mjs --base http://127.0.0.1:8090 --email demo@mica.dev --password password123
  */
 import assert from 'node:assert/strict';
+import { verifyBackgroundEdits } from './background_edits.mjs';
 import { launchBrowser } from './browser.mjs';
 import { verifyCloudPageTrash } from './cloud_page_trash.mjs';
 import { verifyCollabShareAndUx } from './collab_share_and_ux.mjs';
@@ -864,6 +865,8 @@ async function main() {
     console.log('[11] opened cloud pages follow sidebar and remote trash actions...');
     const trashHeaders = await loginApiHeaders(opts.base, opts.email, opts.password);
     await verifyCloudPageTrash(browser, opts, trashHeaders, signInOnPage);
+    console.log('[11b] split-pane edits and new pages survive what others do meanwhile...');
+    await verifyBackgroundEdits(browser, opts, trashHeaders, signInOnPage);
     console.log('[12] optional E2EE workspace (e2ee_v1) creation, reload lock, recovery unlock & Web policy...');
     await verifyE2eeWorkspaceLifecycle(browser, opts, trashHeaders, signInOnPage);
     console.log('[12b] E2EE key continuity: rotations, device pairing codes & account backup code...');
@@ -871,7 +874,7 @@ async function main() {
     console.log('[13] Split View, Page Templates, Database Views (Table/Board/Gallery), #Tags, Graph & Ctrl+K AI Q&A...');
     await verifyNewCapabilities(browser, opts, signInOnPage);
     await verifyCollabShareAndUx(browser, opts, trashHeaders, loginApiHeaders, signInOnPage);
-    console.log('PASS: all 19 pure-Rust Web E2E scenarios passed');
+    console.log('PASS: all 20 pure-Rust Web E2E scenarios passed');
   } finally {
     await contextA.close();
     await browser.close();

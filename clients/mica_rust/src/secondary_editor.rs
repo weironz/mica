@@ -21,6 +21,7 @@ use std::{
   time::Duration,
 };
 
+use mica_client::page_edit::PageEdit;
 use mica_editor::{DocPosition, DocSelection, EditorCommand, utf16::utf16_len};
 use nsh_base::{button, input};
 use nsh_core::{
@@ -103,7 +104,7 @@ pub struct SecondaryEditorProps {
   pub dark_mode: Signal<bool>,
   pub image_ctx: ImageContext,
   /// Invoked whenever the user edits content inside this secondary editor.
-  pub on_markdown_change: Rc<dyn Fn(Uuid, String)>,
+  pub on_markdown_change: Rc<dyn Fn(Uuid, PageEdit)>,
 }
 
 /// Mounts a complete, isolated WYSIWYG rich block editor surface backed by its
@@ -131,8 +132,8 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
         return;
       }
       if let Some(did) = doc_id_sig.get_untracked() {
-        *last_md.borrow_mut() = md.clone();
-        cb(did, md);
+        let before = last_md.replace(md.clone());
+        cb(did, PageEdit { before, after: md });
       }
     }));
   }

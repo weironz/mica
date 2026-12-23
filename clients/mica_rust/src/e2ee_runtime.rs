@@ -9,11 +9,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use chrono::{DateTime, Local, Utc};
 use mica_api_types::View;
-use mica_client::{
-  E2eeVaultBridge,
-  doc_markdown::{apply_todo_marks, set_doc_property},
-  storage::VaultStore,
-};
+use mica_client::{E2eeVaultBridge, doc_markdown::set_doc_property, storage::VaultStore};
+use mica_core::MicaDoc;
 use mica_md::properties::PropertyValue;
 use nsh_core::prelude::*;
 use uuid::Uuid;
@@ -563,30 +560,25 @@ pub(crate) fn create_e2ee_checkpoint(
   }
 }
 
-/// An edit to a page that is not open in the main editor.
-pub(crate) enum BackgroundEdit {
-  /// One front-matter property, from a database table or board.
-  Property(String, PropertyValue),
-  /// The page's Markdown with to-dos toggled, from a split pane or window.
-  TodoMarks(String),
-}
-
-/// Send a [`BackgroundEdit`] of a cloud page to the server.
+/// Set one property of a cloud page that is not open in the main editor, from a
+/// database table or board.
 ///
-/// Encrypted pages have no server-side Markdown path, so the edit is applied to
+/// Encrypted pages have no server-side property path, so the edit is applied to
 /// this device's cached CRDT copy and only the resulting update is sent. Without
 /// a cached copy there is nothing to edit, and the user is asked to open the page.
 ///
 /// Always checks `(auth_epoch, origin, ws_id)` across `await` and surfaces an
 /// error toast if cloud persistence fails.
-pub(crate) fn persist_background_edit_to_cloud(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save_page_property_to_cloud(
   cs: &CloudSessionHandles,
   e2ee: &E2eeAppState,
   toast_host: crate::toast::ToastHost,
   origin: String,
   ws_id: Uuid,
   doc_id: Uuid,
-  edit: BackgroundEdit,
+  key: String,
+  value: PropertyValue,
 ) {
   if !is_cloud_origin(&origin) || !cs.is_cloud_signed_in.get_untracked() || ws_id.is_nil() {
     return;
@@ -595,42 +587,30 @@ pub(crate) fn persist_background_edit_to_cloud(
   let mut conn = cs.cloud_connector.borrow().clone();
   let cs_c = cs.clone();
 
-  if e2ee.is_workspace_encrypted(ws_id) {
-    let req = match seal_background_edit(&cs.vault, e2ee, &origin, ws_id, doc_id, &edit) {
-      Ok(req) => req,
+  let sealed = if e2ee.is_workspace_encrypted(ws_id) {
+    let change = |doc: &mut MicaDoc| set_doc_property(doc, &key, &value);
+    match seal_cached_page_change(&cs.vault, e2ee, &origin, ws_id, doc_id, change) {
+      Ok(Some(req)) => Some(req),
+      Ok(None) => return,
       Err(message) => {
         toast_host.show(message);
         return;
       }
-    };
-    cs.spawn_on_app(async move {
-      let res = with_auto_refresh(&mut conn, move |c| {
-        let r = req.clone();
-        async move { c.push_e2ee_document_update(ws_id, doc_id, &r).await }
-      })
-      .await;
-      if cs_c.active_auth_epoch.get_untracked() != auth_epoch
-        || cs_c.active_origin.get_untracked() != origin
-        || cs_c.active_workspace_id.get_untracked() != ws_id
-      {
-        return;
-      }
-      if let Err(err) = res {
-        toast_host.show(format!("云端加密同步失败：{err}"));
-      }
-    });
-    return;
-  }
+    }
+  } else {
+    None
+  };
   cs.spawn_on_app(async move {
-    let edit = Rc::new(edit);
+    let edit = Rc::new((key, value, sealed));
     let res = with_auto_refresh(&mut conn, move |c| {
       let edit = edit.clone();
       async move {
         match edit.as_ref() {
-          BackgroundEdit::Property(key, value) => {
-            c.set_document_property(ws_id, doc_id, key, value).await
-          }
-          BackgroundEdit::TodoMarks(md) => c.save_document_markdown(ws_id, doc_id, md).await,
+          (_, _, Some(req)) => c
+            .push_e2ee_document_update(ws_id, doc_id, req)
+            .await
+            .map(|_| ()),
+          (key, value, None) => c.set_document_property(ws_id, doc_id, key, value).await,
         }
       }
     })
@@ -647,26 +627,26 @@ pub(crate) fn persist_background_edit_to_cloud(
   });
 }
 
-/// Apply `edit` to the cached encrypted page and seal the CRDT update it makes.
-fn seal_background_edit(
+/// Change this device's cached copy of an encrypted page and seal the update to
+/// send. `Ok(None)` when `change` had nothing to do.
+pub(crate) fn seal_cached_page_change(
   vault: &VaultStore,
   e2ee: &E2eeAppState,
   origin: &str,
   ws_id: Uuid,
   doc_id: Uuid,
-  edit: &BackgroundEdit,
-) -> Result<mica_api_types::e2ee::E2eePushUpdateRequest, &'static str> {
+  change: impl FnOnce(&mut MicaDoc) -> Option<Vec<u8>>,
+) -> Result<Option<mica_api_types::e2ee::E2eePushUpdateRequest>, &'static str> {
   const LOCKED: &str = "加密工作区已锁定，无法同步此页修改到云端";
   const OPEN_FIRST: &str = "这台设备还没有该加密页面的内容，请先打开页面再修改";
   let km = &e2ee.key_manager;
   let mut doc = E2eeVaultBridge::load_doc_decrypted(vault, origin, ws_id, doc_id, km)
     .map_err(|_| LOCKED)?
+    .filter(|doc| doc.has_block(&doc.root_block_id()))
     .ok_or(OPEN_FIRST)?;
-  let update = match edit {
-    BackgroundEdit::Property(key, value) => set_doc_property(&mut doc, key, value),
-    BackgroundEdit::TodoMarks(md) => apply_todo_marks(&mut doc, md),
-  }
-  .ok_or(OPEN_FIRST)?;
+  let Some(update) = change(&mut doc) else {
+    return Ok(None);
+  };
   let client_op_id = Uuid::new_v4();
   let (key_epoch, ciphertext_b64) = km
     .encrypt_doc_update_b64(origin, ws_id, doc_id, client_op_id, &update)
@@ -674,9 +654,9 @@ fn seal_background_edit(
   // Same CRDT lineage plus our own update. If the push fails, the next time the
   // page opens the sync engine finds this edit missing upstream and sends it.
   let _ = E2eeVaultBridge::save_doc_ciphertext(vault, origin, ws_id, doc_id, &doc, km);
-  Ok(mica_api_types::e2ee::E2eePushUpdateRequest {
+  Ok(Some(mica_api_types::e2ee::E2eePushUpdateRequest {
     key_epoch,
     client_op_id,
     ciphertext_b64,
-  })
+  }))
 }

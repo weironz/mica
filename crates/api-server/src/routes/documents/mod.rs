@@ -97,6 +97,10 @@ const MAX_BATCH_VIEWS: usize = 1000;
 #[derive(Debug, Deserialize)]
 pub struct ApplyDocumentUpdateRequest {
   operations: Vec<DocumentOperation>,
+  /// The `current_seq` the operations were worked out against. When the document
+  /// has moved on, the write is refused with 409 instead of undoing that change.
+  #[serde(default)]
+  expected_seq: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]

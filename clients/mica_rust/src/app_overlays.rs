@@ -250,7 +250,7 @@ pub(crate) struct AppOverlaysProps {
   pub popout_windows: crate::popout_windows::PopoutWindowsState,
   pub image_ctx: crate::image_blocks::ImageContext,
   pub on_create_from_template: Rc<dyn Fn(String, String, Option<Uuid>)>,
-  pub on_save_secondary_md: Rc<dyn Fn(Uuid, String)>,
+  pub(crate) on_save_secondary_md: crate::split_view::SaveCopy,
   pub graph_tag_filter: Signal<Option<String>>,
   pub command_palette_open: Signal<bool>,
   pub command_palette_cb: crate::command_palette::CommandPaletteCallbacks,

@@ -182,6 +182,30 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
       'the page body must never be sent in the clear',
     );
 
+    // 2d. Text typed into a split pane, with another page in the main editor,
+    //     is saved too: encrypted, and without replacing the page.
+    const splitText = `分屏补充-${stamp}`;
+    await page.keyboard.press('Control+N');
+    const secretRow = page.getByTestId(/^sidebar-row-\d+$/).filter({ hasText: secretPageTitle });
+    await expect(page.getByTestId(/^sidebar-row-\d+$/)).toHaveCount(2);
+    await secretRow.hover();
+    const rowId = await secretRow.getAttribute('data-testid');
+    await page.getByTestId(rowId.replace('sidebar-row-', 'sidebar-row-menu-')).click();
+    await page.getByTestId('ctx-open-split-pane').click();
+    await page.getByTestId('split-pane-edit-toggle-btn').click();
+    await page.getByTestId('split-pane-md-editor').click();
+    await page.keyboard.press('Control+End');
+    const [splitPush] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          new URL(r.url()).pathname.endsWith(`/${createdDocJson.view.object_id}/e2ee/updates`),
+      ),
+      page.keyboard.insertText(` ${splitText}`),
+    ]);
+    assert(splitPush.ok(), `split pane edit: HTTP ${splitPush.status()}`);
+    assert(!splitPush.request().postData().includes(splitText), 'sent in the clear');
+
     // 3. Workspace Settings shows E2EE panel (members disabled) & locks immediately.
     await page.getByTestId('open-ws-settings-btn').click();
     await expect(page.getByTestId('e2ee-workspace-settings-section')).toBeVisible({ timeout: 10000 });
@@ -221,6 +245,7 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     // This browser kept nothing: the body can only come back from the server.
     await page.getByText(secretPageTitle).first().click();
     await expect(page.getByText(secretBody).first()).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(splitText).first()).toBeVisible();
 
     // 4b. Zero-knowledge guard: Workspace AI Q&A is strictly blocked on e2ee_v1 workspaces.
     await page.keyboard.press('Control+Shift+k');

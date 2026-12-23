@@ -39,6 +39,12 @@
 - **`CAP-11-08` Emoji 图标选择器**：支持中英双语搜索（Enter 选首项）、7 分类网格与移除图标，目录树、收藏区、回收站统一渲染。
 - **`CAP-11-09` 子树聚合回收站**：删文件夹时聚合为子树根条目（展示原路径、所含子文件夹/子页数、删除时间），支持一键恢复整棵子树、确认永久删除与清空回收站；入口统一收口于设置页（不冗余占用主侧栏底部常态高度，按用户偏好控制显隐）。
 - **`CAP-11-10` 侧边栏左下角可用更新提示按钮（仅桌面端）**：仅在桌面端启动检查或手动检查发现可用新版本（或更新下载/校验进行中）时，在左侧边栏底部页脚设置按钮左侧显式显示圆形上箭头更新按钮（`sidebar-update-btn`，悬浮提示具体目标版本号，忙碌时切换为刷新图标；无新版本及 Web 端默认隐藏，避免常驻噪点），点击直达更新弹窗安装。
+- **`CAP-11-13` 分屏、独立窗口与新建页面不丢内容**：
+  - 分屏与独立窗口里的编辑（勾选待办、源码、富文本）只把「改动前后的差异」合并进页面的最新版本，绝不整篇覆盖：别人同时写的内容保留；两边改了同一段文字时，两份都留下。
+  - 同一页也开在主栏时，差异直接并入主栏的实时文档，主栏保持同步。
+  - 加密工作区的页面同样能保存，内容在本机合并并加密后才发出。
+  - 没能保存到云端时明确提示，该页下次编辑时一并重试。
+  - 页面列表加载期间新建（或改动）的页面留在侧栏并保持打开，随后重新拉取列表。
 
 ---
 
@@ -48,6 +54,8 @@
 - **反例 2（多选同时选了父文件夹和子页面导致重复操作）**：未先做 `independent_selection` 去重，批量移动或删除时二次操作已移除的子节点报错。
 - **反例 3（Windows 桌面端任务栏显示默认空白窗口图标）**：`nsh-platform-windows` 在注册 `WNDCLASSEXW` 时按整数资源 ID `1`（`MAKEINTRESOURCEW(1)`）查找可执行文件图标；若未嵌入 PE 图标资源或用了字符串资源名，任务栏与 Alt+Tab 会回退为 Windows 默认应用图标。
 - **反例 4（拖拽插入定位线左端探出列表行单元格被裁成“弯钩”）**：`drop_indicator` 左端绘制 `8×8` 空心圆环并以 `top(-4.0)` / `bottom(-4.0)` 跨越 `virtual_list` 行边界时，列表行裁剪会把圆环上半部分或下半部分切掉，只留半截弧线看起来像线条起点多了个弯钩。必须将定位线收进 `0px` 行边界内渲染干净的 `2px` 圆角水平线。
+- **反例 5（拿本机副本整篇覆盖云端页面）**：分屏里勾一个待办曾把整篇副本以 `replace_all` 提交，别人刚写的内容随之消失；副本还没加载出来时打一个字，整页被清空。编辑只能表达为「改动前 → 改动后」的差异，并带着页面版本号提交，版本过期就重新合并。
+- **反例 6（用过期的列表覆盖界面）**：列表请求发出后才新建的页面不在响应里，直接应用会让它从侧栏消失并跳走。应用列表前要确认请求期间没有本地改动。
 
 ---
 
@@ -63,6 +71,7 @@
 | `CAP-11-10` 左下角可用更新按钮（#193） | P1 | 桌面端 | ✅ | `app_flows::regression_sidebar_update_button_shows_when_update_available_and_triggers_action` |
 | `CAP-11-11` 扩展标签、侧栏与导航恢复 | P1 | Windows | ✅ | `calendar_guest_mounts_queries_opens_and_restores_navigation`、`extension_view_button_accepts_keyboard_focus_and_enter` 和 `installed_calendar_lists_scoped_real_pages_and_paginates_with_host_cursor` |
 | `CAP-11-12` 概览页拟物文件夹卡片、实景缩略图与 2D 弹簧网格拖拽 | P1 | 桌面/Web | ✅ | `mica_client::doc_preview::tests`（4 项全绿） + `doc_thumb_view::tests` + `folder_card_grid::tests`（6 项全绿） + `app_flows::regression_folder_double_click_opens_overview_pane` + `app_flows::regression_overview_skeuomorphic_folder_card_drag_reorder_and_drop_into` + `app_flows::regression_overview_live_doc_thumbnails_and_folder_cover_peek` |
+| `CAP-11-13` 分屏、独立窗口与新建页面不丢内容 | P0 | 全端 | ✅ | `mica_client::page_edit` 单测 + `restore_tests::typing_in_a_split_pane_adds_to_the_page_instead_of_replacing_it` / `a_page_created_while_the_first_list_loads_stays_open_and_listed` + `mcp_v2_pg_document_updates_check_the_version_and_keep_image_references` + `e2e/background_edits.mjs` + `e2e/e2ee_workspace.mjs` |
 
 ---
 
@@ -100,3 +109,4 @@
 - **2026-12-13（自定义关系属性 Relation/Rollup、页内嵌入式 ` ```mica-db ` 数据库块与 18 场景全栈 Chromium E2E）**：① 新增 [embedded_db.rs](../../clients/mica_rust/src/embedded_db.rs) 统一 Relation/Rollup 引擎，支持解析 YAML `related`/`关联`、正文 `[[WikiLink]]`（含 CommonMark 转义形式）与 `mica://page/<uuid>`，自动聚合关联计数、完成率（`done_percent`）与数值字段求和（`sum:<字段>`）；② 在 `atomic_blocks.rs` 单点注册 `"database"` 渲染器（通过规范化 ` ```mica-db ` JSON 围栏块保持 CommonMark round-trip 不变量）并在 `/` 斜杠菜单新增 `slash-database`（23 项），支持页内直接切换 `表格`/`看板`/`画廊`、作用域与汇总指标、点击关系芯片直达目标页与行内切换状态，且实时响应当前页编辑；③ 文件夹 `database_view.rs` 表格视图同步接入「关联 / 汇总」列；④ 新增 `e2e/collab_share_and_ux.mjs`（场景 `[14]`–`[18]`）并在真实 Postgres + RustFS + Nginx + WASM 全栈上 18/18 实跑全绿（覆盖文件夹公开分享 `/s/{token}`、双用户 `@mention` 未读通知与动态流、阅读模式与标题/正文对称拆分合并、内嵌 `mica-db` 与 Relation/Rollup、真流式 AI 及断网重连服务端收敛）。
 - **2026-12-14（#209 空文件夹复制路径与总览根级工作区名 + #211 侧边栏单/多选拖拽落点精准对齐）**：① `folder_overview::breadcrumb` 与 `format_view_path` 统一以当前工作区名作为根级面包屑与 `/` 路径前缀，侧边栏右键菜单（`ctx-copy-path`）、总览卡片/列表菜单（`ov-ctx-copy-path`）及总览面包屑右侧（`overview-copy-path-btn`）全量支持复制文件夹/空文件夹/页面路径；② 修复侧边栏拖拽 5 处几何偏差：命中行高恒用固定 `TREE_ROW_PITCH`（杜绝陈旧 `tree_content_h / visible.len()` 失真与 `estimated_item_size` 偏差）、改为测量非滚动视口容器 `tree_container_ref` 并在按下时同步刷新、折叠或切工作区时夹紧 `tree_scroll_y`、对叶子页面采用 50/50 `Before/After` 分区消除中部 40% `Into` 阻断死区、已展开文件夹底边重定向到首子项 `Before` 且 `DropMode::After` 开槽跳过目标完整子树与 `commit_tree_drop` 100% 对齐、`start_active_drag` 同步初始化 `drag_fx` 并移除重复根占位槽；新增单测与无头回归 `regression_issue_209_empty_folder_copy_path_and_workspace_root_crumb`、`regression_issue_211_single_and_multi_select_sidebar_drag_matches_drop_position`。
 - **2026-12-19（NSH v0.10.1 桌面交互升级：鼠标中键/侧键导航 + 原生标签拖拽分屏 + 虚拟列表切换键隔离，`CAP-11-02`）**：① 接入 `Interactive::on_aux_click`：鼠标中键点击顶部标签直接关闭（多标签时）、中键点击侧边栏目录树或收藏页直接在新标签打开、鼠标后退/前进侧键（`AuxClickButton::Back`/`Forward`）触发当前标签页历史后退与前进；② 顶部标签拖拽分屏从手工 `ResponderEvent` 坐标追踪迁移至 NSH v0.10.1 原生 `drag_value(DragValue::new(TabDragPayload))` / `drag_preview` + 工作区容器 `can_drop` / `on_drag_enter` / `on_drag_over` / `on_drag_leave` / `on_drop`（带悬浮预览卡与 `Esc` 取消）；③ 为 `MicaDocumentBridge` 增加仅在 `replace_session` 递增的 `doc_epoch_signal` / `session_block_keys`（`"{epoch}:{id}"`），确保在 NSH v0.10.1 严格单元格复用下切换文档时 `list()` 单元格 100% 重绘且页内输入绝不重建无关兄弟块；④ 同步修复 `mica-editor` 行内规则 `_italic_` 的 CommonMark §6.2 词内下划线保护（`foo_bar_baz` 不误触发斜体）。
+- **2026-12-23（分屏编辑不再覆盖他人改动，新建页面不再消失，`CAP-11-13`）**：新增 `mica_client::page_edit`（三方合并）与 `cloud_sync/page_edits.rs`（按页串行发送），`POST …/documents/{doc}/updates` 接受可选的 `expected_seq`，过期返回 409 后客户端重新合并。0.15.20 之前的服务器会忽略该字段，仍只收到差异。

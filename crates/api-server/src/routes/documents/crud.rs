@@ -473,7 +473,7 @@ pub async fn apply_document_update(
   State(state): State<AppState>,
   headers: HeaderMap,
   Path((workspace_id, document_id)): Path<(Uuid, Uuid)>,
-  Json(payload): Json<ApplyDocumentUpdateRequest>,
+  Json(mut payload): Json<ApplyDocumentUpdateRequest>,
 ) -> ApiResult<Json<DocumentUpdateResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
@@ -485,13 +485,22 @@ pub async fn apply_document_update(
     ));
   }
 
-  let applied = store::apply_document_operations(
+  // An image added from Markdown must stay a file reference, or blob GC would
+  // stop counting it and delete the bytes.
+  for operation in &mut payload.operations {
+    if let DocumentOperation::InsertBlock { block, .. } = operation {
+      rewire_blob_hrefs(std::slice::from_mut(block), workspace_id);
+    }
+  }
+
+  let applied = store::apply_derived_operations(
     &state.db,
     workspace_id,
     document_id,
     user_id,
-    &payload.operations,
+    payload.expected_seq,
     &state.config.sync_tuning,
+    |_| Ok(payload.operations),
   )
   .await?;
 
