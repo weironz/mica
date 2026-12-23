@@ -45,6 +45,7 @@ use crate::{
   },
   cloud_sync::{canonicalize_cloud_url, with_auto_refresh},
   editor_bridge::MicaDocumentBridge,
+  floating_menu::{menu_at_pointer, menu_rows},
   mica_icons,
   mica_theme::palette,
   net::CloudConnector,
@@ -2484,7 +2485,6 @@ pub fn render_image_context_menu_overlay(
       let Some(state) = menu_sig.get() else {
         return view().into_element();
       };
-      let dismiss = move || menu_sig.set(None);
       let status_label = if state.resolved.is_external() {
         format!("外链 · {}", state.resolved.external_host())
       } else if state.resolved.is_cloud_stored {
@@ -2500,31 +2500,19 @@ pub fn render_image_context_menu_overlay(
       let bid = state.block_id.clone();
       let bidx = state.block_index;
 
-      let mut menu = view()
-        .test_id("image-context-menu")
-        .absolute()
-        .left(px(state.x.clamp(8.0, 1100.0)))
-        .top(px(state.y.clamp(8.0, 560.0)))
-        .w(px(210.0))
-        .py_1()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(move || palette(dark_mode.get()).border_normal)
-        .bg(move || palette(dark_mode.get()).surface_overlay)
-        .shadow_md()
-        .child(
-          view()
-            .w_full()
-            .px_3()
-            .py(px(6.0))
-            .border_b_1()
-            .border_color(move || palette(dark_mode.get()).border_subtle)
-            .child(
-              text(status_label)
-                .text_size(px(11.5))
-                .text_color(move || palette(dark_mode.get()).text_faint),
-            ),
-        );
+      let mut menu = view().w_full().child(
+        view()
+          .w_full()
+          .px_3()
+          .py(px(6.0))
+          .border_b_1()
+          .border_color(move || palette(dark_mode.get()).border_subtle)
+          .child(
+            text(status_label)
+              .text_size(px(11.5))
+              .text_color(move || palette(dark_mode.get()).text_faint),
+          ),
+      );
 
       // 1. 全屏查看
       if !display_uri.is_empty() {
@@ -2802,22 +2790,17 @@ pub fn render_image_context_menu_overlay(
         ));
       }
 
-      overlay()
-        .child(
-          view()
-            .absolute()
-            .inset_0()
-            .z_index(80)
-            .child(
-              button()
-                .accessibility_label("关闭图片菜单")
-                .absolute()
-                .inset_0()
-                .on_press(dismiss),
-            )
-            .child(menu),
-        )
-        .into_element()
+      let panel = view()
+        .test_id("image-context-menu")
+        .w(px(210.0))
+        .py_1()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(move || palette(dark_mode.get()).border_normal)
+        .bg(move || palette(dark_mode.get()).surface_overlay)
+        .shadow_md()
+        .child(menu_rows(menu));
+      menu_at_pointer(state.x, state.y, panel, move || menu_sig.set(None)).into_element()
     }
   })
 }

@@ -1,6 +1,7 @@
 //! Floating sidebar context menu overlay (page, folder, batch, favorite).
 
 use super::*;
+use crate::floating_menu::{menu_at_pointer, menu_rows};
 
 // ── Floating Context Menu Overlay ─────────────────────────────────────────────
 
@@ -38,14 +39,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
         return view().into_element();
       };
       let p = palette(dark_mode.get());
-      let mut panel = view()
-        .test_id("sidebar-context-menu")
-        .w(px(220.0))
-        .py_1()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(p.border_normal)
-        .bg(p.surface_overlay);
+      let mut panel = view().w_full();
 
       match menu.target {
         ContextMenuTarget::Favorite { doc_id } => {
@@ -468,16 +462,16 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
         }
       }
 
-      overlay()
-        .anchor_point(move || point(px(menu.x), px(menu.y)))
-        .placement(Placement::Bottom)
-        .align(Align::Start)
-        .offset(px(2.0))
-        .margin(px(8.0))
-        .on_press_outside(move |_: &Point<Points>| context_menu.set(None))
-        .on_cancel(move || context_menu.set(None))
-        .child(panel)
-        .into_element()
+      let panel = view()
+        .test_id("sidebar-context-menu")
+        .w(px(220.0))
+        .py_1()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(p.border_normal)
+        .bg(p.surface_overlay)
+        .child(menu_rows(panel));
+      menu_at_pointer(menu.x, menu.y, panel, move || context_menu.set(None)).into_element()
     }
   })
 }

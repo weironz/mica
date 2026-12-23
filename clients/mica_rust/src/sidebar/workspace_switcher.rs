@@ -1,6 +1,10 @@
 //! 320px Workspace Switcher Popover & Rename Dialog Modal.
 
 use super::*;
+use crate::floating_menu::MENU_EDGE;
+
+/// Where the popover starts, below the switcher button.
+const SWITCHER_TOP: f32 = 78.0;
 
 // ── Exported 320px Workspace Switcher Popover ─────────────────────────────────
 
@@ -14,6 +18,11 @@ pub fn workspace_switcher_popover(
 ) -> impl IntoElement {
   let filter_query = signal(String::new());
   let expanded_ws_menu: Signal<Option<(Uuid, String, ElementRef)>> = signal(None);
+  // A refreshed list has new rows, so a menu anchored to an old one closes.
+  effect(move || {
+    items.get();
+    expanded_ws_menu.set(None);
+  });
   let creating_new = signal(false);
   let new_ws_name = signal(String::new());
   let create_e2ee = signal(false);
@@ -84,9 +93,10 @@ pub fn workspace_switcher_popover(
                 view()
                   .test_id("workspace-switcher-popover")
                   .absolute()
-                  .top(px(78.0))
+                  .top(px(SWITCHER_TOP))
                   .left(px(10.0))
                   .w(px(320.0))
+                  .max_h(move || px((window().height.0 - SWITCHER_TOP - MENU_EDGE).max(120.0)))
                   .py(px(6.0))
                   .rounded(px(8.0))
                   .border_1()
@@ -167,131 +177,151 @@ pub fn workspace_switcher_popover(
                       )
                     }
                   }))
-                  .child(scroll().w_full().max_h(px(320.0)).child(dynamic(move || {
-                    let all = items.get();
-                    let q = filter_query.get().trim().to_lowercase();
-                    let filtered: Vec<WorkspaceSwitcherItem> =
-                      if all.len() > WS_FILTER_THRESHOLD && !q.is_empty() {
-                        all
-                          .into_iter()
-                          .filter(|w| w.name.to_lowercase().contains(&q))
-                          .collect()
-                      } else {
-                        all
-                      };
-                    let cur_id = active_workspace_id.get();
-                    let open_sub = expanded_ws_menu.get().map(|x| x.0);
-                    let p = palette(dark_mode.get());
-                    if filtered.is_empty() {
-                      return view().w_full().px_3().py_2().child(
-                        text("没有匹配的工作区")
-                          .text_size(px(12.0))
-                          .text_color(p.text_faint),
-                      );
-                    }
-                    let mut col = view().w_full();
-                    for (idx, ws) in filtered.into_iter().enumerate() {
-                      let ws_id = ws.id;
-                      let ws_name = ws.name.clone();
-                      let is_cur = ws_id == cur_id;
-                      let cb_sel = cb_list.clone();
-                      let cb_close_sel = cb_list.clone();
-                      let menu_btn_ref = element_ref();
-                      let wn_menu = ws_name.clone();
-                      let row_view = view()
-                        .w_full()
-                        .px_2()
-                        .flex_row()
-                        .items_center()
-                        .child(
-                          button()
-                            .test_id(&format!("workspace-item-{idx}"))
-                            .accessibility_label(format!("切换到工作区 {ws_name}"))
-                            .flex_1()
-                            .min_w(px(0.0))
+                  // In a short window the list gives way, not the actions below it.
+                  .child(
+                    scroll()
+                      .w_full()
+                      .max_h(px(320.0))
+                      .min_h(px(0.0))
+                      .flex_shrink(1.0)
+                      .child(dynamic(move || {
+                        let all = items.get();
+                        let q = filter_query.get().trim().to_lowercase();
+                        let filtered: Vec<WorkspaceSwitcherItem> =
+                          if all.len() > WS_FILTER_THRESHOLD && !q.is_empty() {
+                            all
+                              .into_iter()
+                              .filter(|w| w.name.to_lowercase().contains(&q))
+                              .collect()
+                          } else {
+                            all
+                          };
+                        let cur_id = active_workspace_id.get();
+                        let p = palette(dark_mode.get());
+                        if filtered.is_empty() {
+                          return view().w_full().px_3().py_2().child(
+                            text("没有匹配的工作区")
+                              .text_size(px(12.0))
+                              .text_color(p.text_faint),
+                          );
+                        }
+                        let mut col = view().w_full();
+                        for (idx, ws) in filtered.into_iter().enumerate() {
+                          let ws_id = ws.id;
+                          let ws_name = ws.name.clone();
+                          let is_cur = ws_id == cur_id;
+                          let cb_sel = cb_list.clone();
+                          let cb_close_sel = cb_list.clone();
+                          let menu_btn_ref = element_ref();
+                          let wn_menu = ws_name.clone();
+                          let row_view = view()
+                            .w_full()
                             .px_2()
-                            .py_2()
                             .flex_row()
                             .items_center()
-                            .gap_2()
-                            .rounded(px(6.0))
-                            .bg(if is_cur {
-                              p.surface_hover
-                            } else {
-                              p.surface_overlay
-                            })
-                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                            .on_press(move || {
-                              expanded_ws_menu.set(None);
-                              (cb_sel.on_select)(ws_id);
-                              (cb_close_sel.on_close)();
-                            })
-                            .child(if is_cur {
-                              mica_icons::check_icon(p.text_primary_hex)
-                            } else {
-                              mica_icons::cloud(p.text_faint_hex)
-                            })
                             .child(
-                              view()
+                              button()
+                                .test_id(&format!("workspace-item-{idx}"))
+                                .accessibility_label(format!("切换到工作区 {ws_name}"))
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .child(
-                                  text(if ws.is_encrypted {
-                                    format!("🔒 {}", ws.name)
-                                  } else {
-                                    ws.name.clone()
-                                  })
-                                  .text_size(px(14.0))
-                                  .font_weight(if is_cur {
-                                    FontWeight::MEDIUM
-                                  } else {
-                                    FontWeight::NORMAL
-                                  })
-                                  .text_color(p.text_primary)
-                                  .truncate(),
-                                )
-                                .child(if ws.page_count > 0 {
-                                  view().pt(px(2.0)).child(
-                                    text(format!("{} 个页面", ws.page_count))
-                                      .text_size(px(12.0))
-                                      .text_color(p.text_faint),
-                                  )
+                                .px_2()
+                                .py_2()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .rounded(px(6.0))
+                                .bg(if is_cur {
+                                  p.surface_hover
                                 } else {
+                                  p.surface_overlay
+                                })
+                                .hover(move |s| {
+                                  s.bg(palette(dark_mode.get_untracked()).surface_hover)
+                                })
+                                .on_press(move || {
+                                  expanded_ws_menu.set(None);
+                                  (cb_sel.on_select)(ws_id);
+                                  (cb_close_sel.on_close)();
+                                })
+                                .child(if is_cur {
+                                  mica_icons::check_icon(p.text_primary_hex)
+                                } else {
+                                  mica_icons::cloud(p.text_faint_hex)
+                                })
+                                .child(
                                   view()
-                                }),
-                            ),
-                        )
-                        .child(
-                          button()
-                            .element_ref(&menu_btn_ref)
-                            .test_id(&format!("ws-row-menu-{idx}"))
-                            .accessibility_label(format!("工作区 {ws_name} 菜单"))
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.0))
-                            .bg(if open_sub == Some(ws_id) {
-                              p.surface_hover
-                            } else {
-                              p.surface_overlay
-                            })
-                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                            .on_press(move || {
-                              let cur_open = expanded_ws_menu.get_untracked().map(|x| x.0);
-                              if cur_open == Some(ws_id) {
-                                expanded_ws_menu.set(None);
-                              } else {
-                                expanded_ws_menu.set(Some((ws_id, wn_menu.clone(), menu_btn_ref)));
-                              }
-                            })
-                            .child(mica_icons::more_dots(p.text_muted_hex)),
-                        );
-                      col = col.child(row_view);
-                    }
-                    col
-                  })))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(
+                                      text(if ws.is_encrypted {
+                                        format!("🔒 {}", ws.name)
+                                      } else {
+                                        ws.name.clone()
+                                      })
+                                      .text_size(px(14.0))
+                                      .font_weight(if is_cur {
+                                        FontWeight::MEDIUM
+                                      } else {
+                                        FontWeight::NORMAL
+                                      })
+                                      .text_color(p.text_primary)
+                                      .truncate(),
+                                    )
+                                    .child(if ws.page_count > 0 {
+                                      view().pt(px(2.0)).child(
+                                        text(format!("{} 个页面", ws.page_count))
+                                          .text_size(px(12.0))
+                                          .text_color(p.text_faint),
+                                      )
+                                    } else {
+                                      view()
+                                    }),
+                                ),
+                            )
+                            .child(
+                              button()
+                                .element_ref(&menu_btn_ref)
+                                .test_id(&format!("ws-row-menu-{idx}"))
+                                .accessibility_label(format!("工作区 {ws_name} 菜单"))
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.0))
+                                // Read here, not in the list: rebuilding the rows would
+                                // drop the button the menu is anchored to.
+                                .bg(move || {
+                                  let p = palette(dark_mode.get());
+                                  if expanded_ws_menu.get().is_some_and(|x| x.0 == ws_id) {
+                                    p.surface_hover
+                                  } else {
+                                    p.surface_overlay
+                                  }
+                                })
+                                .hover(move |s| {
+                                  s.bg(palette(dark_mode.get_untracked()).surface_hover)
+                                })
+                                .on_press(move || {
+                                  let cur_open = expanded_ws_menu.get_untracked().map(|x| x.0);
+                                  if cur_open == Some(ws_id) {
+                                    expanded_ws_menu.set(None);
+                                  } else {
+                                    expanded_ws_menu.set(Some((
+                                      ws_id,
+                                      wn_menu.clone(),
+                                      menu_btn_ref,
+                                    )));
+                                  }
+                                })
+                                .child(mica_icons::more_dots(p.text_muted_hex)),
+                            );
+                          col = col.child(row_view);
+                        }
+                        col
+                      })),
+                  )
                   .child(when(move || expanded_ws_menu.get().is_some(), {
                     let cb_row = cb_row_inner.clone();
                     move || {

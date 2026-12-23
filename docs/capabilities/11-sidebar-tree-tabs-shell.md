@@ -31,6 +31,7 @@
   - 单页：新标签打开、复制路径、重命名、设置图标、创建副本（云端工作区走 `POST /api/workspaces/{ws}/views/{view}/clone` 由服务端持久化后再刷新目录树并自动打开副本，绝不仅写本地缓存导致下次同步消失）、移动/复制到工作区、删除。
   - 文件夹：新建子页/子文件夹、复制路径（空文件夹亦可用）、重命名、设置图标、创建副本、展开/收起子项、Mica 备份、导出 Markdown、导入文件/文件夹、移动/复制到工作区、删除。
   - 多选：批量移动/复制到工作区、批量删除确认。
+  - **菜单出现在点击处，并完整留在窗口内**：侧栏、总览页卡片 / 列表行、图片和工作区行的菜单都按实际高度定位；下方放不下就向上移，比窗口还高时在菜单内滚动，最后一项（通常是「删除」）始终点得到。
 - **`CAP-11-05` 30 / 40 / 30 弹簧开槽拖拽排序、悬停扫光展开与边缘自动滚动**：落点区按高度 `30%`（之前）/ `40%`（放入）/ `30%`（之后）划分；页面不支持 `into` 并显示明确禁止反馈（禁止态在行边界 `0px` 内保留警告定位线，不在首端探出会被裁剪成半圆弯钩的跨界圆环）；合法排序拖拽时，被拖行（含已展开文件夹的可见子树）隐去，其余兄弟行通过 NSH 原生 UI 线程阻尼弹簧（`translate_y` + `ease_spring`）平滑让位，空槽处由弹簧跟随的圆角浅灰占位槽（`sidebar-drag-slot`）标示落点与缩进层级，命中计算采用带空槽滞回的视觉坐标避免移位抖动；拖入或移至文件夹内部时，目标文件夹及其可见子树外包圆角浅底接收容器（`sidebar-drag-receiving-zone`），悬停在折叠文件夹上 450ms 时扫过进度光带（`sidebar-drag-dwell-wash`）并自动展开；在 `after` 区域横向左拖可按祖先层级弹出（`reparent_level_for`）；支持底部空白区根拖放（`sidebar-root-drop-slot`）与高阴影圆角单卡/多选堆叠浮卡；拖拽光标靠近或越过目录树视口上下边缘（`44px` 触发带）时以 60fps 平滑渐进自动滚动列表并实时刷新落点，松手 / `Esc` / 移出侧栏立即停止计时器并卸载浮层。
 - **`CAP-11-06` 目录树多选**：`Shift+Click` 同父范围连选、`Mod+Click` 独立切换、`Esc` 清空、折叠父节点自动裁剪不可见选中项；批量拖拽/删除前自动执行 `independent_selection` 去重子孙节点。
 
@@ -63,6 +64,8 @@
 - **反例 5（拿本机副本整篇覆盖云端页面）**：分屏里勾一个待办曾把整篇副本以 `replace_all` 提交，别人刚写的内容随之消失；副本还没加载出来时打一个字，整页被清空。编辑只能表达为「改动前 → 改动后」的差异，并带着页面版本号提交，版本过期就重新合并。
 - **反例 6（用过期的列表覆盖界面）**：列表请求发出后才新建的页面不在响应里，直接应用会让它从侧栏消失并跳走。应用列表前要确认请求期间没有本地改动。
 - **反例 7（表格只读本机缓存）**：没打开过的页面整行显示「—」，已有属性看不见，改完也不显示，状态与标签筛选还会漏掉这些页面。列表类视图要显示服务器上的内容，不能把「本机没有」当成「没有」。
+- **反例 8（用估算高度摆菜单）**：菜单加了几项，写死的估算高度没跟着改，靠下的卡片右键后看不到「删除」。位置要用实际量到的尺寸算。
+- **反例 9（重建了菜单锚定的按钮）**：工作区列表渲染时读了「哪个菜单打开着」，一点「⋯」整个列表就重建，菜单找不到按钮，落到窗口左上角，看不出「删除」针对哪个工作区。
 
 ---
 
@@ -71,7 +74,7 @@
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
 | `CAP-11-01` / `02` 无边框顶栏、桌面图标、应用菜单与多标签 | P0 | 桌面/Web | ✅ | `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` + `windows_app_icon` |
-| `CAP-11-03` / `04` 侧边栏几何、右键菜单、云端克隆与定位创建 | P0 | 全端 | ✅ | `tree_dnd::tests::placement_*` / `ordered_siblings_placing_after_*` + `storage::tests::views_enforce_folder_parent_and_purge` + `mica_client::net::tests::clone_view_posts_to_clone_endpoint_and_parses_report` + `app_flows::regression_sidebar_located_creation_placement` + `app_flows::regression_new_page_focuses_title_and_new_folder_starts_inline_rename` |
+| `CAP-11-03` / `04` 侧边栏几何、右键菜单、云端克隆与定位创建 | P0 | 全端 | ✅ | `tree_dnd::tests::placement_*` / `ordered_siblings_placing_after_*` + `storage::tests::views_enforce_folder_parent_and_purge` + `mica_client::net::tests::clone_view_posts_to_clone_endpoint_and_parses_report` + `app_flows::regression_sidebar_located_creation_placement` + `app_flows::regression_new_page_focuses_title_and_new_folder_starts_inline_rename` + `app_flows::short_windows` + `e2e/short_window_menus.mjs` |
 | `CAP-11-05` / `06` 30/40/30 弹簧开槽拖拽排序与树多选 | P0 | 桌面/Web | ✅ | `tree_dnd::tests`（15 项全绿） + `sidebar_drag_fx::tests`（7 项全绿） + `sidebar::tests::tree_row_bg_preserves_blue_selection_tint_on_hover` + `cloud_sync::tests` + `app_flows::regression_sidebar_drag_slot_receiving_zone_and_dwell_expand` + `app_flows::regression_sidebar_multi_select_preserves_blue_bg_on_hover` + `app_flows::regression_untitled_placeholder_folder_rename_and_batch_delete` + `storage::tests::reorder_views_renumbers_reparents_and_enforces_tree_rules` |
 | `CAP-11-07` / `08` 收藏区与 Emoji 选择器 | P1 | 全端 | ✅ | `emoji_picker::tests` |
 | `CAP-11-09` 子树聚合回收站 | P1 | 全端 | ✅ | `settings_view::tests::trash_root_entries_collapse_subtrees_and_resolve_live_path` + `storage::tests::trash_restore_promote_purge_and_build_trash_entries` |
@@ -119,3 +122,4 @@
 - **2026-12-19（NSH v0.10.1 桌面交互升级：鼠标中键/侧键导航 + 原生标签拖拽分屏 + 虚拟列表切换键隔离，`CAP-11-02`）**：① 接入 `Interactive::on_aux_click`：鼠标中键点击顶部标签直接关闭（多标签时）、中键点击侧边栏目录树或收藏页直接在新标签打开、鼠标后退/前进侧键（`AuxClickButton::Back`/`Forward`）触发当前标签页历史后退与前进；② 顶部标签拖拽分屏从手工 `ResponderEvent` 坐标追踪迁移至 NSH v0.10.1 原生 `drag_value(DragValue::new(TabDragPayload))` / `drag_preview` + 工作区容器 `can_drop` / `on_drag_enter` / `on_drag_over` / `on_drag_leave` / `on_drop`（带悬浮预览卡与 `Esc` 取消）；③ 为 `MicaDocumentBridge` 增加仅在 `replace_session` 递增的 `doc_epoch_signal` / `session_block_keys`（`"{epoch}:{id}"`），确保在 NSH v0.10.1 严格单元格复用下切换文档时 `list()` 单元格 100% 重绘且页内输入绝不重建无关兄弟块；④ 同步修复 `mica-editor` 行内规则 `_italic_` 的 CommonMark §6.2 词内下划线保护（`foo_bar_baz` 不误触发斜体）。
 - **2026-12-23（分屏编辑不再覆盖他人改动，新建页面不再消失，`CAP-11-13`）**：新增 `mica_client::page_edit`（三方合并）与 `cloud_sync/page_edits.rs`（按页串行发送），`POST …/documents/{doc}/updates` 接受可选的 `expected_seq`，过期返回 409 后客户端重新合并。0.15.20 之前的服务器会忽略该字段，仍只收到差异。
 - **2026-12-23（数据库视图显示未打开页面的属性，`CAP-11-14`）**：新增 `cloud_sync/page_copies.rs`，打开视图时用 `POST …/documents/batch-read` 分批读取所列页面（每批 200 页，30 秒内不重复读），一次只发一个请求。
+- **2026-12-23（矮窗口与菜单定位，`CAP-11-04`）**：侧栏、总览页和图片菜单统一改用 `floating_menu.rs`（按指针锚定、量实际尺寸、过高时滚动）；工作区「⋯」菜单重新贴着所点的行；工作区切换菜单在矮窗口里只压缩列表，「新建 / 导入工作区」始终可见。

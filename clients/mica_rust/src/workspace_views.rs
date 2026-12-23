@@ -8,7 +8,6 @@ use std::rc::Rc;
 use mica_client::TreeSortOrder;
 use nsh_base::{button, input};
 use nsh_core::{
-  MouseEvent,
   element::{ImageSrc, Svg, element_ref, svg},
   geometry::px,
   prelude::*,
@@ -1095,23 +1094,20 @@ pub fn overview_pane_view_with_db(
     })
   };
   let pane_width = signal(960.0_f32);
-  let pane_height = signal(720.0_f32);
-  let pane_origin: Signal<(f32, f32)> = signal((280.0_f32, 36.0_f32));
   let content_width = signal(912.0_f32);
   let sort_menu_open = signal(false);
   let item_menu_state: Signal<Option<OverviewItemMenuState>> = signal(None);
 
   let open_item_menu: Rc<dyn Fn(OverviewItem, f32, f32)> = Rc::new(move |item, page_x, page_y| {
     sort_menu_open.set(false);
-    let (ox, oy) = pane_origin.get_untracked();
     item_menu_state.set(Some(OverviewItemMenuState {
       view_id: item.view_id,
       object_id: item.object_id,
       name: item.name,
       icon: item.icon,
       is_folder: item.is_folder,
-      x: page_x - ox,
-      y: page_y - oy,
+      x: page_x,
+      y: page_y,
     }));
   });
 
@@ -1144,20 +1140,10 @@ pub fn overview_pane_view_with_db(
     .bg(move || palette(dark_mode.get()).surface_base)
     .on_layout(move |b: &Bounds<Points>| {
       let w = f32::from(b.size.width).max(260.0);
-      let h = f32::from(b.size.height).max(260.0);
       if (pane_width.get_untracked() - w).abs() > 2.0 {
         pane_width.set(w);
         content_width.set((w - 48.0).max(220.0));
       }
-      if (pane_height.get_untracked() - h).abs() > 2.0 {
-        pane_height.set(h);
-      }
-    })
-    .on_mouse_move(move |e: &MouseEvent| {
-      pane_origin.set((
-        e.page_position.x.0 - e.position.x.0,
-        e.page_position.y.0 - e.position.y.0,
-      ));
     })
     .child(overview_breadcrumb(
       breadcrumb,
@@ -1253,8 +1239,6 @@ pub fn overview_pane_view_with_db(
     ))
     .child(overview_item_menu_overlay(
       item_menu_state,
-      pane_width,
-      pane_height,
       dark_mode,
       sidebar_cb,
     ))

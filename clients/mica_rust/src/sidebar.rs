@@ -31,7 +31,7 @@ use nsh_core::{
     Align, ClaimRequest, ElementRef, Placement, ResponderEvent, TouchClaim, element_ref, overlay,
     set_interval,
   },
-  geometry::{Axis, Bounds, Point, Points, point},
+  geometry::{Axis, Bounds, Point, Points},
   keymap::When,
   prelude::*,
 };

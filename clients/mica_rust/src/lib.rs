@@ -65,6 +65,7 @@ mod extension_settings;
 mod extension_settings_fields;
 mod extension_themes;
 mod extension_views;
+mod floating_menu;
 mod focus_utils;
 pub mod folder_card_grid;
 mod folder_overview;

@@ -20,6 +20,7 @@ use nsh_core::{
 use uuid::Uuid;
 
 use crate::{
+  floating_menu::{menu_at_pointer, menu_rows},
   mica_icons,
   mica_theme::{MicaPalette, palette},
   sidebar::SidebarCallbacks,
@@ -285,6 +286,7 @@ pub struct OverviewItemMenuState {
   pub name: String,
   pub icon: Option<String>,
   pub is_folder: bool,
+  /// Where it was opened, in window coordinates.
   pub x: f32,
   pub y: f32,
 }
@@ -293,27 +295,9 @@ pub struct OverviewItemMenuState {
 /// card top-right `⋯` button, row trailing `⋯` button, or right-click).
 pub fn overview_item_menu_overlay(
   menu_state: Signal<Option<OverviewItemMenuState>>,
-  pane_width: Signal<f32>,
-  pane_height: Signal<f32>,
   dark_mode: Signal<bool>,
   cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
-  effect(move || {
-    if menu_state.get().is_none() {
-      return;
-    }
-    on_key_with(
-      "escape",
-      KeyOptions {
-        when: When::Always,
-        repeat: false,
-        pass_through: false,
-        ..KeyOptions::default()
-      },
-      move |_| menu_state.set(None),
-    );
-  });
-
   when(move || menu_state.get().is_some(), {
     let cb_outer = cb;
     move || {
@@ -321,27 +305,7 @@ pub fn overview_item_menu_overlay(
         return view().into_element();
       };
       let p = palette(dark_mode.get());
-      let menu_w = 212.0_f32;
-      let est_h = if st.is_folder { 356.0_f32 } else { 326.0_f32 };
-      let max_x = (pane_width.get_untracked() - menu_w - 12.0).max(12.0);
-      let max_y = (pane_height.get_untracked() - est_h - 12.0).max(12.0);
-      let left = st.x.clamp(12.0, max_x);
-      let top = st.y.clamp(12.0, max_y);
-
-      let mut panel = view()
-        .test_id("overview-item-menu")
-        .absolute()
-        .left(px(left))
-        .top(px(top))
-        .w(px(menu_w))
-        .p(px(5.0))
-        .gap(px(2.0))
-        .rounded(px(12.0))
-        .border_curve(BorderCurve::Continuous)
-        .border_1()
-        .border_color(p.border_normal)
-        .bg(p.surface_overlay)
-        .shadow_lg();
+      let mut panel = view().w_full().gap(px(2.0));
 
       let vid = st.view_id;
       let oid = st.object_id;
@@ -726,18 +690,18 @@ pub fn overview_item_menu_overlay(
           ));
       }
 
-      view()
-        .absolute()
-        .inset_0()
-        .child(
-          view()
-            .test_id("overview-item-menu-backdrop")
-            .absolute()
-            .inset_0()
-            .on_press_down(move |_: &PressEvent| menu_state.set(None)),
-        )
-        .child(panel)
-        .into_element()
+      let panel = view()
+        .test_id("overview-item-menu")
+        .w(px(212.0))
+        .p(px(5.0))
+        .rounded(px(12.0))
+        .border_curve(BorderCurve::Continuous)
+        .border_1()
+        .border_color(p.border_normal)
+        .bg(p.surface_overlay)
+        .shadow_lg()
+        .child(menu_rows(panel));
+      menu_at_pointer(st.x, st.y, panel, move || menu_state.set(None)).into_element()
     }
   })
 }

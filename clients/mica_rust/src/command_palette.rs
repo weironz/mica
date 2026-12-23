@@ -12,8 +12,9 @@ use mica_client::PageTreeModel;
 use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
-  element::element_ref,
+  element::{KeyOptions, element_ref, on_key_with},
   geometry::{Bounds, Points, px, relative},
+  keymap::When,
   prelude::*,
 };
 use uuid::Uuid;
@@ -334,6 +335,24 @@ pub(crate) fn build_palette_entries(
   candidates.into_iter().take(18).map(|(_, a)| a).collect()
 }
 
+/// Distance from the top of the window to the palette.
+const PALETTE_TOP: f32 = 84.0;
+/// Padding around the result rows.
+const PALETTE_PAD: f32 = 8.0;
+
+/// The scroll offset that shows row `idx` of `count` equal rows, moving the list no
+/// further than needed.
+fn offset_showing_row(idx: usize, count: usize, rows_h: f32, view_h: f32, offset: f32) -> f32 {
+  let pitch = rows_h / count.max(1) as f32;
+  let top = pitch * idx as f32;
+  let bottom = top + pitch + 2.0 * PALETTE_PAD;
+  if bottom - offset > view_h {
+    bottom - view_h
+  } else {
+    offset.min(top)
+  }
+}
+
 /// Global centered `580px` Command Palette modal (`Ctrl+K` / `⌘+K`).
 pub fn command_palette_modal(
   open: Signal<bool>,
@@ -348,6 +367,38 @@ pub fn command_palette_modal(
       let query = signal(String::new());
       let active_idx = signal(0usize);
       let input_ref = element_ref();
+      let list_ref = element_ref();
+      let (list_h, rows_h, list_y) = (signal(0.0_f32), signal(0.0_f32), signal(0.0_f32));
+      let item_count = signal(0usize);
+      let move_selection = move |by: isize| {
+        let count = item_count.get_untracked();
+        let last = count.saturating_sub(1);
+        let next = active_idx
+          .get_untracked()
+          .min(last)
+          .saturating_add_signed(by)
+          .min(last);
+        active_idx.set(next);
+        let (from, view_h) = (list_y.get_untracked(), list_h.get_untracked());
+        let to = offset_showing_row(next, count, rows_h.get_untracked(), view_h, from);
+        if view_h > 0.0 && to != from {
+          list_y.set(to);
+          list_ref.scroll_to_offset(px(to), false);
+        }
+      };
+      // Bound as shortcuts: an input keeps the arrow keys and does not report them.
+      for (stroke, by) in [("down", 1), ("up", -1)] {
+        on_key_with(
+          stroke,
+          KeyOptions {
+            when: When::Always,
+            repeat: true,
+            for_focus: true,
+            ..KeyOptions::default()
+          },
+          move |_| move_selection(by),
+        );
+      }
       let did_focus = Rc::new(std::cell::Cell::new(false));
       let tree_list = tree.clone();
       let tree_enter = tree.clone();
@@ -384,7 +435,7 @@ pub fn command_palette_modal(
         .bg(p.backdrop)
         .items_center()
         .justify_start()
-        .pt(px(84.0))
+        .pt(px(PALETTE_TOP))
         .px(px(16.0))
         .child(
           button()
@@ -397,7 +448,7 @@ pub fn command_palette_modal(
           view()
             .w(px(580.0))
             .max_w(relative(0.95))
-            .max_h(px(480.0))
+            .max_h(move || px((window().height.0 - PALETTE_TOP - 16.0).clamp(120.0, 480.0)))
             .rounded(px(12.0))
             .border_1()
             .border_color(p.border_normal)
@@ -437,19 +488,10 @@ pub fn command_palette_modal(
                     .on_change(move |v: &str| {
                       query.set(v.to_owned());
                       active_idx.set(0);
+                      list_y.set(0.0);
+                      list_ref.scroll_to_offset(px(0.0), false);
                     })
-                    .on_submit(move |_: &str| run_enter())
-                    .on_key_down(move |e: &KeyEvent| {
-                      if e.is_composing {
-                        return;
-                      }
-                      match e.key.as_str() {
-                        "Escape" => open.set(false),
-                        "ArrowDown" => active_idx.update(|i| *i = i.saturating_add(1)),
-                        "ArrowUp" => active_idx.update(|i| *i = i.saturating_sub(1)),
-                        _ => {}
-                      }
-                    }),
+                    .on_submit(move |_: &str| run_enter()),
                 )
                 .child(
                   button()
@@ -465,10 +507,17 @@ pub fn command_palette_modal(
                 ),
             )
             .child(
+              // Content-sized and shrinking: `flex_1()` has no height to fill in a panel
+              // that only has a `max_h`, and collapses the results to nothing.
               scroll()
-                .flex_1()
+                .element_ref(&list_ref)
+                .test_id("command-palette-list")
+                .w_full()
                 .min_h(px(0.0))
-                .p(px(8.0))
+                .flex_shrink(1.0)
+                .p(px(PALETTE_PAD))
+                .on_layout(move |b: &Bounds<Points>| list_h.set(b.size.height.0))
+                .on_scroll(move |e: &ScrollEvent| list_y.set(e.offset.y.0))
                 .child(dynamic(move || {
                   let p_in = palette(dark_mode.get());
                   let q = query.get();
@@ -479,8 +528,12 @@ pub fn command_palette_modal(
                     &br_list,
                     ext_cmds.as_ref(),
                   );
+                  item_count.set(items.len());
                   let sel = active_idx.get().min(items.len().saturating_sub(1));
-                  let mut col = view().w_full().gap(px(2.0));
+                  let mut col = view()
+                    .w_full()
+                    .gap(px(2.0))
+                    .on_layout(move |b: &Bounds<Points>| rows_h.set(b.size.height.0));
                   if items.is_empty() {
                     col = col.child(
                       view()
@@ -592,6 +645,18 @@ pub fn command_palette_modal(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn keyboard_selection_scrolls_only_as_far_as_the_row_needs() {
+    // Ten 40pt rows in a 136pt view (120pt of rows and its padding).
+    let show = |idx, offset| offset_showing_row(idx, 10, 400.0, 136.0, offset);
+    assert_eq!(show(2, 0.0), 0.0);
+    assert_eq!(show(3, 0.0), 40.0);
+    assert_eq!(show(9, 40.0), 280.0);
+    assert_eq!(show(8, 280.0), 280.0);
+    assert_eq!(show(1, 280.0), 40.0);
+    assert_eq!(show(0, 40.0), 0.0);
+  }
 
   #[test]
   fn fuzzy_match_ranks_exact_prefix_substring_and_subsequence_cleanly() {
