@@ -37,6 +37,11 @@ impl PageEditQueue {
     !std::mem::replace(&mut page.sending, true)
   }
 
+  /// Whether the server still lacks edits to this page.
+  pub(crate) fn has_edits(&self, login: Option<u64>, origin: &str, doc_id: Uuid) -> bool {
+    self.pages.contains_key(&(login, origin.to_owned(), doc_id))
+  }
+
   /// Everything waiting, or `None` once there is nothing left to send.
   fn take(&mut self, key: &PageKey) -> Option<Vec<PageEdit>> {
     let page = self.pages.get_mut(key)?;

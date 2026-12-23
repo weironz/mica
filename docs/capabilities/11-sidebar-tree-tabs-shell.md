@@ -45,6 +45,12 @@
   - 加密工作区的页面同样能保存，内容在本机合并并加密后才发出。
   - 没能保存到云端时明确提示，该页下次编辑时一并重试。
   - 页面列表加载期间新建（或改动）的页面留在侧栏并保持打开，随后重新拉取列表。
+- **`CAP-11-14` 表格、看板、画廊与页内数据库块显示页面的真实属性**：
+  - 云端工作区里没在这台设备打开过的页面，同样显示它在服务器上的状态、日期、标签和自定义属性；关联列里的目标页面也一样。
+  - 修改属性立即显示，保存结束后再与服务器核对；保存失败时提示并显示服务器上的值。
+  - 有未同步编辑、正在编辑或读取之后又改过的页面，以本机内容为准。读来的内容只用于显示，不写进本机页面库。
+  - 正在输入的单元格不会因为内容到达而重绘丢焦点。
+  - 边界：加密工作区的内容服务器读不到，只显示这台设备打开过的页面；离线时显示本机已有内容。
 
 ---
 
@@ -56,6 +62,7 @@
 - **反例 4（拖拽插入定位线左端探出列表行单元格被裁成“弯钩”）**：`drop_indicator` 左端绘制 `8×8` 空心圆环并以 `top(-4.0)` / `bottom(-4.0)` 跨越 `virtual_list` 行边界时，列表行裁剪会把圆环上半部分或下半部分切掉，只留半截弧线看起来像线条起点多了个弯钩。必须将定位线收进 `0px` 行边界内渲染干净的 `2px` 圆角水平线。
 - **反例 5（拿本机副本整篇覆盖云端页面）**：分屏里勾一个待办曾把整篇副本以 `replace_all` 提交，别人刚写的内容随之消失；副本还没加载出来时打一个字，整页被清空。编辑只能表达为「改动前 → 改动后」的差异，并带着页面版本号提交，版本过期就重新合并。
 - **反例 6（用过期的列表覆盖界面）**：列表请求发出后才新建的页面不在响应里，直接应用会让它从侧栏消失并跳走。应用列表前要确认请求期间没有本地改动。
+- **反例 7（表格只读本机缓存）**：没打开过的页面整行显示「—」，已有属性看不见，改完也不显示，状态与标签筛选还会漏掉这些页面。列表类视图要显示服务器上的内容，不能把「本机没有」当成「没有」。
 
 ---
 
@@ -72,6 +79,7 @@
 | `CAP-11-11` 扩展标签、侧栏与导航恢复 | P1 | Windows | ✅ | `calendar_guest_mounts_queries_opens_and_restores_navigation`、`extension_view_button_accepts_keyboard_focus_and_enter` 和 `installed_calendar_lists_scoped_real_pages_and_paginates_with_host_cursor` |
 | `CAP-11-12` 概览页拟物文件夹卡片、实景缩略图与 2D 弹簧网格拖拽 | P1 | 桌面/Web | ✅ | `mica_client::doc_preview::tests`（4 项全绿） + `doc_thumb_view::tests` + `folder_card_grid::tests`（6 项全绿） + `app_flows::regression_folder_double_click_opens_overview_pane` + `app_flows::regression_overview_skeuomorphic_folder_card_drag_reorder_and_drop_into` + `app_flows::regression_overview_live_doc_thumbnails_and_folder_cover_peek` |
 | `CAP-11-13` 分屏、独立窗口与新建页面不丢内容 | P0 | 全端 | ✅ | `mica_client::page_edit` 单测 + `restore_tests::typing_in_a_split_pane_adds_to_the_page_instead_of_replacing_it` / `a_page_created_while_the_first_list_loads_stays_open_and_listed` + `mcp_v2_pg_document_updates_check_the_version_and_keep_image_references` + `e2e/background_edits.mjs` + `e2e/e2ee_workspace.mjs` |
+| `CAP-11-14` 表格、看板、画廊与页内数据库块显示真实属性 | P0 | 全端 | ✅ | `page_copies::tests` + `restore_tests::a_database_table_shows_and_edits_properties_of_pages_never_opened_here` + `storage::tests::unsynced_edits_are_reported_until_the_server_confirms_them` + `e2e/background_edits.mjs` |
 
 ---
 
@@ -110,3 +118,4 @@
 - **2026-12-14（#209 空文件夹复制路径与总览根级工作区名 + #211 侧边栏单/多选拖拽落点精准对齐）**：① `folder_overview::breadcrumb` 与 `format_view_path` 统一以当前工作区名作为根级面包屑与 `/` 路径前缀，侧边栏右键菜单（`ctx-copy-path`）、总览卡片/列表菜单（`ov-ctx-copy-path`）及总览面包屑右侧（`overview-copy-path-btn`）全量支持复制文件夹/空文件夹/页面路径；② 修复侧边栏拖拽 5 处几何偏差：命中行高恒用固定 `TREE_ROW_PITCH`（杜绝陈旧 `tree_content_h / visible.len()` 失真与 `estimated_item_size` 偏差）、改为测量非滚动视口容器 `tree_container_ref` 并在按下时同步刷新、折叠或切工作区时夹紧 `tree_scroll_y`、对叶子页面采用 50/50 `Before/After` 分区消除中部 40% `Into` 阻断死区、已展开文件夹底边重定向到首子项 `Before` 且 `DropMode::After` 开槽跳过目标完整子树与 `commit_tree_drop` 100% 对齐、`start_active_drag` 同步初始化 `drag_fx` 并移除重复根占位槽；新增单测与无头回归 `regression_issue_209_empty_folder_copy_path_and_workspace_root_crumb`、`regression_issue_211_single_and_multi_select_sidebar_drag_matches_drop_position`。
 - **2026-12-19（NSH v0.10.1 桌面交互升级：鼠标中键/侧键导航 + 原生标签拖拽分屏 + 虚拟列表切换键隔离，`CAP-11-02`）**：① 接入 `Interactive::on_aux_click`：鼠标中键点击顶部标签直接关闭（多标签时）、中键点击侧边栏目录树或收藏页直接在新标签打开、鼠标后退/前进侧键（`AuxClickButton::Back`/`Forward`）触发当前标签页历史后退与前进；② 顶部标签拖拽分屏从手工 `ResponderEvent` 坐标追踪迁移至 NSH v0.10.1 原生 `drag_value(DragValue::new(TabDragPayload))` / `drag_preview` + 工作区容器 `can_drop` / `on_drag_enter` / `on_drag_over` / `on_drag_leave` / `on_drop`（带悬浮预览卡与 `Esc` 取消）；③ 为 `MicaDocumentBridge` 增加仅在 `replace_session` 递增的 `doc_epoch_signal` / `session_block_keys`（`"{epoch}:{id}"`），确保在 NSH v0.10.1 严格单元格复用下切换文档时 `list()` 单元格 100% 重绘且页内输入绝不重建无关兄弟块；④ 同步修复 `mica-editor` 行内规则 `_italic_` 的 CommonMark §6.2 词内下划线保护（`foo_bar_baz` 不误触发斜体）。
 - **2026-12-23（分屏编辑不再覆盖他人改动，新建页面不再消失，`CAP-11-13`）**：新增 `mica_client::page_edit`（三方合并）与 `cloud_sync/page_edits.rs`（按页串行发送），`POST …/documents/{doc}/updates` 接受可选的 `expected_seq`，过期返回 409 后客户端重新合并。0.15.20 之前的服务器会忽略该字段，仍只收到差异。
+- **2026-12-23（数据库视图显示未打开页面的属性，`CAP-11-14`）**：新增 `cloud_sync/page_copies.rs`，打开视图时用 `POST …/documents/batch-read` 分批读取所列页面（每批 200 页，30 秒内不重复读），一次只发一个请求。

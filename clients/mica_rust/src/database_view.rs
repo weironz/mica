@@ -414,6 +414,10 @@ fn priority_badge_colors(priority: &str, dark: bool) -> (Rgba, Rgba) {
 #[derive(Clone)]
 pub struct DatabaseViewCallbacks {
   pub load_doc_markdown: Rc<dyn Fn(Uuid) -> String>,
+  /// Called with the listed pages: fetches content this device lacks or holds an
+  /// old copy of, then moves `contents_rev`.
+  pub on_show_docs: Rc<dyn Fn(Vec<Uuid>)>,
+  pub contents_rev: Signal<u64>,
   pub on_open_doc: Rc<dyn Fn(Uuid, String)>,
   pub on_update_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)>,
   pub on_create_record_with_status: Rc<dyn Fn(String)>,
@@ -424,7 +428,7 @@ pub struct DatabaseViewCallbacks {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_database_callbacks(
   tree: Rc<RefCell<mica_client::PageTreeModel>>,
-  docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
+  cloud_session: crate::cloud_sync::CloudSessionHandles,
   vault: Rc<mica_client::storage::VaultStore>,
   e2ee_state: crate::e2ee_views::E2eeAppState,
   active_origin: Signal<String>,
@@ -437,9 +441,9 @@ pub(crate) fn build_database_callbacks(
   create_page_in_parent: Rc<dyn Fn(crate::tree_dnd::CreatePlacement, String, String, bool)>,
 ) -> DatabaseViewCallbacks {
   let load_md: Rc<dyn Fn(Uuid) -> String> = {
-    let (docs, v, e2) = (docs_store, vault, e2ee_state);
+    let (cs, v, e2) = (cloud_session.clone(), vault, e2ee_state);
     Rc::new(move |did: Uuid| {
-      docs.borrow().get(&did).cloned().unwrap_or_else(|| {
+      cs.page_markdown(did).unwrap_or_else(|| {
         crate::e2ee_runtime::load_local_doc_for_workspace(
           &v,
           &e2,
@@ -453,6 +457,8 @@ pub(crate) fn build_database_callbacks(
   };
   DatabaseViewCallbacks {
     load_doc_markdown: load_md,
+    contents_rev: cloud_session.page_copies.rev,
+    on_show_docs: Rc::new(move |ids| cloud_session.load_page_copies(ids)),
     on_open_doc: Rc::new(move |did, title| {
       active_mode.set(crate::MODE_DOC);
       on_select_doc(did, title);
@@ -592,13 +598,19 @@ pub fn database_pane_view(
     .gap(px(14.0))
     .child(dynamic(move || {
       let _ = mutation_rev.get();
-      let _ = editing_cell.get();
+      // Redrawing would take the focus from a cell being typed in; closing the
+      // cell redraws anyway.
+      if editing_cell.get().is_none() {
+        let _ = cb.contents_rev.get();
+      }
       let col_rects_in = col_rects.clone();
       let dark = dark_mode.get();
       let p = palette(dark);
       let raw_items = items.get();
       let cur_filter = filter.get();
       let loader = cb.load_doc_markdown.clone();
+      let listed = raw_items.iter().filter(|it| !it.is_folder);
+      (cb.on_show_docs)(listed.map(|it| it.object_id).collect());
 
       let all_records: Vec<DatabaseRecord> = raw_items
         .iter()
@@ -1066,17 +1078,18 @@ fn render_table_view(
     .as_ref()
     .map(|c| {
       let tree = c.tree.borrow();
-      let docs = c.docs_store.borrow();
       let all_docs: Vec<(Uuid, String, String)> = tree
         .all_live_rows()
         .into_iter()
         .filter(|r| !r.is_folder)
         .map(|r| {
-          let md = docs.get(&r.object_id).cloned().unwrap_or_default();
-          (r.object_id, r.name, md)
+          let md = c.cloud_session.page_markdown(r.object_id);
+          (r.object_id, r.name, md.unwrap_or_default())
         })
         .collect();
-      crate::embedded_db::compute_relations_and_rollups(&all_docs)
+      let rel_map = crate::embedded_db::compute_relations_and_rollups(&all_docs);
+      c.load_relation_targets(&rel_map, records.iter().map(|r| r.doc_id));
+      rel_map
     })
     .unwrap_or_default();
 

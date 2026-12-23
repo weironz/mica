@@ -600,6 +600,8 @@ pub(crate) fn save_page_property_to_cloud(
   } else {
     None
   };
+  let scope = (auth_epoch, origin.clone(), ws_id);
+  cs.page_save_started(doc_id);
   cs.spawn_on_app(async move {
     let edit = Rc::new((key, value, sealed));
     let res = with_auto_refresh(&mut conn, move |c| {
@@ -615,6 +617,7 @@ pub(crate) fn save_page_property_to_cloud(
       }
     })
     .await;
+    cs_c.page_save_finished(&scope, doc_id);
     if cs_c.active_auth_epoch.get_untracked() != auth_epoch
       || cs_c.active_origin.get_untracked() != origin
       || cs_c.active_workspace_id.get_untracked() != ws_id

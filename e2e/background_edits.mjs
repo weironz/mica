@@ -6,6 +6,8 @@ import { expect } from '@playwright/test';
  *   1. Ticking a to-do in the split pane keeps what a colleague wrote meanwhile,
  *      for a page open only there and for one also open in the main editor.
  *   2. A page created while the page list is still loading stays open and listed.
+ *   3. A database table shows the properties of pages this browser never opened,
+ *      both as they are on the server and right after an edit in the table.
  */
 export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage) {
   const run = Date.now();
@@ -24,7 +26,8 @@ export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage
     (await call(`/workspaces/${wsId}/documents/import/markdown`, 'POST', { name, markdown })).view;
   const main = await add(ws.id, `Main ${run}`, 'Main body');
   const side = await add(ws.id, `Side ${run}`, 'Intro\n\n- [ ] ship\n- [ ] rest');
-  await add(other.id, `Other ${run}`, 'Other body');
+  const tasks = await add(other.id, `Other ${run}`, '---\nstatus: 进行中\ndate: 2026-08-01\n---\n\nOther body');
+  await add(other.id, `Plain ${run}`, 'No properties');
   const doc = `/workspaces/${ws.id}/documents/${side.object_id}/markdown`;
   const markdown = async () => (await call(doc)).markdown.trim();
   const colleague = text => call(doc, 'PATCH', { mode: 'append', markdown: text });
@@ -94,6 +97,24 @@ export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage
     await page.waitForTimeout(1500);
     await expect(rows).toHaveCount(3);
     await expect(title).toHaveValue(name);
+
+    // Only the plain page is opened here; the one with properties never is.
+    await switchTo(other.name);
+    await row(`Plain ${run}`).click();
+    await expect(page.getByTestId('block-text-0')).toHaveText('No properties');
+    await page.getByTestId('ed-breadcrumb-root').click();
+    await page.getByTestId('overview-mode-db-table').click();
+    await expect(page.getByTestId('db-row-status-0')).toContainText('进行中');
+    await expect(page.getByTestId('db-row-date-0')).toContainText('2026-08-01');
+    await page.getByTestId('db-row-date-0').click();
+    const cell = page.getByTestId('db-inline-cell-input').locator('input').first();
+    await cell.fill('2026-08-15');
+    await cell.press('Enter');
+    await expect(page.getByTestId('db-row-date-0')).toContainText('2026-08-15');
+    await expect(page.getByTestId('db-row-status-0')).toContainText('进行中');
+    const saved = `/workspaces/${other.id}/documents/${tasks.object_id}/markdown`;
+    await expect.poll(async () => (await call(saved)).markdown).toContain('2026-08-15');
+    assert((await call(saved)).markdown.includes('Other body'));
   } finally {
     await ctx.close();
     for (const { id } of [ws, other]) {

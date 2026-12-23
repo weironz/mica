@@ -1225,6 +1225,38 @@ impl CloudConnector {
     Ok(j_str(&val, "markdown"))
   }
 
+  /// The Markdown of many pages in one request, for display. Pages the server
+  /// cannot read (deleted meanwhile, for example) are missing from the result.
+  pub async fn fetch_documents_markdown(
+    &self,
+    workspace_id: Uuid,
+    document_ids: &[Uuid],
+  ) -> Result<std::collections::HashMap<Uuid, String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+      document_id: Uuid,
+      markdown: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Response {
+      documents: Vec<Item>,
+    }
+    let body = self
+      .authed_post_json(
+        &format!("/api/workspaces/{workspace_id}/documents/batch-read"),
+        &json!({ "document_ids": document_ids }),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    let response: Response = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+    let read = response.documents.into_iter();
+    Ok(
+      read
+        .filter_map(|item| Some((item.document_id, item.markdown?)))
+        .collect(),
+    )
+  }
+
   /// Persist a cloud document's Markdown via `PATCH /api/workspaces/{ws}/documents/{doc}/markdown`
   /// (`mode: "replace_all"`).
   pub async fn save_document_markdown(

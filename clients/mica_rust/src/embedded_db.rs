@@ -37,13 +37,27 @@ use crate::{
 #[derive(Clone)]
 pub struct EmbeddedDbContext {
   pub tree: Rc<RefCell<PageTreeModel>>,
-  pub docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
+  pub(crate) cloud_session: crate::cloud_sync::CloudSessionHandles,
   pub tree_rev: Signal<u64>,
   pub active_doc: Signal<Option<Uuid>>,
   pub doc_dirty_gen: Signal<u64>,
   pub active_folder_id: Signal<Uuid>,
   pub on_open_doc: Rc<dyn Fn(Uuid, String)>,
   pub on_set_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)>,
+}
+
+impl EmbeddedDbContext {
+  /// Relation chips show the status and numbers of pages outside the table.
+  pub(crate) fn load_relation_targets(
+    &self,
+    relations: &HashMap<Uuid, RelationRollupSummary>,
+    shown: impl Iterator<Item = Uuid>,
+  ) {
+    let targets = shown
+      .filter_map(|id| relations.get(&id))
+      .flat_map(|summary| summary.targets.iter().map(|target| target.doc_id));
+    self.cloud_session.load_page_copies(targets);
+  }
 }
 
 /// One resolved page targeted by a Relation property.
@@ -379,7 +393,6 @@ fn collect_embedded_records(
   live_active_md: Option<&str>,
 ) -> (Vec<DatabaseRecord>, HashMap<Uuid, RelationRollupSummary>) {
   let tree = ctx.tree.borrow();
-  let docs = ctx.docs_store.borrow();
   let cur_doc_id = ctx.active_doc.get_untracked();
   let rows = tree.all_live_rows();
 
@@ -389,7 +402,10 @@ fn collect_embedded_records(
     {
       return live.to_string();
     }
-    docs.get(&object_id).cloned().unwrap_or_default()
+    ctx
+      .cloud_session
+      .page_markdown(object_id)
+      .unwrap_or_default()
   };
 
   let all_docs: Vec<(Uuid, String, String)> = rows
@@ -413,6 +429,14 @@ fn collect_embedded_records(
     .strip_prefix("tag:")
     .map(|s| s.trim().trim_start_matches('#').to_lowercase())
     .filter(|s| !s.is_empty());
+
+  // Status and tag filters need the content of every candidate page.
+  let candidates = rows
+    .iter()
+    .filter(|r| !r.is_folder && want_folder.is_none_or(|fid| r.parent_view_id == Some(fid)));
+  ctx
+    .cloud_session
+    .load_page_copies(candidates.map(|r| r.object_id));
 
   let mut out: Vec<DatabaseRecord> = Vec::new();
   for r in &rows {
@@ -460,6 +484,7 @@ fn collect_embedded_records(
     out.push(rec);
   }
   out.sort_by_key(|a| a.title.to_lowercase());
+  ctx.load_relation_targets(&rel_map, out.iter().map(|r| r.doc_id));
   (out, rel_map)
 }
 
@@ -495,6 +520,7 @@ pub(crate) fn render_embedded_db_block_view(
     if let Some(ref c) = db_ctx {
       let _ = c.tree_rev.get();
       let _ = c.doc_dirty_gen.get();
+      let _ = c.cloud_session.page_copies.rev.get();
     }
     let dark = dark_mode.get();
     let p = palette(dark);

@@ -1583,6 +1583,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     views_refresh_gen: signal(0u64),
     pending_view_ops: Rc::new(RefCell::new(cloud_sync::PendingViewOps::default())),
     page_edits: Rc::default(),
+    page_copies: cloud_sync::PageCopies::new(toast_host),
     doc_fetch_gen,
     doc_save_gen,
     doc_loading,
@@ -1619,7 +1620,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   });
   provide_context(embedded_db::EmbeddedDbContext {
     tree: tree.clone(),
-    docs_store: docs_store.clone(),
+    cloud_session: cloud_session.clone(),
     tree_rev,
     active_doc,
     doc_dirty_gen,
@@ -3467,7 +3468,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     doc_loading,
     doc_load_error,
     tree: tree.clone(),
-    docs_store: docs_store.clone(),
     vault: vault.clone(),
     tree_rev,
     focused_nav_id,

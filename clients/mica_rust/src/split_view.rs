@@ -1512,7 +1512,10 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       }
       // Send the one property, never the page: this device may hold an old copy
       // of a page it has not opened lately, or no copy at all.
-      if let Some(md) = cached.as_deref().map(next_md) {
+      let edited = cached.as_deref().map(next_md);
+      let held = docs_store.borrow().get(&doc_id).cloned();
+      cloud_session.edit_page_copy(doc_id, held.as_deref(), edited.as_deref(), next_md);
+      if let Some(md) = edited {
         docs_store.borrow_mut().insert(doc_id, md.clone());
         doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
         state.sync_from_main(doc_id, None, &md);

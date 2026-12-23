@@ -81,12 +81,14 @@ pub struct CloudBootstrapPayload {
 }
 
 mod e2ee_account;
+mod page_copies;
 mod page_edits;
 mod refresh_gate;
 mod view_ops;
 mod workspace_ops;
 
 pub(crate) use e2ee_account::{E2eeTask, TaskError};
+pub(crate) use page_copies::PageCopies;
 pub(crate) use page_edits::PageEditQueue;
 #[cfg(test)]
 use refresh_gate::ACCESS_ONLY_SESSION_EXPIRED;
@@ -519,6 +521,7 @@ pub(crate) struct CloudSessionHandles {
   pub views_refresh_gen: Signal<u64>,
   pub pending_view_ops: Rc<RefCell<PendingViewOps>>,
   pub page_edits: Rc<RefCell<PageEditQueue>>,
+  pub page_copies: PageCopies,
   pub doc_fetch_gen: Signal<u64>,
   pub doc_save_gen: Signal<u64>,
   pub doc_loading: Signal<bool>,

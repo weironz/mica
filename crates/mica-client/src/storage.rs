@@ -381,6 +381,16 @@ impl VaultStore {
     }
   }
 
+  /// Whether this device holds edits to a page that the server has not confirmed.
+  /// Always `false` on the web, where only the open page is held in memory.
+  pub fn has_unsynced_edits(&self, origin: &str, doc_id: Uuid) -> bool {
+    let storage = self.create_sync_storage(origin, &doc_id.to_string());
+    storage
+      .cursor()
+      .and_then(|cursor| storage.outbox_after(cursor.pushed_clock))
+      .is_ok_and(|edits| !edits.is_empty())
+  }
+
   // ── Views, Tree Reordering, Trash, Restore, Purge, Clone ────────────────
 
   /// List all views belonging to `origin`, ordered by `position`.

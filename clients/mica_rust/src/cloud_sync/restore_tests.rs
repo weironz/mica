@@ -120,9 +120,28 @@ fn start_database_app() -> (
   let (send, writes) = std::sync::mpsc::channel();
   std::thread::spawn(move || {
     let at = "2026-01-01T00:00:00Z";
+    let mut status = serde_json::json!("进行中");
     while let Ok((stream, _)) = listener.accept() {
       let (method, path, _, sent) = request_full(&stream);
+      if path.ends_with("/batch-read") {
+        let asked: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        let markdown = format!(
+          "---\nstatus: {}\ndate: 2026-08-01\n---\n\n正文",
+          status.as_str().unwrap()
+        );
+        let read = asked["document_ids"].as_array().unwrap().iter();
+        let documents: Vec<_> = read
+          .map(|id| serde_json::json!({ "document_id": id, "markdown": markdown }))
+          .collect();
+        let body = serde_json::json!({ "documents": documents });
+        reply(stream, "200 OK", &body.to_string());
+        continue;
+      }
       if method != "GET" {
+        if path.ends_with("/properties") {
+          let set: serde_json::Value = serde_json::from_str(&sent).unwrap();
+          status = set["properties"]["status"].clone();
+        }
         let _ = send.send((method, path, sent));
         reply(stream, "200 OK", "{}");
         continue;
@@ -199,11 +218,42 @@ fn changing_a_property_of_an_unopened_cloud_page_sends_only_that_property() {
   app.press("id:ed-breadcrumb-root").unwrap();
   app.wait_for("id:overview-mode-db-table").unwrap();
   app.press("id:overview-mode-db-table").unwrap();
-  app.wait_for("id:db-row-status-0").unwrap();
+  // A click has to wait for the row's content, which redraws the table.
+  app
+    .wait_for_within("2026-08-01", Duration::from_secs(5))
+    .unwrap();
   app.press("id:db-row-status-0").unwrap();
   let (method, path, _) = wait_for_write(&mut app, &writes, |p| p.contains("/documents/"));
   assert_eq!(method, "PATCH");
   assert!(path.ends_with("/properties"), "{path}");
+}
+
+/// Tables read only this device's copies, so a page never opened here looked
+/// empty, and stayed empty after one of its properties was set.
+#[test]
+fn a_database_table_shows_and_edits_properties_of_pages_never_opened_here() {
+  let (mut app, _server, writes) = start_database_app();
+  app.press("id:ed-breadcrumb-root").unwrap();
+  app.wait_for("id:overview-mode-db-table").unwrap();
+  app.press("id:overview-mode-db-table").unwrap();
+  let wait = Duration::from_secs(5);
+  app.wait_for_within("2026-08-01", wait).unwrap();
+  app.wait_for("id:db-row-status-0 >> 进行中").unwrap();
+  app.press("id:db-row-status-0").unwrap();
+  let (_, _, body) = wait_for_write(&mut app, &writes, |p| p.ends_with("/properties"));
+  let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+  let next = body["properties"]["status"].as_str().unwrap();
+  assert_ne!(next, "进行中");
+  let shown = format!("id:db-row-status-0 >> {next}");
+  app.wait_for_within(&shown, wait).unwrap();
+  // The re-read after saving agrees, and the other properties are still there.
+  let deadline = Instant::now() + Duration::from_millis(400);
+  while Instant::now() < deadline {
+    app.settle();
+    std::thread::sleep(Duration::from_millis(10));
+  }
+  app.wait_for(&shown).unwrap();
+  assert!(app.shows("2026-08-01"));
 }
 
 /// The split pane used to answer any edit with `replace_all` over its own copy.

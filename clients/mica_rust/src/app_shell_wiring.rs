@@ -1,7 +1,7 @@
 //! Main workspace shell layout tree extracted from `lib.rs` to keep the root
 //! entry point concise and well below the per-file line budget.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use mica_client::PageTreeModel;
 use nsh_core::{
@@ -59,7 +59,6 @@ pub(crate) struct MainShellRootProps {
   pub(crate) doc_loading: Signal<bool>,
   pub(crate) doc_load_error: Signal<Option<String>>,
   pub(crate) tree: Rc<RefCell<PageTreeModel>>,
-  pub(crate) docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
   pub(crate) vault: Rc<VaultStore>,
   pub(crate) tree_rev: Signal<u64>,
   pub(crate) focused_nav_id: Signal<Option<Uuid>>,
@@ -140,7 +139,6 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
     doc_loading,
     doc_load_error,
     tree,
-    docs_store,
     vault,
     tree_rev,
     focused_nav_id,
@@ -460,7 +458,7 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
                   },
                   {
                     let retry_open = open_doc_internal;
-                    let retry_cs = cloud_session;
+                    let retry_cs = cloud_session.clone();
                     move || {
                       let retry_open = retry_open.clone();
                       let retry_cs = retry_cs.clone();
@@ -506,8 +504,8 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
                     sidebar_cb.clone(),
                     tree.clone(),
                   );
-                  let (db_docs, db_vault, db_e2ee, db_save, db_create, db_sel, db_qa) = (
-                    docs_store,
+                  let (db_cs, db_vault, db_e2ee, db_save, db_create, db_sel, db_qa) = (
+                    cloud_session,
                     vault,
                     e2ee_state,
                     split_handlers.on_set_doc_property.clone(),
@@ -518,7 +516,7 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
                   move || {
                     let db_cb = database_view::build_database_callbacks(
                       tree_f.clone(),
-                      db_docs.clone(),
+                      db_cs.clone(),
                       db_vault.clone(),
                       db_e2ee.clone(),
                       active_origin,

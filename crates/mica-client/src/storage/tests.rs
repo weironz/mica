@@ -787,3 +787,22 @@ fn sort_order_and_last_visited_persist_without_touching_manual_positions() {
     "list_views should populate real SQLite creation timestamps"
   );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn unsynced_edits_are_reported_until_the_server_confirms_them() {
+  let vault = VaultStore::in_memory();
+  let doc = Uuid::new_v4();
+  assert!(!vault.has_unsynced_edits("o", doc));
+  let mut edited = doc_from_markdown("Page", Some(10));
+  let before = edited.state_vector();
+  let block = edited.to_blocks().into_iter().find(|b| b.kind != "page");
+  edited.text_insert(&block.unwrap().id, 4, " offline");
+  let diff = edited.encode_diff(&before).unwrap();
+  let mut storage = vault.create_sync_storage("o", &doc.to_string());
+  let clock = storage.append_outbox(&diff).unwrap();
+  assert!(vault.has_unsynced_edits("o", doc));
+  assert!(!vault.has_unsynced_edits("other account", doc));
+  storage.advance_cursor(None, Some(clock)).unwrap();
+  assert!(!vault.has_unsynced_edits("o", doc));
+}
