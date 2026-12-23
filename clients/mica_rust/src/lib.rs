@@ -513,7 +513,13 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   // production `MicaApp` always persists to the user-private keystore with full
   // 64 MiB Argon2id.
   let e2ee_fast_kdf = in_memory_test || (!allow_local && cfg!(test));
-  let e2ee_state = e2ee_views::E2eeAppState::new(if in_memory_test || cfg!(test) {
+  #[cfg(test)]
+  let test_keys = e2ee_views::TEST_KEYS.take();
+  #[cfg(not(test))]
+  let test_keys = None;
+  let e2ee_state = e2ee_views::E2eeAppState::new(if let Some(keys) = test_keys {
+    keys
+  } else if in_memory_test || cfg!(test) {
     mica_client::E2eeKeyManager::in_memory()
   } else {
     mica_client::E2eeKeyManager::desktop_default()

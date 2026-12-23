@@ -584,7 +584,7 @@ impl E2eeKeyManager {
   }
 
   /// Bring back the keys remembered on this device for `origin`, after
-  /// [`Self::lock_origin`] cleared them from memory at sign-out.
+  /// [`Self::lock_other_origins`] cleared them from memory.
   pub fn reload_persisted_origin(&self, origin: &str) {
     let stored = self.persistence.load_all();
     let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
@@ -609,19 +609,15 @@ impl E2eeKeyManager {
     }
   }
 
-  /// Lock and clear all keys for a server origin (called on logout / account switch).
-  pub fn lock_origin(&self, origin: &str, forget_persisted: bool) {
-    {
-      let mut guard = self.keys.lock().unwrap_or_else(|e| e.into_inner());
-      guard.retain(|(o, _), _| o != origin);
-    }
-    {
-      let mut id_guard = self.identities.lock().unwrap_or_else(|e| e.into_inner());
-      id_guard.retain(|(o, _), _| o != origin);
-    }
-    if forget_persisted {
-      let _ = self.persistence.remove_origin(origin);
-    }
+  /// Clear the keys of every account but `keep` from memory. What the user chose
+  /// to remember stays in the OS keychain; [`Self::reload_persisted_origin`]
+  /// brings it back.
+  pub fn lock_other_origins(&self, keep: Option<&str>) {
+    let kept = |origin: &str| keep == Some(origin);
+    let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+    keys.retain(|(origin, _), _| kept(origin));
+    let mut identities = self.identities.lock().unwrap_or_else(|e| e.into_inner());
+    identities.retain(|(origin, _), _| kept(origin));
   }
 
   /// Prepare a `POST /api/workspaces/e2ee` request, returning the generated
@@ -1525,8 +1521,10 @@ mod tests {
       assert_eq!(md.as_deref(), Some(page));
     }
 
-    // Signing out clears memory; signing back in restores what was remembered.
-    restarted.lock_origin(origin, false);
+    // Leaving the account clears memory; coming back restores what was remembered.
+    restarted.lock_other_origins(Some(origin));
+    assert!(restarted.is_unlocked(origin, ws));
+    restarted.lock_other_origins(Some("https://other.test::u1"));
     assert!(!restarted.is_unlocked(origin, ws));
     restarted.reload_persisted_origin("https://other.test::u1");
     assert!(!restarted.is_unlocked(origin, ws));

@@ -61,6 +61,13 @@ pub struct PendingPairingItem {
 /// Shared slot holding the root-installed pending-pairings refresh callback.
 pub type RefreshPairingsSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
+#[cfg(test)]
+thread_local! {
+  /// Key manager for the next app this test thread starts.
+  pub(crate) static TEST_KEYS: std::cell::RefCell<Option<E2eeKeyManager>> =
+    const { std::cell::RefCell::new(None) };
+}
+
 /// Reactive state & L2 key manager handle for `e2ee_v1` workspaces.
 #[derive(Clone)]
 pub struct E2eeAppState {

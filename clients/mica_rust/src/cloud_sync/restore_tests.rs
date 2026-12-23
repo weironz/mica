@@ -80,6 +80,13 @@ fn reply_rotation(stream: TcpStream, user: Uuid) {
 /// Vaults of the apps under test, by server. The app owns the other handle.
 static APP_VAULTS: std::sync::Mutex<Vec<(String, VaultStore)>> = std::sync::Mutex::new(Vec::new());
 
+/// Their key managers. Each starts with a key for its own account and one for
+/// [`OTHER_ACCOUNT`], as a desktop with two remembered servers does.
+static APP_KEYS: std::sync::Mutex<Vec<(String, mica_client::E2eeKeyManager)>> =
+  std::sync::Mutex::new(Vec::new());
+const OTHER_ACCOUNT: &str = "https://other.test::u1";
+const SECRET_WS: Uuid = Uuid::from_u128(77);
+
 struct DatabaseApp;
 
 /// A cloud folder holding one page this device has never opened.
@@ -94,6 +101,14 @@ impl Component for DatabaseApp {
     vault
       .save_server_credential_full(&props.server, "a@example.test", &props.user, "tok", "r0")
       .unwrap();
+    let keys = mica_client::E2eeKeyManager::in_memory();
+    let own = mica_client::cloud_cache_origin(&props.server, &props.user).unwrap();
+    for origin in [own.as_str(), OTHER_ACCOUNT] {
+      let key = mica_crypto::WorkspaceMasterKey::generate();
+      keys.install_key(origin, SECRET_WS, 1, key, false).unwrap();
+    }
+    APP_KEYS.lock().unwrap().push((own, keys.clone()));
+    crate::e2ee_views::TEST_KEYS.set(Some(keys));
     APP_VAULTS
       .lock()
       .unwrap()
@@ -395,6 +410,28 @@ fn signing_out_revokes_the_session_while_switching_to_local_keeps_it() {
   assert_eq!(method, "POST");
   app.wait_for("Mica 本地工作区").unwrap();
   assert!(!has_credential());
+}
+
+/// Switching to another environment left the encryption keys of the one before
+/// in memory; only signing out cleared them.
+#[test]
+fn only_the_account_in_use_keeps_its_encryption_keys_in_memory() {
+  let (mut app, server, _writes) = start_database_app();
+  let (own, keys) = {
+    let all = APP_KEYS.lock().unwrap();
+    all
+      .iter()
+      .find(|(o, _)| o.contains(&server))
+      .unwrap()
+      .clone()
+  };
+  assert!(keys.is_unlocked(&own, SECRET_WS));
+  assert!(!keys.is_unlocked(OTHER_ACCOUNT, SECRET_WS));
+  app.press("id:account-menu-btn").unwrap();
+  app.wait_for("id:account-quick-local-btn").unwrap();
+  app.press("id:account-quick-local-btn").unwrap();
+  app.wait_for("Mica 本地工作区").unwrap();
+  assert!(!keys.is_unlocked(&own, SECRET_WS));
 }
 
 const SECOND_PAGE: Uuid = Uuid::from_u128(2);

@@ -855,8 +855,9 @@ impl CloudSessionHandles {
     self
       .active_auth_epoch
       .set(Some(self.auth_gen.get_untracked()));
+    self.lock_other_accounts(Some(&cache_origin));
     *self.cloud_connector.borrow_mut() = conn;
-    // Signing out wiped these from memory; the remembered ones come back.
+    // Leaving the account wiped these from memory; the remembered ones come back.
     self
       .e2ee_state
       .key_manager
@@ -1272,26 +1273,17 @@ impl CloudSessionHandles {
     });
   }
 
-  /// End the signed-in session: revoke it on the server, forget its credential,
-  /// and wipe its encryption keys from memory. Desktop then returns to the local
-  /// vault, Web to the full-screen sign-in gate.
+  /// End the signed-in session: revoke it on the server and forget its
+  /// credential. Desktop then returns to the local vault, Web to the full-screen
+  /// sign-in gate.
   ///
   /// Keys the user chose to remember stay in the OS keychain; signing in again
   /// as the same account brings them back.
   pub(crate) fn sign_out(&self) {
     let server = canonicalize_cloud_url(&self.server_url.get_untracked());
-    let cache_origin =
-      mica_client::cloud_cache_origin(&server, &self.account_id.get_untracked()).ok();
-    let forget_keys = |h: &Self| {
-      if let Some(origin) = cache_origin.as_deref() {
-        h.e2ee_state.key_manager.lock_origin(origin, false);
-        h.e2ee_state.bump_rev();
-      }
-    };
     if self.allow_local {
       let conn = self.cloud_connector.borrow().clone();
       self.switch_to_local();
-      forget_keys(self);
       if is_cloud_origin(&server) {
         let _ = self.vault.clear_server_credential(&server);
         let mut creds = self.signed_in_origins_sig.get_untracked();
@@ -1308,7 +1300,6 @@ impl CloudSessionHandles {
       return;
     }
     self.leave_cloud_session();
-    forget_keys(self);
     let logout_conn = self.cloud_connector.borrow().clone();
     let auth_epoch = self.auth_gen.get_untracked();
     let h = self.clone();
@@ -1371,12 +1362,14 @@ impl CloudSessionHandles {
     });
   }
 
-  /// Stop everything bound to the current cloud session.
+  /// Stop everything bound to the current cloud session and wipe its encryption
+  /// keys from memory.
   fn leave_cloud_session(&self) {
     self.active_auth_epoch.set(None);
     self.e2ee_state.reset_account(None);
     clear_cloud_markdown_cache();
     self.doc_sync.close();
+    self.lock_other_accounts(None);
     self.views_watcher.stop();
     for generation in [
       self.auth_gen,
