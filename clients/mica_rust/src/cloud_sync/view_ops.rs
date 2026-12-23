@@ -795,6 +795,7 @@ impl CloudSessionHandles {
                             key_epoch,
                             client_op_id,
                             ciphertext_b64: ct_b64,
+                            added_file_ids: Some(mica_sync::e2ee::extract_doc_file_ids(&doc)),
                           };
                           if let Err(err) = with_auto_refresh(&mut conn, move |c| {
                             let r = req.clone();

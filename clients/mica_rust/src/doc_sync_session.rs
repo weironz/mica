@@ -625,12 +625,6 @@ impl DocSyncController {
   }
 
   fn flush_coalesced_diffs(&self, expected_gen: u64) {
-    let added_file_ids: Vec<Uuid> = self
-      .bridge
-      .document_image_file_ids()
-      .into_iter()
-      .filter_map(|(fid, _)| Uuid::parse_str(&fid).ok())
-      .collect();
     let e2ee_outcome: Option<(u64, Vec<E2eeSyncEffect>)> = {
       let mut inner = self.inner.borrow_mut();
       if inner.session_gen != expected_gen || inner.pending_diffs.is_empty() {
@@ -651,7 +645,7 @@ impl DocSyncController {
         let effects = inner
           .e2ee_engine
           .as_mut()
-          .and_then(|e| e.push_local_update(merged, added_file_ids, true).ok())
+          .and_then(|e| e.push_local_update(merged, true).ok())
           .unwrap_or_default();
         Some((ws_ep, effects))
       } else {
@@ -2213,7 +2207,7 @@ mod tests {
           .e2ee_engine
           .as_mut()
           .unwrap()
-          .push_local_update(merged, Vec::new(), true)
+          .push_local_update(merged, true)
           .unwrap()
       };
       let push_frame = push_effs

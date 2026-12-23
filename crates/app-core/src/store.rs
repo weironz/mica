@@ -153,8 +153,35 @@ where
   F: FnOnce(&DocumentSnapshotPayload) -> Result<Vec<DocumentOperation>, String>,
 {
   let mut tx = db.begin().await?;
+  let applied = apply_derived_operations_tx(
+    &mut tx,
+    workspace_id,
+    document_id,
+    actor_id,
+    expected_seq,
+    tuning,
+    derive,
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(applied)
+}
 
-  let locked = lock_document_tx(&mut tx, workspace_id, document_id)
+/// [`apply_derived_operations`] inside the caller's transaction, for writes that
+/// have to land together with others. Broadcast the result only after the commit.
+pub async fn apply_derived_operations_tx<F>(
+  tx: &mut Transaction<'_, Postgres>,
+  workspace_id: Uuid,
+  document_id: Uuid,
+  actor_id: Uuid,
+  expected_seq: Option<i64>,
+  tuning: &crate::sync::SyncTuning,
+  derive: F,
+) -> ApiResult<AppliedUpdate>
+where
+  F: FnOnce(&DocumentSnapshotPayload) -> Result<Vec<DocumentOperation>, String>,
+{
+  let locked = lock_document_tx(tx, workspace_id, document_id)
     .await?
     .ok_or(ApiError::NotFound)?;
   // Optimistic concurrency: when the caller pins the seq it last saw (from
@@ -176,7 +203,7 @@ where
   // grew — and the content was invisible forever. `ensure_base_tx` builds the
   // base on first touch (folding a leftover snapshot, or empty), so documents
   // from either era keep working unchanged.
-  let base = crate::sync::ensure_base_tx(&mut tx, document_id).await?;
+  let base = crate::sync::ensure_base_tx(tx, document_id).await?;
   let mut doc = crate::sync::guarded_from_update(&base.state)
     .map_err(|error| ApiError::Internal(format!("corrupt yrs base for {document_id}: {error}")))?;
   let state_vector_before = doc.state_vector();
@@ -236,7 +263,7 @@ where
   .bind(document_id)
   .bind(actor_id)
   .bind(&yrs_update)
-  .fetch_one(&mut *tx)
+  .fetch_one(&mut **tx)
   .await?;
   // Flatten ONCE and write the base exactly the way the collaborative push
   // path does: same statement, same derived columns from the SAME flatten
@@ -247,9 +274,9 @@ where
   let flat = crate::sync::FlatBase::from_doc(&doc);
   let words_added = (flat.word_count - prev_words).max(0);
   let words_deleted = (prev_words - flat.word_count).max(0);
-  crate::sync::write_base_tx(&mut tx, document_id, yrs_rid, &flat).await?;
+  crate::sync::write_base_tx(tx, document_id, yrs_rid, &flat).await?;
   crate::sync::record_writing_activity_tx(
-    &mut tx,
+    tx,
     actor_id,
     workspace_id,
     document_id,
@@ -262,14 +289,14 @@ where
   .await?;
   // `views.name` rides every base write, or the sidebar name drifts from the
   // title — this path used to skip it, the push path did not.
-  crate::sync::sync_view_name_tx(&mut tx, document_id, &flat).await?;
+  crate::sync::sync_view_name_tx(tx, document_id, &flat).await?;
   // Version history: archive the just-folded state as an AUTO snapshot, exactly
   // as the collaborative sync path does (`sync::push_update`). REST/MCP writes
   // land here and never touch that path, so without this a document maintained
   // purely over MCP/REST accrues no user-visible version history at all — and
   // this only writes the archive from the yrs `state` already in hand: no
   // second representation of the content.
-  crate::sync::archive_auto_version_tx(&mut tx, document_id, yrs_rid, &flat.state).await?;
+  crate::sync::archive_auto_version_tx(tx, document_id, yrs_rid, &flat.state).await?;
 
   let next_payload_value =
     serde_json::to_value(next_payload).map_err(|error| ApiError::Internal(error.to_string()))?;
@@ -307,7 +334,7 @@ where
   .bind(next_seq)
   .bind(document_id)
   .bind(workspace_id)
-  .fetch_one(&mut *tx)
+  .fetch_one(&mut **tx)
   .await?;
 
   // Retention rides EVERY write path through the same helper (issue #139): the
@@ -315,9 +342,7 @@ where
   // versions are pruned on this document's own write cadence, exactly as the
   // WebSocket push path does. Inside the write transaction, so a failed prune
   // rolls the write back rather than leaving half-persisted state.
-  crate::sync::prune_stream_and_versions_tx(&mut tx, document_id, yrs_rid, tuning).await?;
-
-  tx.commit().await?;
+  crate::sync::prune_stream_and_versions_tx(tx, document_id, yrs_rid, tuning).await?;
 
   Ok(AppliedUpdate {
     document,
@@ -458,6 +483,22 @@ pub async fn current_payloads(
     .into_iter()
     .map(|(id, state, root)| payload_from_state(id, &state, root).map(|p| (id, p)))
     .collect()
+}
+
+/// Raw front matter of the given documents, without decoding any of them. Pages
+/// that have none are absent.
+pub async fn front_matter_of(
+  db: &PgPool,
+  document_ids: &[Uuid],
+) -> ApiResult<std::collections::HashMap<Uuid, String>> {
+  let rows: Vec<(Uuid, String)> = sqlx::query_as(
+    "SELECT document_id, front_matter FROM document_yrs_base
+     WHERE document_id = ANY($1) AND front_matter <> ''",
+  )
+  .bind(document_ids)
+  .fetch_all(db)
+  .await?;
+  Ok(rows.into_iter().collect())
 }
 
 /// Many documents' current payloads + `current_seq` scoped to ONE workspace in

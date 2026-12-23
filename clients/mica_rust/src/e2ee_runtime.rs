@@ -661,5 +661,37 @@ pub(crate) fn seal_cached_page_change(
     key_epoch,
     client_op_id,
     ciphertext_b64,
+    added_file_ids: Some(mica_sync::e2ee::extract_doc_file_ids(&doc)),
   }))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Blob GC deletes images nobody declares, and these edits declared none.
+  #[test]
+  fn a_background_edit_declares_the_images_of_the_page() {
+    let runtime = nsh_core::element::Runtime::default();
+    let _guard = runtime.enter();
+    let vault = VaultStore::in_memory();
+    let keys = mica_client::E2eeKeyManager::in_memory();
+    let (origin, ws, doc_id) = ("https://mica.test::u1", Uuid::new_v4(), Uuid::new_v4());
+    let key = mica_crypto::WorkspaceMasterKey::generate();
+    keys.install_key(origin, ws, 1, key, false).unwrap();
+    let doc = mica_client::doc_markdown::doc_from_markdown("Text", None);
+    E2eeVaultBridge::save_doc_ciphertext(&vault, origin, ws, doc_id, &doc, &keys).unwrap();
+
+    let file = Uuid::new_v4();
+    let edit = |doc: &mut MicaDoc| {
+      let before = doc.state_vector();
+      let mut image = mica_core::Block::new("img", "image");
+      image.data = serde_json::json!({ "file_id": file });
+      doc.insert_block(&doc.root_block_id(), 1, &image);
+      doc.encode_diff(&before).ok()
+    };
+    let e2ee = E2eeAppState::new(keys);
+    let sealed = seal_cached_page_change(&vault, &e2ee, origin, ws, doc_id, edit);
+    assert_eq!(sealed.unwrap().unwrap().added_file_ids, Some(vec![file]));
+  }
 }

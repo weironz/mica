@@ -295,23 +295,28 @@ pub async fn public_share_page(
     return share_html_response(html);
   }
 
-  // Folder home: load front-matter metadata for child pages to power cards & readonly database view.
-  let mut records: Vec<SharedDbRow> = Vec::with_capacity(subtree_pages.len());
-  for pv in &subtree_pages {
-    let fm = store::current_payload(&state.db, pv.object_id)
-      .await
-      .ok()
-      .flatten()
-      .and_then(|p| {
-        p.blocks
-          .iter()
-          .find(|b| b.id == p.root_block_id)
-          .and_then(|root| root.data.get("front_matter").and_then(|v| v.as_str()))
-          .map(str::to_string)
-      })
-      .unwrap_or_default();
-    records.push(extract_shared_db_row(pv, &fm));
-  }
+  // Folder home: status, tags and dates of every page, for the cards and the
+  // read-only database view. Read from the derived column: anyone with the link
+  // can ask for this, so it must not decode a folder's worth of page bodies. A
+  // page the startup backfill has not reached yet shows without its properties.
+  let page_ids: Vec<Uuid> = subtree_pages.iter().map(|pv| pv.object_id).collect();
+  let front_matter: HashMap<Uuid, String> = match store::front_matter_of(&state.db, &page_ids).await
+  {
+    Ok(found) => found,
+    Err(error) => {
+      tracing::error!(%error, "folder share: reading page properties failed");
+      HashMap::new()
+    }
+  };
+  let records: Vec<SharedDbRow> = subtree_pages
+    .iter()
+    .map(|pv| {
+      extract_shared_db_row(
+        pv,
+        front_matter.get(&pv.object_id).map_or("", String::as_str),
+      )
+    })
+    .collect();
 
   let html = render_folder_share_page(
     &token,

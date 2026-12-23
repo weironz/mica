@@ -23,7 +23,8 @@ async function fillNshInput(page, testId, value) {
  *   2. Real Argon2id + XChaCha20-Poly1305 recovery code generation in WASM &
  *      server persistence (`POST /api/workspaces/e2ee`, zero plaintext workspace
  *      name on server, zero key/recovery-code leakage to `localStorage`).
- *      Then the page body syncs as ciphertext over the document WebSocket.
+ *      Then the page body syncs as ciphertext over the document WebSocket, and
+ *      an image pasted into the split pane is declared to the server.
  *   3. Workspace Settings shows E2EE panel (members/sharing disabled) & manual lock.
  *   4. Full browser reload clears memory-only WMK -> shows `e2ee-locked-pane`;
  *      wrong recovery code rejected; valid recovery code unlocks via
@@ -205,6 +206,27 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     ]);
     assert(splitPush.ok(), `split pane edit: HTTP ${splitPush.status()}`);
     assert(!splitPush.request().postData().includes(splitText), 'sent in the clear');
+
+    // 2e. An image pasted there is declared to the server, which cannot read the
+    //     page: undeclared images are deleted as unused after 30 days.
+    await page.getByTestId('split-pane-rich-toggle-btn').click();
+    await page.getByTestId('split-ed-root').getByText(splitText).click();
+    await expect(page.getByTestId('split-ed-ime-sink')).toHaveCount(1);
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 8;
+      const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    });
+    const [imagePush] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname.endsWith(`/${createdDocJson.view.object_id}/e2ee/updates`) &&
+          r.request().postDataJSON().added_file_ids?.length === 1,
+      ),
+      page.keyboard.press('Control+V'),
+    ]);
+    assert(imagePush.ok(), `split pane image: HTTP ${imagePush.status()}`);
 
     // 3. Workspace Settings shows E2EE panel (members disabled) & locks immediately.
     await page.getByTestId('open-ws-settings-btn').click();

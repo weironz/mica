@@ -371,10 +371,12 @@ impl E2eeSyncEngine {
 
   /// Queue a local Yrs delta produced by the editor (already applied to `doc` or
   /// applied here via `apply_locally = true`).
+  ///
+  /// Declares every file the page references with the update applied, not only
+  /// the ones it adds: that also covers what another device left undeclared.
   pub fn push_local_update(
     &mut self,
     yrs_update: Vec<u8>,
-    added_file_ids: Vec<Uuid>,
     apply_locally: bool,
   ) -> Result<Vec<E2eeSyncEffect>, String> {
     if apply_locally && !yrs_update.is_empty() {
@@ -386,7 +388,7 @@ impl E2eeSyncEngine {
     let op = PendingE2eeOp {
       client_op_id: Uuid::new_v4(),
       yrs_update,
-      added_file_ids,
+      added_file_ids: extract_doc_file_ids(&self.doc),
       in_flight: false,
       frame_id: None,
       sealed_epoch: 0,
@@ -407,7 +409,6 @@ impl E2eeSyncEngine {
       return Ok(());
     };
     let before = server.encode_state();
-    let known_files: BTreeSet<Uuid> = extract_doc_file_ids(&server).into_iter().collect();
     let diff = self
       .doc
       .encode_diff(&server.state_vector())
@@ -422,10 +423,7 @@ impl E2eeSyncEngine {
     self.pending.push(PendingE2eeOp {
       client_op_id: Uuid::new_v4(),
       yrs_update: diff,
-      added_file_ids: extract_doc_file_ids(&self.doc)
-        .into_iter()
-        .filter(|id| !known_files.contains(id))
-        .collect(),
+      added_file_ids: extract_doc_file_ids(&self.doc),
       in_flight: false,
       frame_id: None,
       sealed_epoch: 0,
@@ -474,7 +472,9 @@ impl E2eeSyncEngine {
     Ok(())
   }
 
-  fn maybe_schedule_compaction(&mut self, now_ms: u64) {
+  /// `refs_incomplete`: the server lacks file references of this page. Compacting
+  /// declares all of them, so do it however little there is to compact.
+  fn maybe_schedule_compaction(&mut self, now_ms: u64, refs_incomplete: bool) {
     if !self.connected || !self.bootstrapped {
       return;
     }
@@ -485,7 +485,8 @@ impl E2eeSyncEngine {
       }
       _ => return,
     }
-    if self.updates_since_snapshot >= self.config.min_updates
+    if refs_incomplete
+      || self.updates_since_snapshot >= self.config.min_updates
       || self.bytes_since_snapshot >= self.config.min_bytes
     {
       self.compaction = E2eeCompactionState::Scheduled {
@@ -629,7 +630,8 @@ impl E2eeSyncEngine {
           if self.compaction == E2eeCompactionState::CatchingUp {
             self.compact_now(now_ms, &mut effects)?;
           }
-          self.maybe_schedule_compaction(now_ms);
+          let refs_incomplete = val.get("refs_incomplete").and_then(|v| v.as_bool());
+          self.maybe_schedule_compaction(now_ms, refs_incomplete.unwrap_or(false));
           effects.push(E2eeSyncEffect::StatusChanged(SyncPhase::Synced));
         }
       }
@@ -661,7 +663,7 @@ impl E2eeSyncEngine {
             self.note_update(rid, ct.len());
             effects.push(E2eeSyncEffect::DocumentChanged);
             effects.extend(self.persist_effect());
-            self.maybe_schedule_compaction(now_ms);
+            self.maybe_schedule_compaction(now_ms, false);
           }
           Err(err) => {
             self.halt_compaction(
@@ -682,7 +684,7 @@ impl E2eeSyncEngine {
         if let Some(rid) = val.get("rid").and_then(|v| v.as_i64()) {
           self.note_update(rid, 0);
         }
-        self.maybe_schedule_compaction(now_ms);
+        self.maybe_schedule_compaction(now_ms, false);
         if self.pending.is_empty() {
           effects.push(E2eeSyncEffect::StatusChanged(SyncPhase::Synced));
         }
@@ -1091,7 +1093,7 @@ mod tests {
     block.text = text.into();
     dev.doc_mut().insert_block("root_1", index, &block);
     let diff = dev.doc().encode_diff(&before).unwrap();
-    dev.push_local_update(diff, Vec::new(), false).unwrap()
+    dev.push_local_update(diff, false).unwrap()
   }
 
   fn has_text(doc: &MicaDoc, text: &str) -> bool {
@@ -1119,7 +1121,7 @@ mod tests {
     let mut a = engine(ids, 1, vec![(1, same_key(&k1))], empty_doc(), cfg);
     let open = a.on_connected();
     settle(&mut a, &mut server, open);
-    let push = a.push_local_update(state, vec![], true).unwrap();
+    let push = a.push_local_update(state, true).unwrap();
     settle(&mut a, &mut server, push);
 
     // Holds only the new key: asks for epoch 1 instead of giving up.
@@ -1191,7 +1193,7 @@ mod tests {
       json!({ "type": "error", "id": id, "code": code, "message": "no", "key_epoch": 2 })
         .to_string()
     };
-    let sent = frames(&a.push_local_update(state, vec![], true).unwrap());
+    let sent = frames(&a.push_local_update(state, true).unwrap());
     let retry = a
       .on_server_frame(&refuse(&sent[0], "key_epoch_mismatch"), 1000)
       .unwrap();
@@ -1228,7 +1230,7 @@ mod tests {
     let open = a.on_connected();
     settle(&mut a, &mut server, open);
     let (_, state) = mk_doc_with_para("root_1", "p", "first", None);
-    let push = a.push_local_update(state, vec![], true).unwrap();
+    let push = a.push_local_update(state, true).unwrap();
     settle(&mut a, &mut server, push);
     let mut b = engine(ids, 1, vec![(1, same_key(&key))], empty_doc(), cfg);
     let open = b.on_connected();
@@ -1265,7 +1267,7 @@ mod tests {
     let open = a.on_connected();
     settle(&mut a, &mut server, open);
     let (_, state) = mk_doc_with_para("root_1", "p", "online", None);
-    let push = a.push_local_update(state, vec![], true).unwrap();
+    let push = a.push_local_update(state, true).unwrap();
     settle(&mut a, &mut server, push);
     a.on_disconnected();
     add_para(&mut a, "off", "offline");
@@ -1333,7 +1335,7 @@ mod tests {
 
     // Device A writes paragraph with file_a -> server assigns rid=1.
     let (_d, u_a) = mk_doc_with_para("root_1", "blk_a", "from device A", Some(file_a));
-    let effs_a = dev_a.push_local_update(u_a, vec![file_a], true).unwrap();
+    let effs_a = dev_a.push_local_update(u_a, true).unwrap();
     for eff in effs_a {
       if let E2eeSyncEffect::SendFrame(f) = eff {
         let (replies, bcast) = server.handle(&f);
@@ -1372,7 +1374,7 @@ mod tests {
       },
     );
     let u_b = dev_b.doc().encode_diff(&sv_before).unwrap();
-    let effs_b = dev_b.push_local_update(u_b, vec![file_b], false).unwrap();
+    let effs_b = dev_b.push_local_update(u_b, false).unwrap();
     let mut bcast_b = None;
     for eff in effs_b {
       if let E2eeSyncEffect::SendFrame(f) = eff {
@@ -1463,5 +1465,42 @@ mod tests {
     ));
     // Subsequent tick must NOT emit a compact frame.
     assert!(eng.tick_compaction(999_999).unwrap().is_empty());
+  }
+
+  #[test]
+  fn a_page_with_undeclared_files_is_declared_in_full() {
+    let ids = (Uuid::new_v4(), Uuid::new_v4());
+    let (key, file) = (WorkspaceMasterKey::generate(), Uuid::new_v4());
+    let mut server = MockE2eeServer::new();
+    let cfg = E2eeCompactionConfig::default();
+    let mut a = engine(ids, 1, vec![(1, same_key(&key))], empty_doc(), cfg);
+    let open = a.on_connected();
+    settle(&mut a, &mut server, open);
+    let (_doc, state) = mk_doc_with_para("root_1", "img", "", Some(file));
+    let push = a.push_local_update(state, true).unwrap();
+    settle(&mut a, &mut server, push);
+    // As if the image had arrived from a client that declares nothing.
+    server.file_refs.clear();
+
+    // Any later edit names every file of the page.
+    let push = add_para(&mut a, "p2", "more");
+    settle(&mut a, &mut server, push);
+    assert!(server.file_refs.contains_key(&file));
+    server.file_refs.clear();
+
+    // Opening the page is enough when the server says that something is missing.
+    let mut b = engine(ids, 1, vec![(1, key)], empty_doc(), cfg);
+    let open = frames(&b.on_connected());
+    for reply in server.handle(&open[0]).0 {
+      let mut reply: Value = serde_json::from_str(&reply).unwrap();
+      reply["refs_incomplete"] = json!(true);
+      b.on_server_frame(&reply.to_string(), 1000).unwrap();
+    }
+    let run_at = 1000 + cfg.jitter_ms;
+    let pull = b.tick_compaction(run_at).unwrap();
+    let compact = deliver(&mut b, &mut server, &pull, run_at);
+    deliver(&mut b, &mut server, &compact, run_at);
+    assert!(server.file_refs.contains_key(&file));
+    assert!(server.snapshot.is_some());
   }
 }

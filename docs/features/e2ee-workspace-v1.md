@@ -501,7 +501,7 @@ CREATE TRIGGER trg_e2ee_single_member_v1
   1. 校验权限与 `key_epoch == workspace.e2ee_key_epoch`、校验魔数 `"MCE1"` 与最小长度 `>= 49B`（**不解密**）；
   2. 校验 `added_file_ids` 均属于本 `workspace_id`；
   3. `INSERT INTO e2ee_document_updates (...) ON CONFLICT (document_id, client_op_id) DO NOTHING RETURNING rid`（断网重发天然幂等，若冲突查回既有 `rid`）；
-  4. 追加写入 `e2ee_document_file_refs` 并更新 `e2ee_document_ref_watermarks.declared_up_to_rid = GREATEST(..., rid)`；
+  4. 追加写入 `e2ee_document_file_refs` 并更新 `e2ee_document_ref_watermarks.declared_up_to_rid = GREATEST(..., rid)`——仅当此前没有未申报的密文帧，否则水位不动（见 §6）；
   5. 向发件人回 `e2ee.ack`，向房间内其他连接广播 `e2ee.update`（包含新分配的 `rid` 与原始 `client_op_id`，便于接收方用同一 AAD 验证解密）。
 
 ```json
@@ -620,7 +620,7 @@ sequenceDiagram
 - 若为 `'e2ee_v1'`：走新增分支 `referenced_file_ids_e2ee(db, workspace_id)`：
 
 1. **写侧规则（保证永不低估存活集）**：
-   - **增量推送（`e2ee.push`）**：客户端扫描本次本地变更中新增的图片 `file_id`，放入 `added_file_ids`。服务端只执行**并集追加**（`INSERT INTO e2ee_document_file_refs ... ON CONFLICT DO NOTHING`）并推进 `e2ee_document_ref_watermarks.declared_up_to_rid`。（删除图片时不在增量帧删引用，保守保留直到压实对账！）
+   - **增量推送（`e2ee.push`）**：客户端把应用本次变更后整页引用的 `file_id` 放入 `added_file_ids`；后台写入（`POST .../e2ee/updates`：分屏、属性、导入）同样携带该字段，旧客户端缺省则视为未申报。服务端只执行**并集追加**（`INSERT INTO e2ee_document_file_refs ... ON CONFLICT DO NOTHING`）并推进 `e2ee_document_ref_watermarks.declared_up_to_rid`；**水位不得越过未申报的帧**，否则其图片会被误判为无人引用。存在这种缺口时，服务端在拉取的最后一批带上 `refs_incomplete: true`，客户端随即安排一次压实，把整页引用补报齐。（删除图片时不在增量帧删引用，保守保留直到压实对账！）
    - **压实对账（`e2ee.compact`）**：客户端扫描完整 `MicaDoc` 全部块，上报当前精确存活列表 `referenced_file_ids`。服务端在同一事务内：
      - 删除 `e2ee_document_file_refs` 中 `document_id = $1 AND declared_at_rid <= $compacted_up_to_rid AND file_id <> ALL($referenced)` 的已移除引用（**保留并发期间 `declared_at_rid > compacted_up_to_rid` 新追加的图片引用！**）；
      - 插入所有 `referenced_file_ids`；

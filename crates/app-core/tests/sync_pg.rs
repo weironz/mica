@@ -1761,6 +1761,42 @@ async fn backfill_fills_valid_and_skips_corrupt() {
   cleanup(&db, ws, user).await;
 }
 
+/// `front_matter` (migration 0047) follows every write, and rows from before the
+/// migration are filled in at startup.
+#[tokio::test]
+async fn front_matter_is_stored_beside_the_page_and_backfilled() {
+  let Some(db) = pool().await else { return };
+  let _sweep = BACKFILL_SWEEP.lock().await;
+  let (ws, doc, user) = seed_doc_bare(&db).await;
+  let payload: mica_md::DocumentSnapshotPayload = serde_json::from_value(json!({
+    "schema_version": 1, "root_block_id": "r", "blocks": [
+      { "id": "r", "type": "page", "children": ["a"], "data": { "front_matter": "status: todo" } },
+      { "id": "a", "type": "paragraph", "text": "正文" }
+    ]
+  }))
+  .unwrap();
+  let mut tx = db.begin().await.unwrap();
+  sync::seed_base_tx(&mut tx, doc, payload).await.unwrap();
+  tx.commit().await.unwrap();
+  let stored = || async {
+    let found = mica_app_core::store::front_matter_of(&db, &[doc])
+      .await
+      .unwrap();
+    found.get(&doc).cloned()
+  };
+  assert_eq!(stored().await.as_deref(), Some("status: todo"));
+
+  sqlx::query("UPDATE document_yrs_base SET front_matter = NULL WHERE document_id = $1")
+    .bind(doc)
+    .execute(&db)
+    .await
+    .unwrap();
+  assert_eq!(stored().await, None);
+  sync::backfill_derived_columns(&db).await.unwrap();
+  assert_eq!(stored().await.as_deref(), Some("status: todo"));
+  cleanup(&db, ws, user).await;
+}
+
 /// The warm-up / backfill race (review 2026-10-21, 0.13.63): the search index
 /// is warmed at startup while the derived-column backfill runs in the
 /// background. The index refreshes by `updated_at` cursor, and the backfill

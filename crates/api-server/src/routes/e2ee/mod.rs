@@ -577,12 +577,22 @@ pub(crate) async fn append_e2ee_update(
       .execute(&mut *tx)
       .await?;
     }
+    // Only while nothing before this update is undeclared: moving past such an
+    // update would tell GC that the images it added are not referenced. The
+    // watermark then waits for a compaction, which declares the whole page.
     sqlx::query(
       r#"
         INSERT INTO e2ee_document_ref_watermarks (
           document_id, workspace_id, declared_up_to_rid, full_reconciled_rid, updated_at
         )
-        VALUES ($1, $2, $3, 0, now())
+        SELECT $1::uuid, $2::uuid, $3::bigint, 0, now()
+        WHERE NOT EXISTS (
+          SELECT 1 FROM e2ee_document_updates u
+          WHERE u.document_id = $1 AND u.rid < $3
+            AND u.rid > COALESCE(
+              (SELECT declared_up_to_rid FROM e2ee_document_ref_watermarks WHERE document_id = $1), 0
+            )
+        )
         ON CONFLICT (document_id) DO UPDATE SET
           declared_up_to_rid = GREATEST(e2ee_document_ref_watermarks.declared_up_to_rid, EXCLUDED.declared_up_to_rid),
           updated_at = now()
@@ -833,7 +843,7 @@ pub async fn push_document_update(
     payload.key_epoch,
     payload.client_op_id,
     &ciphertext,
-    None,
+    payload.added_file_ids.as_deref(),
   )
   .await?;
 

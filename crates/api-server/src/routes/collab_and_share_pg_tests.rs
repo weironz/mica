@@ -325,6 +325,32 @@ async fn folder_share_renders_tree_db_filters_toc_and_enforces_subtree_and_e2ee_
   assert!(html_db.contains("Q4 路线图"));
   assert!(html_db.contains("P0"));
 
+  // 3b. Anyone with the link can request the overview, so it must not decode the
+  // pages it lists: it reads the same with a page body that cannot be decoded.
+  let stored: Vec<u8> =
+    sqlx::query_scalar("SELECT state FROM document_yrs_base WHERE document_id = $1")
+      .bind(doc_in)
+      .fetch_one(&db)
+      .await
+      .unwrap();
+  let set_state = |state: Vec<u8>| {
+    sqlx::query("UPDATE document_yrs_base SET state = $2 WHERE document_id = $1")
+      .bind(doc_in)
+      .bind(state)
+      .execute(&db)
+  };
+  set_state(vec![0xff]).await.unwrap();
+  let resp = documents::public_share_page(
+    State(state.clone()),
+    Path(token.clone()),
+    Query(SharePageQuery::default()),
+  )
+  .await;
+  let body = axum::body::to_bytes(resp.into_body(), 1_000_000).await;
+  let html = String::from_utf8(body.unwrap().to_vec()).unwrap();
+  assert!(html.contains("进行中") && html.contains("#架构"), "{html}");
+  set_state(stored).await.unwrap();
+
   // 4. Reading a descendant page (`?page=<doc_in>`) renders sticky right-side TOC + heading anchors.
   let resp_sub = documents::public_share_page(
     State(state.clone()),
@@ -427,6 +453,7 @@ async fn e2ee_background_push_update_stores_mce1_idempotently_and_rejects_bad_ep
       key_epoch: 1,
       client_op_id: op_id,
       ciphertext_b64: ct_b64.clone(),
+      added_file_ids: None,
     }),
   )
   .await
@@ -442,6 +469,7 @@ async fn e2ee_background_push_update_stores_mce1_idempotently_and_rejects_bad_ep
       key_epoch: 1,
       client_op_id: op_id,
       ciphertext_b64: ct_b64.clone(),
+      added_file_ids: None,
     }),
   )
   .await
@@ -457,6 +485,7 @@ async fn e2ee_background_push_update_stores_mce1_idempotently_and_rejects_bad_ep
       key_epoch: 2,
       client_op_id: Uuid::new_v4(),
       ciphertext_b64: ct_b64,
+      added_file_ids: None,
     }),
   )
   .await;
@@ -471,6 +500,7 @@ async fn e2ee_background_push_update_stores_mce1_idempotently_and_rejects_bad_ep
       key_epoch: 1,
       client_op_id: Uuid::new_v4(),
       ciphertext_b64: B64.encode(b"plain-markdown-leak"),
+      added_file_ids: None,
     }),
   )
   .await;

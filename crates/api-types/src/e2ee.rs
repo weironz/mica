@@ -182,6 +182,10 @@ pub struct E2eePushUpdateRequest {
   pub key_epoch: i32,
   pub client_op_id: Uuid,
   pub ciphertext_b64: String,
+  /// Files the page references with this update applied. Clients before 0.15.21
+  /// send nothing, and blob GC then spares the workspace.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub added_file_ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

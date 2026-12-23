@@ -1027,6 +1027,7 @@ fn folder_share_notifications_activity_and_e2ee_push_http_contracts() {
           key_epoch: 1,
           client_op_id: Uuid::new_v4(),
           ciphertext_b64: "TUNFMQ==".into(),
+          added_file_ids: None,
         },
       )
       .await

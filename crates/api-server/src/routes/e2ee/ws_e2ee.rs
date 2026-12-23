@@ -277,7 +277,16 @@ async fn handle_client_text(
     "e2ee.pull" => {
       let req: E2eePullPayload =
         serde_json::from_value(frame.payload).unwrap_or(E2eePullPayload { after_rid: None });
-      handle_pull(socket, state, document_id, frame.id, req.after_rid).await
+      handle_pull(
+        socket,
+        state,
+        workspace_id,
+        document_id,
+        user_id,
+        frame.id,
+        req.after_rid,
+      )
+      .await
     }
     "e2ee.push" => {
       let req: E2eePushPayload = match serde_json::from_value(frame.payload) {
@@ -396,10 +405,39 @@ async fn read_pull_page(
   Ok((snapshot, cursor_rid, updates))
 }
 
+/// Whether blob GC still lacks file references of this page, and `user_id` may
+/// supply them. A page in that state keeps GC out of the whole workspace.
+async fn refs_incomplete(
+  db: &PgPool,
+  workspace_id: Uuid,
+  document_id: Uuid,
+  user_id: Uuid,
+) -> bool {
+  let undeclared: Result<bool, _> = sqlx::query_scalar(
+    r#"
+      SELECT EXISTS (
+        SELECT 1 FROM e2ee_document_updates
+        WHERE document_id = $1 AND rid > COALESCE(
+          (SELECT declared_up_to_rid FROM e2ee_document_ref_watermarks WHERE document_id = $1), 0
+        )
+      )
+    "#,
+  )
+  .bind(document_id)
+  .fetch_one(db)
+  .await;
+  matches!(undeclared, Ok(true))
+    && ensure_e2ee_workspace_writer(db, workspace_id, user_id)
+      .await
+      .is_ok()
+}
+
 async fn handle_pull(
   socket: &mut WebSocket,
   state: &AppState,
+  workspace_id: Uuid,
   document_id: Uuid,
+  user_id: Uuid,
   reply_id: Option<String>,
   after_rid: Option<i64>,
 ) -> bool {
@@ -450,6 +488,8 @@ async fn handle_pull(
     })
     .collect();
 
+  let refs_incomplete =
+    !has_more && refs_incomplete(&state.db, workspace_id, document_id, user_id).await;
   send_json(
     socket,
     json!({
@@ -459,6 +499,7 @@ async fn handle_pull(
       "updates": items,
       "latest_rid": latest_rid,
       "has_more": has_more,
+      "refs_incomplete": refs_incomplete,
     }),
   )
   .await

@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::Message as ClientMessage;
 use uuid::Uuid;
 
 use super::{append_e2ee_update, pg_tests::setup_e2ee_workspace, pg_tests::setup_user};
-use crate::routes::ws::document_socket;
+use crate::{blob_gc::referenced_file_ids_for_test, routes::ws::document_socket};
 
 const JWT_SECRET: &str = "e2ee-ws-pg-test-secret-0123456789";
 
@@ -300,5 +300,87 @@ async fn a_compaction_cannot_cover_rids_nobody_has_written() {
   .await;
   assert_eq!(reply["type"], "e2ee.compact_conflict", "{reply}");
   assert_eq!(fx.stored().await, 1, "nothing may be pruned");
+  fx.cleanup(None).await;
+}
+
+/// Updates sent over REST declared no files, and the next push over the socket
+/// moved the watermark past them: GC then saw their images as unreferenced and
+/// would have deleted them.
+#[tokio::test]
+async fn an_undeclared_update_holds_gc_back_until_the_page_is_declared_in_full() {
+  let Some(fx) = Fixture::new().await else {
+    return;
+  };
+  sqlx::query(
+    "INSERT INTO views(workspace_id, object_id, object_type, name, position, created_by, encrypted_meta) \
+     VALUES($1, $2, 'document', '', 'a0', $3, $4)",
+  )
+  .bind(fx.ws)
+  .bind(fx.doc)
+  .bind(fx.owner)
+  .bind(fx.sealed(1, Uuid::new_v4()))
+  .execute(&fx.db)
+  .await
+  .unwrap();
+  let mut files = Vec::new();
+  for _ in 0..3 {
+    let file: Uuid = sqlx::query_scalar(
+      "INSERT INTO files(workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size, is_encrypted, chunk_size) \
+       VALUES($1, $2, $3, 'blob.mcef', 'application/octet-stream', 1, true, 65536) RETURNING id",
+    )
+    .bind(fx.ws)
+    .bind(fx.owner)
+    .bind(format!("workspaces/{}/{}", fx.ws, Uuid::new_v4()))
+    .fetch_one(&fx.db)
+    .await
+    .unwrap();
+    files.push(file);
+  }
+  let push = |declared: Option<Vec<Uuid>>| {
+    let op = Uuid::new_v4();
+    let (db, sealed) = (fx.db.clone(), fx.sealed(1, op));
+    let (ws, doc, owner) = (fx.ws, fx.doc, fx.owner);
+    async move {
+      append_e2ee_update(&db, ws, doc, owner, 1, op, &sealed, declared.as_deref())
+        .await
+        .unwrap()
+        .rid
+    }
+  };
+  let refs = || referenced_file_ids_for_test(&fx.db, fx.ws);
+  let mut socket = fx.connect(fx.owner).await;
+  let pull = json!({ "id": "q", "type": "e2ee.pull", "payload": {} });
+
+  push(Some(vec![files[0]])).await;
+  assert!(refs().await.unwrap().contains(&files[0].to_string()));
+  let batch = request(&mut socket, pull.clone()).await;
+  assert_eq!(batch["refs_incomplete"], false, "{batch}");
+
+  // An older client adds `files[1]` without saying so; someone else goes on.
+  push(None).await;
+  let last = push(Some(vec![files[2]])).await;
+  assert!(refs().await.is_none(), "the gap must keep GC away");
+  let batch = request(&mut socket, pull.clone()).await;
+  assert_eq!(batch["refs_incomplete"], true, "{batch}");
+
+  // The client answers with a compaction, which declares the whole page.
+  let snapshot = fx
+    .wmk
+    .encrypt_doc_snapshot(fx.ws, fx.doc, 1, last, 1, b"state")
+    .unwrap();
+  let compact = json!({ "id": "c", "type": "e2ee.compact", "payload": {
+    "key_epoch": 1, "expected_snapshot_gen": 0, "compacted_up_to_rid": last,
+    "ciphertext": STANDARD.encode(snapshot), "referenced_file_ids": files,
+  }});
+  let ack = request(&mut socket, compact).await;
+  assert_eq!(ack["type"], "e2ee.compact_ack", "{ack}");
+  let declared = refs().await.unwrap();
+  assert!(
+    files
+      .iter()
+      .all(|file| declared.contains(&file.to_string()))
+  );
+  push(Some(files.clone())).await;
+  assert!(refs().await.is_some(), "later updates count again");
   fx.cleanup(None).await;
 }
