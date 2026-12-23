@@ -3173,3 +3173,72 @@ fn regression_issue_211_single_and_multi_select_sidebar_drag_matches_drop_positi
     vec!["知识库", "拖拽页A", "拖拽页D", "拖拽页B", "拖拽页C"]
   );
 }
+
+#[test]
+fn regression_move_to_workspace_button_stays_reachable_in_a_short_window() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(560.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:sidebar-row-0").unwrap();
+
+  // Two workspaces, each with starter pages. The app stays in the last one created,
+  // so the dialog offers two targets and preselects neither.
+  for name in ["目标甲", "目标乙"] {
+    app.press("id:workspace-switcher-btn").unwrap();
+    app.wait_for("id:ws-create-trigger").unwrap();
+    app.press("id:ws-create-trigger").unwrap();
+    app.wait_for("id:ws-create-input").unwrap();
+    app.type_text("id:ws-create-input", name).unwrap();
+    app.press("id:ws-create-confirm").unwrap();
+    app
+      .wait_for_gone(
+        "id:workspace-switcher-popover",
+        std::time::Duration::from_millis(800),
+      )
+      .unwrap();
+    app.wait_for("id:new-page-btn").unwrap();
+    app.press("id:new-page-btn").unwrap();
+    app.wait_for("id:sidebar-row-0").unwrap();
+  }
+
+  app.right_click("id:sidebar-row-0").unwrap();
+  app.wait_for("id:ctx-transfer-move").unwrap();
+  app.press("id:ctx-transfer-move").unwrap();
+  app.wait_for("id:transfer-dialog-panel").unwrap();
+  let bounds = |app: &Headless, id: &str| {
+    let nodes = app.screen().layout_nodes();
+    let node = nodes.iter().find(|n| n.test_id.as_deref() == Some(id));
+    node.unwrap_or_else(|| panic!("{id} laid out")).bounds
+  };
+  let assert_button_inside = |app: &Headless| {
+    let panel = bounds(app, "transfer-dialog-panel");
+    let button = bounds(app, "transfer-confirm-btn");
+    assert!(
+      button.origin.y.0 + button.size.height.0 <= panel.origin.y.0 + panel.size.height.0,
+      "confirm button {button:?} is cut off by the dialog {panel:?}"
+    );
+  };
+
+  // No target yet: the press says so instead of doing nothing.
+  assert_button_inside(&app);
+  app.press("id:transfer-confirm-btn").unwrap();
+  app.wait_for("请先选择目标工作区").unwrap();
+  assert_button_inside(&app);
+
+  app.press("目标甲").unwrap();
+  app.wait_for("id:destination-tree-picker").unwrap();
+  assert!(!app.shows("id:transfer-error"));
+  assert_button_inside(&app);
+  app.press("id:transfer-confirm-btn").unwrap();
+  app
+    .wait_for_gone(
+      "id:transfer-dialog-panel",
+      std::time::Duration::from_millis(800),
+    )
+    .unwrap();
+  assert!(
+    !app.shows("id:sidebar-row-0"),
+    "the page left this workspace"
+  );
+}

@@ -316,6 +316,7 @@ pub fn transfer_dialog_modal(
     let run_p = run_preview.clone();
     Rc::new(move |dest_id: Uuid| {
       selected_dest.set(Some(dest_id));
+      error_msg.set(None);
       dest_tree.set(Vec::new());
       tree_filter.set(String::new());
       expanded_folders.set(HashSet::new());
@@ -348,6 +349,7 @@ pub fn transfer_dialog_modal(
         return;
       }
       let Some(dest_id) = selected_dest.get_untracked() else {
+        error_msg.set(Some("请先选择目标工作区".to_string()));
         return;
       };
       let pick = selection.get_untracked();
@@ -433,11 +435,16 @@ pub fn transfer_dialog_modal(
             ),
         )
         .child(
-          // Scrollable content body (explicit `max_h` instead of `flex_1()` so
-          // Taffy never collapses the scroll region to 0px inside an auto-height modal!)
+          // Scrollable content body: content-sized up to 620px (`flex_1()` would collapse
+          // it to 0px inside an auto-height modal), and the only part that gives way when
+          // the window is shorter — elements do not shrink by default, so without this the
+          // body pushes the confirm button out of the clipped panel.
           scroll()
+            .test_id("transfer-dialog-body")
             .w_full()
             .max_h(px(620.0))
+            .min_h(px(0.0))
+            .flex_shrink(1.0)
             .px_5()
             .py_4()
             .child(if destinations.is_empty() {
@@ -648,21 +655,30 @@ pub fn transfer_dialog_modal(
                         ),
                     );
                   }
-                  if let Some(err) = error_msg.get() {
-                    block = block.child(
-                      view()
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(6.0))
-                        .bg(p.danger_wash)
-                        .child(text(err).text_size(px(12.0)).text_color(p.danger)),
-                    );
-                  }
                   block
                 }))
             }),
         )
+        // Outside the scroll body, so a refused move is never reported off-screen.
+        .child(dynamic(move || {
+          let p = palette(dark_mode.get());
+          let mut slot = view().w_full();
+          if let Some(err) = error_msg.get() {
+            slot = slot.child(
+              view().w_full().px_5().pb_3().child(
+                view()
+                  .test_id("transfer-error")
+                  .w_full()
+                  .px_3()
+                  .py_2()
+                  .rounded(px(6.0))
+                  .bg(p.danger_wash)
+                  .child(text(err).text_size(px(12.0)).text_color(p.danger)),
+              ),
+            );
+          }
+          slot
+        }))
         .child(
           // Footer action bar
           view()

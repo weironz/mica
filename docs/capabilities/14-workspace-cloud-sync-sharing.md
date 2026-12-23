@@ -25,7 +25,7 @@
 
 ### 工作区管理、跨工作区迁移与成员邀请
 - **`CAP-14-03` 工作区下拉切换菜单**：`320px` 宽工作区菜单（超过 8 个工作区自动出现搜索过滤框）、显示页面计数、每行 `⋯` 菜单通过顶层 `overlay()` 浮层锚定弹出，绝不挤压或遮挡下方工作区列表，支持重命名、导出（Mica 备份 / Markdown ZIP）、导入（Web 端隐藏本地文件夹导入）、删除；底部提供统一的「+ 新建工作区」（展开名称输入与默认未勾选的「启用端到端加密」复选框，不单列冗余的加密工作区菜单项；勾选后按钮切为「下一步」并带入名称进入加密向导完成恢复码备份）与默认折叠的「导入工作区」（点击展开两行去括号紧凑选项：`从 ZIP 导入` + 右侧浅灰 `Mica / Markdown`，以及 `从 Notion 导入` + 右侧浅灰 `Markdown & CSV`）。切换云端工作区时必须同时适配桌面 Bearer 与 Web HttpOnly Cookie-only 会话，防止误判未登录导致新工作区侧栏及正文空白。
-- **`CAP-14-04` 跨工作区移动与复制**：支持将单页、文件夹子树或目录树多选批量项通过目标树选择器移动/复制到另一工作区指定目录。
+- **`CAP-14-04` 跨工作区移动与复制**：支持将单页、文件夹子树或目录树多选批量项通过目标树选择器移动/复制到另一工作区指定目录。弹窗在任何窗口高度下都完整显示标题与底部「取消 / 移动」按钮，放不下的内容在中间滚动；未选目标工作区就点「移动」时提示「请先选择目标工作区」；失败原因显示在按钮上方，不随内容滚出视野。
 - **`CAP-14-05` 工作区设置与成员邀请**：展示角色、工作区 ID、存储用量、重命名与成员管理；添加成员走「发送邀请 → 对方接受后加入」契约（见 `docs/features/workspace-invitations.md`）。
 
 ### 公开分享、API 令牌与云端账户治理
@@ -56,6 +56,7 @@
 - **反例 6（轮换后新设备读不到旧内容）**：恢复码、配对和成员包裹都只交付当前密钥，标题和正文却由各代密钥分别加密。验收密钥流程必须用没有任何本机密钥的新设备，读回轮换**之前**写下的正文；在做轮换的那台设备上看永远正常。
 - **反例 7（6 位核验码由公开值算出）**：服务器可以离线更换公钥直到撞出相同的码。短核验码必须先承诺、后公开随机数，并限制每次用户操作只有一次尝试。
 - **反例 8（锁定时打开的页面解锁后仍空白）**：同步会话记下了目标却没有启动引擎，解锁后被当成「已在同步」跳过。判断「不必重开」要看引擎是否存在，不能只看目标相同（回归：`e2ee_page_opened_while_locked_is_not_taken_for_a_running_session`）。
+- **反例 9（弹窗里的固定高度把按钮挤出去）**：弹窗按窗口比例限高并裁切，里面的滚动区却用固定像素限高。元素默认不收缩，窗口一矮，底部按钮就被裁掉。这类弹窗的滚动区必须能收缩，并在矮窗口下验收。
 
 ---
 
@@ -64,7 +65,7 @@
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
 | `CAP-14-01` / `02` 账号菜单与多服务器世界切换 | P0 | 桌面/Web | ✅ | `world_switcher::tests` + `net::tests` + `app_flows` |
-| `CAP-14-03` / `04` 工作区菜单、浮层 `⋯` 与跨工作区移动/复制 | P0 | 全端 | ✅ | `workspace_views::tests` + `transfer_dialog::tests` + `storage::tests` + `app_flows::regression_workspace_row_menu_floats_in_overlay_without_pushing_rows` |
+| `CAP-14-03` / `04` 工作区菜单、浮层 `⋯` 与跨工作区移动/复制 | P0 | 全端 | ✅ | `workspace_views::tests` + `transfer_dialog::tests` + `storage::tests` + `app_flows::regression_workspace_row_menu_floats_in_overlay_without_pushing_rows` + `app_flows::regression_move_to_workspace_button_stays_reachable_in_a_short_window` + `e2e/background_edits.mjs` |
 | `CAP-14-05` 工作区设置与成员邀请 | P1 | 桌面/Web | ✅ | UI 与 `net::tests` + 真实 Chromium `e2e/web_e2e.mjs` `[10/10]` 工作区设置弹窗黑盒实跑通过 |
 | `CAP-14-06` / `07` 公开分享与 API 令牌 | P1 | 桌面/Web | ✅ | `share_dialog::tests` + `net::tests` + 真实 Chromium `e2e/web_e2e.mjs` `[10/10]` `/s/{token}` 开关→200→关闭→404 黑盒实跑通过 |
 | `CAP-14-08` 账号头像与云端账户治理 | P1 | 桌面/Web | ✅ | `user_avatar::tests` + `wave2_settings_tests::regression_settings_web_mode_hides_desktop_only_controls_and_exposes_avatar_actions` |
@@ -100,3 +101,4 @@
 - **2026-12-13（云端跨页后台属性持久回写 + 公开分享页 `/s/{token}` 升级 + 多人协作通知与动态流）**：① 补齐数据库表格/看板/分屏/独立窗口编辑「非当前打开云端页面」属性时的后台持久化（`e2ee_runtime::persist_background_doc_to_cloud`：明文工作区走 `save_document_markdown`，`e2ee_v1` 加密工作区走新增的 `POST /api/workspaces/{ws}/documents/{doc}/e2ee/updates` 幂等 `MCE1` 密文写入并广播给房间在线协作者）；② 新增迁移 `migrations/0045_folder_shares_and_collab_notifications.sql`（含 `folder_shares` + `trg_no_folder_shares_in_e2ee` 触发器、`workspace_notifications`、`workspace_activities`），公开分享 `/s/{token}` 单页新增右侧吸顶大纲（`aside.mica-toc` + `id="sec-N"` 锚点），新增文件夹公开分享（`GET/POST/DELETE .../views/{vid}/share`、侧栏文件夹右键「公开分享文件夹…」），支持左侧只读目录树（严格子树边界隔离防越权）、卡片↔只读数据库表视图（`?view=db&status=...&tag=...`）及子页右侧大纲，全程在 `SAFE_HTML_CSP` 零内联脚本下运行；③ 新增多人协作通知与动态流（`GET/POST .../notifications`、`GET .../activity`、评论/回复 `@成员` 自动解析与 L3 评论框 `@成员` 补全、侧栏未读红点角标与通知/动态双标签弹窗），并对 `e2ee_v1` 工作区严格禁止明文标题与评论落库；已通过真实 Postgres 16 集成测试（`collab_and_share_pg_tests` + 全量 `mica-api-server` 397/397）、`mica-client` 104/104 与 `mica_rust` 单元测试 + `app_flows` 96/96 验证。
 - **2026-12-22（退出登录、端到端加密同步与后台编辑修复）**：① 桌面端「退出登录」真正吊销会话并清除凭据与内存密钥，与「切换环境」分开（回归：`restore_tests::signing_out_revokes_the_session_while_switching_to_local_keeps_it`）；② 加密文档 WebSocket 补上 `e2ee=1`，同步引擎支持多代密钥、轮换后重新封装未确认编辑、离线编辑补传与压实前追平；③ 服务端加密写入校验写权限与事务内 `key_epoch`；④ 未打开页面的属性与待办编辑改为只发送该项变更（见 `CAP-12-04`）；⑤ `e2e/e2ee_workspace.mjs` 增加正文密文同步与刷新后读回。
 - **2026-12-22（加密工作区密钥：历史可读、可信配对与稳定身份）**：四步一次完成——① 密钥链（迁移 `0046` `e2ee_epoch_links`）；② 配对核验码改为先承诺后公开；③ 账号身份 `durable` 规则、成员安全码与授权标记；④ 账号加密备份码。旧客户端的配对与轮换返回 `client_upgrade_required`。界面联调另修复锁定时打开的页面解锁后空白。设计与已知限制见 [e2ee-key-continuity.md](../features/e2ee-key-continuity.md)。
+- **2026-12-23（「移动到工作区」点了没反应）**：弹窗高度上限为窗口的 88%，内容区却固定最高 620px 且不收缩，窗口不够高时底部按钮被裁到弹窗外，点不到「移动」。改为只有内容区随窗口收缩并滚动；同时，未选目标工作区时给出提示，错误信息移到按钮上方。

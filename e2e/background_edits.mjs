@@ -8,6 +8,7 @@ import { expect } from '@playwright/test';
  *   2. A page created while the page list is still loading stays open and listed.
  *   3. A database table shows the properties of pages this browser never opened,
  *      both as they are on the server and right after an edit in the table.
+ *   4. A page can be moved to another workspace from a short window.
  */
 export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage) {
   const run = Date.now();
@@ -115,6 +116,19 @@ export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage
     const saved = `/workspaces/${other.id}/documents/${tasks.object_id}/markdown`;
     await expect.poll(async () => (await call(saved)).markdown).toContain('2026-08-15');
     assert((await call(saved)).markdown.includes('Other body'));
+
+    // Moving a page to another workspace works in a window too short for the whole dialog.
+    await page.setViewportSize({ width: 1280, height: 620 });
+    await row(`Plain ${run}`).click({ button: 'right' });
+    await page.getByTestId('ctx-transfer-move').click();
+    await page.getByTestId(`transfer-dest-ws-${ws.id}`).click();
+    await expect(page.getByTestId('destination-tree-picker')).toBeVisible();
+    await page.getByTestId('transfer-confirm-btn').click();
+    await expect(page.getByTestId('transfer-dialog-panel')).toHaveCount(0);
+    await expect(row(`Plain ${run}`)).toHaveCount(0);
+    const names = async id => (await call(`/workspaces/${id}/views`)).views.map(v => v.name);
+    assert((await names(ws.id)).includes(`Plain ${run}`));
+    assert(!(await names(other.id)).includes(`Plain ${run}`));
   } finally {
     await ctx.close();
     for (const { id } of [ws, other]) {
