@@ -454,3 +454,76 @@ async fn mcp_v2_pg_document_updates_check_the_version_and_keep_image_references(
   // Clients that do not send a version keep working.
   assert!(send(None, "img3").await.is_ok());
 }
+
+/// New pages were committed before the existing ones were written, so an item
+/// that failed there left the call half done.
+#[tokio::test]
+async fn mcp_v2_pg_batch_create_leaves_nothing_behind_when_one_item_fails() {
+  let Some(db) = pool().await else { return };
+  let user = seed_user(&db).await;
+  let ws = seed_workspace(&db, user, &format!("ws-{}", Uuid::new_v4().simple())).await;
+  let state = test_state(&db);
+  let headers = bearer_headers(user);
+  let send = |body: serde_json::Value| {
+    batch_create_documents(
+      State(state.clone()),
+      headers.clone(),
+      Path(ws),
+      Json(serde_json::from_value::<BatchCreateDocumentsRequest>(body).unwrap()),
+    )
+  };
+  let created = send(json!({ "items": [
+    { "name": "Good", "markdown": "v1" },
+    { "name": "Broken", "markdown": "v1" },
+  ]}))
+  .await
+  .unwrap()
+  .0;
+  let id = |i: usize| -> Uuid {
+    serde_json::from_value(created["results"][i]["document_id"].clone()).unwrap()
+  };
+  sqlx::query("UPDATE document_yrs_base SET state = '\\xff' WHERE document_id = $1")
+    .bind(id(1))
+    .execute(&db)
+    .await
+    .unwrap();
+
+  let batch = json!({ "on_conflict": "append", "items": [
+    { "name": "New", "markdown": "n" },
+    { "name": "Good", "markdown": "v2" },
+    { "name": "Broken", "markdown": "v2" },
+  ]});
+  send(batch.clone()).await.unwrap_err();
+  let names: Vec<String> =
+    sqlx::query_scalar("SELECT name FROM views WHERE workspace_id = $1 ORDER BY name")
+      .bind(ws)
+      .fetch_all(&db)
+      .await
+      .unwrap();
+  assert_eq!(names, ["Broken", "Good"]);
+  let text = |doc: Uuid| {
+    sqlx::query_scalar::<_, String>(
+      "SELECT content_text FROM document_yrs_base WHERE document_id = $1",
+    )
+    .bind(doc)
+    .fetch_one(&db)
+  };
+  assert!(!text(id(0)).await.unwrap().contains("v2"));
+
+  // The same call goes through once the page is readable, in the order asked.
+  sqlx::query(
+    "UPDATE document_yrs_base SET state = (SELECT state FROM document_yrs_base WHERE document_id = $2) \
+     WHERE document_id = $1",
+  )
+  .bind(id(1))
+  .bind(id(0))
+  .execute(&db)
+  .await
+  .unwrap();
+  let done = send(batch).await.unwrap().0;
+  let actions: Vec<_> = done["results"].as_array().unwrap().iter().collect();
+  assert_eq!(actions[0]["action"], "created");
+  assert_eq!(actions[1]["document_id"], json!(id(0)));
+  assert!(actions.iter().all(|r| r["seq"].is_i64()), "{done}");
+  assert!(text(id(0)).await.unwrap().contains("v2"));
+}

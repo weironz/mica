@@ -541,14 +541,12 @@ pub async fn batch_create_documents(
     });
   }
 
-  tx.commit().await?;
-
-  for _ in 0..newly_created_count {
-    crate::metrics::METRICS.record_page_created(mica_core::ActivitySource::Import);
-  }
-
-  // Apply any `on_conflict: replace/append` updates through the single
-  // authoritative `store::apply_derived_operations` + WS broadcast path.
+  // `on_conflict: replace/append` go through the single authoritative write
+  // path, in the same transaction as the new pages: a failing item leaves
+  // nothing behind. In id order, so that two calls touching the same pages lock
+  // them in the same order.
+  pending_updates.sort_by_key(|upd| upd.document_id);
+  let mut applied_updates = Vec::with_capacity(pending_updates.len());
   for upd in pending_updates {
     let req = UpdateMarkdownRequest {
       mode: upd.mode,
@@ -564,8 +562,8 @@ pub async fn batch_create_documents(
       dry_run: false,
       ack: Some("slim".to_string()),
     };
-    let applied = store::apply_derived_operations(
-      &state.db,
+    let applied = store::apply_derived_operations_tx(
+      &mut tx,
       workspace_id,
       upd.document_id,
       user_id,
@@ -574,8 +572,17 @@ pub async fn batch_create_documents(
       |current| markdown_update_ops(current, &req, workspace_id),
     )
     .await?;
-    ws::broadcast_applied_update(&state.hub, &applied, Uuid::nil(), None);
     results[upd.result_idx].seq = Some(applied.update.seq);
+    applied_updates.push(applied);
+  }
+
+  tx.commit().await?;
+
+  for _ in 0..newly_created_count {
+    crate::metrics::METRICS.record_page_created(mica_core::ActivitySource::Import);
+  }
+  for applied in &applied_updates {
+    ws::broadcast_applied_update(&state.hub, applied, Uuid::nil(), None);
   }
 
   Ok(Json(json!({
