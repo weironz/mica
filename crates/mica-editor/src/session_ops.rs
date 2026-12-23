@@ -9,8 +9,8 @@ use crate::marks::{marks_from_data, marks_to_json, shift_marks};
 use crate::model::{BlockSpec, DocOp, EditorBlock, MAX_NESTING_DEPTH, normalize_data_object};
 use crate::paste::{
   html_nodes_to_markdown, looks_like_image_url, looks_like_url, materialize_pasted_code_languages,
-  normalize_line_endings, parse_paste_blocks, paste_merges_inline, pasted_formula_source,
-  retag_mislabeled_fences, single_line_paste_inline, unwrap_nested_fences,
+  normalize_line_endings, paste_merges_inline, pasted_formula_source, retag_mislabeled_fences,
+  single_line_paste_inline, unwrap_nested_fences,
 };
 use crate::selection::{DocPosition, DocSelection, NormalizedSelection};
 use crate::session::{DispatchCtx, EditorSession};
@@ -793,6 +793,12 @@ impl EditorSession {
 
     let trimmed = plain.trim();
 
+    // The address of a stored image → that image.
+    if !rich && let Some(data) = self.image_data_at(trimmed) {
+      self.insert_blocks_after_focus(&[BlockSpec::new("image", "", data)], ctx);
+      return;
+    }
+
     // Bare image URL → insert image block directly.
     if !rich && looks_like_image_url(trimmed) {
       self.cmd_insert_image(None, Some(trimmed.to_string()), None, "", None, ctx);
@@ -861,7 +867,7 @@ impl EditorSession {
 
     // Single-line rich fragment weaves inline if `paste_merges_inline` permits.
     if rich && !markdown.contains('\n') && !node_is_atomic && !node_is_code && !node_is_table {
-      let specs = parse_paste_blocks(&markdown);
+      let specs = self.parse_pasted(&markdown);
       if specs.len() == 1 && !sel.is_multi_node() {
         let from = sel.start_pos().offset;
         let to = sel.end_pos().offset;
@@ -882,7 +888,7 @@ impl EditorSession {
 
     // Multi-line or block-level paste via `mica_md::parse_body`.
     if rich || markdown.contains('\n') {
-      let mut specs = parse_paste_blocks(&markdown);
+      let mut specs = self.parse_pasted(&markdown);
       materialize_pasted_code_languages(&mut specs);
       if !specs.is_empty() {
         self.insert_blocks_replacing_selection(&specs, ctx);
@@ -987,7 +993,10 @@ impl EditorSession {
     if reuse_empty
       && focus_idx < self.blocks.len()
       && self.blocks[focus_idx].text.is_empty()
-      && self.blocks[focus_idx].kind == "paragraph"
+      // Cutting a whole page leaves its first block's kind, say an empty heading.
+      && (self.blocks[focus_idx].kind == "paragraph"
+        || self.blocks[focus_idx].kind == specs[0].kind
+          && EditorBlock::is_inline_text_kind(&specs[0].kind))
     {
       let spec = &specs[0];
       let b = &mut self.blocks[focus_idx];

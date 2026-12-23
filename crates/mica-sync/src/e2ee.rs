@@ -159,7 +159,7 @@ pub fn frame_e2ee_compact(
 pub fn extract_doc_file_ids(doc: &MicaDoc) -> Vec<Uuid> {
   let mut set = BTreeSet::new();
   for block in doc.to_blocks() {
-    if let Some(raw) = block.data.get("file_id").and_then(|v| v.as_str())
+    if let Some(raw) = mica_core::block_file_id(&block.data)
       && let Ok(id) = Uuid::parse_str(raw)
     {
       set.insert(id);

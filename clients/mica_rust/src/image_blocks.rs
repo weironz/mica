@@ -86,6 +86,9 @@ pub struct ImageContext {
   /// `file_id`. Cleared whenever the active encrypted workspace locks; plaintext
   /// bytes for E2EE attachments are NEVER written to Desktop CAS.
   pub decrypted_e2ee_images: Rc<RefCell<HashMap<String, String>>>,
+  /// Block data of cut and copied images by address, for pasting them back. The
+  /// clipboard gets the address only: an encrypted file's key stays in memory.
+  pub copied_images: Rc<RefCell<BTreeMap<String, Value>>>,
   /// In-flight encrypted blob downloads deduplicated by `file_id`.
   pub decrypted_e2ee_inflight: Rc<RefCell<HashSet<String>>>,
   /// Reactive revision bumped whenever an encrypted image finishes decrypting
@@ -118,6 +121,7 @@ impl ImageContext {
       auto_uploaded_blocks: Rc::new(RefCell::new(HashSet::new())),
       e2ee_state: None,
       decrypted_e2ee_images: Rc::new(RefCell::new(HashMap::new())),
+      copied_images: Rc::new(RefCell::new(BTreeMap::new())),
       decrypted_e2ee_inflight: Rc::new(RefCell::new(HashSet::new())),
       decrypted_e2ee_rev: signal(0),
     }
@@ -125,7 +129,8 @@ impl ImageContext {
 
   /// Attach the root [`E2eeAppState`] so image uploads/downloads automatically
   /// use `MCEF` end-to-end encryption inside `e2ee_v1` workspaces, and clear
-  /// the in-memory decrypted image cache whenever the active workspace locks.
+  /// the in-memory decrypted image cache whenever the active workspace locks or
+  /// another account comes into use.
   pub fn with_e2ee_state(
     mut self,
     e2ee: crate::e2ee_views::E2eeAppState,
@@ -134,11 +139,13 @@ impl ImageContext {
     let img_ctx_lock = self.clone();
     let e2_lock = e2ee.clone();
     let ws_sig = self.active_workspace_id;
+    let last_origin = RefCell::new(active_origin.get_untracked());
     effect(move || {
       let _ = e2_lock.unlock_rev.get();
       let orig = active_origin.get();
       let ws = ws_sig.get();
-      if e2_lock.is_workspace_locked(&orig, ws) {
+      let left_account = last_origin.replace(orig.clone()) != orig;
+      if left_account || e2_lock.is_workspace_locked(&orig, ws) {
         img_ctx_lock.clear_decrypted_e2ee_cache();
       }
     });
@@ -159,6 +166,7 @@ impl ImageContext {
   /// Purge all in-memory decrypted E2EE image data URIs (called on lock / logout).
   pub fn clear_decrypted_e2ee_cache(&self) {
     self.decrypted_e2ee_images.borrow_mut().clear();
+    self.copied_images.borrow_mut().clear();
     self.decrypted_e2ee_inflight.borrow_mut().clear();
     self.decrypted_e2ee_rev.update(|n| *n = n.wrapping_add(1));
   }
@@ -560,6 +568,76 @@ pub(crate) fn uploaded_images(
     }
   }
   out
+}
+
+/// Images that are cut, copied and pasted keep their stored file.
+pub(crate) fn keep_files_of_pasted_images(bridge: &Rc<MicaDocumentBridge>, ctx: &ImageContext) {
+  let on_copy = {
+    let ctx = ctx.clone();
+    move |br: &MicaDocumentBridge| {
+      let images = uploaded_images(br, &ctx);
+      ctx.copied_images.borrow_mut().extend(images);
+    }
+  };
+  let lookup = {
+    let ctx = ctx.clone();
+    move |url: &str| pasted_image_data(url, &ctx)
+  };
+  let on_paste = {
+    let ctx = ctx.clone();
+    let bridge = Rc::downgrade(bridge);
+    move || {
+      if let Some(bridge) = bridge.upgrade() {
+        reupload_foreign_encrypted_images(&bridge, &ctx);
+      }
+    }
+  };
+  bridge.set_clipboard_image_hooks(Rc::new(on_copy), Rc::new(lookup), Rc::new(on_paste));
+}
+
+/// Block data for the image at `url`, if it is a file of the open workspace.
+fn pasted_image_data(url: &str, ctx: &ImageContext) -> Option<Value> {
+  let origin = ctx.effective_cloud_origin()?;
+  let (link_ws, file_id, name) = parse_mica_blob_link(url, &origin)?;
+  if link_ws != ctx.active_workspace_id.get_untracked() || !ctx.is_cloud_signed_in.get_untracked() {
+    return None;
+  }
+  let copied = ctx.copied_images.borrow().get(url).cloned();
+  // Without its key an encrypted image cannot be shown, so do not claim the file.
+  copied.or_else(|| {
+    (!ctx.is_active_workspace_e2ee())
+      .then(|| serde_json::json!({ "file_id": file_id, "name": name }))
+  })
+}
+
+/// Encrypted images pasted into another workspace: their file is unreadable
+/// there, so store what this session has decrypted as a file of that workspace.
+fn reupload_foreign_encrypted_images(bridge: &Rc<MicaDocumentBridge>, ctx: &ImageContext) {
+  let encrypted_elsewhere = |block: &EditorBlock| {
+    block.kind == "image"
+      && block.data["url"].as_str().is_some_and(|url| {
+        ctx
+          .copied_images
+          .borrow()
+          .get(url)
+          .is_some_and(|data| data.get("e2ee_file").is_some())
+      })
+  };
+  for block in (0..bridge.block_len())
+    .filter_map(|i| bridge.block_at(i))
+    .filter(encrypted_elsewhere)
+  {
+    let resolved = resolve_image_block(&block, ctx);
+    if !resolved.display_uri.starts_with("data:") {
+      continue;
+    }
+    let (bridge, task_ctx) = (bridge.clone(), ctx.clone());
+    ctx.spawn(async move {
+      if let Ok((bytes, mime)) = load_resolved_image_bytes(&resolved).await {
+        replace_image_from_bytes(bridge, task_ctx, block.id, bytes, resolved.file_name, mime).await;
+      }
+    });
+  }
 }
 
 /// Build `file_id -> permanent URL` map for every image block in the active
@@ -1586,14 +1664,9 @@ pub fn try_handle_pasted_image_url(
   }
   let origin = ctx.effective_cloud_origin().unwrap_or_default();
   let ws_id = ctx.active_workspace_id.get_untracked();
-  // Same-workspace Mica blob link: reuse `file_id` directly with zero re-upload!
-  if ctx.is_cloud_signed_in.get_untracked()
-    && !ws_id.is_nil()
-    && let Some((link_ws, fid, name)) = parse_mica_blob_link(trimmed, &origin)
-    && link_ws == ws_id
-  {
-    bridge.insert_image_block(Some(fid), None, name, "");
-    return true;
+  // A file of this workspace is not external: the paste itself reuses it.
+  if parse_mica_blob_link(trimmed, &origin).is_some_and(|(link_ws, ..)| link_ws == ws_id) {
+    return false;
   }
   // 「转存网络图片」: an external image link becomes an image block and is
   // re-hosted into Mica storage. Off (or not image-shaped) falls through to the
@@ -3152,6 +3225,74 @@ mod tests {
       assert_eq!(resolved.external_host(), "cdn.example.com");
       assert_eq!(resolved.file_name, "rack.jpg");
       assert_eq!(resolved.caption, "alt caption");
+    });
+  }
+
+  /// The clipboard carries only an address; without its file the image would be
+  /// deleted from the server, and an encrypted one could not be opened again.
+  #[test]
+  fn cut_and_pasted_images_keep_their_file_and_key() {
+    with_runtime(|| {
+      let (ws, other) = (Uuid::new_v4(), Uuid::new_v4());
+      let active = signal(ws);
+      let ctx = ImageContext::new(
+        signal(true),
+        signal("https://mica.test".to_string()),
+        active,
+        signal(None),
+        Rc::new(RefCell::new(CloudConnector::new(Default::default()))),
+        signal(true),
+      );
+      let bridge = MicaDocumentBridge::from_markdown("one\n\ntwo");
+      keep_files_of_pasted_images(&bridge, &ctx);
+      bridge.load_markdown("one\n\ntwo"); // opening a page starts a new session
+      let fid = Uuid::new_v4().to_string();
+      bridge.insert_image_block(Some(fid.clone()), None, Some("a b.png".into()), "");
+      let block =
+        (0..bridge.block_len()).find_map(|i| bridge.block_at(i).filter(|b| b.kind == "image"));
+      let meta = serde_json::from_value(serde_json::json!({
+        "ver": 1, "dek_b64": "key", "chunk_size": 1, "mime": "image/png", "name": "a b.png", "plain_size": 1
+      }))
+      .unwrap();
+      assert!(bridge.set_encrypted_image_source_by_id(
+        &block.unwrap().id,
+        fid.clone(),
+        "a b.png".into(),
+        &meta
+      ));
+      let images = || -> Vec<Value> {
+        (0..bridge.block_len())
+          .filter_map(|i| bridge.block_at(i))
+          .filter(|b| b.kind == "image")
+          .map(|b| b.data)
+          .collect()
+      };
+      let original = images();
+      let urls = build_document_image_urls(&bridge, &ctx);
+
+      bridge.select_all();
+      let clip = bridge.cut_selection_with_images(urls.clone()).unwrap();
+      assert!(images().is_empty());
+      assert!(!clip.html.contains("key") && !clip.markdown.contains("dek_b64"));
+      bridge.paste_clipboard(clip.text_flavor(), &clip.html, false);
+      assert_eq!(images(), original, "rich paste");
+
+      bridge.select_all();
+      bridge.paste_clipboard(&clip.markdown, "", false);
+      assert_eq!(images(), original, "Markdown paste");
+
+      // The same image in another workspace keeps its address: the file is not there.
+      active.set(other);
+      bridge.select_all();
+      bridge.paste_clipboard(&clip.markdown, "", false);
+      assert_eq!(images()[0].get("file_id"), None);
+      active.set(ws);
+
+      // Copied elsewhere: a plain image is found by its address alone.
+      ctx.copied_images.borrow_mut().clear();
+      bridge.select_all();
+      bridge.paste_clipboard(&clip.markdown, "", false);
+      assert_eq!(images()[0]["file_id"], fid.as_str());
     });
   }
 

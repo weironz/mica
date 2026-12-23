@@ -297,7 +297,7 @@ async fn referenced_file_ids(db: &PgPool, workspace_id: Uuid) -> Option<HashSet<
       }
     };
     for block in &payload.blocks {
-      if let Some(id) = block.data.get("file_id").and_then(|v| v.as_str()) {
+      if let Some(id) = mica_core::block_file_id(&block.data) {
         refs.insert(id.to_string());
       }
     }
@@ -328,7 +328,7 @@ async fn referenced_file_ids(db: &PgPool, workspace_id: Uuid) -> Option<HashSet<
       return None;
     };
     for block in doc.to_blocks() {
-      if let Some(id) = block.data.get("file_id").and_then(|v| v.as_str()) {
+      if let Some(id) = mica_core::block_file_id(&block.data) {
         refs.insert(id.to_string());
       }
     }
@@ -1081,7 +1081,14 @@ mod tests {
       .await
       .unwrap();
     let mut docs = Vec::new();
-    for file in ["file-derived", "file-undecoded"] {
+    // A pasted image can carry its address instead of the id.
+    let linked = Uuid::new_v4().to_string();
+    let address = format!("https://mica.test/api/workspaces/{ws}/files/{linked}/blob/a.png");
+    for image in [
+      serde_json::json!({"file_id": "file-derived"}),
+      serde_json::json!({"file_id": "file-undecoded"}),
+      serde_json::json!({"url": address}),
+    ] {
       let (doc, view) = (Uuid::new_v4(), Uuid::new_v4());
       sqlx::query("INSERT INTO documents(id,workspace_id,root_block_id,current_seq,created_by) VALUES($1,$2,'r',0,$3)")
                 .bind(doc)
@@ -1105,7 +1112,7 @@ mod tests {
           "schema_version": 1, "root_block_id": "r",
           "blocks": [
               {"id": "r", "type": "page", "children": ["i"]},
-              {"id": "i", "type": "image", "data": {"file_id": file}}
+              {"id": "i", "type": "image", "data": image}
           ]
       }))
       .unwrap();
@@ -1138,7 +1145,7 @@ mod tests {
       .await
       .expect("readable workspace");
     assert!(
-      refs.contains("file-derived") && refs.contains("file-undecoded"),
+      refs.contains("file-derived") && refs.contains("file-undecoded") && refs.contains(&linked),
       "{refs:?}"
     );
     sqlx::query("DELETE FROM workspaces WHERE id = $1")

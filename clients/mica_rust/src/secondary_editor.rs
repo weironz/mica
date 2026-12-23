@@ -43,7 +43,9 @@ use crate::{
   },
   editor_positioning::{EDITOR_WHEEL_LINE_HEIGHT_PX, schedule_ime_sink_pos_update},
   editor_view::ImeSinkState,
-  image_blocks::{ImageContext, image_urls_for_markdown, uploaded_images},
+  image_blocks::{
+    ImageContext, image_urls_for_markdown, keep_files_of_pasted_images, uploaded_images,
+  },
   mica_theme::palette,
   text_geometry::VisibleLayoutCache,
   touch_selection::{TouchLongPressDrag, TouchTapTracker},
@@ -134,6 +136,8 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
     let ctx = image_ctx.clone();
     bridge.set_image_asset_resolver(Rc::new(move |blocks| image_urls_for_markdown(blocks, &ctx)));
   }
+
+  keep_files_of_pasted_images(&bridge, &image_ctx);
 
   // Emit local edits upstream immediately (suppressing self-echo loops).
   {

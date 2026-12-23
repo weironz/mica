@@ -8,6 +8,7 @@
 //! `clipboard_out`, and UI `effects`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use mica_core::MicaDoc;
 use serde_json::{Map, Value, json};
@@ -97,9 +98,40 @@ pub struct EditorSession {
   /// just auto-inserted leading whitespace on a fresh code line so an immediate
   /// Paste replaces that auto-indent instead of shifting line 1 right.
   pub(crate) last_auto_indent: Option<(usize, u32, u32)>,
+  pub(crate) image_lookup: Option<ImageLookup>,
 }
 
+/// Block data of the stored image at an address, if the host knows it.
+pub type ImageLookup = Rc<dyn Fn(&str) -> Option<Value>>;
+
 impl EditorSession {
+  /// Pasted images carry only an address. `lookup` gives back the block data they
+  /// had, so the page keeps referring to the stored file.
+  pub fn set_image_lookup(&mut self, lookup: ImageLookup) {
+    self.image_lookup = Some(lookup);
+  }
+
+  pub fn image_lookup(&self) -> Option<ImageLookup> {
+    self.image_lookup.clone()
+  }
+
+  pub(crate) fn image_data_at(&self, url: &str) -> Option<Value> {
+    self.image_lookup.as_ref().and_then(|lookup| lookup(url))
+  }
+
+  pub(crate) fn parse_pasted(&self, markdown: &str) -> Vec<BlockSpec> {
+    let mut specs = parse_paste_blocks(markdown);
+    for spec in specs.iter_mut().filter(|s| s.kind == "image") {
+      if let Some(data) = spec.data["url"]
+        .as_str()
+        .and_then(|url| self.image_data_at(url))
+      {
+        spec.data = data;
+      }
+    }
+    specs
+  }
+
   /// Wrap an existing [`MicaDoc`] as the single authoritative document.
   /// Never writes to `doc` during construction.
   pub fn from_doc(mut doc: MicaDoc) -> Self {
@@ -135,6 +167,7 @@ impl EditorSession {
       slash_open: false,
       page_link_open: false,
       last_auto_indent: None,
+      image_lookup: None,
     }
   }
 
@@ -198,6 +231,7 @@ impl EditorSession {
       slash_open: false,
       page_link_open: false,
       last_auto_indent: None,
+      image_lookup: None,
     }
   }
 
@@ -1072,7 +1106,7 @@ impl EditorSession {
       // 2+ new newlines at once in a non-code block → structured Markdown paste.
       if !is_code && !shift_pressed && new_breaks >= old_breaks + 2 {
         let repaired = retag_mislabeled_fences(&unwrap_nested_fences(&text));
-        let specs = parse_paste_blocks(&repaired);
+        let specs = self.parse_pasted(&repaired);
         if !specs.is_empty() {
           self.replace_focused_with_blocks(&specs, ctx);
           return;

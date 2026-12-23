@@ -2881,6 +2881,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     rehost_images_sig,
   )
   .with_e2ee_state(e2ee_state.clone(), active_origin);
+  image_blocks::keep_files_of_pasted_images(&bridge, &image_ctx);
 
   let doc_info_label = signal(String::new());
   {

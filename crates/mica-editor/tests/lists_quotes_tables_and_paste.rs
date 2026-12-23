@@ -1081,3 +1081,42 @@ fn indenting_a_fully_selected_code_block_moves_the_block_and_keeps_its_code() {
     assert_eq!(state(&s), (Some(0), text));
   }
 }
+
+/// The cut leaves one empty block of the first block's kind; the paste fills it
+/// instead of leaving an empty heading or list item above.
+#[test]
+fn cutting_a_whole_page_and_pasting_it_back_restores_it() {
+  for md in [
+    "# Title\n\nText\n\n- item",
+    "- one\n- two\n\nText",
+    "- [ ] todo\n\nText",
+    "Text\n\n## Heading",
+  ] {
+    let mut s = EditorSession::from_markdown(md);
+    let content = |s: &EditorSession| -> Vec<_> {
+      let blocks = s.blocks().iter();
+      blocks.map(|b| (b.kind.clone(), b.text.clone())).collect()
+    };
+    let before = content(&s);
+    let last = s.blocks().len() - 1;
+    let end = s.blocks()[last].utf16_len();
+    s.dispatch(EditorCommand::SetSelection {
+      selection: Some(DocSelection::from_positions(
+        DocPosition::new(0, 0),
+        DocPosition::new(last, end),
+      )),
+    });
+    let clip = s
+      .dispatch(EditorCommand::CutSelection {
+        image_urls: BTreeMap::new(),
+      })
+      .clipboard_out
+      .expect("clipboard payload");
+    s.dispatch(EditorCommand::Paste {
+      input: PasteInput::Plain {
+        text: clip.markdown,
+      },
+    });
+    assert_eq!(content(&s), before, "{md}");
+  }
+}

@@ -6,6 +6,7 @@ import { expect } from '@playwright/test';
  *   1. The split pane's rich editor moves, selects, deletes, formats and undoes from the keyboard.
  *   2. A paste into the split pane keeps its blocks, and a pasted image lands on the pane's page
  *      even when the main editor moves to another page while it uploads.
+ *      Cut and pasted in the main editor, it is still the same stored file.
  *   3. Up / Down choose a search result.
  *   4. Escape closes the template library and drops an unsaved table cell.
  */
@@ -114,13 +115,26 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     await expect.poll(lines).toEqual(expect.arrayContaining(['one', 'two bold', 'three']));
     // The page keeps the file id: a bare file name shows nothing after a reload,
     // and unreferenced files are deleted.
-    await expect.poll(async () => {
+    const images = async () => {
       const { snapshot } = await call(`/workspaces/${ws.id}/documents/${keysA}/bootstrap`);
-      return snapshot.payload.blocks.filter(b => b.type === 'image' && b.data.file_id).length;
-    }, { timeout: 10000 }).toBe(1);
+      return snapshot.payload.blocks.filter(b => b.type === 'image').map(b => b.data.file_id);
+    };
+    await expect.poll(images, { timeout: 10000 }).toEqual([expect.any(String)]);
+    const [fileId] = await images();
 
     await at('toggle-split-pane-btn').click();
     await expect(pane).toHaveCount(0);
+
+    // Cut and pasted, the image is still the same file.
+    await at(/^sidebar-row-\d+$/).filter({ hasText: 'Keys A' }).click();
+    await expect(at('image-card')).toBeVisible();
+    await at('split-left-pane').or(at('ed-root')).first().getByText('two bold').click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+x');
+    await expect.poll(images, { timeout: 10000 }).toEqual([]);
+    await page.keyboard.press('Control+v');
+    await expect.poll(images, { timeout: 10000 }).toEqual([fileId]);
 
     await at('open-search-btn').click();
     await page.keyboard.type('Keys');

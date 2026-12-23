@@ -173,13 +173,13 @@ pub fn link_targets_from_blocks(blocks: &[mica_core::Block]) -> Vec<Uuid> {
   targets
 }
 
-/// Every `file_id` the blocks reference — the producer of
+/// Every stored file the blocks reference — the producer of
 /// `document_yrs_base.file_ids` (migration 0030), the blob GC's reference set.
 /// Sorted and deduplicated, like [link_targets_from_blocks].
 pub fn file_ids_from_blocks(blocks: &[mica_core::Block]) -> Vec<String> {
   let mut ids: Vec<String> = blocks
     .iter()
-    .filter_map(|b| b.data.get("file_id").and_then(|v| v.as_str()))
+    .filter_map(|b| mica_core::block_file_id(&b.data))
     .map(str::to_string)
     .collect();
   ids.sort_unstable();

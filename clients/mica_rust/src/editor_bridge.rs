@@ -55,6 +55,9 @@ type CrdtDiffCallback = Rc<dyn Fn(Vec<u8>)>;
 
 pub type ImageAssetResolver = Rc<dyn Fn(&[EditorBlock]) -> BTreeMap<String, String>>;
 
+/// Runs before blocks go to the clipboard.
+pub type BeforeCopy = Rc<dyn Fn(&MicaDocumentBridge)>;
+
 /// Reactive bridge connecting `mica_editor::EditorSession` to `virtual_list`
 /// and all outer Mica chrome (header, outline, find bar, slash menu, version history).
 pub struct MicaDocumentBridge {
@@ -84,6 +87,8 @@ pub struct MicaDocumentBridge {
   /// Resolves `file_id -> permanent URL / CAS URI` during Markdown exports so
   /// uploaded or local-CAS images never degrade into bare filenames.
   image_asset_resolver: RefCell<Option<ImageAssetResolver>>,
+  on_copy: RefCell<Option<BeforeCopy>>,
+  on_paste: RefCell<Option<Rc<dyn Fn()>>>,
   pending_persist: std::cell::Cell<bool>,
   /// `true` ONLY when `session` was hydrated via [`Self::load_crdt_doc`] (shared CRDT
   /// lineage with `DocSyncController` / `SyncEngine`). Synthetic Markdown sessions
@@ -170,6 +175,8 @@ impl MicaDocumentBridge {
       on_dirty: RefCell::new(None),
       on_crdt_diff: RefCell::new(None),
       image_asset_resolver: RefCell::new(None),
+      on_copy: RefCell::new(None),
+      on_paste: RefCell::new(None),
       pending_persist: std::cell::Cell::new(false),
       crdt_synced: std::cell::Cell::new(false),
       pre_sync_dirty: std::cell::Cell::new(false),
@@ -222,6 +229,35 @@ impl MicaDocumentBridge {
   /// images and Desktop CAS images survive Markdown round-trips cleanly.
   pub fn set_image_asset_resolver(&self, resolver: ImageAssetResolver) {
     *self.image_asset_resolver.borrow_mut() = Some(resolver);
+  }
+
+  /// Hooks that let images keep their stored file across cut, copy and paste:
+  /// `on_copy` runs before blocks go to the clipboard, `lookup` turns a pasted
+  /// address back into block data, `on_paste` runs once the paste is in.
+  pub fn set_clipboard_image_hooks(
+    &self,
+    on_copy: BeforeCopy,
+    lookup: mica_editor::ImageLookup,
+    on_paste: Rc<dyn Fn()>,
+  ) {
+    *self.on_copy.borrow_mut() = Some(on_copy);
+    self.session.borrow_mut().set_image_lookup(lookup);
+    *self.on_paste.borrow_mut() = Some(on_paste);
+  }
+
+  fn before_copy(&self) {
+    let hook = self.on_copy.borrow().clone();
+    if let Some(hook) = hook {
+      hook(self);
+    }
+  }
+
+  /// Addresses of the page's images, by file id.
+  fn image_urls(&self) -> BTreeMap<String, String> {
+    let resolver = self.image_asset_resolver.borrow().clone();
+    resolver
+      .map(|f| f(self.session.borrow().blocks()))
+      .unwrap_or_default()
   }
 
   /// Current yrs state vector of the active editor document (used to compute
@@ -549,7 +585,7 @@ impl MicaDocumentBridge {
     paste_text_or_markdown(trimmed, normalize_pasted_text(trimmed), apply);
   }
 
-  fn replace_session(&self, next_session: EditorSession, scroll_to_top: bool) {
+  fn replace_session(&self, mut next_session: EditorSession, scroll_to_top: bool) {
     self.title_selection_start.set(None);
     let ids: Vec<String> = next_session.blocks().iter().map(|b| b.id.clone()).collect();
     let fm = read_root_front_matter(next_session.doc(), next_session.root_block_id());
@@ -560,6 +596,9 @@ impl MicaDocumentBridge {
     let (ol, next_heading_ids) = compute_outline_with_ids(next_session.blocks());
     let (ak, al, am) = compute_active_state(&next_session);
 
+    if let Some(lookup) = self.session.borrow().image_lookup() {
+      next_session.set_image_lookup(lookup);
+    }
     *self.session.borrow_mut() = next_session;
     {
       let mut idx_map = self.id_to_index.borrow_mut();
@@ -1795,6 +1834,15 @@ impl MicaDocumentBridge {
   /// Pastes clipboard `text` and/or `html` through `crates/mica-editor::paste`
   /// and `crates/md-core` (single Markdown source of truth).
   pub fn paste_clipboard(&self, text: &str, html: &str, plain_literal: bool) -> bool {
+    let pasted = self.paste_clipboard_blocks(text, html, plain_literal);
+    let hook = self.on_paste.borrow().clone();
+    if let Some(hook) = hook {
+      hook();
+    }
+    pasted
+  }
+
+  fn paste_clipboard_blocks(&self, text: &str, html: &str, plain_literal: bool) -> bool {
     if self.protect_title_selection() {
       return false;
     }
@@ -1852,13 +1900,14 @@ impl MicaDocumentBridge {
   }
 
   pub fn copy_selection(&self) -> Option<ClipboardPayload> {
-    self.copy_selection_with_images(BTreeMap::new())
+    self.copy_selection_with_images(self.image_urls())
   }
 
   pub fn copy_selection_with_images(
     &self,
     image_urls: BTreeMap<String, String>,
   ) -> Option<ClipboardPayload> {
+    self.before_copy();
     let patch = self.dispatch_inner(EditorCommand::CopySelection { image_urls }, false, None);
     patch.clipboard_out
   }
@@ -1867,6 +1916,7 @@ impl MicaDocumentBridge {
     &self,
     image_urls: BTreeMap<String, String>,
   ) -> Option<ClipboardPayload> {
+    self.before_copy();
     let patch = self.dispatch(EditorCommand::CutSelection { image_urls });
     patch.clipboard_out
   }

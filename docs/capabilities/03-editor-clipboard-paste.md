@@ -37,6 +37,7 @@
   - 粘贴单行 `$$...$$` 或 `\[...\]`：直接插入块级数学公式。
 - **`CAP-03-10` LLM 粘贴双围栏与误标语言修复**：粘贴来自聊天窗口的嵌套双围栏（如外层 `` ``` `` 包着 `` ```mermaid ``）自动解包；强语法特征明显与错误标签矛盾的代码块（如 Python 被标为 `bash`）自动纠正语言标签。
 - **`CAP-03-11` 分屏与独立窗口的粘贴和主编辑器一致**：多段文字、标题、列表、表格、图片走同一处理。图片落在粘贴时所在的那一页；上传期间主栏翻到别的页面不受影响，分屏自己换页则不会把图插进新的一页。图片保存时带上文件引用（加密图片还带文件密钥），重新打开页面仍能显示，也不会被当成无用文件清理。
+- **`CAP-03-12` 剪切、复制后再粘贴的图片仍是原来的文件**：粘贴后的图片沿用原图的文件引用，加密图片还沿用文件密钥，刷新后仍能打开，也不会被当成无用文件清理。系统剪贴板只写图片链接，不写文件密钥；密钥只留在本次会话的内存里，锁定工作区或切换账号时清除。加密图片粘贴到别的工作区时，把已解密的内容另存为那个工作区的文件。限制：加密图片剪切后若刷新或重启应用再粘贴，密钥已不在，图片打不开，此时用撤销或历史版本找回。
 
 ---
 
@@ -50,6 +51,7 @@
 - **反例 5（ChatGPT Web `data-math-source` 公式粘贴退化为转义纯文本 `\\\[ ... \\\]`）**：ChatGPT Web 剪贴板 `CF_HTML` 使用 `<span data-math-source="..." data-math-display="true">\[...\]</span>` 承载块级/行内 LaTeX；`crates/md-core/src/html/paste.rs` 原仅识别 Gemini `data-math` 与 KaTeX/MathML `<annotation>`，导致 `\[ ... \]` 落入 `escape_md_inline` 被全部反斜杠转义成普通段落文本。已在 `md-core` 统一识别 `data-math-source` / `data-math-display` / `.katex-display` / `.math-block` 并区分块级 `$$...$$` 与行内 `\(...\)`，同时在 `editor_bridge.rs` 修复含 `>` 的带引号 HTML 属性切分。
 - **反例 6（隐藏的单行输入代理自行插入粘贴内容）**：没有接 `on_paste` 时，多段内容被单行输入框压成一行；只接 `on_paste` 而不设 `PasteBehavior::Report`，浏览器又会把原始文本多插一遍。两者必须一起设。
 - **反例 7（经 Markdown 副本保存丢掉图片引用）**：分屏按 Markdown 副本保存，而 Markdown 里只写得下图片地址。副本若只写出文件名，页面里就只剩 `image.png`：刷新后图片消失，文件 30 天后被清理。副本须写完整链接，保存时另带图片的块数据（`PageEdit.images`）。
+- **反例 8（粘贴只剩图片链接）**：剪贴板里的 Markdown 和 HTML 只有图片地址，粘贴后的图片块没有 `file_id`，当场看着正常，30 天后文件被清理；加密图片丢了密钥，刷新后就打不开。只看粘贴当下的画面发现不了，要核对保存后的块数据并重新打开页面。
 
 ---
 
@@ -68,6 +70,7 @@
 | `CAP-03-09` 裸 URL / 图片 URL / 公式粘贴 | P1 | 全端 | ✅ | `mica-editor::paste_heuristics_detect_urls_formulas_and_fence_repairs` |
 | `CAP-03-10` LLM 双围栏与语言修复 | P2 | 全端 | ✅ | `mica-editor::paste_heuristics_detect_urls_formulas_and_fence_repairs` |
 | `CAP-03-11` 分屏与独立窗口粘贴 | P0 | 全端 | ✅ | `app_flows::input_keys` + `e2e/input_keys.mjs` |
+| `CAP-03-12` 图片剪切、复制后粘贴 | P0 | 全端 | ✅ | `image_blocks::tests::cut_and_pasted_images_keep_their_file_and_key` + `blob_gc` PG 测试 + `e2e/input_keys.mjs` + `e2e/e2ee_workspace.mjs` |
 
 ---
 
@@ -84,3 +87,5 @@
 - **2026-12-22（单行复制 `text/plain` 去 Markdown 源码对齐 Typora/Notion，`CAP-03-01`）**：在 `crates/mica-editor` 的 `ClipboardPayload` 引入 `prefer_plain_text` 与 `text_flavor()`：单行非原子文本块选区与 1×1 表格单格写入 `text/plain = plain`（多行/跨块/原子块保留 Markdown 源码），同时 `text/html` 保留完整语义 HTML；并在 `clients/mica_rust/src/editor_bridge.rs::has_semantic_html_tags` 补齐 `<mark>`、`data-mica-math`、`data-mica-footnote`、`data-mica-fndef`，保证单行复制粘回 Mica 时通过 HTML 通道 100% 还原格式。
 - **2026-12-23（分屏粘贴丢失段落，`CAP-03-11`）**：分屏编辑器没有粘贴处理，多段内容挤成一行、图片粘不进去；改为与主编辑器共用 `handle_clipboard_paste`，图片上传按分屏自己的页面判断归属。
 - **2026-12-23（分屏粘贴的图片只存下文件名，`CAP-03-11`）**：0.15.20 起分屏能粘贴图片，但保存时丢了文件引用，刷新后图片不见。改为导出完整链接并随修改带上图片块数据；`e2e/input_keys.mjs` 核对服务器上的块含 `file_id`，`e2e/e2ee_workspace.mjs` 核对加密页面。
+- **2026-12-23（图片剪切粘贴后丢文件引用与密钥，`CAP-03-12`）**：普通页面和加密页面都受影响。粘贴时按链接找回原图的块数据；服务端识别文件引用时也认图片链接，迁移 `0048` 让已有页面重新统计，以前粘贴过、文件还在的图片因此不会再被清理。以前在加密页面里丢了密钥的图片无法自动恢复，可用历史版本找回。
+- **2026-12-23（整页剪切再粘贴多出空标题，`CAP-03-01`）**：剪切后留下的空块沿用首块类型，而粘贴只复用空的普通段落，于是开头多出一个空标题或空列表项。改为类型相同也复用（回归：`cutting_a_whole_page_and_pasting_it_back_restores_it`）。
