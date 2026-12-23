@@ -3,11 +3,7 @@
 use nsh_core::prelude::*;
 use uuid::Uuid;
 
-use crate::{
-  ai_dialog::{AiTarget, InlineAiPhase},
-  app_chrome::EmbeddedBoardEdit,
-  graph_dialog::PageGraphData,
-};
+use crate::{ai_dialog::InlineAiPhase, app_chrome::EmbeddedBoardEdit, graph_dialog::PageGraphData};
 
 /// Modal / popover open flags and draft signals owned at the app root.
 #[derive(Clone, Copy)]
@@ -75,16 +71,9 @@ impl ModalSignals {
   }
 }
 
-/// Signals backing the Global & Inline AI assistant dialogs.
+/// Signals backing the inline AI dialog.
 #[derive(Clone, Copy)]
 pub(crate) struct AiSignals {
-  pub global_open: Signal<bool>,
-  pub global_prompt: Signal<String>,
-  pub global_target: Signal<AiTarget>,
-  pub global_output: Signal<String>,
-  pub global_streaming: Signal<bool>,
-  pub global_done: Signal<bool>,
-  pub global_error: Signal<Option<String>>,
   pub inline_open: Signal<bool>,
   pub inline_prompt: Signal<String>,
   pub inline_context: Signal<String>,
@@ -97,13 +86,6 @@ pub(crate) struct AiSignals {
 impl AiSignals {
   pub fn new() -> Self {
     Self {
-      global_open: signal(false),
-      global_prompt: signal(String::new()),
-      global_target: signal(AiTarget::NewPage),
-      global_output: signal(String::new()),
-      global_streaming: signal(false),
-      global_done: signal(false),
-      global_error: signal(None),
       inline_open: signal(false),
       inline_prompt: signal(String::new()),
       inline_context: signal(String::new()),

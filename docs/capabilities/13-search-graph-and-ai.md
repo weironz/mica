@@ -21,9 +21,8 @@
 ### 工作区知识关系图谱
 - **`CAP-13-03` 力导向关系图谱**：解析工作区内全部 `[[WikiLink]]` 与 `mica://page/<id>` 链接，使用确定性 Fruchterman–Reingold 力导向布局在画布中渲染节点与有向边；支持滚轮缩放（`0.2x–4x`）、画布平移、悬停高亮相邻节点与连边、点击节点直接打开对应页面、统计并展示未链接页面计数。
 
-### AI 助手（全局 / 行内 / 代码块）
+### AI 助手（行内 / 代码块）
 - **`CAP-13-04` 多入口 AI 协作**：
-  - 全局 AI 弹窗：支持生成并新建页面、改写当前页面或创建工作区内容。
   - 行内选区 AI（浮动气泡栏「用 AI 改写所选」与 `/ai`）：提供 4 项中文预设改写指令与自定义提示词，支持「替换所选」或「插到下面」。
   - 代码块 AI（代码工具条星标按钮）：支持「解释代码」「优化代码」「查找问题」「自定义提问」。
 - **`CAP-13-05` 多 AI 服务商管理**：在设置页配置多个 AI 服务商（自定义 ID、Endpoint、API Key、默认模型）并校验合法性；未配置时优雅引导前往设置页。
@@ -55,3 +54,5 @@
 - **2026-12-22（搜索范围默认收口为当前工作区 + 可选开启「全局搜索」，`CAP-13-02`）**：① `mica-core::LocalStore` 与 `mica-client` 新增 `search_origin_scoped` / `search_origin_scoped_async` 以及 `CloudConnector::search_workspace`（复用 `GET /api/workspaces/{workspace_id}/search`）；② `search_view.rs` 新增 `allow_global_scope` 与状态栏右侧「全局搜索」切换药丸（`search-scope-global-toggle`，默认关闭即仅搜当前工作区，E2EE 工作区自动隐藏不外泄查询），缓存键升级为 `(all_workspaces, query_lower)`，切换范围时跳过防抖即时刷新；③ 扩展 `regression_cloud_search_finds_unopened_and_cross_workspace_pages_and_opens_target` 与 `store::tests::search_origin_scoped_restricts_to_single_workspace_when_requested` 覆盖当前工作区默认过滤与一键切换全局搜索。
 - **2026-12-23（命令面板结果列表不可见，`CAP-13-06`）**：面板只有最大高度，列表却用 `flex_1()` 去分剩余空间，结果塌成一条缝；改为按内容撑开、放不下再滚动。方向键原先监听输入框的 `on_key_down`，而输入框不上报方向键，改用快捷键绑定。
 - **2026-12-23（搜索框方向键，`CAP-13-02`）**：网页版搜索框里 `↑` / `↓` 不移动选中结果，因为浏览器端的输入框不上报方向键；改用快捷键绑定。
+- **2026-12-23（删除全局 AI 弹窗，`CAP-13-04`）**：「生成新页面 / 改写当前页 / 新建工作区」弹窗在界面上没有任何入口，已删除，需要时再加。行内 AI、代码块 AI 和工作区 AI 问答不变。
+- **2026-12-23（手机上 AI 问答弹窗关不掉）**：标题和范围按钮把关闭按钮挤出弹窗；改为标题区可换行收缩（回归：`e2e/short_window_menus.mjs`）。

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::net;
 use crate::{
   APP_VERSION, WorkspaceEntry,
-  ai_dialog::{self, GlobalAiState, InlineAiState},
+  ai_dialog::{self, InlineAiState},
   app_chrome,
   app_menu::{self, AccountMenuState, AppMenuCallbacks},
   app_state::ModalSignals,
@@ -221,7 +221,6 @@ pub(crate) struct AppOverlaysProps {
   pub ws_settings_state: WorkspaceSettingsState,
   pub version_history_state: VersionHistoryState,
   pub share_state: ShareDialogState,
-  pub global_ai_state: GlobalAiState,
   pub inline_ai_state: InlineAiState,
   pub settings_props: Rc<SettingsViewProps>,
   pub updater: UpdaterBundle,
@@ -379,8 +378,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
       dark_mode,
     ))
     .child(share_dialog::share_dialog_modal(p.share_state, dark_mode))
-    // 8. Global & Inline AI Dialogs
-    .child(ai_dialog::global_ai_dialog(p.global_ai_state, dark_mode))
+    // 8. Inline AI Dialog
     .child(ai_dialog::inline_ai_dialog(p.inline_ai_state, dark_mode))
     // 9. Cross-Workspace Transfer Dialog (440px)
     .child(when(move || transfer_modal_open.get(), {

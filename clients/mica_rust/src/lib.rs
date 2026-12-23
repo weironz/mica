@@ -139,7 +139,7 @@ use crate::{
   app_menu::AppMenuCallbacks,
   app_modals::{
     AiDialogsCtx, ShareModalCtx, VersionHistoryCtx, WorldAccountCtx, WsSwitcherCtx,
-    build_ai_dialog_states, build_share_dialog_state, build_version_history_state,
+    build_inline_ai_state, build_share_dialog_state, build_version_history_state,
     build_world_and_account_states, build_ws_switcher_callbacks,
   },
   app_overlays::AppOverlaysProps,
@@ -802,13 +802,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
 
   let ai_sigs = AiSignals::new();
   let AiSignals {
-    global_open: global_ai_open,
-    global_prompt: global_ai_prompt,
-    global_target: global_ai_target,
-    global_output: global_ai_output,
-    global_streaming: global_ai_streaming,
-    global_done: global_ai_done,
-    global_error: global_ai_error,
     inline_open: inline_ai_open,
     inline_prompt: inline_ai_prompt,
     inline_context: inline_ai_context,
@@ -2594,7 +2587,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     version_modal_open,
     share_modal_open,
     transfer_modal_open,
-    global_ai_open,
     inline_ai_open,
     command_palette_open,
     workspace_ai_qa_open: workspace_ai_qa.open,
@@ -3289,18 +3281,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     target_folder: share_target_folder,
   });
 
-  let (global_ai_state, inline_ai_state) = build_ai_dialog_states(AiDialogsCtx {
+  let inline_ai_state = build_inline_ai_state(AiDialogsCtx {
     app_owner,
     cloud_connector: cloud_connector.clone(),
     bridge: bridge.clone(),
-    create_page_with_content: create_page_with_content.clone(),
-    global_ai_open,
-    global_ai_prompt,
-    global_ai_target,
-    global_ai_output,
-    global_ai_streaming,
-    global_ai_done,
-    global_ai_error,
     inline_ai_open,
     inline_ai_prompt,
     inline_ai_context,
@@ -3554,7 +3538,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       ws_settings_state,
       version_history_state,
       share_state,
-      global_ai_state,
       inline_ai_state,
       settings_props,
       updater: updater_bundle,

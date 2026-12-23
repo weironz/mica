@@ -21,7 +21,6 @@ pub(crate) struct AppShortcutsCtx {
   pub(crate) version_modal_open: Signal<bool>,
   pub(crate) share_modal_open: Signal<bool>,
   pub(crate) transfer_modal_open: Signal<bool>,
-  pub(crate) global_ai_open: Signal<bool>,
   pub(crate) inline_ai_open: Signal<bool>,
   pub(crate) command_palette_open: Signal<bool>,
   pub(crate) workspace_ai_qa_open: Signal<bool>,
@@ -53,7 +52,6 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
     version_modal_open,
     share_modal_open,
     transfer_modal_open,
-    global_ai_open,
     inline_ai_open,
     command_palette_open,
     workspace_ai_qa_open,
@@ -275,7 +273,6 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
         || version_modal_open.get()
         || share_modal_open.get()
         || transfer_modal_open.get()
-        || global_ai_open.get()
         || inline_ai_open.get()
         || command_palette_open.get()
         || workspace_ai_qa_open.get()
@@ -322,7 +319,6 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
           version_modal_open.set(false);
           share_modal_open.set(false);
           transfer_modal_open.set(false);
-          global_ai_open.set(false);
           inline_ai_open.set(false);
           command_palette_open.set(false);
           workspace_ai_qa_open.set(false);

@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{
   APP_VERSION, WorkspaceEntry,
-  ai_dialog::{self, AiTarget, GlobalAiState, InlineAiPhase, InlineAiState},
+  ai_dialog::{self, InlineAiPhase, InlineAiState},
   app_menu::AccountMenuState,
   cloud_sync::{self, CloudSessionHandles},
   editor_bridge::MicaDocumentBridge,
@@ -452,14 +452,6 @@ pub(crate) struct AiDialogsCtx {
   pub(crate) app_owner: Owner,
   pub(crate) cloud_connector: Rc<RefCell<CloudConnector>>,
   pub(crate) bridge: Rc<MicaDocumentBridge>,
-  pub(crate) create_page_with_content: Rc<dyn Fn(String, String)>,
-  pub(crate) global_ai_open: Signal<bool>,
-  pub(crate) global_ai_prompt: Signal<String>,
-  pub(crate) global_ai_target: Signal<AiTarget>,
-  pub(crate) global_ai_output: Signal<String>,
-  pub(crate) global_ai_streaming: Signal<bool>,
-  pub(crate) global_ai_done: Signal<bool>,
-  pub(crate) global_ai_error: Signal<Option<String>>,
   pub(crate) inline_ai_open: Signal<bool>,
   pub(crate) inline_ai_prompt: Signal<String>,
   pub(crate) inline_ai_context: Signal<String>,
@@ -469,19 +461,11 @@ pub(crate) struct AiDialogsCtx {
   pub(crate) inline_ai_error: Signal<Option<String>>,
 }
 
-pub(crate) fn build_ai_dialog_states(ctx: AiDialogsCtx) -> (GlobalAiState, InlineAiState) {
+pub(crate) fn build_inline_ai_state(ctx: AiDialogsCtx) -> InlineAiState {
   let AiDialogsCtx {
     app_owner,
     cloud_connector,
     bridge,
-    create_page_with_content,
-    global_ai_open,
-    global_ai_prompt,
-    global_ai_target,
-    global_ai_output,
-    global_ai_streaming,
-    global_ai_done,
-    global_ai_error,
     inline_ai_open,
     inline_ai_prompt,
     inline_ai_context,
@@ -491,70 +475,7 @@ pub(crate) fn build_ai_dialog_states(ctx: AiDialogsCtx) -> (GlobalAiState, Inlin
     inline_ai_error,
   } = ctx;
 
-  let global_state = GlobalAiState {
-    open: global_ai_open,
-    can_edit: signal(true),
-    has_workspace: signal(true),
-    has_current_page: signal(true),
-    edit_mode: signal(false),
-    prompt: global_ai_prompt,
-    target: global_ai_target,
-    output: global_ai_output,
-    edit_diffs: signal(Vec::new()),
-    streaming: global_ai_streaming,
-    done: global_ai_done,
-    applying: signal(false),
-    error: global_ai_error,
-    on_generate: {
-      let cc = cloud_connector.clone();
-      let ai_gen = signal(0u64);
-      Rc::new(move |prompt: String, _target: AiTarget| {
-        let epoch = ai_gen.get_untracked().wrapping_add(1);
-        ai_gen.set(epoch);
-        global_ai_streaming.set(true);
-        global_ai_error.set(None);
-        let conn = cc.borrow().clone();
-        app_owner.run(move || {
-          spawn(async move {
-            let res = conn
-              .stream_ai_prompt(
-                "你是 Mica 知识库写作助手，请直接输出干净的 Markdown。",
-                &prompt,
-              )
-              .await;
-            if ai_gen.get_untracked() != epoch {
-              return;
-            }
-            match res {
-              Ok(out) => {
-                global_ai_output.set(out);
-                global_ai_done.set(true);
-              }
-              Err(e) => global_ai_error.set(Some(e)),
-            }
-            global_ai_streaming.set(false);
-          });
-        });
-      })
-    },
-    on_apply: {
-      let br = bridge.clone();
-      Rc::new(move |md: String, target: AiTarget| {
-        match target {
-          AiTarget::NewPage | AiTarget::NewWorkspace => {
-            create_page_with_content("AI 生成页面".to_string(), md);
-          }
-          AiTarget::CurrentPage => {
-            br.append_markdown_preserving_crdt(&md);
-          }
-        }
-        global_ai_open.set(false);
-      })
-    },
-    on_close: Rc::new(move || global_ai_open.set(false)),
-  };
-
-  let inline_state = InlineAiState {
+  InlineAiState {
     open: inline_ai_open,
     prompt: inline_ai_prompt,
     context_text: inline_ai_context,
@@ -613,9 +534,7 @@ pub(crate) fn build_ai_dialog_states(ctx: AiDialogsCtx) -> (GlobalAiState, Inlin
       })
     },
     on_close: Rc::new(move || inline_ai_open.set(false)),
-  };
-
-  (global_state, inline_state)
+  }
 }
 
 pub(crate) struct WsSwitcherCtx {
