@@ -37,6 +37,17 @@ require_tagged_tree() {
     || fail "the working tree is dirty — artifacts must be built from the tagged commit as committed"
 }
 
+# Create an empty database next to the one DATABASE_URL names and print its URL.
+fresh_database() {
+  local name=$1 sql=(-q -c "DROP DATABASE IF EXISTS $1 WITH (FORCE)" -c "CREATE DATABASE $1")
+  if command -v psql >/dev/null 2>&1; then
+    psql "$DATABASE_URL" "${sql[@]}" >&2 || return 1
+  else
+    docker exec mica-postgres psql -U mica -d mica "${sql[@]}" >&2 || return 1
+  fi
+  echo "${DATABASE_URL%/*}/$name"
+}
+
 resolve_database_url() {
   if [ -n "${DATABASE_URL:-}" ]; then
     if command -v pg_isready >/dev/null 2>&1 && pg_isready -q -d "$DATABASE_URL"; then

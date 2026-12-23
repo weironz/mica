@@ -72,7 +72,7 @@ cargo_receipt 9 cargo test --locked -p mica-client --lib extension_packages::acc
 
 ### 普通段落逐键复测
 
-专项在同一 Chromium 进程打开两个独立会话，分别载入两版优化产物。每次都先确认同一长文已同步、两端段落原文一致、设备未安装样例，再停止转发网络数据。每种网络条件做四对，每对按 AB、BA 交替顺序各输入 40 个字符。每次切换后把被测标签页置于前台；逐键测量从 `keydown` 到第二次动画帧回调的时间，最后核对每版正文确实新增 160 个字符。下表汇总各版全部按键，分位数按与长文基准相同的下标取值。[专项脚本](../../benchmarks/web_plugin_typing.mjs) · [640 个逐键值、每批负载及浏览器调用计数](../reviews/assets/plugin-web-typing.json)
+专项在同一 Chromium 进程打开两个独立会话，分别载入两版优化产物。每次都先确认同一长文已同步、两端段落原文一致、设备未安装样例，再停止转发网络数据。每种网络条件做四对，每对按 AB、BA 交替顺序各输入 40 个字符。每次切换后把被测标签页置于前台；逐键测量从 `keydown` 到第二次动画帧回调的时间，最后核对每版正文确实新增 160 个字符。下表汇总各版全部按键，分位数按与长文基准相同的下标取值。专项脚本（`benchmarks/web_plugin_typing.mjs`，一次性对照用，已删除，见 Git 历史） · [640 个逐键值、每批负载及浏览器调用计数](../reviews/assets/plugin-web-typing.json)
 
 | 条件 | 指标 | 基线 | 候选 |
 | --- | --- | ---: | ---: |
@@ -106,7 +106,7 @@ cargo_receipt 9 cargo test --locked -p mica-client --lib extension_packages::acc
 
 ## Windows 正式安装包与长文帧耗时对照
 
-2026-12-04 在同一台 Windows x64 笔记本（Core i7-12700H、16 GB 内存、Windows 10.0.26300）上，使用相同 release profile 和 Inno Setup 6 打包工具，对照插件开发前的 `96e7cffa` 与候选 `03ee8f13`。两版都安装到独立目录后测量包体、冷启动、长文编辑滚动以及四类样例的真实生命周期。[冷启动脚本](../../benchmarks/windows_plugin_startup.ps1) · [长文帧耗时探针](../../clients/mica_rust/examples/plugin_frame_bench.rs) · [正式包 UI 冒烟脚本](../../scripts/smoke-windows-plugin-packages.ps1) · [原始数据与摘要](../reviews/assets/plugin-windows-benchmark.json)
+2026-12-04 在同一台 Windows x64 笔记本（Core i7-12700H、16 GB 内存、Windows 10.0.26300）上，使用相同 release profile 和 Inno Setup 6 打包工具，对照插件开发前的 `96e7cffa` 与候选 `03ee8f13`。两版都安装到独立目录后测量包体、冷启动、长文编辑滚动以及四类样例的真实生命周期。冷启动脚本（`benchmarks/windows_plugin_startup.ps1`，一次性对照用，已删除，见 Git 历史） · [长文帧耗时探针](../../clients/mica_rust/examples/plugin_frame_bench.rs) · 正式包 UI 冒烟脚本（`scripts/smoke-windows-plugin-packages.ps1`，一次性对照用，已删除，见 Git 历史） · [原始数据与摘要](../reviews/assets/plugin-windows-benchmark.json)
 
 | 指标 | 基线 `96e7cffa` | 候选 `03ee8f13` | 变化 |
 | --- | ---: | ---: | ---: |

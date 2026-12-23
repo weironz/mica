@@ -26,7 +26,7 @@ bash scripts/check-migration-tracking.sh
 bash scripts/test-migration-tracking.sh
 
 note "structure: per-unit size gate"
-bash scripts/check-file-size.sh
+bash scripts/check-structure-ci.sh
 note "CI, release and deploy script regressions (same list as ci.yml structure)"
 bash scripts/test-release-workflow.sh
 for t in ci-paths structure-gate rust-audit release-version release-canary \
@@ -60,6 +60,14 @@ if [ "$part" = all ] || [ "$part" = rust ]; then
   cargo_receipt 30 cargo test -p mica-client
   note "plugin protocol: native and Wasm fixture replay"
   node scripts/test-plugin-protocol.mjs
+  note "plugin catalog and public plugin examples"
+  node scripts/test-plugin-catalog.mjs
+  rm -rf target/plugin-examples
+  node scripts/test-plugin-examples.mjs target/plugin-examples
+  rm -rf target/plugin-examples
+  note "MCP server: page edits against a real API"
+  DATABASE_URL=$(fresh_database mica_mcp_ci) python3 scripts/test-mcp-edits.py \
+    --cli target/debug/mica-cli --api target/debug/mica-api-server
   note "rust: mica-core gated SQLite store"
   cargo_receipt 1 cargo test -p mica-core --features store
   note "rust: mica-md shipped examples"

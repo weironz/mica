@@ -116,7 +116,7 @@ jobs:
           bash scripts/check-migration-tracking.sh
           bash scripts/test-migration-tracking.sh
       - name: Check Rust file-size gate
-        run: bash scripts/check-file-size.sh
+        run: bash scripts/check-structure-ci.sh
       # Offline self-tests of the CI/release/deploy scripts (stubbed curl, gh,
       # docker and fixture repos) and the nginx body-size rule. They dropped out
       # of every gate in the Flutter retirement; test-verify-prod.sh then
@@ -183,6 +183,18 @@ jobs:
           cargo_receipt 30 cargo test -p mica-client --locked
       - name: Replay plugin protocol fixtures on native and Wasm
         run: node scripts/test-plugin-protocol.mjs
+      - name: Check the plugin catalog and build the public plugin examples
+        run: |
+          node scripts/test-plugin-catalog.mjs
+          rm -rf target/plugin-examples
+          node scripts/test-plugin-examples.mjs target/plugin-examples
+          rm -rf target/plugin-examples
+      - name: Edit pages through the MCP server
+        run: |
+          source scripts/lib-local.sh
+          cargo build --locked -p mica-api-server -p mica-cli
+          DATABASE_URL=$(fresh_database mica_mcp_ci) python3 scripts/test-mcp-edits.py \
+            --cli target/debug/mica-cli --api target/debug/mica-api-server
       - name: Test mica-core gated SQLite store
         run: |
           source scripts/lib-local.sh && source scripts/lib-receipt.sh
@@ -511,7 +523,10 @@ jobs:
           else
             (cd e2e && npx playwright install-deps chromium)
           fi
+          node e2e/cdp_eval_test.mjs
           node e2e/web_e2e.mjs --base http://127.0.0.1 --email e2e@mica.test --password E2ePassword123! --register
+          node e2e/upload_length_e2e.mjs --api http://127.0.0.1 --site http://127.0.0.1 \
+            --email e2e@mica.test --password E2ePassword123!
           export MICA_E2E_BASE=http://127.0.0.1
           export MICA_E2E_EMAIL=e2e@mica.test
           export MICA_E2E_PASSWORD=E2ePassword123!

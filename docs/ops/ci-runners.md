@@ -26,7 +26,7 @@ Flutter 静态分析与全部单元/widget 测试、FFI 源码指纹验证、Web
 指向已有 Chrome/Chromium。指定路径无效会失败，不会静默换浏览器；所有浏览器都无法启动同样失败。
 Linux 需安装 Chromium 的系统依赖（托管 runner 由 Playwright `--with-deps` 安装）。
 
-以下仍为独立验收：真实 API/RustFS 的 `web_e2e.mjs` 与 `upload_length_e2e.mjs`、
+以下需要真实服务栈，本地 CI 不跑、由 `ci.yml` 的 `container` 任务运行：真实 API/RustFS 的 `web_e2e.mjs` 与 `upload_length_e2e.mjs`、
 容器栈启动、MCP inspector、Windows FFI 集成（`just test-integration`）。脚本结束时也会列出边界。
 
 ## 生产网络与凭据
