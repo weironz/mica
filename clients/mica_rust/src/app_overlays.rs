@@ -220,6 +220,7 @@ pub(crate) struct AppOverlaysProps {
   pub world_state: WorldSwitcherState,
   pub ws_settings_state: WorkspaceSettingsState,
   pub version_history_state: VersionHistoryState,
+  pub is_narrow: Memo<bool>,
   pub share_state: ShareDialogState,
   pub inline_ai_state: InlineAiState,
   pub settings_props: Rc<SettingsViewProps>,
@@ -376,6 +377,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
     .child(version_history::version_history_dialog(
       p.version_history_state,
       dark_mode,
+      p.is_narrow,
     ))
     .child(share_dialog::share_dialog_modal(p.share_state, dark_mode))
     // 8. Inline AI Dialog

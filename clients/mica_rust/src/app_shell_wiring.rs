@@ -196,6 +196,7 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
   let nav_fwd_aux = on_nav_forward.clone();
   let e2ee_state_for_rot_banner = e2ee_state.clone();
   let e2ee_state_for_gate = e2ee_state.clone();
+  let e2ee_state_for_toggle = e2ee_state_for_gate.clone();
 
   view()
     .flex_1()
@@ -371,14 +372,6 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
                 .overflow_hidden()
                 .child(extension_views::body(dark_mode))
                 .child(when(
-                  move || {
-                    !allow_local
-                      && (is_narrow.get() || !sidebar_open.get())
-                      && (active_mode.get() != MODE_DOC || active_doc.get().is_none())
-                  },
-                  move || app_chrome::render_web_sidebar_toggle(sidebar_open, dark_mode),
-                ))
-                .child(when(
                   {
                     let e2 = e2ee_state_for_gate.clone();
                     move || e2.is_workspace_locked(&active_origin.get(), active_workspace_id.get())
@@ -400,6 +393,18 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
                       )
                     }
                   },
+                ))
+                // Over the locked page, which hides the page header and its button.
+                .child(when(
+                  move || {
+                    !allow_local
+                      && (is_narrow.get() || !sidebar_open.get())
+                      && (active_mode.get() != MODE_DOC
+                        || active_doc.get().is_none()
+                        || e2ee_state_for_toggle
+                          .is_workspace_locked(&active_origin.get(), active_workspace_id.get()))
+                  },
+                  move || app_chrome::render_web_sidebar_toggle(sidebar_open, dark_mode),
                 ))
                 .child(when(
                   move || active_mode.get() == MODE_DOC && active_doc.get().is_some(),

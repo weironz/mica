@@ -24,7 +24,8 @@ async function fillNshInput(page, testId, value) {
  *      server persistence (`POST /api/workspaces/e2ee`, zero plaintext workspace
  *      name on server, zero key/recovery-code leakage to `localStorage`).
  *      Then the page body syncs as ciphertext over the document WebSocket, and
- *      an image pasted into the split pane is declared to the server.
+ *      an image pasted into the split pane is declared to the server, and can
+ *      still be opened after it was cut and pasted.
  *   3. Workspace Settings shows E2EE panel (members/sharing disabled) & manual lock.
  *   4. Full browser reload clears memory-only WMK -> shows `e2ee-locked-pane`;
  *      wrong recovery code rejected; valid recovery code unlocks via
@@ -218,20 +219,42 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
       const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
     });
-    const [imagePush] = await Promise.all([
-      page.waitForResponse(
-        (r) =>
-          new URL(r.url()).pathname.endsWith(`/${createdDocJson.view.object_id}/e2ee/updates`) &&
-          r.request().postDataJSON().added_file_ids?.length === 1,
-      ),
-      page.keyboard.press('Control+V'),
-    ]);
-    assert(imagePush.ok(), `split pane image: HTTP ${imagePush.status()}`);
+    const pushWithFiles = async (count, key) => {
+      const [push] = await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            new URL(r.url()).pathname.endsWith(`/${createdDocJson.view.object_id}/e2ee/updates`) &&
+            r.request().postDataJSON().added_file_ids?.length === count,
+        ),
+        page.keyboard.press(key),
+      ]);
+      assert(push.ok(), `split pane ${key}: HTTP ${push.status()}`);
+    };
+    await pushWithFiles(1, 'Control+V');
+
+    // 2f. Cut and pasted, the image keeps the key that opens it (checked after the
+    //     unlock below, when only the page can supply it). The clipboard never gets it.
+    const pastedImage = page.getByTestId('split-ed-root').getByTestId('image-card');
+    await expect(pastedImage).toBeVisible();
+    await page.getByTestId('split-ed-root').getByText(splitText).click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Control+A');
+    await pushWithFiles(0, 'Control+X');
+    await expect(pastedImage).toHaveCount(0);
+    const clipboard = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      return Promise.all(item.types.map(async (type) => (await item.getType(type)).text()));
+    });
+    assert(!clipboard.join().includes('dek_b64'), 'file key on the clipboard');
+    await pushWithFiles(1, 'Control+V');
+    await expect(pastedImage).toBeVisible();
 
     // 3. Workspace Settings shows E2EE panel (members disabled) & locks immediately.
     await page.getByTestId('open-ws-settings-btn').click();
     await expect(page.getByTestId('e2ee-workspace-settings-section')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByTestId('e2ee-members-disabled-notice')).toBeVisible();
+    await expect(page.getByTestId('e2ee-members-disabled-notice')).toContainText(
+      '暂不支持邀请成员',
+    );
     await expect(page.getByTestId('e2ee-settings-keychain-toggle')).toHaveCount(0);
     await page.getByTestId('e2ee-settings-lock-btn').click();
     await expect(page.getByTestId('e2ee-locked-pane')).toBeVisible({ timeout: 10000 });
@@ -249,6 +272,19 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     }
     await expect(page.getByTestId('e2ee-locked-pane')).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('e2ee-remember-keychain-toggle')).toHaveCount(0);
+
+    // On a phone the page fits, and other workspaces can still be reached.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(async () => {
+        const box = await page.getByTestId('e2ee-unlock-recovery-input').boundingBox();
+        return box.x >= 16 && box.x + box.width <= 374;
+      })
+      .toBe(true);
+    // The covered page header has the same button underneath.
+    await page.getByTestId('toggle-sidebar-btn').last().click();
+    await expect(page.getByTestId('workspace-switcher-btn')).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 820 });
 
     // Wrong recovery code must be rejected and stay locked.
     await fillNshInput(page, 'e2ee-unlock-recovery-input', 'AAAA-BBBB-CCCC-DDDD');
@@ -268,6 +304,14 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     await page.getByText(secretPageTitle).first().click();
     await expect(page.getByText(secretBody).first()).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(splitText).first()).toBeVisible();
+    await expect
+      .poll(() =>
+        page
+          .getByTestId('image-card')
+          .locator('img')
+          .evaluateAll((all) => all.map((img) => img.naturalWidth)),
+      )
+      .toEqual([8]);
 
     // 4b. Zero-knowledge guard: Workspace AI Q&A is strictly blocked on e2ee_v1 workspaces.
     await page.keyboard.press('Control+Shift+k');

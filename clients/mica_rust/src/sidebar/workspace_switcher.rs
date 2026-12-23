@@ -822,6 +822,7 @@ pub fn rename_dialog_modal(
           view()
             .test_id("rename-dialog-modal")
             .w(px(400.0))
+            .max_w(relative(0.92))
             .p(px(20.0))
             .gap(px(14.0))
             .rounded(px(10.0))

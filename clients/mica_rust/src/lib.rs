@@ -3537,6 +3537,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       world_state,
       ws_settings_state,
       version_history_state,
+      is_narrow,
       share_state,
       inline_ai_state,
       settings_props,

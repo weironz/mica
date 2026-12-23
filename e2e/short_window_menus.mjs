@@ -6,6 +6,7 @@ import { expect } from '@playwright/test';
  *   1. The palette lists its results, and the arrow keys keep the chosen one in view.
  *   2. A workspace's `⋯` menu opens beside its row.
  *   3. The last row of a card's menu is inside the window and works.
+ *   4. On a phone, dialogs and their buttons fit the width.
  */
 export async function verifyShortWindowMenus(browser, opts, headers, signInOnPage) {
   const call = async (path, method, body) => {
@@ -67,6 +68,33 @@ export async function verifyShortWindowMenus(browser, opts, headers, signInOnPag
     assert(await inside(at('overview-item-menu')), 'card menu is inside the window');
     await at('ov-ctx-delete').click();
     await expect(cards).toHaveCount(7);
+
+    const width = 390;
+    await page.setViewportSize({ width, height: 844 });
+    const fits = async (id) => {
+      await expect(at(id)).toBeVisible();
+      const b = await at(id).boundingBox();
+      assert(b.x >= 0 && b.x + b.width <= width, `${id} leaves a phone's screen`);
+      return b;
+    };
+    await page.keyboard.press('Control+Shift+k');
+    await page.keyboard.type('问答');
+    await at('cmd-palette-item-cmd-ai-qa').click();
+    const send = await fits('ai-qa-submit-btn');
+    const close = await fits('ai-qa-close-btn');
+    assert(close.x + close.width <= send.x + send.width + 8, 'the close button is inside the dialog');
+    await at('ai-qa-close-btn').click();
+    await at('toggle-sidebar-btn').click();
+    await at('sidebar-row-0').click({ button: 'right' });
+    await at('ctx-rename').click();
+    await fits('rename-dialog-modal');
+    await page.keyboard.press('Escape');
+    if (await at('rename-dialog-modal').isVisible()) await page.getByText('取消', { exact: true }).click();
+    if (!(await at('ed-more').isVisible())) await at('sidebar-row-0').click();
+    await at('ed-more').click();
+    await at('page-menu-version-history').click();
+    const [list2, preview] = [await fits('version-timeline-pane'), await fits('version-preview-pane')];
+    assert(list2.width > 300 && preview.width > 300, 'the version list leaves room for the preview');
   } finally {
     await ctx.close();
     await fetch(`${opts.base}/api/workspaces/${ws.id}`, { method: 'DELETE', headers });

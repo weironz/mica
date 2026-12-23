@@ -529,7 +529,7 @@ fn render_create_step_zero(
         )
         .child(
           text(
-            "所有文档、标题与图片均在您的设备本地加密后上传，服务器无法解密或查看内容。一期支持单人多端使用，不支持成员协作、公开分享与云端 AI；请务必保存恢复码，丢失后无法找回。",
+            "所有文档、标题与图片均在您的设备本地加密后上传，服务器无法解密或查看内容。目前只支持自己在多台设备上使用，不支持邀请成员、公开分享与云端 AI；请务必保存恢复码，丢失后无法找回。",
           )
           .text_size(px(12.0))
           .text_color(p.text_muted),
@@ -912,6 +912,8 @@ pub fn e2ee_locked_gate_pane(
           .items_center()
           .justify_center()
           .p(px(16.0))
+          // Room for the button that opens the sidebar.
+          .pt(px(48.0))
           .child(dynamic(move || {
       let p = palette(dark_mode.get());
       let meta = state.workspace_meta(workspace_id);
@@ -919,7 +921,8 @@ pub fn e2ee_locked_gate_pane(
       let allow_web = meta.as_ref().map(|m| m.allow_web_unlock).unwrap_or(true);
 
       if is_web && !allow_web {
-        return view()
+        return view().w_full().items_center().child(
+          view()
           .test_id("e2ee-web-unlock-blocked")
           .w(px(420.0))
           .max_w(relative(0.92))
@@ -939,7 +942,8 @@ pub fn e2ee_locked_gate_pane(
             text("该端到端加密工作区在设置中关闭了「允许在浏览器中解锁」。请使用已签名的 Mica 桌面端或移动端客户端访问此工作区。")
               .text_size(px(13.0))
               .text_color(p.text_muted),
-          );
+          ),
+        );
       }
 
       let tab = state.unlock_tab.get();
@@ -1214,6 +1218,7 @@ pub fn e2ee_locked_gate_pane(
       }
 
       view()
+        .w_full()
         .items_center()
         .gap(px(14.0))
         .child(card)
@@ -1315,7 +1320,7 @@ pub fn e2ee_workspace_settings_section(
               .text_color(p.text_primary),
           )
           .child(
-            text("文档、标题与图片均在本地加密（MCEF / MCE1），支持按成员分发混合后量子密钥包裹与移除成员密钥轮换；公开分享与云端 AI 已停用，搜索与导出仅在本地解密后运行。")
+            text("文档、标题与图片均在本地加密（MCEF / MCE1），暂不支持邀请成员，需要多人协作请用普通工作区；公开分享与云端 AI 已停用，搜索与导出仅在本地解密后运行。")
               .test_id("e2ee-members-disabled-notice")
               .text_size(px(12.0))
               .text_color(p.text_muted),
@@ -1645,7 +1650,7 @@ pub fn e2ee_workspace_settings_section(
           .items_center()
           .justify_between()
           .child(
-            text(format!("👥 多人加密协作 · Epoch v{cur_epoch}"))
+            text(format!("👥 成员与密钥 · Epoch v{cur_epoch}"))
               .text_size(px(12.5))
               .font_weight(FontWeight::SEMIBOLD)
               .text_color(p.text_primary),
@@ -1676,7 +1681,7 @@ pub fn e2ee_workspace_settings_section(
 
     if members_list.is_empty() {
       member_card = member_card.child(
-        text("点击「刷新成员」同步协作者的身份公钥与每成员密钥包裹状态。")
+        text("目前只能自己使用，可在多台设备上解锁。")
           .text_size(px(11.5))
           .text_color(p.text_muted),
       );

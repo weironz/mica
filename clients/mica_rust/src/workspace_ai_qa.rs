@@ -709,6 +709,8 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                 .gap_2()
                 .child(
                   view()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .flex_row()
                     .flex_wrap()
                     .items_center()
@@ -795,6 +797,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                 )
                 .child(
                   view()
+                    .flex_shrink_0()
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))

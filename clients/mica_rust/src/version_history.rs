@@ -409,6 +409,7 @@ fn bookmark_add_icon(color: &str) -> Svg {
 pub fn version_history_dialog(
   state: VersionHistoryState,
   dark_mode: Signal<bool>,
+  is_narrow: Memo<bool>,
 ) -> impl IntoElement {
   let creating_checkpoint = signal(false);
   let checkpoint_draft = signal(String::new());
@@ -419,8 +420,7 @@ pub fn version_history_dialog(
     move || open_sig.get(),
     move || {
       let st_bg = state.clone();
-      let st_left = state.clone();
-      let st_right = state.clone();
+      let state = state.clone();
 
       view()
         .test_id("version-history-backdrop")
@@ -449,34 +449,46 @@ pub fn version_history_dialog(
             .h(px(640.0))
             .max_w(relative(0.94))
             .max_h(relative(0.92))
-            .flex_row()
             .rounded(px(12.0))
             .border_1()
             .border_color(move || palette(dark_mode.get()).border_normal)
             .bg(move || palette(dark_mode.get()).surface_overlay)
             .overflow_hidden()
             .z_index(56)
-            .child(preview_pane(st_left, dark_mode))
-            .child(
-              view()
-                .w(px(1.0))
-                .h_full()
+            .child(dynamic(move || {
+              let line = view()
                 .flex_shrink_0()
-                .bg(move || palette(dark_mode.get()).border_normal),
-            )
-            .child(timeline_pane(
-              st_right,
-              dark_mode,
-              creating_checkpoint,
-              checkpoint_draft,
-              confirm_restore_id,
-            )),
+                .bg(move || palette(dark_mode.get()).border_normal);
+              let preview = preview_pane(state.clone(), dark_mode);
+              let timeline = timeline_pane(
+                state.clone(),
+                dark_mode,
+                creating_checkpoint,
+                checkpoint_draft,
+                confirm_restore_id,
+              );
+              // Side by side the list leaves a phone no room for the preview.
+              if is_narrow.get() {
+                view()
+                  .size_full()
+                  .child(view().w_full().h(relative(0.5)).child(timeline.w_full()))
+                  .child(line.w_full().h(px(1.0)))
+                  .child(view().w_full().flex_1().min_h(px(0.0)).child(preview))
+              } else {
+                view()
+                  .size_full()
+                  .flex_row()
+                  .child(preview)
+                  .child(line.w(px(1.0)).h_full())
+                  .child(timeline.w(px(300.0)))
+              }
+            })),
         )
     },
   )
 }
 
-fn preview_pane(state: VersionHistoryState, dark_mode: Signal<bool>) -> impl IntoElement {
+fn preview_pane(state: VersionHistoryState, dark_mode: Signal<bool>) -> View {
   view()
     .test_id("version-preview-pane")
     .flex_1()
@@ -756,7 +768,7 @@ fn timeline_pane(
   creating_checkpoint: Signal<bool>,
   checkpoint_draft: Signal<String>,
   confirm_restore_id: Signal<Option<String>>,
-) -> impl IntoElement {
+) -> View {
   let st_close = state.clone();
   let st_create = state.clone();
   let st_list = state.clone();
@@ -764,7 +776,6 @@ fn timeline_pane(
 
   view()
     .test_id("version-timeline-pane")
-    .w(px(300.0))
     .h_full()
     .flex_shrink_0()
     .bg(move || palette(dark_mode.get()).surface_overlay)
