@@ -22,7 +22,7 @@ use crate::utf16::{
 impl EditorSession {
   // ── Indent / Outdent / Code line shifting ────────────────────────────────
 
-  pub(crate) fn cmd_indent(&mut self, delta: i32, ctx: &mut DispatchCtx) {
+  pub(crate) fn cmd_indent(&mut self, delta: i32, keep_whole_code: bool, ctx: &mut DispatchCtx) {
     if delta == 0 || self.blocks.is_empty() {
       return;
     }
@@ -31,17 +31,25 @@ impl EditorSession {
     };
 
     // Single-block selection inside a code block: Tab/Shift+Tab shifts code lines
-    // (gh#169), except a collapsed Tab at offset 0 of a free-standing code block
-    // that can attach to the preceding list item.
+    // (gh#169), except when the block itself can move and either all of its code
+    // is selected (gh#214) or a collapsed Tab sits at offset 0.
     if !sel.is_multi_node() {
       let idx = sel.focus_node();
       if idx < self.blocks.len() && self.blocks[idx].is_code() {
         let shift = delta < 0;
-        let can_attach = sel.is_collapsed()
-          && !shift
-          && sel.focus_pos().offset == 0
-          && self.can_attach_to_item(idx);
-        if !can_attach {
+        let whole = !sel.is_collapsed()
+          && sel.start_pos().offset == 0
+          && sel.end_pos().offset >= utf16_len(&self.blocks[idx].text);
+        let can_move = if shift {
+          self.blocks[idx].li_level().is_some()
+        } else {
+          self.can_attach_to_item(idx)
+        };
+        let at_start = sel.is_collapsed() && !shift && sel.focus_pos().offset == 0;
+        if !(can_move && (whole || at_start)) {
+          if whole && keep_whole_code {
+            return;
+          }
           if sel.is_collapsed() && !shift {
             self.splice_range(&sel, "  ", &[], true, true, ctx);
             return;

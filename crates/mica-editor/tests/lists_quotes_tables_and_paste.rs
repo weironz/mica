@@ -1027,3 +1027,57 @@ fn code_block_enter_and_paste_do_not_leave_unwanted_leading_whitespace() {
     Some(&DocSelection::caret(0, s3.blocks()[0].utf16_len()))
   );
 }
+
+/// gh#214: with all of its code selected, a code block moves as a whole. Taking
+/// two spaces off every line first destroyed the code's own indentation.
+#[test]
+fn indenting_a_fully_selected_code_block_moves_the_block_and_keeps_its_code() {
+  let code = "auto bond0\niface bond0\n    mtu 9000";
+  let len = code.len() as u32;
+  let session = |li: Option<u32>, start: u32, end: u32| {
+    let data = li.map_or(json!({}), |li| json!({ "li": li }));
+    let mut s = EditorSession::from_blocks(
+      "root",
+      vec![
+        EditorBlock::new("item", "bulleted_list", "Item"),
+        EditorBlock::new("code", "code_block", code).with_data(data),
+      ],
+    );
+    s.dispatch(EditorCommand::SetSelection {
+      selection: Some(DocSelection::from_positions(
+        DocPosition::new(1, start),
+        DocPosition::new(1, end),
+      )),
+    });
+    s
+  };
+  let state = |s: &EditorSession| (s.blocks()[1].li_level(), s.blocks()[1].text.clone());
+  let key = |delta| EditorCommand::Indent { delta };
+  let button = |delta| EditorCommand::IndentBlocks { delta };
+
+  for command in [key, button] {
+    let mut s = session(Some(0), 0, len);
+    s.dispatch(command(-1));
+    assert_eq!(state(&s), (None, code.into()));
+    s.dispatch(command(1));
+    assert_eq!(state(&s), (Some(0), code.into()));
+    s.dispatch(EditorCommand::Undo);
+    assert_eq!(state(&s), (None, code.into()));
+  }
+
+  // The block cannot move further: a button leaves it alone, a key shifts lines.
+  let mut s = session(None, 0, len);
+  s.dispatch(button(-1));
+  assert_eq!(state(&s), (None, code.into()));
+  s.dispatch(key(-1));
+  assert_eq!(state(&s).1, "auto bond0\niface bond0\n  mtu 9000");
+
+  // Some of the lines selected: those lines shift, whichever way it is asked.
+  let mtu = code.find("    mtu").unwrap() as u32;
+  for command in [key, button] {
+    let mut s = session(Some(0), mtu, len);
+    s.dispatch(command(-1));
+    let text = "auto bond0\niface bond0\n  mtu 9000".to_string();
+    assert_eq!(state(&s), (Some(0), text));
+  }
+}

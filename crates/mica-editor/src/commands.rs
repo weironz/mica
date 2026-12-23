@@ -160,8 +160,12 @@ pub enum EditorCommand {
     text: Option<String>,
   },
   /// Indent (`delta > 0`) or outdent (`delta < 0`) selected list items, attach/
-  /// detach container children (`data.li`), or shift code-block lines.
+  /// detach container children (`data.li`), or shift code-block lines. A fully
+  /// selected code block is moved as a whole where it can be.
   Indent { delta: i32 },
+  /// [`Self::Indent`] from a toolbar button: never touches the text of a fully
+  /// selected code block, even when the block itself cannot move further.
+  IndentBlocks { delta: i32 },
   /// Transform the focused block's kind (and optional data).
   TransformBlock {
     kind: String,

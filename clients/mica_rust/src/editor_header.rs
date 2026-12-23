@@ -394,7 +394,7 @@ pub(crate) fn editor_header_view(
           dark_mode,
           signal(false),
           move || {
-            b_outdent.dispatch(EditorCommand::Indent { delta: -1 });
+            b_outdent.dispatch(EditorCommand::IndentBlocks { delta: -1 });
             b_outdent.request_focus();
           },
           mica_icons::indent_decrease,
@@ -405,7 +405,7 @@ pub(crate) fn editor_header_view(
           dark_mode,
           signal(false),
           move || {
-            b_indent.dispatch(EditorCommand::Indent { delta: 1 });
+            b_indent.dispatch(EditorCommand::IndentBlocks { delta: 1 });
             b_indent.request_focus();
           },
           mica_icons::indent_increase,

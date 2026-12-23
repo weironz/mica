@@ -14,7 +14,7 @@
 
 ### 块类型与行内格式
 - **`CAP-04-01` 全量文本块类型**：支持正文段落、`H1`–`H6`、无序列表（按缩进层级切换 `•`/`◦`/`▪`）、有序列表（按同级连续计算可见序号）、待办清单（可点击勾选框切换 `checked`）、引用块、5 种 GFM Callout（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`，各自独立主题色与图标）、水平分割线（单击整块选中并渲染圆角高亮框与主题色线条、页面不跳动，选中后可直接 `Backspace`/`Delete` 删除）。
-- **`CAP-04-02` 列表缩进与容器附着**：支持 `Tab` 缩进、`Shift+Tab` 反缩进（最多 8 级；支持选中包含列表首项在内的多行一并缩进，首项不再被锁死在 0 级，且 Markdown 导出自动对孤立前置缩进列表做基准归一化避免误导出为 4 空格代码块），并在顶栏格式条（`ed-outdent` / `ed-indent`）与浮动选区菜单（`bubble-outdent` / `bubble-indent`）同步提供减少/增加缩进快捷按钮；支持把代码块/表格/引用等容器块通过 `data.li` 附着在列表项下并保持 Markdown 往返一致。
+- **`CAP-04-02` 列表缩进与容器附着**：支持 `Tab` 缩进、`Shift+Tab` 反缩进（最多 8 级；支持选中包含列表首项在内的多行一并缩进，首项不再被锁死在 0 级，且 Markdown 导出自动对孤立前置缩进列表做基准归一化避免误导出为 4 空格代码块），并在顶栏格式条（`ed-outdent` / `ed-indent`）与浮动选区菜单（`bubble-outdent` / `bubble-indent`）同步提供减少/增加缩进快捷按钮；支持把代码块/表格/引用等容器块通过 `data.li` 附着在列表项下并保持 Markdown 往返一致。全选代码块时，按钮与 `Tab` / `Shift+Tab` 都移动整个代码块，不改代码自身的缩进；代码块已不能再移时，按钮不做任何事，快捷键仍调整代码行；只选中部分行时调整代码行。
 - **`CAP-04-03` 全量行内 Marks**：支持加粗（`Mod+B`）、斜体（`Mod+I`）、删除线（`Mod+Shift+S`）、高亮（`Mod+Shift+H` / `==高亮==` ↔ `<mark>`，浅/深色主题自适应底色；刻意不引入任意 10×2 字体/背景色调色盘，详见 [行内高亮与颜色策略](../features/inline-highlight-and-color-policy.md)）、行内代码（`Mod+E`，暖灰底色而非刺眼红色）、下划线、超链接（`Mod+K`，编辑/移除浮窗，支持悬停/点击打开）、行内数学公式。
 
 ### 斜杠命令菜单（`/`）
@@ -38,6 +38,7 @@
 - **反例 2（浮动菜单固定在顶部）**：将气泡菜单绝对定位写死 `.top(8px)` 居中，导致用户滚动到页面中部/底部选中文字时，菜单远远飘在屏幕最顶端，极难操作。
 - **反例 3（列表嵌套代码块视觉贴左且粘贴被拍平）**：L3 视图层未消费 `data.li` 缩进偏移（应为 `26 + 24 * li` px 对齐列表正文列），且 AI 对话/富文本 HTML 中包裹在 `<div class="code-block">` 内的 `<pre>` 被 `direct_inline` 拍平成列表首行纯文本；同时在列表续行直接输入 `` ``` `` 或 `/code` 未自动继承/附着 `data.li`。
 - **反例 4（正文/表格链接点击仅进入打字模式无法打开）**：`block_views.rs` 与 `table_view.rs` 仅将 `link` mark 渲染为蓝字下划线，未挂载像素级链接命中与点击跳转；必须做到：单击链接文字区域直接打开外链（`open_url`）或跳转 `mica://page/<uuid>` 内部页并支持悬停手形光标，同时点击链接右侧空白区、`Alt+单击`、双击/三击及拖选划词仍保持正常编辑与选区体验不误触跳转。
+- **反例 5（全选代码块后减少缩进先删掉代码的空格）**：选区只要落在一个代码块内就一律按「移动代码行」处理，直到没有空格可删才轮到代码块本身，代码的缩进因此丢失。
 
 ---
 
@@ -46,7 +47,7 @@
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
 | `CAP-04-01` 全量文本块与 5 种 Callout | P0 | 全端 | ✅ | `block_views::tests::callout_kind_and_svg_viewbox_parsing` + `app_flows` |
-| `CAP-04-02` 列表缩进与容器附着 | P0 | 全端 | ✅ | `mica-editor::list_indent_outdent_and_todo_toggle` + `mica-editor::list_nested_code_blocks_via_fence_slash_indent_and_html_paste` + `mica-md::list_nested_wrapped_code_blocks_roundtrip_with_li` + `block_views::tests::list_continuation_inset_matches_list_text_column` + `app_flows::regression_list_tab_code_paste_and_backspace` |
+| `CAP-04-02` 列表缩进与容器附着 | P0 | 全端 | ✅ | `mica-editor::list_indent_outdent_and_todo_toggle` + `mica-editor::list_nested_code_blocks_via_fence_slash_indent_and_html_paste` + `mica-md::list_nested_wrapped_code_blocks_roundtrip_with_li` + `block_views::tests::list_continuation_inset_matches_list_text_column` + `app_flows::regression_list_tab_code_paste_and_backspace` + `mica-editor::indenting_a_fully_selected_code_block_moves_the_block_and_keeps_its_code` + `app_flows::regression_indent_buttons_move_a_fully_selected_code_block` |
 | `CAP-04-03` 行内 marks 与链接编辑 | P0 | 全端 | ✅ | `mica-editor::mark_apply_toggle_remove_and_normalize_merge_adjacent` + `mica-markdown::highlight` + `mica-editor::highlight_toggle_paste_and_markdown_roundtrip_work_end_to_end` |
 | `CAP-04-04` 22 项斜杠菜单与过滤 | P0 | 全端 | ✅ | `editor_slash::tests` + `editor_positioning::schedule_slash_anchor_update`（`measure()` 实时锚定光标下方/上方） |
 | `CAP-04-05` 贴近选区的浮动气泡菜单 | P0 | 桌面/Web | ✅ | `editor_view.rs::schedule_bubble_anchor_update` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` |
@@ -67,3 +68,4 @@
 - **2026-11-28（分割线整块选中与防跳动修复）**：`block_views.rs::render_divider_block_view` 对齐旧版 `DividerRenderer.selectsWholeBlockOnClick`，由 `focus_block`（触发 `ScrollMode::Jump` 跳页）改为 `set_selection(DocSelection::block_atom(idx))` + `request_focus()`，并补齐整块圆角选区底色与主题色边框高亮及回归测试（`CAP-04-01`）。
 - **2026-11-27（多行列表含首项 Tab 缩进修复）**：解除 `cmd_indent` 对列表首项 `max_indent = 0` 的锁死，选中包含第一行在内的多行列表按 `Tab` 时全部行同步缩进；`md-core` 导出层对孤立前置缩进列表按运行期最小层级归一化，保证 Markdown 导出永不退化为缩进代码块（`CAP-04-02`）。
 - **2026-12-20（工具栏与浮动气泡「代码块」原地转换与特殊块隔离修复）**：将顶栏 `ed-code-block` 与浮动选区 `bubble-code-block` 由无条件在下方插入空代码块改为复用 `toggle_block_type(..., "code_block", None)` 原地转换——选中单行或多行可转换文本块（正文、标题、无序/有序列表、待办、引用）时按连续段落合并为代码块，再次点击单代码块时按行拆回正文段落；同时在 L2 `mica-editor` 建立 `is_convertible_text_block` 白名单，禁止跨类型覆盖表格、图片、分割线、公式块及 Mermaid/白板/数据库组件，并在点击/框选表格单元格时将选区锚定至表格块避免误改外部正文（`CAP-04-01`/`05`/`06`）。
+- **2026-12-23（#214 全选代码块后缩进整个代码块，`CAP-04-02`）**：`cmd_indent` 在代码块被全选且能移动时改 `data.li`；顶栏与浮动菜单按钮改发 `IndentBlocks`，任何时候都不改被全选的代码。

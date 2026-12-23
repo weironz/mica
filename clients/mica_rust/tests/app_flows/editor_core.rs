@@ -1069,6 +1069,53 @@ fn regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons() {
   );
 }
 
+/// gh#214: the indent buttons took spaces out of a fully selected code block
+/// instead of moving the block.
+#[test]
+fn regression_indent_buttons_move_a_fully_selected_code_block() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:new-page-btn").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "- 网卡\n\n  ```text\n  iface bond0\n      mtu 9000\n  ```".into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:code-block-editor").unwrap();
+  let code_x = |app: &Headless| {
+    let nodes = app.screen().layout_nodes();
+    let code = nodes
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some("code-block-editor"));
+    code.unwrap().bounds.origin.x.0
+  };
+  let code_intact = |app: &Headless| {
+    let texts = app.screen().texts();
+    texts.iter().any(|t| t.contains("bond0\n    mtu 9000"))
+  };
+  let attached = code_x(&app);
+  app.press("id:code-block-editor").unwrap();
+  app.press_key("mod+a").unwrap();
+
+  // Pressing once more than the block can move must not reach the code either.
+  for _ in 0..2 {
+    app.press("id:ed-outdent").unwrap();
+    app.settle();
+    let detached = code_x(&app);
+    assert!(detached < attached - 12.0, "{attached} -> {detached}");
+    assert!(code_intact(&app));
+  }
+  app.wait_for("id:bubble-indent").unwrap();
+  app.press("id:bubble-indent").unwrap();
+  app.settle();
+  assert!((code_x(&app) - attached).abs() <= 2.0);
+  app.press_key("shift+tab").unwrap();
+  app.settle();
+  assert!(code_x(&app) < attached - 12.0);
+  assert!(code_intact(&app));
+}
+
 #[test]
 fn regression_list_tab_code_paste_and_backspace() {
   let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());

@@ -392,7 +392,8 @@ impl EditorSession {
           &mut ctx,
         );
       }
-      EditorCommand::Indent { delta } => self.cmd_indent(delta, &mut ctx),
+      EditorCommand::Indent { delta } => self.cmd_indent(delta, false, &mut ctx),
+      EditorCommand::IndentBlocks { delta } => self.cmd_indent(delta, true, &mut ctx),
       EditorCommand::TransformBlock { kind, data } => {
         self.cmd_transform_block(&kind, data, &mut ctx);
       }
@@ -1324,7 +1325,7 @@ impl EditorSession {
     // (or for quote/todo at indent 0), exits to a plain paragraph.
     if node.text.is_empty() && EditorBlock::continues_on_enter(&node.kind) {
       if node.is_list_kind() && node.indent() > 0 {
-        self.cmd_indent(-1, ctx);
+        self.cmd_indent(-1, false, ctx);
         return;
       }
       let b = &mut self.blocks[idx];
@@ -1600,7 +1601,7 @@ impl EditorSession {
 
     // Nested list item at offset 0: outdent first before shedding marker.
     if cur.is_list_kind() && cur.indent() > 0 {
-      self.cmd_indent(-1, ctx);
+      self.cmd_indent(-1, false, ctx);
       return;
     }
 
