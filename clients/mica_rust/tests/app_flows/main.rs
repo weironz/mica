@@ -10,6 +10,7 @@ mod extension_catalog;
 #[cfg(target_os = "windows")]
 mod extension_views;
 mod images;
+mod input_keys;
 mod settings_and_cloud;
 mod short_windows;
 mod sidebar_and_shell;

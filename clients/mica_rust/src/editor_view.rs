@@ -875,107 +875,6 @@ pub fn editor_view(
       {
         return;
       }
-      let bindings: &[(&str, bool, EditorKeyAction)] = &[
-        ("enter", true, EditorKeyAction::Enter),
-        ("shift+enter", true, EditorKeyAction::SoftBreak),
-        ("backspace", true, EditorKeyAction::Backspace),
-        ("delete", true, EditorKeyAction::Delete),
-        ("tab", false, EditorKeyAction::Indent(1)),
-        ("shift+tab", false, EditorKeyAction::Indent(-1)),
-        (
-          "left",
-          true,
-          EditorKeyAction::ArrowLeft {
-            shift: false,
-            word: false,
-          },
-        ),
-        (
-          "shift+left",
-          true,
-          EditorKeyAction::ArrowLeft {
-            shift: true,
-            word: false,
-          },
-        ),
-        (
-          "mod+left",
-          true,
-          EditorKeyAction::ArrowLeft {
-            shift: false,
-            word: true,
-          },
-        ),
-        (
-          "mod+shift+left",
-          true,
-          EditorKeyAction::ArrowLeft {
-            shift: true,
-            word: true,
-          },
-        ),
-        (
-          "right",
-          true,
-          EditorKeyAction::ArrowRight {
-            shift: false,
-            word: false,
-          },
-        ),
-        (
-          "shift+right",
-          true,
-          EditorKeyAction::ArrowRight {
-            shift: true,
-            word: false,
-          },
-        ),
-        (
-          "mod+right",
-          true,
-          EditorKeyAction::ArrowRight {
-            shift: false,
-            word: true,
-          },
-        ),
-        (
-          "mod+shift+right",
-          true,
-          EditorKeyAction::ArrowRight {
-            shift: true,
-            word: true,
-          },
-        ),
-        ("up", true, EditorKeyAction::ArrowUp { shift: false }),
-        ("shift+up", true, EditorKeyAction::ArrowUp { shift: true }),
-        ("down", true, EditorKeyAction::ArrowDown { shift: false }),
-        (
-          "shift+down",
-          true,
-          EditorKeyAction::ArrowDown { shift: true },
-        ),
-        ("home", false, EditorKeyAction::Home { shift: false }),
-        ("shift+home", false, EditorKeyAction::Home { shift: true }),
-        ("end", false, EditorKeyAction::End { shift: false }),
-        ("shift+end", false, EditorKeyAction::End { shift: true }),
-        ("mod+a", false, EditorKeyAction::SelectAll),
-        ("mod+c", false, EditorKeyAction::Copy),
-        ("mod+x", false, EditorKeyAction::Cut),
-        ("mod+shift+v", false, EditorKeyAction::PastePlain),
-        ("mod+z", true, EditorKeyAction::Undo),
-        ("mod+y", true, EditorKeyAction::Redo),
-        ("mod+shift+z", true, EditorKeyAction::Redo),
-        ("mod+b", false, EditorKeyAction::ToggleMark("bold")),
-        ("mod+i", false, EditorKeyAction::ToggleMark("italic")),
-        ("mod+e", false, EditorKeyAction::ToggleMark("code")),
-        ("mod+shift+s", false, EditorKeyAction::ToggleMark("strike")),
-        (
-          "mod+shift+h",
-          false,
-          EditorKeyAction::ToggleMark("highlight"),
-        ),
-        ("escape", false, EditorKeyAction::Escape),
-      ];
       // `Ctrl+K` inserts a link ONLY when the user has an active non-collapsed
       // text selection; otherwise `Ctrl+K` falls through to the Global Command Palette.
       if has_text_selection.get() {
@@ -1022,7 +921,7 @@ pub fn editor_view(
           },
         );
       }
-      for &(stroke, repeat, action) in bindings {
+      for &(stroke, repeat, action) in EDITOR_KEYS {
         let br = b_keys.clone();
         let lay = l_keys.clone();
         let st = st_keys.clone();
@@ -2529,8 +2428,9 @@ pub(crate) fn page_title_input_value(name: &str) -> String {
 }
 
 use crate::editor_keys::{
-  EditorKeyAction, apply_sink_text_diff, close_slash, empty_ime_sink, handle_clipboard_paste,
-  handle_editor_key, sync_slash_palette_from_caret, try_backspace_to_title, write_rich_clipboard,
+  EDITOR_KEYS, EditorKeyAction, apply_sink_text_diff, close_slash, empty_ime_sink,
+  handle_clipboard_paste, handle_editor_key, sync_slash_palette_from_caret, try_backspace_to_title,
+  write_rich_clipboard,
 };
 use crate::editor_overlays::{
   bubble_menu_view, caret_slash_menu_view, editor_context_menu_overlay, find_bar_view,

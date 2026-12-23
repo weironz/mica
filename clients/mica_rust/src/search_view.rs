@@ -22,8 +22,9 @@ use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
   color::rgba,
-  element::{ElementRef, Position, element_ref},
+  element::{ElementRef, KeyOptions, Position, element_ref, on_key_with},
   geometry::{Percentage, px},
+  keymap::When,
   prelude::*,
 };
 use uuid::Uuid;
@@ -584,6 +585,29 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
     });
   }
 
+  // Bound as shortcuts: an input keeps the arrow keys and does not report them.
+  for (stroke, by) in [("down", 1), ("up", -1)] {
+    on_key_with(
+      stroke,
+      KeyOptions {
+        when: When::Always,
+        repeat: true,
+        for_focus: true,
+        ..KeyOptions::default()
+      },
+      move |_| {
+        let ws_len = ws_hits.get_untracked().len();
+        let count = ws_len + hits.get_untracked().len();
+        if let Some(next) = move_selection_wrap(selected_idx.get_untracked(), count, by) {
+          selected_idx.set(next);
+          if next >= ws_len {
+            hit_list_ref.scroll_to_index((next - ws_len) as u32, Percentage(0.5), px(0.0), false);
+          }
+        }
+      },
+    );
+  }
+
   let close_bg = props.on_close.clone();
   let close_btn = props.on_close.clone();
   let close_key = props.on_close.clone();
@@ -661,41 +685,10 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                     }
                   }
                 })
-                .on_key_press(move |k: &str| match k {
-                  "ArrowDown" => {
-                    let ws_len = ws_hits.get_untracked().len();
-                    let count = ws_len + hits.get_untracked().len();
-                    if let Some(next) = move_selection_wrap(selected_idx.get_untracked(), count, 1)
-                    {
-                      selected_idx.set(next);
-                      if next >= ws_len {
-                        hit_list_ref.scroll_to_index(
-                          (next - ws_len) as u32,
-                          Percentage(0.5),
-                          px(0.0),
-                          false,
-                        );
-                      }
-                    }
+                .on_key_press(move |k: &str| {
+                  if k == "Escape" {
+                    close_key();
                   }
-                  "ArrowUp" => {
-                    let ws_len = ws_hits.get_untracked().len();
-                    let count = ws_len + hits.get_untracked().len();
-                    if let Some(next) = move_selection_wrap(selected_idx.get_untracked(), count, -1)
-                    {
-                      selected_idx.set(next);
-                      if next >= ws_len {
-                        hit_list_ref.scroll_to_index(
-                          (next - ws_len) as u32,
-                          Percentage(0.5),
-                          px(0.0),
-                          false,
-                        );
-                      }
-                    }
-                  }
-                  "Escape" => close_key(),
-                  _ => {}
                 })
                 .on_submit(move |_: &str| {
                   act_submit(false);

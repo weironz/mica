@@ -1142,6 +1142,7 @@ fn render_table_view(
       let prop_blur = on_prop.clone();
       input()
         .test_id("db-inline-cell-input")
+        .auto_focus(true)
         .submit_behavior(SubmitBehavior::Submit)
         .placeholder("YYYY-MM-DD")
         .w(px(96.0))
@@ -1155,8 +1156,8 @@ fn render_table_view(
         .text_color(p.text_primary)
         .value(move || edit_draft.get())
         .on_change(move |v: &str| edit_draft.set(v.to_owned()))
-        .on_key_down(move |e: &KeyEvent| {
-          if !e.is_composing && e.key == "Escape" {
+        .on_key_press(move |k: &str| {
+          if k == "Escape" {
             editing_cell.set(None);
           }
         })
@@ -1212,6 +1213,7 @@ fn render_table_view(
       let prop_blur = on_prop.clone();
       input()
         .test_id("db-inline-cell-input")
+        .auto_focus(true)
         .submit_behavior(SubmitBehavior::Submit)
         .placeholder("标签1, 标签2")
         .w(px(150.0))
@@ -1225,8 +1227,8 @@ fn render_table_view(
         .text_color(p.text_primary)
         .value(move || edit_draft.get())
         .on_change(move |v: &str| edit_draft.set(v.to_owned()))
-        .on_key_down(move |e: &KeyEvent| {
-          if !e.is_composing && e.key == "Escape" {
+        .on_key_press(move |k: &str| {
+          if k == "Escape" {
             editing_cell.set(None);
           }
         })
@@ -1405,6 +1407,7 @@ fn render_table_view(
         row = row.child(
           input()
             .test_id("db-inline-cell-input")
+            .auto_focus(true)
             .submit_behavior(SubmitBehavior::Submit)
             .w(px(96.0))
             .h(px(24.0))
@@ -1417,11 +1420,8 @@ fn render_table_view(
             .text_color(p.text_primary)
             .value(move || edit_draft.get())
             .on_change(move |v: &str| edit_draft.set(v.to_owned()))
-            .on_key_down(move |e: &KeyEvent| {
-              if e.is_composing {
-                return;
-              }
-              if e.key == "Escape" {
+            .on_key_press(move |k: &str| {
+              if k == "Escape" {
                 editing_cell.set(None);
               }
             })

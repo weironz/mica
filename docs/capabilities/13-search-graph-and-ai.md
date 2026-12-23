@@ -34,7 +34,7 @@
 
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| `CAP-13-01` / `02` 全局搜索（工作区/文件夹/页面 + 云端跨工作区检索 + 表格/标签索引 + 高亮 + 键盘） | P0 | 全端 | ✅ | `search_view::tests` + `app_flows::board_and_e2e::regression_cloud_search_*` + `mica_core::search_text::tests` + `mica_client::net::tests` |
+| `CAP-13-01` / `02` 全局搜索（工作区/文件夹/页面 + 云端跨工作区检索 + 表格/标签索引 + 高亮 + 键盘） | P0 | 全端 | ✅ | `search_view::tests` + `app_flows::board_and_e2e::regression_cloud_search_*` + `mica_core::search_text::tests` + `mica_client::net::tests` + `e2e/input_keys.mjs` |
 | `CAP-13-03` 知识关系图谱（力导向布局 + 缩放/平移/跳转） | P1 | 桌面/Web | ✅ | `graph_dialog::tests` + `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` |
 | `CAP-13-04` / `05` 全局/行内/代码块 AI 与服务商配置 | P1 | 桌面/Web | ✅ | `ai_dialog::tests` + `mica-editor::ai_block_edits_apply_atomically_and_reject_stale_snapshot` + `net::tests` + `routes::ai*` + 真实 DeepSeek API 非流式/SSE 实测 + 真实 Chromium `e2e/web_e2e.mjs` `[18]`（管理员 `PATCH /api/ai/settings` 配置 OpenAI SSE 服务端 → `/ai` 唤起行内流式 AI → `/ws/ai` 流式输出落入正文 → `Ctrl+Z` 原子撤销） |
 | `CAP-13-06` 全局命令面板 | P0 | 桌面/Web | ✅ | `command_palette::tests` + `app_flows::short_windows` + `e2e/short_window_menus.mjs` |
@@ -54,3 +54,4 @@
 - **2026-12-19（全局搜索统一防抖、IME 组合期保护与本地检索引擎加速，`CAP-13-02`）**：修复输入整词（如 `netbird`）时逐字同步触发全量本地 SQLite + Markdown 解析与 UI 重建导致输入框与结果栏脱节、逐字母累加搜索的问题：① 在 `search_view.rs` 将实时输入态 `query` 与已执行态 `executed_query` 解耦，接入本地（90 ms）/ 云端（180 ms）分层防抖、同弹窗查询缓存（命中时 0 ms 瞬出且零重复请求）与无变化跳过重绘，在 `Enter` / `Mod+Enter` 提交时立即同步 flush，并接入 `on_composition_change` 避免 IME 拼音组合期提前搜索；② 将结果列表升级为 `list()` 虚拟化渲染并拆出单行细粒度 `selected_idx` 订阅（支持 `↑`/`↓` 自动滚屏且零整表重建）；③ 在 `mica-core` / `mica-client` 新增 `warm_origin_projections_async` 与 `search_origin_async`，打开搜索弹窗时异步预热脏投影、本地 SQLite 检索移至后台线程执行不阻塞 UI，并为 `run_rich_workspace_search_in` 增加原文预筛与 `app_overlays.rs` 工作区目录树缓存；补充无头回归测试 `regression_search_typing_word_coalesces_into_single_debounced_query`。
 - **2026-12-22（搜索范围默认收口为当前工作区 + 可选开启「全局搜索」，`CAP-13-02`）**：① `mica-core::LocalStore` 与 `mica-client` 新增 `search_origin_scoped` / `search_origin_scoped_async` 以及 `CloudConnector::search_workspace`（复用 `GET /api/workspaces/{workspace_id}/search`）；② `search_view.rs` 新增 `allow_global_scope` 与状态栏右侧「全局搜索」切换药丸（`search-scope-global-toggle`，默认关闭即仅搜当前工作区，E2EE 工作区自动隐藏不外泄查询），缓存键升级为 `(all_workspaces, query_lower)`，切换范围时跳过防抖即时刷新；③ 扩展 `regression_cloud_search_finds_unopened_and_cross_workspace_pages_and_opens_target` 与 `store::tests::search_origin_scoped_restricts_to_single_workspace_when_requested` 覆盖当前工作区默认过滤与一键切换全局搜索。
 - **2026-12-23（命令面板结果列表不可见，`CAP-13-06`）**：面板只有最大高度，列表却用 `flex_1()` 去分剩余空间，结果塌成一条缝；改为按内容撑开、放不下再滚动。方向键原先监听输入框的 `on_key_down`，而输入框不上报方向键，改用快捷键绑定。
+- **2026-12-23（搜索框方向键，`CAP-13-02`）**：网页版搜索框里 `↑` / `↓` 不移动选中结果，因为浏览器端的输入框不上报方向键；改用快捷键绑定。

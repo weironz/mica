@@ -45,8 +45,10 @@
   - 同一页也开在主栏时，差异直接并入主栏的实时文档，主栏保持同步。
   - 加密工作区的页面同样能保存，内容在本机合并并加密后才发出。
   - 没能保存到云端时明确提示，该页下次编辑时一并重试。
+  - 分屏与独立窗口的富文本编辑和主编辑器用同一张按键表：移动、选择、删除、缩进、格式、撤销 / 重做、复制 / 剪切都能用键盘完成；按键只作用于有焦点的那一栏。
   - 页面列表加载期间新建（或改动）的页面留在侧栏并保持打开，随后重新拉取列表。
 - **`CAP-11-14` 表格、看板、画廊与页内数据库块显示页面的真实属性**：
+  - 点开单元格即可直接输入，`Enter` 保存，`Esc` 放弃修改。
   - 云端工作区里没在这台设备打开过的页面，同样显示它在服务器上的状态、日期、标签和自定义属性；关联列里的目标页面也一样。
   - 修改属性立即显示，保存结束后再与服务器核对；保存失败时提示并显示服务器上的值。
   - 有未同步编辑、正在编辑或读取之后又改过的页面，以本机内容为准。读来的内容只用于显示，不写进本机页面库。
@@ -66,6 +68,7 @@
 - **反例 7（表格只读本机缓存）**：没打开过的页面整行显示「—」，已有属性看不见，改完也不显示，状态与标签筛选还会漏掉这些页面。列表类视图要显示服务器上的内容，不能把「本机没有」当成「没有」。
 - **反例 8（用估算高度摆菜单）**：菜单加了几项，写死的估算高度没跟着改，靠下的卡片右键后看不到「删除」。位置要用实际量到的尺寸算。
 - **反例 9（重建了菜单锚定的按钮）**：工作区列表渲染时读了「哪个菜单打开着」，一点「⋯」整个列表就重建，菜单找不到按钮，落到窗口左上角，看不出「删除」针对哪个工作区。
+- **反例 10（在输入框上用 `on_key_down` 接编辑键）**：输入框自己会用到的键（方向键、`Home` / `End`、`Delete`、`Esc`、`Ctrl+B` 等）不会通过 `on_key_down` 上报，代码看着齐全，按下去却没反应。要用 `on_key_with` 在有焦点时绑定；`Esc` 可用 `on_key_press`。
 
 ---
 
@@ -81,8 +84,8 @@
 | `CAP-11-10` 左下角可用更新按钮（#193） | P1 | 桌面端 | ✅ | `app_flows::regression_sidebar_update_button_shows_when_update_available_and_triggers_action` |
 | `CAP-11-11` 扩展标签、侧栏与导航恢复 | P1 | Windows | ✅ | `calendar_guest_mounts_queries_opens_and_restores_navigation`、`extension_view_button_accepts_keyboard_focus_and_enter` 和 `installed_calendar_lists_scoped_real_pages_and_paginates_with_host_cursor` |
 | `CAP-11-12` 概览页拟物文件夹卡片、实景缩略图与 2D 弹簧网格拖拽 | P1 | 桌面/Web | ✅ | `mica_client::doc_preview::tests`（4 项全绿） + `doc_thumb_view::tests` + `folder_card_grid::tests`（6 项全绿） + `app_flows::regression_folder_double_click_opens_overview_pane` + `app_flows::regression_overview_skeuomorphic_folder_card_drag_reorder_and_drop_into` + `app_flows::regression_overview_live_doc_thumbnails_and_folder_cover_peek` |
-| `CAP-11-13` 分屏、独立窗口与新建页面不丢内容 | P0 | 全端 | ✅ | `mica_client::page_edit` 单测 + `restore_tests::typing_in_a_split_pane_adds_to_the_page_instead_of_replacing_it` / `a_page_created_while_the_first_list_loads_stays_open_and_listed` + `mcp_v2_pg_document_updates_check_the_version_and_keep_image_references` + `e2e/background_edits.mjs` + `e2e/e2ee_workspace.mjs` |
-| `CAP-11-14` 表格、看板、画廊与页内数据库块显示真实属性 | P0 | 全端 | ✅ | `page_copies::tests` + `restore_tests::a_database_table_shows_and_edits_properties_of_pages_never_opened_here` + `storage::tests::unsynced_edits_are_reported_until_the_server_confirms_them` + `e2e/background_edits.mjs` |
+| `CAP-11-13` 分屏、独立窗口与新建页面不丢内容 | P0 | 全端 | ✅ | `mica_client::page_edit` 单测 + `restore_tests::typing_in_a_split_pane_adds_to_the_page_instead_of_replacing_it` / `a_page_created_while_the_first_list_loads_stays_open_and_listed` + `mcp_v2_pg_document_updates_check_the_version_and_keep_image_references` + `e2e/background_edits.mjs` + `e2e/e2ee_workspace.mjs` + `app_flows::input_keys` + `e2e/input_keys.mjs` |
+| `CAP-11-14` 表格、看板、画廊与页内数据库块显示真实属性 | P0 | 全端 | ✅ | `page_copies::tests` + `restore_tests::a_database_table_shows_and_edits_properties_of_pages_never_opened_here` + `storage::tests::unsynced_edits_are_reported_until_the_server_confirms_them` + `e2e/background_edits.mjs` + `app_flows::input_keys` + `e2e/input_keys.mjs` |
 
 ---
 
@@ -123,3 +126,4 @@
 - **2026-12-23（分屏编辑不再覆盖他人改动，新建页面不再消失，`CAP-11-13`）**：新增 `mica_client::page_edit`（三方合并）与 `cloud_sync/page_edits.rs`（按页串行发送），`POST …/documents/{doc}/updates` 接受可选的 `expected_seq`，过期返回 409 后客户端重新合并。0.15.20 之前的服务器会忽略该字段，仍只收到差异。
 - **2026-12-23（数据库视图显示未打开页面的属性，`CAP-11-14`）**：新增 `cloud_sync/page_copies.rs`，打开视图时用 `POST …/documents/batch-read` 分批读取所列页面（每批 200 页，30 秒内不重复读），一次只发一个请求。
 - **2026-12-23（矮窗口与菜单定位，`CAP-11-04`）**：侧栏、总览页和图片菜单统一改用 `floating_menu.rs`（按指针锚定、量实际尺寸、过高时滚动）；工作区「⋯」菜单重新贴着所点的行；工作区切换菜单在矮窗口里只压缩列表，「新建 / 导入工作区」始终可见。
+- **2026-12-23（分屏编辑器按键、单元格 `Esc`，`CAP-11-13` / `CAP-11-14`）**：分屏与独立窗口的富文本编辑除回车和退格外几乎不响应键盘；改为与主编辑器共用 `editor_keys::EDITOR_KEYS`。表格单元格按 `Esc` 会把没确认的内容存下来，现在放弃修改，并且点开就有焦点。模板库可用 `Esc` 关闭。

@@ -11,7 +11,9 @@ use std::rc::Rc;
 use mica_client::storage::VaultStore;
 use nsh_base::{button, input};
 use nsh_core::{
+  element::{KeyOptions, on_key_with},
   geometry::{px, relative},
+  keymap::When,
   prelude::*,
 };
 use serde::{Deserialize, Serialize};
@@ -289,6 +291,14 @@ pub fn template_picker_modal(
     move || {
       let vault_del = vault.clone();
       let on_create = on_create_from_template.clone();
+      on_key_with(
+        "escape",
+        KeyOptions {
+          when: When::Always,
+          ..KeyOptions::default()
+        },
+        move |_| state.open.set(false),
+      );
       let p = palette(dark_mode.get());
       view()
         .test_id("template-picker-modal")
@@ -299,11 +309,6 @@ pub fn template_picker_modal(
         .items_center()
         .justify_center()
         .p(px(16.0))
-        .on_key_down(move |e: &KeyEvent| {
-          if !e.is_composing && e.key == "Escape" {
-            state.open.set(false);
-          }
-        })
         .child(
           view()
             .w(px(760.0))

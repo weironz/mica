@@ -7,10 +7,10 @@
 //! - **Popout Multi-Window** (`desktop::window()` standalone document windows)
 //!
 //! Isolation invariants:
-//! - **Zero global `When::Always` keybindings**: every key/IME event is handled
-//!   on this pane's own hidden native IME sink (`{id_prefix}-ime-sink`), so
-//!   typing or pressing `Enter`/`Backspace`/`Ctrl+B` never collides with the
-//!   main left `editor_view`.
+//! - **Keys only while focused**: text and IME events arrive on this pane's own
+//!   hidden native IME sink (`{id_prefix}-ime-sink`), and `EDITOR_KEYS` are bound
+//!   only while that sink has the focus, so typing or pressing
+//!   `Enter`/`Backspace`/`Ctrl+B` never collides with the main left `editor_view`.
 //! - **Scoped `test_id`s**: every interactive control is prefixed with `id_prefix`.
 //! - **Virtualization red line**: `list` `count` and `keys` subscribe ONLY to
 //!   `structure_rev`, never to body typing signals.
@@ -27,8 +27,9 @@ use nsh_base::{button, input};
 use nsh_core::{
   PointerEvents, SubmitBehavior,
   color::Rgba,
-  element::{ElementRef, Spawned, element_ref, list, set_interval},
+  element::{ElementRef, KeyOptions, Spawned, element_ref, list, on_key_with, set_interval},
   geometry::{Bounds, Points, px},
+  keymap::When,
   prelude::*,
 };
 use uuid::Uuid;
@@ -36,10 +37,11 @@ use uuid::Uuid;
 use crate::{
   block_views::{BlockRenderEnv, LightboxContent, TableCellSelection, render_virtual_block_row},
   editor_bridge::MicaDocumentBridge,
-  editor_keys::{empty_ime_sink, ensure_active_caret, move_caret_horizontal},
-  editor_positioning::{
-    EDITOR_WHEEL_LINE_HEIGHT_PX, move_caret_vertical_preserving_x, schedule_ime_sink_pos_update,
+  editor_keys::{
+    EDITOR_KEYS, EditorKeyAction, apply_editing_key, empty_ime_sink, ensure_active_caret,
+    forget_caret_column,
   },
+  editor_positioning::{EDITOR_WHEEL_LINE_HEIGHT_PX, schedule_ime_sink_pos_update},
   editor_view::ImeSinkState,
   image_blocks::ImageContext,
   mica_theme::palette,
@@ -256,6 +258,55 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
     });
   }
 
+  // Bound as shortcuts while the sink has the focus: a native input keeps the arrow,
+  // Home/End, Delete and formatting keys to itself and reports none of them.
+  let enter_dispatched_this_tick: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+  {
+    let br = bridge.clone();
+    let lay = layouts.clone();
+    let st = sink_state.clone();
+    let img = props.image_ctx.clone();
+    let enter_tick = enter_dispatched_this_tick.clone();
+    effect(move || {
+      if !editor_focused.get()
+        || focused_code_block.get().is_some()
+        || focused_table_cell.get().is_some()
+      {
+        return;
+      }
+      for &(stroke, repeat, action) in EDITOR_KEYS {
+        let (br, lay, st, img) = (br.clone(), lay.clone(), st.clone(), img.clone());
+        let enter_tick = enter_tick.clone();
+        on_key_with(
+          stroke,
+          KeyOptions {
+            when: When::Always,
+            repeat,
+            for_focus: true,
+            ..KeyOptions::default()
+          },
+          move |_| {
+            if st.borrow().composing {
+              return;
+            }
+            if matches!(action, EditorKeyAction::Enter) {
+              enter_tick.set(true);
+              let reset = enter_tick.clone();
+              spawn(async move {
+                timer(Duration::from_millis(0)).await;
+                reset.set(false);
+              });
+            }
+            empty_ime_sink(&st, sink_value);
+            ensure_active_caret(&br);
+            forget_caret_column(action, preferred_caret_x);
+            apply_editing_key(action, &br, &lay, preferred_caret_x, &img);
+          },
+        );
+      }
+    });
+  }
+
   // Prune stale layouts when block structure changes.
   {
     let struct_rev = bridge.structure_rev_signal();
@@ -310,20 +361,15 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
   let br_sink_focus = bridge.clone();
   let br_chg = bridge.clone();
   let br_comp = bridge.clone();
-  let br_key = bridge.clone();
   let br_kpress = bridge.clone();
   let br_submit = bridge.clone();
   let br_append = bridge.clone();
   let st_chg = sink_state.clone();
   let st_comp = sink_state.clone();
-  let st_key = sink_state.clone();
   let st_kpress = sink_state.clone();
   let st_submit = sink_state.clone();
-  let enter_dispatched_this_tick: Rc<Cell<bool>> = Rc::new(Cell::new(false));
   let enter_tick_kp = enter_dispatched_this_tick.clone();
-  let enter_tick_sub = enter_dispatched_this_tick.clone();
-  let enter_tick_kd = enter_dispatched_this_tick;
-  let layouts_key = layouts.clone();
+  let enter_tick_sub = enter_dispatched_this_tick;
 
   let toolbar_btn =
     |tid: String, label: &'static str, active: Memo<bool>, on_click: Rc<dyn Fn()>| {
@@ -606,89 +652,6 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
                   ensure_active_caret(&br_sub);
                   br_sub.dispatch(EditorCommand::SplitBlock);
                 }
-              }
-            })
-            .on_key_down(move |e: &KeyEvent| {
-              if e.is_composing || st_key.borrow().composing {
-                return;
-              }
-              let mod_key = e.modifiers.ctrl || e.modifiers.cmd;
-              match e.key.as_str() {
-                "Enter" => {
-                  enter_tick_kd.set(true);
-                  let reset = enter_tick_kd.clone();
-                  spawn(async move {
-                    timer(Duration::from_millis(0)).await;
-                    reset.set(false);
-                  });
-                  empty_ime_sink(&st_key, sink_value);
-                  ensure_active_caret(&br_key);
-                  if e.modifiers.shift {
-                    br_key.dispatch(EditorCommand::InsertText {
-                      text: "\n".to_string(),
-                    });
-                  } else {
-                    br_key.dispatch(EditorCommand::SplitBlock);
-                  }
-                }
-                "Tab" => {
-                  empty_ime_sink(&st_key, sink_value);
-                  ensure_active_caret(&br_key);
-                  br_key.dispatch(EditorCommand::Indent {
-                    delta: if e.modifiers.shift { -1 } else { 1 },
-                  });
-                }
-                "ArrowLeft" => {
-                  empty_ime_sink(&st_key, sink_value);
-                  move_caret_horizontal(&br_key, -1, e.modifiers.shift, mod_key);
-                }
-                "ArrowRight" => {
-                  empty_ime_sink(&st_key, sink_value);
-                  move_caret_horizontal(&br_key, 1, e.modifiers.shift, mod_key);
-                }
-                "ArrowUp" => {
-                  empty_ime_sink(&st_key, sink_value);
-                  move_caret_vertical_preserving_x(
-                    &br_key,
-                    &layouts_key,
-                    preferred_caret_x,
-                    -1,
-                    e.modifiers.shift,
-                  );
-                }
-                "ArrowDown" => {
-                  empty_ime_sink(&st_key, sink_value);
-                  move_caret_vertical_preserving_x(
-                    &br_key,
-                    &layouts_key,
-                    preferred_caret_x,
-                    1,
-                    e.modifiers.shift,
-                  );
-                }
-                "b" | "B" if mod_key => {
-                  br_key.toggle_mark("bold");
-                }
-                "i" | "I" if mod_key => {
-                  br_key.toggle_mark("italic");
-                }
-                "z" | "Z" if mod_key && !e.modifiers.shift => {
-                  empty_ime_sink(&st_key, sink_value);
-                  br_key.undo();
-                }
-                "y" | "Y" if mod_key => {
-                  empty_ime_sink(&st_key, sink_value);
-                  br_key.redo();
-                }
-                "z" | "Z" if mod_key && e.modifiers.shift => {
-                  empty_ime_sink(&st_key, sink_value);
-                  br_key.redo();
-                }
-                "a" | "A" if mod_key => {
-                  empty_ime_sink(&st_key, sink_value);
-                  br_key.select_all();
-                }
-                _ => {}
               }
             }),
         )

@@ -44,6 +44,111 @@ pub(crate) enum EditorKeyAction {
   Escape,
 }
 
+/// Keystrokes of a focused rich-text editor (stroke, auto-repeats, action), bound with
+/// `on_key_with` while its input sink has the focus: a native input never reports the
+/// keys it uses itself through `on_key_down`.
+pub(crate) const EDITOR_KEYS: &[(&str, bool, EditorKeyAction)] = &[
+  ("enter", true, EditorKeyAction::Enter),
+  ("shift+enter", true, EditorKeyAction::SoftBreak),
+  ("backspace", true, EditorKeyAction::Backspace),
+  ("delete", true, EditorKeyAction::Delete),
+  ("tab", false, EditorKeyAction::Indent(1)),
+  ("shift+tab", false, EditorKeyAction::Indent(-1)),
+  (
+    "left",
+    true,
+    EditorKeyAction::ArrowLeft {
+      shift: false,
+      word: false,
+    },
+  ),
+  (
+    "shift+left",
+    true,
+    EditorKeyAction::ArrowLeft {
+      shift: true,
+      word: false,
+    },
+  ),
+  (
+    "mod+left",
+    true,
+    EditorKeyAction::ArrowLeft {
+      shift: false,
+      word: true,
+    },
+  ),
+  (
+    "mod+shift+left",
+    true,
+    EditorKeyAction::ArrowLeft {
+      shift: true,
+      word: true,
+    },
+  ),
+  (
+    "right",
+    true,
+    EditorKeyAction::ArrowRight {
+      shift: false,
+      word: false,
+    },
+  ),
+  (
+    "shift+right",
+    true,
+    EditorKeyAction::ArrowRight {
+      shift: true,
+      word: false,
+    },
+  ),
+  (
+    "mod+right",
+    true,
+    EditorKeyAction::ArrowRight {
+      shift: false,
+      word: true,
+    },
+  ),
+  (
+    "mod+shift+right",
+    true,
+    EditorKeyAction::ArrowRight {
+      shift: true,
+      word: true,
+    },
+  ),
+  ("up", true, EditorKeyAction::ArrowUp { shift: false }),
+  ("shift+up", true, EditorKeyAction::ArrowUp { shift: true }),
+  ("down", true, EditorKeyAction::ArrowDown { shift: false }),
+  (
+    "shift+down",
+    true,
+    EditorKeyAction::ArrowDown { shift: true },
+  ),
+  ("home", false, EditorKeyAction::Home { shift: false }),
+  ("shift+home", false, EditorKeyAction::Home { shift: true }),
+  ("end", false, EditorKeyAction::End { shift: false }),
+  ("shift+end", false, EditorKeyAction::End { shift: true }),
+  ("mod+a", false, EditorKeyAction::SelectAll),
+  ("mod+c", false, EditorKeyAction::Copy),
+  ("mod+x", false, EditorKeyAction::Cut),
+  ("mod+shift+v", false, EditorKeyAction::PastePlain),
+  ("mod+z", true, EditorKeyAction::Undo),
+  ("mod+y", true, EditorKeyAction::Redo),
+  ("mod+shift+z", true, EditorKeyAction::Redo),
+  ("mod+b", false, EditorKeyAction::ToggleMark("bold")),
+  ("mod+i", false, EditorKeyAction::ToggleMark("italic")),
+  ("mod+e", false, EditorKeyAction::ToggleMark("code")),
+  ("mod+shift+s", false, EditorKeyAction::ToggleMark("strike")),
+  (
+    "mod+shift+h",
+    false,
+    EditorKeyAction::ToggleMark("highlight"),
+  ),
+  ("escape", false, EditorKeyAction::Escape),
+];
+
 fn common_prefix_bytes(a: &str, b: &str) -> usize {
   a.char_indices()
     .zip(b.chars())
@@ -475,14 +580,7 @@ pub(crate) fn handle_editor_key(
   if matches!(action, EditorKeyAction::Escape) {
     bridge.title_selection_start().set(None);
   }
-  // Any action other than Up/Down clears the remembered vertical visual column.
-  if !matches!(
-    action,
-    EditorKeyAction::ArrowUp { .. } | EditorKeyAction::ArrowDown { .. }
-  ) && preferred_caret_x.get_untracked().is_some()
-  {
-    preferred_caret_x.set(None);
-  }
+  forget_caret_column(action, preferred_caret_x);
 
   // 1. Intercept ArrowUp / ArrowDown / Enter / Escape when slash menu is open.
   if slash.open.get_untracked() {
@@ -532,9 +630,67 @@ pub(crate) fn handle_editor_key(
   }
 
   match action {
+    EditorKeyAction::Backspace
+      if crate::image_blocks::selected_single_image_block(bridge, image_ctx).is_none()
+        && try_backspace_to_title(
+          bridge,
+          show_page_title,
+          page_title,
+          on_rename_title,
+          title_selection,
+          title_ref,
+          sink_ref,
+          editor_focused,
+        ) => {}
+    EditorKeyAction::PastePlain => {
+      let br_plain = bridge.clone();
+      spawn(async move {
+        let plain = clipboard_text().await;
+        if !plain.is_empty() {
+          br_plain.paste_clipboard(&plain, "", true);
+          sync_slash_palette_from_caret(&br_plain, slash, ai_enabled);
+        }
+      });
+    }
+    EditorKeyAction::OpenLink => {
+      link_draft.set(bridge.current_link_href().unwrap_or_default());
+      link_prompt_open.set(true);
+    }
+    _ => {
+      apply_editing_key(action, bridge, layouts, preferred_caret_x, image_ctx);
+      if matches!(
+        action,
+        EditorKeyAction::Enter | EditorKeyAction::Backspace | EditorKeyAction::Delete
+      ) {
+        sync_slash_palette_from_caret(bridge, slash, ai_enabled);
+      }
+    }
+  }
+}
+
+/// Any action other than Up/Down clears the remembered vertical visual column.
+pub(crate) fn forget_caret_column(action: EditorKeyAction, preferred_caret_x: Signal<Option<f32>>) {
+  if !matches!(
+    action,
+    EditorKeyAction::ArrowUp { .. } | EditorKeyAction::ArrowDown { .. }
+  ) && preferred_caret_x.get_untracked().is_some()
+  {
+    preferred_caret_x.set(None);
+  }
+}
+
+/// What a keystroke does to the document and its selection in any rich-text editor: the
+/// main one and the split pane / standalone window (`secondary_editor`).
+pub(crate) fn apply_editing_key(
+  action: EditorKeyAction,
+  bridge: &Rc<MicaDocumentBridge>,
+  layouts: &Rc<RefCell<VisibleLayoutCache>>,
+  preferred_caret_x: Signal<Option<f32>>,
+  image_ctx: &crate::image_blocks::ImageContext,
+) {
+  match action {
     EditorKeyAction::Enter => {
       bridge.dispatch(EditorCommand::SplitBlock);
-      sync_slash_palette_from_caret(bridge, slash, ai_enabled);
     }
     EditorKeyAction::SoftBreak => {
       let in_code_block = bridge
@@ -554,30 +710,15 @@ pub(crate) fn handle_editor_key(
         crate::image_blocks::selected_single_image_block(bridge, image_ctx)
       {
         bridge.delete_block_and_focus_neighbor(img_idx);
-        sync_slash_palette_from_caret(bridge, slash, ai_enabled);
-        return;
-      }
-      if try_backspace_to_title(
-        bridge,
-        show_page_title,
-        page_title,
-        on_rename_title,
-        title_selection,
-        title_ref,
-        sink_ref,
-        editor_focused,
-      ) {
         return;
       }
       bridge.dispatch(EditorCommand::DeleteBackward);
-      sync_slash_palette_from_caret(bridge, slash, ai_enabled);
     }
     EditorKeyAction::Delete => {
       if let Some((img_idx, _, _)) =
         crate::image_blocks::selected_single_image_block(bridge, image_ctx)
       {
         bridge.delete_block_and_focus_neighbor(img_idx);
-        sync_slash_palette_from_caret(bridge, slash, ai_enabled);
         return;
       }
       if let Some(sel) = bridge.selection()
@@ -587,11 +728,9 @@ pub(crate) fn handle_editor_key(
         && blk.text.is_empty()
       {
         bridge.delete_block_and_focus_neighbor(sel.focus_pos().node);
-        sync_slash_palette_from_caret(bridge, slash, ai_enabled);
         return;
       }
       bridge.dispatch(EditorCommand::DeleteForward);
-      sync_slash_palette_from_caret(bridge, slash, ai_enabled);
     }
     EditorKeyAction::Indent(delta) => {
       bridge.dispatch(EditorCommand::Indent { delta });
@@ -611,17 +750,14 @@ pub(crate) fn handle_editor_key(
         let plain = clipboard_text().await;
         if !plain.is_empty() {
           br_plain.paste_clipboard(&plain, "", true);
-          sync_slash_palette_from_caret(&br_plain, slash, ai_enabled);
         }
       });
     }
     EditorKeyAction::Undo => bridge.undo(),
     EditorKeyAction::Redo => bridge.redo(),
     EditorKeyAction::ToggleMark(m) => bridge.toggle_mark(m),
-    EditorKeyAction::OpenLink => {
-      link_draft.set(bridge.current_link_href().unwrap_or_default());
-      link_prompt_open.set(true);
-    }
+    // The link prompt belongs to the main editor's own overlays.
+    EditorKeyAction::OpenLink => {}
     EditorKeyAction::Escape => {
       if let Some(sel) = bridge.selection()
         && !sel.is_collapsed()
