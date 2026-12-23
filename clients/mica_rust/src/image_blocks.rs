@@ -398,8 +398,11 @@ pub fn resolve_image_block(block: &EditorBlock, ctx: &ImageContext) -> ResolvedI
       };
       if let Some(abs) = abs_opt {
         if let Some((_ws, fid, parsed_name)) = parse_mica_blob_link(&abs, &orig) {
-          let cas_uri = cas_blob_file_uri(&fid);
-          let display_uri = cas_uri.unwrap_or_else(|| abs.clone());
+          // An encrypted file is unreadable at its URL; this session may have it decrypted.
+          let decrypted = ctx.decrypted_e2ee_images.borrow().get(&fid).cloned();
+          let display_uri = decrypted
+            .or_else(|| cas_blob_file_uri(&fid))
+            .unwrap_or_else(|| abs.clone());
           return ResolvedImage {
             display_uri,
             link_url: Some(abs),
@@ -504,6 +507,56 @@ pub fn build_blocks_image_urls(
       out.insert(fid.to_string(), build_file_blob_url(orig, ws_id, fid, name));
     } else if let Some(uri) = cas_blob_file_uri(fid) {
       out.insert(fid.to_string(), uri);
+    }
+  }
+  out
+}
+
+/// [`build_blocks_image_urls`] for the workspace `ctx` shows.
+pub(crate) fn image_urls_for_markdown(
+  blocks: &[EditorBlock],
+  ctx: &ImageContext,
+) -> BTreeMap<String, String> {
+  let origin = ctx.effective_cloud_origin();
+  build_blocks_image_urls(
+    blocks,
+    ctx.active_workspace_id.get_untracked(),
+    origin.as_deref(),
+  )
+}
+
+/// Block data of the uploaded images in `bridge`, by the URL its Markdown shows.
+/// An image read back from Markdown gets its file id from that URL; an encrypted
+/// one cannot, because its key is not in there.
+pub(crate) fn uploaded_images(
+  bridge: &MicaDocumentBridge,
+  ctx: &ImageContext,
+) -> BTreeMap<String, Value> {
+  let images: Vec<EditorBlock> = (0..bridge.block_len())
+    .filter_map(|i| bridge.block_at(i))
+    .filter(|b| b.kind == "image")
+    .collect();
+  let urls = image_urls_for_markdown(&images, ctx);
+  let mut out = BTreeMap::new();
+  for block in images {
+    let Value::Object(mut data) = block.data.clone() else {
+      continue;
+    };
+    if let Some(url) = data
+      .get("file_id")
+      .and_then(Value::as_str)
+      .and_then(|id| urls.get(id))
+    {
+      out.insert(url.clone(), Value::Object(data));
+    } else if let Some(Value::String(url)) = data.get("url").cloned()
+      && !ctx.is_active_workspace_e2ee()
+      && let resolved = resolve_image_block(&block, ctx)
+      && let Some(file_id) = resolved.file_id
+    {
+      data.remove("url");
+      data.insert("file_id".to_owned(), Value::String(file_id));
+      data.insert("name".to_owned(), Value::String(resolved.file_name));
+      out.insert(url, Value::Object(data));
     }
   }
   out

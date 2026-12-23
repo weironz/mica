@@ -67,7 +67,10 @@ impl PageEditQueue {
 /// Add `edit`, joined with the one before it when it carries straight on.
 fn append(edits: &mut Vec<PageEdit>, edit: PageEdit) {
   match edits.last_mut() {
-    Some(last) if last.after == edit.before => last.after = edit.after,
+    Some(last) if last.after == edit.before => {
+      last.after = edit.after;
+      last.images.extend(edit.images);
+    }
     _ => edits.push(edit),
   }
 }
@@ -166,6 +169,7 @@ mod tests {
     PageEdit {
       before: before.into(),
       after: after.into(),
+      ..Default::default()
     }
   }
 

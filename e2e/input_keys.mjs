@@ -19,10 +19,12 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
   };
   const run = Date.now();
   const { workspace: ws } = await call('/workspaces', 'POST', { name: `Keys ${run}` });
+  let keysA;
   for (const name of ['Keys A', 'Keys B', 'Keys C']) {
-    await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', {
+    const { view } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', {
       name, markdown: 'first line\n\nabcdef ghi\n\nthird line',
     });
+    keysA ??= view.object_id;
   }
 
   const ctx = await browser.newContext({
@@ -110,6 +112,12 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     await expect(pane.getByTestId('image-card')).toBeVisible();
     await expect(at('split-left-pane').getByTestId('image-card')).toHaveCount(0);
     await expect.poll(lines).toEqual(expect.arrayContaining(['one', 'two bold', 'three']));
+    // The page keeps the file id: a bare file name shows nothing after a reload,
+    // and unreferenced files are deleted.
+    await expect.poll(async () => {
+      const { snapshot } = await call(`/workspaces/${ws.id}/documents/${keysA}/bootstrap`);
+      return snapshot.payload.blocks.filter(b => b.type === 'image' && b.data.file_id).length;
+    }, { timeout: 10000 }).toBe(1);
 
     await at('toggle-split-pane-btn').click();
     await expect(pane).toHaveCount(0);

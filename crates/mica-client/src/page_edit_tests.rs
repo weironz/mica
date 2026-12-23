@@ -7,6 +7,7 @@ fn merged(page: &str, before: &str, after: &str) -> String {
   let edit = PageEdit {
     before: before.into(),
     after: after.into(),
+    ..Default::default()
   };
   apply_page_edits(&mut doc, std::slice::from_ref(&edit));
   let once = markdown_from_doc(&doc);
@@ -92,12 +93,33 @@ fn untouched_and_moved_blocks_keep_data_markdown_cannot_carry() {
   let edit = PageEdit {
     before: before.clone(),
     after: format!("{rest}\n\n{picture}"),
+    ..Default::default()
   };
   apply_page_edits(&mut doc, &[edit]);
   let blocks = doc.to_blocks();
   let images: Vec<_> = blocks.iter().filter(|b| b.kind == "image").collect();
   assert_eq!(images.len(), 1);
   assert_eq!(images[0].data["file_id"], "f1");
+}
+
+#[test]
+fn an_uploaded_image_arrives_with_its_file() {
+  let mut doc = doc_from_markdown("one", None);
+  let url = "https://x.test/blob/a%20b.png";
+  let data = serde_json::json!({ "file_id": "f1", "name": "a b.png", "e2ee_file": { "k": 1 } });
+  let edit = PageEdit {
+    before: "one".into(),
+    after: format!("one\n\n![]({url})"),
+    images: [(url.to_string(), data.clone())].into(),
+  };
+  apply_page_edits(&mut doc, &[edit.clone(), edit]);
+  let images: Vec<_> = doc
+    .to_blocks()
+    .into_iter()
+    .filter(|b| b.kind == "image")
+    .collect();
+  assert_eq!(images.len(), 1);
+  assert_eq!(images[0].data, data);
 }
 
 #[test]
@@ -110,6 +132,7 @@ fn edits_merge_with_a_concurrent_writer_on_the_same_lineage() {
     &[PageEdit {
       before: PAGE.into(),
       after: PAGE.replace("[ ] one", "[x] one"),
+      ..Default::default()
     }],
   )
   .unwrap();
@@ -133,6 +156,7 @@ fn operations_use_the_wire_shape_the_server_reads() {
     &PageEdit {
       before: "- [ ] a".into(),
       after: "- [x] a\n\nb".into(),
+      ..Default::default()
     },
   );
   let wire = serde_json::to_value(&ops).unwrap();

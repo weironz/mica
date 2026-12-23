@@ -43,7 +43,7 @@ use crate::{
   },
   editor_positioning::{EDITOR_WHEEL_LINE_HEIGHT_PX, schedule_ime_sink_pos_update},
   editor_view::ImeSinkState,
-  image_blocks::ImageContext,
+  image_blocks::{ImageContext, image_urls_for_markdown, uploaded_images},
   mica_theme::palette,
   text_geometry::VisibleLayoutCache,
   touch_selection::{TouchLongPressDrag, TouchTapTracker},
@@ -130,18 +130,34 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
   let last_emitted_md: Rc<RefCell<String>> = Rc::new(RefCell::new(initial_md));
   let suppress_persist: Rc<Cell<bool>> = Rc::new(Cell::new(false));
 
+  {
+    let ctx = image_ctx.clone();
+    bridge.set_image_asset_resolver(Rc::new(move |blocks| image_urls_for_markdown(blocks, &ctx)));
+  }
+
   // Emit local edits upstream immediately (suppressing self-echo loops).
   {
     let last_md = last_emitted_md.clone();
     let sup = suppress_persist.clone();
     let cb = on_change_cb.clone();
+    let br = Rc::downgrade(&bridge);
+    let ctx = image_ctx.clone();
     bridge.set_on_persist(Rc::new(move |md: String, _update| {
       if sup.get() {
         return;
       }
       if let Some(did) = doc_id_sig.get_untracked() {
         let before = last_md.replace(md.clone());
-        cb(did, PageEdit { before, after: md });
+        let images = br
+          .upgrade()
+          .map(|br| uploaded_images(&br, &ctx))
+          .unwrap_or_default();
+        let edit = PageEdit {
+          before,
+          after: md,
+          images,
+        };
+        cb(did, edit);
       }
     }));
   }

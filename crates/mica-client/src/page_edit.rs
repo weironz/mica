@@ -5,7 +5,7 @@
 //! copy back whole would erase everything it does not know about, so only the
 //! difference between the copy before and after the edit is carried over.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mica_core::{Block, MicaDoc};
 use mica_md::{BlockIds, ParseMode, ParseOptions, SerializeOptions, parse_body, serialize_body};
@@ -14,10 +14,13 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// One edit: the Markdown copy before and after it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageEdit {
   pub before: String,
   pub after: String,
+  /// Block data of the copy's uploaded images, by the address Markdown shows for
+  /// them. Markdown has no place for the file id, nor an encrypted file's key.
+  pub images: BTreeMap<String, Value>,
 }
 
 /// A change to one block, in the shape `POST …/documents/{id}/updates` takes.
@@ -56,8 +59,8 @@ pub fn merge_page_edit(root_id: &str, current: &[Block], edit: &PageEdit) -> Vec
     return Vec::new();
   };
   let mut ops = Vec::new();
-  let (old_front, before) = split(&edit.before);
-  let (new_front, after) = split(&edit.after);
+  let (old_front, before) = split(&edit.before, &edit.images);
+  let (new_front, after) = split(&edit.after, &edit.images);
   if old_front != new_front {
     let mut data = object(&root.data);
     set_or_remove(&mut data, "front_matter", new_front.as_ref());
@@ -200,7 +203,7 @@ pub fn apply_page_edit_ops(doc: &mut MicaDoc, edits: &[PageEdit]) -> Vec<BlockOp
 }
 
 /// A Markdown copy as its properties and its body blocks.
-fn split(markdown: &str) -> (Option<Value>, Vec<Block>) {
+fn split(markdown: &str, images: &BTreeMap<String, Value>) -> (Option<Value>, Vec<Block>) {
   let mut blocks = mica_md::parse(
     markdown,
     &ParseOptions {
@@ -219,6 +222,12 @@ fn split(markdown: &str) -> (Option<Value>, Vec<Block>) {
   let front_matter = root
     .and_then(|r| r.data.get("front_matter").cloned())
     .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()));
+  for block in blocks.iter_mut().filter(|b| b.kind == "image") {
+    let known = block.data["url"].as_str().and_then(|url| images.get(url));
+    if let Some(data) = known {
+      block.data = data.clone();
+    }
+  }
   (front_matter, blocks)
 }
 

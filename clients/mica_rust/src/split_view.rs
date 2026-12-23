@@ -881,6 +881,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                           let edit = PageEdit {
                             before: state.markdown.get_untracked(),
                             after: next.to_string(),
+                            ..Default::default()
                           };
                           state.update_active_markdown(did, edit.after.clone());
                           save(did, edit);
@@ -1110,6 +1111,7 @@ fn render_split_block(
                   PageEdit {
                     before: cur_md,
                     after: next_md,
+                    ..Default::default()
                   },
                 );
               }
@@ -1507,7 +1509,12 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       if !cloud_sync::is_cloud_origin(&orig) {
         let before = cached.unwrap_or_default();
         let after = next_md(&before);
-        save_md(doc_id, PageEdit { before, after });
+        let edit = PageEdit {
+          before,
+          after,
+          ..Default::default()
+        };
+        save_md(doc_id, edit);
         return;
       }
       // Send the one property, never the page: this device may hold an old copy
