@@ -36,6 +36,7 @@
   - 粘贴裸图片 URL：直接插入图片块。
   - 粘贴单行 `$$...$$` 或 `\[...\]`：直接插入块级数学公式。
 - **`CAP-03-10` LLM 粘贴双围栏与误标语言修复**：粘贴来自聊天窗口的嵌套双围栏（如外层 `` ``` `` 包着 `` ```mermaid ``）自动解包；强语法特征明显与错误标签矛盾的代码块（如 Python 被标为 `bash`）自动纠正语言标签。
+- **`CAP-03-11` 分屏与独立窗口的粘贴和主编辑器一致**：多段文字、标题、列表、表格、图片走同一处理。图片落在粘贴时所在的那一页；上传期间主栏翻到别的页面不受影响，分屏自己换页则不会把图插进新的一页。
 
 ---
 
@@ -47,6 +48,7 @@
 - **反例 3（忽略 `PasteEvent.files` / `uris`）**：只判断 `!p.text.is_empty() || !p.html.is_empty()`，导致纯图片截图 `Ctrl+V` 彻底无响应。
 - **反例 4（Gemini Web `CF_HTML` 内嵌 `<html><body><div>` 纯正文段落被拍成单段）**：Chrome 封包 Gemini Web “复制”按钮的 `text/html` 时，在 `<!--StartFragment-->` 内嵌套了完整 `<html><head></head><body><div class="markdown"><div dir="ltr">...</div><br>...` 且全文不含 `<p>`/标题/列表/代码块；`crates/md-core/src/html/paste.rs` 原未把 `"html"`/`"body"` 列为透明容器且 `_ =>` 的 `BLOCKS` 白名单漏掉 `"div"`，导致 `<html>` 退化为 `self.inline(node)` 将整篇所有段落压成单段、`<br>` 全部变成空格。已在 `md-core` 补齐 `"html" | "body"` 透明容器递归、`STRUCTURAL_BLOCKS`（含 `div`/`hr`/语义区块）与含块级子节点的行内包装解包。
 - **反例 5（ChatGPT Web `data-math-source` 公式粘贴退化为转义纯文本 `\\\[ ... \\\]`）**：ChatGPT Web 剪贴板 `CF_HTML` 使用 `<span data-math-source="..." data-math-display="true">\[...\]</span>` 承载块级/行内 LaTeX；`crates/md-core/src/html/paste.rs` 原仅识别 Gemini `data-math` 与 KaTeX/MathML `<annotation>`，导致 `\[ ... \]` 落入 `escape_md_inline` 被全部反斜杠转义成普通段落文本。已在 `md-core` 统一识别 `data-math-source` / `data-math-display` / `.katex-display` / `.math-block` 并区分块级 `$$...$$` 与行内 `\(...\)`，同时在 `editor_bridge.rs` 修复含 `>` 的带引号 HTML 属性切分。
+- **反例 6（隐藏的单行输入代理自行插入粘贴内容）**：没有接 `on_paste` 时，多段内容被单行输入框压成一行；只接 `on_paste` 而不设 `PasteBehavior::Report`，浏览器又会把原始文本多插一遍。两者必须一起设。
 
 ---
 
@@ -64,6 +66,7 @@
 | `CAP-03-08` 剪贴板截图与图片文件粘贴 | P0 | 桌面/Web | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` + `clipboard_platform::tests` |
 | `CAP-03-09` 裸 URL / 图片 URL / 公式粘贴 | P1 | 全端 | ✅ | `mica-editor::paste_heuristics_detect_urls_formulas_and_fence_repairs` |
 | `CAP-03-10` LLM 双围栏与语言修复 | P2 | 全端 | ✅ | `mica-editor::paste_heuristics_detect_urls_formulas_and_fence_repairs` |
+| `CAP-03-11` 分屏与独立窗口粘贴 | P0 | 全端 | ✅ | `app_flows::input_keys` + `e2e/input_keys.mjs` |
 
 ---
 
@@ -78,3 +81,4 @@
 - **2026-12-19（NSH v0.10.1 剪贴板图片写入精简，`CAP-03-08`）**：升级至 `nsh v0.10.1` 后，`nsh_core::element::set_clipboard_image` 已在 Windows 原生同时写入 `"PNG"` 与白底合成 `CF_DIB`；移除 `clipboard_platform.rs` 中 ~140 行冗余 Win32 `CF_DIB` FFI 写入代码（仅保留右键菜单粘贴所需的 `read_windows_cf_html`）。
 - **2026-12-22（HTML `<pre>` 通用代码语言属性保留与粘贴即刻识别固化，`CAP-03-05`/`10`）**：`crates/md-core/src/html/paste.rs` 的 `pre_code_language` 在 `class="language-*"` / `lang-*` 之外补充读取 `<pre>`/`<code>` 上的通用 `data-language`/`data-lang`/`data-code-language` 以及命中已知代码语言表的 `lang` 属性（忽略 `en`/`zh-CN` 等自然语言）；`crates/mica-editor` 在粘贴无语言标记的代码块或向未指定语言代码块粘贴代码时，即刻固化 `detect_code_language` 识别出的具体语言。
 - **2026-12-22（单行复制 `text/plain` 去 Markdown 源码对齐 Typora/Notion，`CAP-03-01`）**：在 `crates/mica-editor` 的 `ClipboardPayload` 引入 `prefer_plain_text` 与 `text_flavor()`：单行非原子文本块选区与 1×1 表格单格写入 `text/plain = plain`（多行/跨块/原子块保留 Markdown 源码），同时 `text/html` 保留完整语义 HTML；并在 `clients/mica_rust/src/editor_bridge.rs::has_semantic_html_tags` 补齐 `<mark>`、`data-mica-math`、`data-mica-footnote`、`data-mica-fndef`，保证单行复制粘回 Mica 时通过 HTML 通道 100% 还原格式。
+- **2026-12-23（分屏粘贴丢失段落，`CAP-03-11`）**：分屏编辑器没有粘贴处理，多段内容挤成一行、图片粘不进去；改为与主编辑器共用 `handle_clipboard_paste`，图片上传按分屏自己的页面判断归属。

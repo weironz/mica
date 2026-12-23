@@ -66,3 +66,29 @@ fn regression_split_pane_editor_answers_navigation_and_editing_keys() {
     "select all covers the page"
   );
 }
+
+#[test]
+fn regression_split_pane_editor_keeps_the_structure_of_a_paste() {
+  let mut app = start();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.press("id:toggle-split-pane-btn").unwrap();
+  app.press("id:split-pane-rich-toggle-btn").unwrap();
+  app.wait_for("id:split-ed-ime-sink").unwrap();
+
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "alpha\n\n- bravo\n- charlie\n\n| c1 | c2 |\n| --- | --- |\n| v1 | v2 |".into();
+  app.paste("id:split-ed-ime-sink", &paste).unwrap();
+  // Both panes show the page: the paste keeps its blocks and reaches the main editor.
+  for block in ["alpha", "bravo", "charlie"] {
+    app
+      .wait_for(&format!("id:split-ed-root >> text:{block}"))
+      .unwrap();
+  }
+  app
+    .wait_for("id:split-ed-root >> id:node-view-table")
+    .unwrap();
+  app
+    .wait_for("id:split-left-pane >> id:node-view-table")
+    .unwrap();
+}

@@ -4,8 +4,10 @@ import { expect } from '@playwright/test';
 /**
  * Keys that a browser's text field keeps to itself still reach the app:
  *   1. The split pane's rich editor moves, selects, deletes, formats and undoes from the keyboard.
- *   2. Up / Down choose a search result.
- *   3. Escape closes the template library and drops an unsaved table cell.
+ *   2. A paste into the split pane keeps its blocks, and a pasted image lands on the pane's page
+ *      even when the main editor moves to another page while it uploads.
+ *   3. Up / Down choose a search result.
+ *   4. Escape closes the template library and drops an unsaved table cell.
  */
 export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
   const call = async (path, method, body) => {
@@ -23,7 +25,10 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     });
   }
 
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
   const page = await ctx.newPage();
   const at = id => page.getByTestId(id);
   try {
@@ -67,6 +72,45 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     await press(['Shift+End', 'Control+b'], start);
     const weight = await pane.getByText('abcdef ghi').evaluate(el => getComputedStyle(el).fontWeight);
     assert(Number(weight) >= 600, `Ctrl+B in the split pane: weight ${weight}`);
+
+    const paste = async items => {
+      await page.evaluate(async entries => {
+        const data = Object.fromEntries(await Promise.all(Object.entries(entries).map(
+          async ([type, url]) => [type, await (await fetch(url)).blob()])));
+        await navigator.clipboard.write([new ClipboardItem(data)]);
+      }, items);
+      await page.keyboard.press('Control+v');
+    };
+    const text = (type, value) => `data:${type},${encodeURIComponent(value)}`;
+    await page.keyboard.press('Control+a');
+    await paste({
+      'text/plain': text('text/plain', 'one two three'),
+      'text/html': text('text/html', '<h2>one</h2><p>two <b>bold</b></p><ul><li>three</li></ul>'),
+    });
+    await expect.poll(lines).toEqual(['one', 'two bold', 'three']);
+
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    let uploads = 0;
+    await page.route('**/files/complete', async route => {
+      uploads += 1;
+      await held;
+      await route.continue();
+    });
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 8;
+      return canvas.toDataURL('image/png');
+    });
+    await paste({ 'image/png': png });
+    await expect.poll(() => uploads).toBeGreaterThan(0);
+    await at(/^sidebar-row-\d+$/).filter({ hasText: 'Keys B' }).click();
+    await expect(at('split-left-pane').getByText('abcdef ghi')).toBeVisible();
+    release();
+    await expect(pane.getByTestId('image-card')).toBeVisible();
+    await expect(at('split-left-pane').getByTestId('image-card')).toHaveCount(0);
+    await expect.poll(lines).toEqual(expect.arrayContaining(['one', 'two bold', 'three']));
+
     await at('toggle-split-pane-btn').click();
     await expect(pane).toHaveCount(0);
 

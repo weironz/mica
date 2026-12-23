@@ -25,7 +25,7 @@ use mica_client::page_edit::PageEdit;
 use mica_editor::{DocPosition, DocSelection, EditorCommand, utf16::utf16_len};
 use nsh_base::{button, input};
 use nsh_core::{
-  PointerEvents, SubmitBehavior,
+  PasteBehavior, PointerEvents, SubmitBehavior,
   color::Rgba,
   element::{ElementRef, KeyOptions, Spawned, element_ref, list, on_key_with, set_interval},
   geometry::{Bounds, Points, px},
@@ -39,7 +39,7 @@ use crate::{
   editor_bridge::MicaDocumentBridge,
   editor_keys::{
     EDITOR_KEYS, EditorKeyAction, apply_editing_key, empty_ime_sink, ensure_active_caret,
-    forget_caret_column,
+    forget_caret_column, handle_clipboard_paste,
   },
   editor_positioning::{EDITOR_WHEEL_LINE_HEIGHT_PX, schedule_ime_sink_pos_update},
   editor_view::ImeSinkState,
@@ -117,6 +117,12 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
   let ext_md_sig = props.external_markdown;
   let dark_mode = props.dark_mode;
   let on_change_cb = props.on_markdown_change;
+  // Image uploads finish later and land only if their page is still open: here that is
+  // this pane's page, not the main editor's.
+  let image_ctx = ImageContext {
+    active_doc: doc_id_sig,
+    ..props.image_ctx
+  };
 
   let initial_md = ext_md_sig.get_untracked();
   let bridge = MicaDocumentBridge::from_markdown(&initial_md);
@@ -265,7 +271,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
     let br = bridge.clone();
     let lay = layouts.clone();
     let st = sink_state.clone();
-    let img = props.image_ctx.clone();
+    let img = image_ctx.clone();
     let enter_tick = enter_dispatched_this_tick.clone();
     effect(move || {
       if !editor_focused.get()
@@ -328,7 +334,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
     drag_anchor,
     title_drag_anchor,
     lightbox,
-    image_ctx: props.image_ctx,
+    image_ctx: image_ctx.clone(),
     focused_code_block,
     focused_table_cell,
     table_selection,
@@ -363,11 +369,13 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
   let br_comp = bridge.clone();
   let br_kpress = bridge.clone();
   let br_submit = bridge.clone();
+  let br_paste = bridge.clone();
   let br_append = bridge.clone();
   let st_chg = sink_state.clone();
   let st_comp = sink_state.clone();
   let st_kpress = sink_state.clone();
   let st_submit = sink_state.clone();
+  let st_paste = sink_state.clone();
   let enter_tick_kp = enter_dispatched_this_tick.clone();
   let enter_tick_sub = enter_dispatched_this_tick;
 
@@ -572,6 +580,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
             .scrollbar(false)
             .auto_correct(false)
             .auto_capitalize(AutoCapitalize::None)
+            .paste_behavior(PasteBehavior::Report)
             .value(move || sink_value.get())
             .on_focus(move || {
               editor_focused.set(true);
@@ -653,6 +662,12 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
                   br_sub.dispatch(EditorCommand::SplitBlock);
                 }
               }
+            })
+            // `PasteBehavior::Report`: the single-line sink would flatten the text and insert it.
+            .on_paste(move |p: &PasteEvent| {
+              empty_ime_sink(&st_paste, sink_value);
+              handle_clipboard_paste(p, &br_paste, &image_ctx);
+              br_paste.request_focus();
             }),
         )
         .child(

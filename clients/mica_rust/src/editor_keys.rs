@@ -368,15 +368,15 @@ pub(crate) fn try_backspace_to_title(
 /// 2. Prefers data `<table>` HTML over companion preview bitmaps (Excel/Sheets).
 /// 3. Pastes clipboard image bytes (`p.files`) or copied image files (`p.uris`).
 /// 4. Falls through to Markdown / rich HTML paste (`bridge.paste_clipboard`).
+///
+/// Returns whether there was anything to paste.
 pub(crate) fn handle_clipboard_paste(
   p: &PasteEvent,
   bridge: &Rc<MicaDocumentBridge>,
   image_ctx: &crate::image_blocks::ImageContext,
-  slash: SlashMenuSignals,
-  ai_enabled: Signal<bool>,
-) {
+) -> bool {
   if bridge.protect_title_selection() {
-    return;
+    return false;
   }
   ensure_active_caret(bridge);
   let html = if p.html.is_empty() {
@@ -414,8 +414,7 @@ pub(crate) fn handle_clipboard_paste(
       inserted_any = true;
     }
     if inserted_any {
-      sync_slash_palette_from_caret(bridge, slash, ai_enabled);
-      return;
+      return true;
     }
   }
 
@@ -451,23 +450,22 @@ pub(crate) fn handle_clipboard_paste(
       }
     }
     if inserted_any {
-      sync_slash_palette_from_caret(bridge, slash, ai_enabled);
-      return;
+      return true;
     }
   }
 
   // 3. Same-workspace Mica blob URL: reuse `file_id` directly.
   if html.is_empty() && crate::image_blocks::try_handle_pasted_image_url(&p.text, bridge, image_ctx)
   {
-    sync_slash_palette_from_caret(bridge, slash, ai_enabled);
-    return;
+    return true;
   }
 
   // 4. Markdown / rich HTML / plain text paste
-  if !p.text.is_empty() || !html.is_empty() {
-    bridge.paste_clipboard(&p.text, &html, false);
-    sync_slash_palette_from_caret(bridge, slash, ai_enabled);
+  if p.text.is_empty() && html.is_empty() {
+    return false;
   }
+  bridge.paste_clipboard(&p.text, &html, false);
+  true
 }
 
 /// Progressive `Mod+A`: when the caret/selection is inside a single code block

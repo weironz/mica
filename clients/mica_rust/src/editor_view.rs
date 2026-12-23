@@ -1973,7 +1973,9 @@ pub fn editor_view(
               focused_table_cell.set(None);
               table_selection.set(None);
               empty_ime_sink(&st_paste, sink_value);
-              handle_clipboard_paste(p, &br_paste, &image_ctx_paste, slash, ai_enabled);
+              if handle_clipboard_paste(p, &br_paste, &image_ctx_paste) {
+                sync_slash_palette_from_caret(&br_paste, slash, ai_enabled);
+              }
               br_paste.request_focus();
             }),
         )
