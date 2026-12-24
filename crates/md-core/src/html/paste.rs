@@ -22,6 +22,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::parse::inline::escape_block_leader;
+
 /// One node of a parsed HTML tree, as the client hands it over.
 ///
 /// `{"t": text}` is a text node (entities already decoded), `{"e": tag, "a":
@@ -176,7 +178,7 @@ struct Converter {
   /// columns inside a quote become an indented CODE block.
   in_quote: bool,
   /// Inside a `<td>` / `<th>`: `<br>` is preserved as `<br>` (GFM pipe table
-  /// line break) instead of collapsing into a space.
+  /// line break) instead of becoming a Markdown line break.
   in_table_cell: bool,
   /// Word/WPS flat-list run state, see [`Converter::mso_list_item`].
   mso_indents: Option<Vec<String>>,
@@ -218,8 +220,56 @@ fn collapse_ws(s: &str) -> String {
   out
 }
 
+/// [`collapse_ws`] plus trimming. Line breaks survive, without the spaces around
+/// them; one at either end shows nothing in HTML and is dropped.
 fn collapse_trim(s: &str) -> String {
-  collapse_ws(s).trim_matches(is_trim_ws).to_string()
+  let mut out = String::with_capacity(s.len());
+  for c in collapse_ws(s).chars() {
+    if is_break(c) && out.ends_with(' ') {
+      out.pop();
+    }
+    if c != ' ' || !out.ends_with(is_break) {
+      out.push(c);
+    }
+  }
+  out.trim_matches(is_edge).to_string()
+}
+
+/// A `<br>` while its text is still being collected: noncharacters, so that
+/// collapsing the source's own whitespace cannot swallow it.
+const HARD_BREAK: char = '\u{fdd0}';
+/// The same for a plain newline inside a Mica block (see `clipboard::SOFT_BR`).
+const SOFT_BREAK: char = '\u{fdd1}';
+
+fn is_break(c: char) -> bool {
+  matches!(c, HARD_BREAK | SOFT_BREAK)
+}
+
+fn is_edge(c: char) -> bool {
+  is_break(c) || is_trim_ws(c)
+}
+
+/// Write collected inline text, one Markdown line per line break. Continuation
+/// lines start with `rest` and never open a block of their own.
+fn write_text(out: &mut String, first: &str, rest: &str, text: &str) {
+  if text.is_empty() {
+    writeln(out, first);
+  }
+  for (i, line) in text.split_inclusive(is_break).enumerate() {
+    let content = line.trim_end_matches(is_break);
+    if i == 0 {
+      out.push_str(first);
+      out.push_str(content);
+    } else {
+      out.push_str(rest);
+      out.push_str(&escape_block_leader(content.to_string()));
+    }
+    // An empty line would end the paragraph, so it always takes the backslash.
+    if line.ends_with(HARD_BREAK) || content.is_empty() {
+      out.push('\\');
+    }
+    out.push('\n');
+  }
 }
 
 /// `replaceAll(RegExp(r'\n{3,}'), '\n\n')`.
@@ -287,6 +337,9 @@ fn escape_all_md_inline(s: &str) -> String {
 /// Escape a paragraph-level LINE that would re-parse as a block construct:
 /// ATX headings, quotes, `-`/`+` bullets, ordered markers, thematic breaks.
 fn escape_block_start(line: &str) -> String {
+  if let Some(end) = line.find(is_break) {
+    return escape_block_start(&line[..end]) + &line[end..];
+  }
   let bytes = line.as_bytes();
   // ^(\d{1,9})([.)])(\s|$)
   let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
@@ -348,12 +401,12 @@ fn image(alt: &str, src: &str) -> String {
 /// Wrap inline content in emphasis markers, keeping leading/trailing
 /// whitespace OUTSIDE the markers — CommonMark rejects `** x **`.
 fn wrap_marks(inner: &str, bold: bool, italic: bool, strike: bool, highlight: bool) -> String {
-  let core = inner.trim_matches(is_trim_ws);
+  let core = inner.trim_matches(is_edge);
   if core.is_empty() {
     return inner.to_string();
   }
-  let lead = &inner[..inner.len() - inner.trim_start_matches(is_trim_ws).len()];
-  let trail = &inner[inner.trim_end_matches(is_trim_ws).len()..];
+  let lead = &inner[..inner.len() - inner.trim_start_matches(is_edge).len()];
+  let trail = &inner[inner.trim_end_matches(is_edge).len()..];
   let (mut open, mut close) = (String::new(), String::new());
   for (on, marker) in [
     (bold, "**"),
@@ -801,7 +854,7 @@ impl Converter {
     }
     let text = collapse_trim(&sb);
     if !text.is_empty() {
-      writeln(out, &escape_block_start(&text));
+      write_text(out, "", "", &escape_block_start(&text));
       writeln(out, "");
     }
   }
@@ -836,7 +889,13 @@ impl Converter {
       "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
         let level: usize = tag[1..].parse().unwrap_or(1);
         let text = self.inline(node);
-        if !text.is_empty() {
+        if level <= 2 && text.contains(is_break) {
+          // Only the underlined form can hold more than one line.
+          write_text(out, "", "", &escape_block_start(&text));
+          writeln(out, if level == 1 { "===" } else { "---" });
+          writeln(out, "");
+        } else if !text.is_empty() {
+          let text = text.replace(is_break, " ");
           writeln(out, &format!("{} {text}", "#".repeat(level)));
           writeln(out, "");
         }
@@ -846,7 +905,7 @@ impl Converter {
         // `<p data-mica-fndef="label">` — rebuild the GFM leader.
         if let Some(label) = node.attr("data-mica-fndef") {
           let text = self.inline(node);
-          writeln(out, &format!("[^{label}]: {text}"));
+          write_text(out, &format!("[^{label}]: "), "    ", &text);
           writeln(out, "");
           return;
         }
@@ -859,7 +918,7 @@ impl Converter {
         }
         let text = self.inline(node);
         if !text.is_empty() {
-          writeln(out, &escape_block_start(&text));
+          write_text(out, "", "", &escape_block_start(&text));
           writeln(out, "");
         }
       }
@@ -901,7 +960,7 @@ impl Converter {
           } else {
             escape_block_start(&text)
           };
-          writeln(out, &line);
+          write_text(out, "", "", &line);
           writeln(out, "");
         }
       }
@@ -917,7 +976,7 @@ impl Converter {
         }
         let text = self.inline(node);
         if !text.is_empty() {
-          writeln(out, &escape_block_start(&text));
+          write_text(out, "", "", &escape_block_start(&text));
           writeln(out, "");
         }
       }
@@ -990,7 +1049,6 @@ impl Converter {
         None => "-".to_string(),
       };
       let text = self.direct_inline(item);
-      writeln(out, &format!("{indent}{marker} {text}"));
       // Children indent to THIS item's content column (`12. ` is 4 wide);
       // for todos only `- ` is the marker.
       let width = if checkbox.is_some() {
@@ -1000,6 +1058,7 @@ impl Converter {
       };
       let child_indent = self.cap_quote_indent(format!("{indent}{}", " ".repeat(width)));
       last_child_indent = child_indent.clone();
+      write_text(out, &format!("{indent}{marker} "), &child_indent, &text);
       for child in item.children() {
         self.emit_list_item_child(child, out, &child_indent, None);
       }
@@ -1127,7 +1186,9 @@ impl Converter {
     let text = self.inline(&p);
     if !text.is_empty() {
       let bullet = if ordered { "1." } else { "-" };
-      writeln(out, &format!("{line_indent}{bullet} {text}"));
+      let rest = " ".repeat(line_indent.len() + bullet.len() + 1);
+      let rest = self.cap_quote_indent(rest);
+      write_text(out, &format!("{line_indent}{bullet} "), &rest, &text);
       // A blank only after the run's last item: between items it would push
       // a nested item over the indented-code threshold.
       if !is_mso_list_p(next) {
@@ -1255,7 +1316,9 @@ impl Converter {
       return;
     }
     match tag {
-      "br" => sb.push_str(if self.in_table_cell { "<br>" } else { " " }),
+      "br" if self.in_table_cell => sb.push_str("<br>"),
+      "br" if child.has_attr("data-mica-soft") => sb.push(SOFT_BREAK),
+      "br" => sb.push(HARD_BREAK),
       "a" => {
         let href = clean_href(child.attr("href"));
         let mut inner = String::new();
@@ -1635,6 +1698,60 @@ mod tests {
     assert_eq!(
       html_to_markdown(&wrapped),
       "块一\n\n---\n\n块二\n\n段甲\n\n段乙"
+    );
+  }
+
+  /// GitHub issue 215.
+  #[test]
+  fn line_breaks_survive_as_line_breaks() {
+    let el = |tag: &str, children: Vec<HtmlNode>| HtmlNode::Element {
+      e: tag.into(),
+      a: BTreeMap::new(),
+      c: children,
+    };
+    let txt = |t: &str| HtmlNode::Text { t: t.into() };
+    let br = || el("br", vec![]);
+    let md = |nodes: Vec<HtmlNode>| html_to_markdown(&el("body", nodes));
+
+    assert_eq!(
+      md(vec![el("p", vec![txt("a "), br(), txt("\n b"), br()])]),
+      "a\\\nb",
+      "the source's own whitespace and a closing <br> show nothing"
+    );
+    assert_eq!(
+      md(vec![el("p", vec![txt("a"), br(), br(), txt("b")])]),
+      "a\\\n\\\nb"
+    );
+    assert_eq!(
+      md(vec![el(
+        "ol",
+        vec![el("li", vec![txt("q"), br(), txt("- x"), br(), txt("--")])]
+      )]),
+      "1. q\\\n   \\- x\\\n   \\--",
+      "a line below must not become a list, or underline a heading"
+    );
+    assert_eq!(
+      md(vec![el(
+        "blockquote",
+        vec![el("p", vec![txt("a"), br(), txt("b")])]
+      )]),
+      "> a\\\n> b"
+    );
+    assert_eq!(
+      md(vec![el(
+        "p",
+        vec![el("b", vec![txt("a"), br(), txt("b"), br()]), txt("c")]
+      )]),
+      "**a\\\nb**\\\nc"
+    );
+    assert_eq!(
+      md(vec![el("h2", vec![txt("a"), br(), txt("b")])]),
+      "a\\\nb\n---"
+    );
+    assert_eq!(
+      md(vec![el("h3", vec![txt("a"), br(), txt("b")])]),
+      "### a b",
+      "Markdown has no multi-line form for deeper headings"
     );
   }
 

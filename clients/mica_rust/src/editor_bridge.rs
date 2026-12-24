@@ -2887,6 +2887,51 @@ mod tests {
     });
   }
 
+  /// GitHub issue 215: pasting reads the HTML first, and the lines were lost there.
+  #[test]
+  fn copied_line_breaks_are_still_there_after_pasting() {
+    with_runtime(|| {
+      let blocks = |b: &MicaDocumentBridge| -> Vec<(String, String)> {
+        b.with_blocks(|bs| {
+          bs.iter()
+            .map(|b| (b.kind.clone(), b.text.clone()))
+            .collect()
+        })
+      };
+      for source in [
+        "1. 哪一版?\\\n   我們 580\\\n   -> one\\\n   -> two\n2. next",
+        // Pasted plain text keeps bare newlines, shown as lines all the same.
+        "1. 哪一版?\n   我們 580\n   -> one\n2. next",
+        "**bold**\\\nline\\\n\\- not a list\n\nplain\nlines",
+        "- [ ] todo\\\n  more\n  - child\\\n    more",
+        "> quote\\\n> more\n>\n> 1. item\\\n>    more",
+        "# title\n\n- `code` a\\\n  \\\n  after a blank line",
+        "first\\\nsecond\n===\n\ntext",
+        "\\---\nplain **bold**\n\n\\-\nplain",
+        "[^1]: note\\\n    more\n\ntext",
+      ] {
+        let from = MicaDocumentBridge::from_markdown(source);
+        let before = blocks(&from);
+        assert!(before[0].1.contains('\n') || before[1].1.contains('\n'));
+        from.select_all();
+        let clip = from.copy_selection().expect("a selection");
+        assert!(!clip.html.contains("\\\n"), "{}", clip.html);
+        let into = MicaDocumentBridge::from_markdown("");
+        assert!(into.paste_clipboard(clip.text_flavor(), &clip.html, false));
+        assert_eq!(blocks(&into), before, "{source:?} via {}", clip.html);
+      }
+
+      // Lines of one block join the line they are pasted into, like one line does.
+      let into = MicaDocumentBridge::from_markdown("- ab");
+      into.set_selection(DocSelection::caret(0, 1));
+      assert!(into.paste_clipboard("x", "<p><b>1</b><br>2</p>", false));
+      assert_eq!(
+        blocks(&into),
+        [("bulleted_list".to_string(), "a1\\\n2b".to_string())]
+      );
+    });
+  }
+
   #[test]
   fn markdown_and_html_paste_round_trip_headings_quotes_lists_tables_and_images() {
     with_runtime(|| {

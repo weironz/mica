@@ -298,7 +298,7 @@
      }
     }
    ],
-   "html": "<blockquote><p>quoted line with <code>code</code>\nsecond line</p></blockquote>"
+   "html": "<blockquote><p>quoted line with <code>code</code><br data-mica-soft=\"1\">second line</p></blockquote>"
   },
   {
    "id": "06-code.md",
@@ -898,7 +898,7 @@
      }
     }
    ],
-   "html": "<ul><li>alpha\nlazy line joins</li><li>beta\nindented continuation</li><li>gamma is loose</li><li>plus starts a new list</li></ul><ol><li>one</li><li>two</li><li>new delim restarts</li><li>start at seven</li></ol><ul><li>parent item<ul><li>child item</li></ul></li><li>sibling not child</li></ul><h1>para first\npara second</h1><ul><li>item with two paragraphs\n\nsecond paragraph here</li></ul>"
+   "html": "<ul><li>alpha<br data-mica-soft=\"1\">lazy line joins</li><li>beta<br data-mica-soft=\"1\">indented continuation</li><li>gamma is loose</li><li>plus starts a new list</li></ul><ol><li>one</li><li>two</li><li>new delim restarts</li><li>start at seven</li></ol><ul><li>parent item<ul><li>child item</li></ul></li><li>sibling not child</li></ul><h1>para first<br data-mica-soft=\"1\">para second</h1><ul><li>item with two paragraphs<br data-mica-soft=\"1\"><br data-mica-soft=\"1\">second paragraph here</li></ul>"
   },
   {
    "id": "16-images.md",
@@ -1067,7 +1067,7 @@
      }
     }
    ],
-   "html": "<blockquote><p>simple quote\njoined marked</p><h1>heading inside</h1><p>body text\ncontinued lazy</p></blockquote><blockquote><blockquote><p>nested two deep\nstill nested</p></blockquote></blockquote><blockquote><p></p><ul><li>item in quote\nmore of the item</li></ul><pre><code class=\"language-js\">let x = 1</code></pre><pre><code>raw indented code</code></pre></blockquote><blockquote><p>alpha group</p></blockquote><blockquote><p>beta group after blank</p></blockquote><pre><code class=\"language-html\">&lt;section&gt;\nhtml block after a quote group\n&lt;/section&gt;</code></pre>"
+   "html": "<blockquote><p>simple quote<br data-mica-soft=\"1\">joined marked</p><h1>heading inside</h1><p>body text<br data-mica-soft=\"1\">continued lazy</p></blockquote><blockquote><blockquote><p>nested two deep<br data-mica-soft=\"1\">still nested</p></blockquote></blockquote><blockquote><p></p><ul><li>item in quote<br data-mica-soft=\"1\">more of the item</li></ul><pre><code class=\"language-js\">let x = 1</code></pre><pre><code>raw indented code</code></pre></blockquote><blockquote><p>alpha group</p></blockquote><blockquote><p>beta group after blank</p></blockquote><pre><code class=\"language-html\">&lt;section&gt;\nhtml block after a quote group\n&lt;/section&gt;</code></pre>"
   },
   {
    "id": "18-spans-breaks.md",
@@ -1139,7 +1139,7 @@
      "data": {}
     }
    ],
-   "html": "<h2>closing hashes</h2><p><code>simple code</code> and <code>double `tick</code> span</p><p><code>``</code> then <code>foo ` bar</code></p><p>hard break here\\\nafter two spaces</p><p>backslash break\\\njoins here</p><pre><code class=\"language-js\">tilde fenced</code></pre><p>para with\nindented lazy line</p>"
+   "html": "<h2>closing hashes</h2><p><code>simple code</code> and <code>double `tick</code> span</p><p><code>``</code> then <code>foo ` bar</code></p><p>hard break here<br>after two spaces</p><p>backslash break<br>joins here</p><pre><code class=\"language-js\">tilde fenced</code></pre><p>para with<br data-mica-soft=\"1\">indented lazy line</p>"
   },
   {
    "id": "19-entities-defs.md",
@@ -1296,7 +1296,7 @@
      }
     }
    ],
-   "html": "<ul><li>plain item</li><li></li></ul><pre><code class=\"language-py\">fenced inside item</code></pre><ul><li>item then code</li></ul><pre><code>indented code child</code></pre><ul><li></li></ul><hr><ul><li>item with quote</li></ul><blockquote><p>quoted in item\nstill quoted</p></blockquote><ol><li>fence first</li></ol><pre><code>code</code></pre><p>paragraph after child</p><ul><li>item owning a div\n\n&lt;div&gt;\nat the content column, so it stays INSIDE the item\n&lt;/div&gt;</li></ul>"
+   "html": "<ul><li>plain item</li><li></li></ul><pre><code class=\"language-py\">fenced inside item</code></pre><ul><li>item then code</li></ul><pre><code>indented code child</code></pre><ul><li></li></ul><hr><ul><li>item with quote</li></ul><blockquote><p>quoted in item<br data-mica-soft=\"1\">still quoted</p></blockquote><ol><li>fence first</li></ol><pre><code>code</code></pre><p>paragraph after child</p><ul><li>item owning a div<br data-mica-soft=\"1\"><br data-mica-soft=\"1\">&lt;div&gt;<br data-mica-soft=\"1\">at the content column, so it stays INSIDE the item<br data-mica-soft=\"1\">&lt;/div&gt;</li></ul>"
   },
   {
    "id": "21-html.md",
@@ -1464,7 +1464,7 @@
      }
     }
    ],
-   "html": "<p>visit <a href=\"http://www.example.com\">www.example.com</a> or <a href=\"https://mica.dev/page?a=(1)\">https://mica.dev/page?a=(1)</a> now\nmail <a href=\"mailto:dev@mica.dev\">dev@mica.dev</a> please</p><p><s>one tilde</s> and <s>two tildes</s> strike</p><table><tr><th>name</th><th>qty</th><th>price</th></tr><tr><td>tea</td><td>2</td><td>1.50</td></tr></table><ul><li><input type=\"checkbox\" checked disabled> parent task<ul><li><input type=\"checkbox\" disabled> two-space subtask</li></ul></li></ul>"
+   "html": "<p>visit <a href=\"http://www.example.com\">www.example.com</a> or <a href=\"https://mica.dev/page?a=(1)\">https://mica.dev/page?a=(1)</a> now<br data-mica-soft=\"1\">mail <a href=\"mailto:dev@mica.dev\">dev@mica.dev</a> please</p><p><s>one tilde</s> and <s>two tildes</s> strike</p><table><tr><th>name</th><th>qty</th><th>price</th></tr><tr><td>tea</td><td>2</td><td>1.50</td></tr></table><ul><li><input type=\"checkbox\" checked disabled> parent task<ul><li><input type=\"checkbox\" disabled> two-space subtask</li></ul></li></ul>"
   },
   {
    "id": "23-math.md",
@@ -1774,7 +1774,7 @@
      }
     }
    ],
-   "html": "<p>a <code>code   span</code> b</p><p>x\\\ny</p><p>t &lt;span  \nclass=\"k\"&gt;u</p>"
+   "html": "<p>a <code>code   span</code> b</p><p>x<br>y</p><p>t &lt;span  \nclass=\"k\"&gt;u</p>"
   }
  ]
 }

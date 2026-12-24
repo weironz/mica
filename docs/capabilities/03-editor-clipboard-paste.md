@@ -25,6 +25,7 @@
 - **`CAP-03-04` Windows `CF_HTML` 精确字节偏移切片**：读取 Windows 剪贴板 `"HTML Format"` 时，必须按头部 `StartFragment:` / `EndFragment:` 的 **UTF-8 字节偏移**精确切片（辅以 `<!--StartFragment-->`..`<!--EndFragment-->` 兜底），严禁将周围页面上下文一并粘贴；若头部损坏则安全降级回纯文本。
 - **`CAP-03-05` 从 v0.14.11（Flutter）及其他应用粘贴保留渲染效果**：从 v0.14.11、Chrome/Edge、Notion、飞书、Word 复制富文本粘贴进 Mica 时，能完整还原标题、加粗、斜体、链接、引用、列表、代码块与表格，不退化为纯文本。
 - **`CAP-03-06` 表格与预览位图优先级仲裁**：从 Excel / Google Sheets 复制表格时，剪贴板往往同时携带 `<table>` HTML 与预览位图；若 HTML 包含真实数据 `<table>` 且不含 `<img>`，必须优先粘贴为 GFM 表格而非图片；反之若 HTML 只是布局表包裹 `<img>`（如 Word 复制一张图），则优先粘贴为图片。
+- **`CAP-03-13` 块内换行复制粘贴后仍是换行**：段落、列表项、待办、引用、一二级标题、脚注里的换行，在 Mica 内复制粘贴后每一行仍各占一行，用 `Shift+Enter` 打的换行和粘贴进来的裸换行都一样，也不会多出反斜杠。粘到 Word 等应用同样分行；从网页、Word 粘贴进来的 `<br>` 也保留为换行。只含一个块的多行内容粘在一行中间时并入该行，不另起新块。限制：三级及以下标题在 Markdown 里没有多行写法，换行变成空格；内容首尾多余的换行会去掉。
 - **`CAP-03-07` 纯文本无格式粘贴（`Mod+Shift+V`）**：强制以字面纯文本插入，不触发 Markdown 或 HTML 富文本解析；在代码块内部粘贴时亦始终按原样保留换行与缩进，不拆出新块。
 
 ### 智能粘贴识别与图片粘贴
@@ -53,6 +54,8 @@
 - **反例 7（经 Markdown 副本保存丢掉图片引用）**：分屏按 Markdown 副本保存，而 Markdown 里只写得下图片地址。副本若只写出文件名，页面里就只剩 `image.png`：刷新后图片消失，文件 30 天后被清理。副本须写完整链接，保存时另带图片的块数据（`PageEdit.images`）。
 - **反例 8（粘贴只剩图片链接）**：剪贴板里的 Markdown 和 HTML 只有图片地址，粘贴后的图片块没有 `file_id`，当场看着正常，30 天后文件被清理；加密图片丢了密钥，刷新后就打不开。只看粘贴当下的画面发现不了，要核对保存后的块数据并重新打开页面。
 
+- **反例 9（HTML 里留着裸换行）**：编辑器把块内换行显示为分行，但 HTML 源码里的换行只等于一个空格。复制时直接写出块文本，粘贴又优先读 HTML，几行就并成一行，硬换行还露出 `\`。块内换行必须写成 `<br>`；裸换行加 `data-mica-soft` 标记，粘回时才不会变成硬换行。
+
 ---
 
 ## 验收清单
@@ -70,6 +73,7 @@
 | `CAP-03-09` 裸 URL / 图片 URL / 公式粘贴 | P1 | 全端 | ✅ | `mica-editor::paste_heuristics_detect_urls_formulas_and_fence_repairs` |
 | `CAP-03-10` LLM 双围栏与语言修复 | P2 | 全端 | ✅ | `mica-editor::paste_heuristics_detect_urls_formulas_and_fence_repairs` |
 | `CAP-03-11` 分屏与独立窗口粘贴 | P0 | 全端 | ✅ | `app_flows::input_keys` + `e2e/input_keys.mjs` |
+| `CAP-03-13` 块内换行 | P0 | 全端 | ✅ | `editor_bridge::tests::copied_line_breaks_are_still_there_after_pasting` + `mica-md::line_breaks_survive_as_line_breaks` + `e2e/input_keys.mjs` |
 | `CAP-03-12` 图片剪切、复制后粘贴 | P0 | 全端 | ✅ | `image_blocks::tests::cut_and_pasted_images_keep_their_file_and_key` + `blob_gc` PG 测试 + `e2e/input_keys.mjs` + `e2e/e2ee_workspace.mjs` |
 
 ---
@@ -89,3 +93,4 @@
 - **2026-12-23（分屏粘贴的图片只存下文件名，`CAP-03-11`）**：0.15.20 起分屏能粘贴图片，但保存时丢了文件引用，刷新后图片不见。改为导出完整链接并随修改带上图片块数据；`e2e/input_keys.mjs` 核对服务器上的块含 `file_id`，`e2e/e2ee_workspace.mjs` 核对加密页面。
 - **2026-12-23（图片剪切粘贴后丢文件引用与密钥，`CAP-03-12`）**：普通页面和加密页面都受影响。粘贴时按链接找回原图的块数据；服务端识别文件引用时也认图片链接，迁移 `0048` 让已有页面重新统计，以前粘贴过、文件还在的图片因此不会再被清理。以前在加密页面里丢了密钥的图片无法自动恢复，可用历史版本找回。
 - **2026-12-23（整页剪切再粘贴多出空标题，`CAP-03-01`）**：剪切后留下的空块沿用首块类型，而粘贴只复用空的普通段落，于是开头多出一个空标题或空列表项。改为类型相同也复用（回归：`cutting_a_whole_page_and_pasting_it_back_restores_it`）。
+- **2026-12-24（粘贴后几行并成一行，#215，`CAP-03-13`）**：剪贴板 HTML 没有把块内换行写成 `<br>`，粘贴时 `<br>` 也被当成空格。两侧一并修正。

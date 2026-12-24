@@ -28,6 +28,21 @@ fn escape(text: &str) -> String {
   out
 }
 
+/// A plain newline inside a block. The editor shows it as a line of its own, so
+/// other apps must break there too; the attribute lets Mica read it back as the
+/// newline it was rather than as a hard break.
+const SOFT_BR: &str = "<br data-mica-soft=\"1\">";
+
+/// Prose between marks: escaped, with its line breaks as tags. A newline left in
+/// HTML source is only a space.
+fn prose(text: &str) -> String {
+  let escaped = escape(text);
+  if !escaped.contains('\n') {
+    return escaped;
+  }
+  escaped.replace("\\\n", "<br>").replace('\n', SOFT_BR)
+}
+
 fn attr(text: &str) -> String {
   if !text.bytes().any(|b| matches!(b, b'&' | b'<' | b'>' | b'"')) {
     return text.to_string();
@@ -292,7 +307,9 @@ fn table(block: &Block, out: &mut String) {
           .with_data(serde_json::json!({"marks": decoded.marks}));
         out.push_str(&format!(
           "<{tag}>{}</{tag}>",
-          inline(&block).replace('\n', "<br>")
+          inline(&block)
+            .replace(SOFT_BR, "<br>")
+            .replace('\n', "<br>")
         ));
       }
       out.push_str("</tr>");
@@ -317,11 +334,11 @@ fn span(units: &[u16], lo: usize, hi: usize, marks: &[&crate::inline::InlineMark
   let mut pos = lo;
   while pos < hi {
     let Some(pick) = walk.next_pick(pos) else {
-      out.push_str(&escape(&text(pos, hi)));
+      out.push_str(&prose(&text(pos, hi)));
       break;
     };
     let (s, e, mark) = (pick.s, pick.e, pick.mark);
-    out.push_str(&escape(&text(pos, s)));
+    out.push_str(&prose(&text(pos, s)));
     match mark.kind.as_str() {
       "code" => {
         out.push_str("<code>");

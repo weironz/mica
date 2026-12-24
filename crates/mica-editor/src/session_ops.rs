@@ -865,30 +865,29 @@ impl EditorSession {
       return;
     }
 
-    // Single-line rich fragment weaves inline if `paste_merges_inline` permits.
-    if rich && !markdown.contains('\n') && !node_is_atomic && !node_is_code && !node_is_table {
-      let specs = self.parse_pasted(&markdown);
-      if specs.len() == 1 && !sel.is_multi_node() {
-        let from = sel.start_pos().offset;
-        let to = sel.end_pos().offset;
-        let spec = &specs[0];
-        if paste_merges_inline(
+    // Multi-line, rich or block-level paste via `mica_md::parse_body`.
+    if rich || markdown.contains('\n') {
+      let mut specs = self.parse_pasted(&markdown);
+      // One rich block weaves inline if `paste_merges_inline` permits. It may
+      // span several lines: line breaks inside a block do not split it.
+      if rich
+        && let [spec] = specs.as_slice()
+        && !node_is_atomic
+        && !node_is_code
+        && !node_is_table
+        && !sel.is_multi_node()
+        && paste_merges_inline(
           &spec.kind,
           &self.blocks[idx].kind,
           self.blocks[idx].utf16_len(),
-          from,
-          to,
-        ) {
-          let marks = marks_from_data(&spec.data);
-          self.splice_range(&sel, &spec.text, &marks, false, false, ctx);
-          return;
-        }
+          sel.start_pos().offset,
+          sel.end_pos().offset,
+        )
+      {
+        let marks = marks_from_data(&spec.data);
+        self.splice_range(&sel, &spec.text, &marks, false, false, ctx);
+        return;
       }
-    }
-
-    // Multi-line or block-level paste via `mica_md::parse_body`.
-    if rich || markdown.contains('\n') {
-      let mut specs = self.parse_pasted(&markdown);
       materialize_pasted_code_languages(&mut specs);
       if !specs.is_empty() {
         self.insert_blocks_replacing_selection(&specs, ctx);
