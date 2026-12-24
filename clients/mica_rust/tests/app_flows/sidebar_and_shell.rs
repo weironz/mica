@@ -3242,3 +3242,25 @@ fn regression_move_to_workspace_button_stays_reachable_in_a_short_window() {
     "the page left this workspace"
   );
 }
+
+/// GitHub issue 216: with the section collapsed, a new folder was created out of
+/// sight and the button seemed dead.
+#[test]
+fn creating_while_the_pages_section_is_collapsed_opens_it() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("id:sidebar-row-0").unwrap();
+
+  for (button, name) in [
+    ("id:new-folder-btn", "新文件夹"),
+    ("id:new-page-btn", "新页面"),
+  ] {
+    app.press("id:toggle-pages-section").unwrap();
+    app.settle();
+    assert!(app.press("id:sidebar-row-0").is_err(), "collapsed");
+    app.press(button).unwrap();
+    app.wait_for("id:sidebar-row-0").unwrap();
+    app.wait_for(name).unwrap();
+  }
+}

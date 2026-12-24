@@ -27,6 +27,7 @@
   - **2D 弹簧网格拖拽排序与拖入文件夹**：4px 拖拽阈值防误触；原位展示圆角浅灰占位槽（`overview-drag-slot`），其余卡片按 2D 置换偏移通过原生 `translate_x`/`translate_y` + `ease_spring` 平滑让座，命中计算带空槽滞回防抖动；拖拽文档卡收缩为白色小纸片浮标（`overview-drag-ghost-doc`），拖拽文件夹卡显示紧凑文件夹浮卡（`overview-drag-ghost-folder`）；悬停在文件夹卡片中部口袋松手移入该文件夹，悬停在其他卡片左右半区或文件夹边缘松手重排同级顺序，统一经 `can_move_into_folder` / `TreeDropPlanner` 与 `on_reorder_views` 单一权威路径提交（防自放与父子环），按 `Esc` 立即取消。
 - **边界反例。** 日历中已经出现的笔记移出授权目录后，再次点击仍需重新查询并验证打开权限。云端工作区的设备缓存会显示缓存范围。切换工作区和关闭面板都会终止旧挂载的回调。[视图 ABI](../../contracts/plugins/v1/runtime.md)
 - **`CAP-11-03` 可调宽侧边栏与定位创建**：默认宽 `280px`、支持 `220..480px` 拖拽并持久化；行高 `30px`、层级缩进 `depth * 16px`、固定展开箭头列、Emoji/类型图标、悬停操作条；支持定位创建（选中文件夹时创建在其内部末尾并自动展开、选中/激活页面时作为同级直接插入该页面下一行、点击树下方空白区进入根目录定位后在工作区根目录末尾创建，新建页与新建文件夹统一遵循此规则；点击具体文件夹行内 `+`/`folder+` 或右键「新建子页/子文件夹」时创建在该文件夹内，若当前定位页直属于该文件夹则直接插在该页下一行，否则追加到该文件夹末尾）与重命名（含 `F2`）；**新建空白页面后光标直接聚焦至新页面标题输入框（`page-title-input`）以便直接键入标题，新建文件夹后侧栏目录行立即进入内联重命名编辑态并自动滚动到可视区（Enter/失焦提交、Esc 取消）**。
+- **`CAP-11-15` 新建页面、文件夹总有回应**：侧栏「页面」一栏折叠时，点「新建页面 / 新建文件夹」会先展开它；超过约半秒没完成时显示「正在新建…」直到有结果；没建成时在窗口底部提示原因（没有编辑权限、连不上服务器、加密工作区未解锁）。
 - **`CAP-11-04` 完整上下文右键菜单**：
   - 单页：新标签打开、复制路径、重命名、设置图标、创建副本（云端工作区走 `POST /api/workspaces/{ws}/views/{view}/clone` 由服务端持久化后再刷新目录树并自动打开副本，绝不仅写本地缓存导致下次同步消失）、移动/复制到工作区、删除。
   - 文件夹：新建子页/子文件夹、复制路径（空文件夹亦可用）、重命名、设置图标、创建副本、展开/收起子项、Mica 备份、导出 Markdown、导入文件/文件夹、移动/复制到工作区、删除。
@@ -70,6 +71,8 @@
 - **反例 9（重建了菜单锚定的按钮）**：工作区列表渲染时读了「哪个菜单打开着」，一点「⋯」整个列表就重建，菜单找不到按钮，落到窗口左上角，看不出「删除」针对哪个工作区。
 - **反例 10（在输入框上用 `on_key_down` 接编辑键）**：输入框自己会用到的键（方向键、`Home` / `End`、`Delete`、`Esc`、`Ctrl+B` 等）不会通过 `on_key_down` 上报，代码看着齐全，按下去却没反应。要用 `on_key_with` 在有焦点时绑定；`Esc` 可用 `on_key_press`。
 
+- **反例 11（失败只写进设置页的状态行）**：`cloud_status` 只在设置的账号页显示，编辑器自己的提示又只在打开页面时可见，用户看到的就是按钮没反应。用户主动发起的操作没做成，要用窗口级的 `ToastHost` 提示。
+
 ---
 
 ## 验收清单
@@ -85,6 +88,7 @@
 | `CAP-11-11` 扩展标签、侧栏与导航恢复 | P1 | Windows | ✅ | `calendar_guest_mounts_queries_opens_and_restores_navigation`、`extension_view_button_accepts_keyboard_focus_and_enter` 和 `installed_calendar_lists_scoped_real_pages_and_paginates_with_host_cursor` |
 | `CAP-11-12` 概览页拟物文件夹卡片、实景缩略图与 2D 弹簧网格拖拽 | P1 | 桌面/Web | ✅ | `mica_client::doc_preview::tests`（4 项全绿） + `doc_thumb_view::tests` + `folder_card_grid::tests`（6 项全绿） + `app_flows::regression_folder_double_click_opens_overview_pane` + `app_flows::regression_overview_skeuomorphic_folder_card_drag_reorder_and_drop_into` + `app_flows::regression_overview_live_doc_thumbnails_and_folder_cover_peek` |
 | `CAP-11-13` 分屏、独立窗口与新建页面不丢内容 | P0 | 全端 | ✅ | `mica_client::page_edit` 单测 + `restore_tests::typing_in_a_split_pane_adds_to_the_page_instead_of_replacing_it` / `a_page_created_while_the_first_list_loads_stays_open_and_listed` + `mcp_v2_pg_document_updates_check_the_version_and_keep_image_references` + `e2e/background_edits.mjs` + `e2e/e2ee_workspace.mjs` + `app_flows::input_keys` + `e2e/input_keys.mjs` |
+| `CAP-11-15` 新建页面、文件夹的回应 | P1 | 全端 | ✅ | `app_flows::creating_while_the_pages_section_is_collapsed_opens_it` + `toast::tests::a_pending_toast_lasts_as_long_as_the_work` + `e2e/input_keys.mjs` |
 | `CAP-11-14` 表格、看板、画廊与页内数据库块显示真实属性 | P0 | 全端 | ✅ | `page_copies::tests` + `restore_tests::a_database_table_shows_and_edits_properties_of_pages_never_opened_here` + `storage::tests::unsynced_edits_are_reported_until_the_server_confirms_them` + `e2e/background_edits.mjs` + `app_flows::input_keys` + `e2e/input_keys.mjs` |
 
 ---
@@ -125,5 +129,6 @@
 - **2026-12-19（NSH v0.10.1 桌面交互升级：鼠标中键/侧键导航 + 原生标签拖拽分屏 + 虚拟列表切换键隔离，`CAP-11-02`）**：① 接入 `Interactive::on_aux_click`：鼠标中键点击顶部标签直接关闭（多标签时）、中键点击侧边栏目录树或收藏页直接在新标签打开、鼠标后退/前进侧键（`AuxClickButton::Back`/`Forward`）触发当前标签页历史后退与前进；② 顶部标签拖拽分屏从手工 `ResponderEvent` 坐标追踪迁移至 NSH v0.10.1 原生 `drag_value(DragValue::new(TabDragPayload))` / `drag_preview` + 工作区容器 `can_drop` / `on_drag_enter` / `on_drag_over` / `on_drag_leave` / `on_drop`（带悬浮预览卡与 `Esc` 取消）；③ 为 `MicaDocumentBridge` 增加仅在 `replace_session` 递增的 `doc_epoch_signal` / `session_block_keys`（`"{epoch}:{id}"`），确保在 NSH v0.10.1 严格单元格复用下切换文档时 `list()` 单元格 100% 重绘且页内输入绝不重建无关兄弟块；④ 同步修复 `mica-editor` 行内规则 `_italic_` 的 CommonMark §6.2 词内下划线保护（`foo_bar_baz` 不误触发斜体）。
 - **2026-12-23（分屏编辑不再覆盖他人改动，新建页面不再消失，`CAP-11-13`）**：新增 `mica_client::page_edit`（三方合并）与 `cloud_sync/page_edits.rs`（按页串行发送），`POST …/documents/{doc}/updates` 接受可选的 `expected_seq`，过期返回 409 后客户端重新合并。0.15.20 之前的服务器会忽略该字段，仍只收到差异。
 - **2026-12-23（数据库视图显示未打开页面的属性，`CAP-11-14`）**：新增 `cloud_sync/page_copies.rs`，打开视图时用 `POST …/documents/batch-read` 分批读取所列页面（每批 200 页，30 秒内不重复读），一次只发一个请求。
+- **2026-12-24（新建按钮没反应，#216，`CAP-11-15`）**：折叠「页面」一栏时新建的文件夹看不见，失败和等待都没有提示。改为自动展开并在窗口底部提示。
 - **2026-12-23（矮窗口与菜单定位，`CAP-11-04`）**：侧栏、总览页和图片菜单统一改用 `floating_menu.rs`（按指针锚定、量实际尺寸、过高时滚动）；工作区「⋯」菜单重新贴着所点的行；工作区切换菜单在矮窗口里只压缩列表，「新建 / 导入工作区」始终可见。
 - **2026-12-23（分屏编辑器按键、单元格 `Esc`，`CAP-11-13` / `CAP-11-14`）**：分屏与独立窗口的富文本编辑除回车和退格外几乎不响应键盘；改为与主编辑器共用 `editor_keys::EDITOR_KEYS`。表格单元格按 `Esc` 会把没确认的内容存下来，现在放弃修改，并且点开就有焦点。模板库可用 `Esc` 关闭。

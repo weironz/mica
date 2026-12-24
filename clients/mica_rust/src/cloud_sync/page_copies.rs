@@ -28,7 +28,6 @@ type Scope = (Option<u64>, String, Uuid);
 pub(crate) struct PageCopies {
   /// Bumped when newly read content is there to show.
   pub rev: Signal<u64>,
-  toast: crate::toast::ToastHost,
   inner: Rc<RefCell<Copies>>,
 }
 
@@ -118,10 +117,9 @@ impl Copies {
 }
 
 impl PageCopies {
-  pub(crate) fn new(toast: crate::toast::ToastHost) -> Self {
+  pub(crate) fn new() -> Self {
     Self {
       rev: signal(0),
-      toast,
       inner: Rc::default(),
     }
   }
@@ -265,8 +263,7 @@ impl CloudSessionHandles {
             if is_session_expired_error(&err) {
               h.mark_cloud_session_expired(&h.server_url.get_untracked(), false);
             }
-            let toast = &h.page_copies.toast;
-            toast.show(format!("有些页面的属性没有加载出来：{err}"));
+            h.toast.show(format!("有些页面的属性没有加载出来：{err}"));
           }
         }
       }

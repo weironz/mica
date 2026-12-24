@@ -9,6 +9,8 @@ import { expect } from '@playwright/test';
  *      Cut and pasted in the main editor, it is still the same stored file.
  *   3. Up / Down choose a search result.
  *   4. Escape closes the template library and drops an unsaved table cell.
+ *   5. Lines within a block are still lines after cut and paste.
+ *   6. "New folder" opens a collapsed page list, and says so when it fails.
  */
 export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
   const call = async (path, method, body) => {
@@ -168,6 +170,33 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     await page.keyboard.press('Escape');
     await expect(at('db-inline-cell-input')).toHaveCount(0);
     await expect(date).toHaveText(before);
+
+    const lined = '1. question\\\n   -> one\\\n   -> two\n2. next';
+    const { view: linesPage } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', {
+      name: 'Lines', markdown: lined,
+    });
+    const saved = async () => (await call(
+      `/workspaces/${ws.id}/documents/${linesPage.object_id}/markdown`, 'GET')).markdown.trim();
+    assert.equal(await saved(), lined);
+    await at(/^sidebar-row-\d+$/).filter({ hasText: 'Lines' }).click();
+    await page.getByText('question').click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+x');
+    await expect.poll(saved, { timeout: 10000 }).not.toContain('question');
+    await page.keyboard.press('Control+v');
+    await expect.poll(saved, { timeout: 10000 }).toBe(lined);
+
+    const folders = at(/^sidebar-row-\d+$/).filter({ has: page.locator('input') });
+    await at('toggle-pages-section').click();
+    await expect(at('sidebar-row-0')).toHaveCount(0);
+    await at('new-folder-btn').click();
+    await expect(folders).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(folders).toHaveCount(0);
+    await page.route(/\/folders$/, route => route.fulfill({ status: 403, body: '{}' }));
+    await at('new-folder-btn').click();
+    await expect(at('app-toast')).toHaveText('新建文件夹失败：没有编辑权限');
   } finally {
     await ctx.close();
     await fetch(`${opts.base}/api/workspaces/${ws.id}`, { method: 'DELETE', headers });

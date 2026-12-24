@@ -6,13 +6,15 @@
 //! layout, and auto-dismiss via the app-root `Owner` even after closing transient
 //! context menus or popovers.
 
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use nsh_core::{PointerEvents, geometry::px, prelude::*};
 
 use crate::mica_theme::palette;
 
 const TOAST_TTL_MS: u64 = 2200;
+/// How long an operation may take before a "working on it" toast appears.
+const PENDING_DELAY_MS: u64 = 600;
 
 /// Shared toast state installed once at the app root via `provide_context`.
 #[derive(Clone, Copy)]
@@ -65,6 +67,62 @@ impl ToastHost {
         clear_toast_if_gen(entry, next_gen);
       }));
     });
+  }
+
+  /// Say that something is under way, for as long as the returned guard lives.
+  /// Nothing appears when it finishes quickly.
+  #[must_use]
+  pub fn pending(&self, msg: impl Into<String>) -> PendingToast {
+    let toast = PendingToast::new(self.entry);
+    let (entry, shown, msg) = (self.entry, toast.shown.clone(), msg.into());
+    self.owner.run(move || {
+      drop(spawn(async move {
+        timer(Duration::from_millis(PENDING_DELAY_MS)).await;
+        show_pending(entry, &shown, msg);
+      }));
+    });
+    toast
+  }
+}
+
+/// A "working on it" toast, see [`ToastHost::pending`]. Dropping it takes the
+/// message away again, unless another one has replaced it.
+pub struct PendingToast {
+  entry: Signal<Option<(String, u64)>>,
+  shown: Rc<Cell<PendingState>>,
+}
+
+#[derive(Clone, Copy)]
+enum PendingState {
+  Waiting,
+  Shown(u64),
+  Done,
+}
+
+impl PendingToast {
+  fn new(entry: Signal<Option<(String, u64)>>) -> Self {
+    Self {
+      entry,
+      shown: Rc::new(Cell::new(PendingState::Waiting)),
+    }
+  }
+}
+
+fn show_pending(
+  entry: Signal<Option<(String, u64)>>,
+  shown: &Cell<PendingState>,
+  msg: impl Into<String>,
+) {
+  if matches!(shown.get(), PendingState::Waiting) {
+    shown.set(PendingState::Shown(push_toast_entry(entry, msg.into())));
+  }
+}
+
+impl Drop for PendingToast {
+  fn drop(&mut self) {
+    if let PendingState::Shown(generation) = self.shown.replace(PendingState::Done) {
+      clear_toast_if_gen(self.entry, generation);
+    }
   }
 }
 
@@ -123,6 +181,36 @@ mod tests {
     let rt = nsh_core::element::Runtime::default();
     let _g = rt.enter();
     f();
+  }
+
+  #[test]
+  fn a_pending_toast_lasts_as_long_as_the_work() {
+    with_runtime(|| {
+      let entry: Signal<Option<(String, u64)>> = signal(None);
+      let text = || entry.get_untracked().map(|(m, _)| m);
+
+      let quick = PendingToast::new(entry);
+      let late = quick.shown.clone();
+      drop(quick);
+      show_pending(entry, &late, "working");
+      assert_eq!(text(), None, "finished before the delay was over");
+
+      let slow = PendingToast::new(entry);
+      show_pending(entry, &slow.shown, "working");
+      assert_eq!(text().as_deref(), Some("working"));
+      drop(slow);
+      assert_eq!(text(), None);
+
+      let failed = PendingToast::new(entry);
+      show_pending(entry, &failed.shown, "working");
+      push_toast_entry(entry, "failed".to_string());
+      drop(failed);
+      assert_eq!(
+        text().as_deref(),
+        Some("failed"),
+        "the reason stays readable"
+      );
+    });
   }
 
   #[test]

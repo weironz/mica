@@ -7,12 +7,21 @@ use mica_api_types::View;
 use mica_client::PageTreeModel;
 use uuid::Uuid;
 
-use crate::WorkspaceEntry;
+use crate::{WorkspaceEntry, net::CloudConnector};
 
 use super::{
   CloudSessionHandles, ViewOpGuard, cache_workspace_writers, is_cloud_origin, is_page_view,
   is_session_expired_error, with_auto_refresh,
 };
+
+/// Why the server did not do what was asked, in words the user can act on.
+fn failure_reason(err: &str) -> String {
+  match CloudConnector::error_http_status(err) {
+    Some(403) => "没有编辑权限".to_string(),
+    Some(code) => format!("服务器返回错误 {code}"),
+    None => "没有收到服务器的回应，请检查网络后重试".to_string(),
+  }
+}
 
 impl CloudSessionHandles {
   pub(crate) fn rename_cloud_view(
@@ -102,6 +111,14 @@ impl CloudSessionHandles {
     *self.tree.borrow_mut() = next_tree;
   }
 
+  /// Tell the user that something they asked for did not happen. The full error
+  /// goes to `cloud_status`, which only the account settings show; the editor's
+  /// own flash needs an open page, so the reason is a window-level toast.
+  fn report_failure(&self, action: &str, reason: &str, err: &str) {
+    self.cloud_status.set(format!("{action}失败：{err}"));
+    self.toast.show(format!("{action}失败：{reason}"));
+  }
+
   /// Create a cloud page via `POST /api/workspaces/{ws}/documents` so its `id`
   /// and `object_id` match the server authoritatively. When `after_view_id` is
   /// `Some`, places the newly created page immediately after that sibling via
@@ -135,15 +152,14 @@ impl CloudSessionHandles {
       {
         Ok(meta) => Some((vid, meta)),
         Err(err) => {
-          self
-            .cloud_status
-            .set(format!("加密工作区未解锁，无法新建页面：{err}"));
+          self.report_failure("新建页面", "请先解锁这个加密工作区", &err.to_string());
           return;
         }
       }
     } else {
       None
     };
+    let pending = self.toast.pending("正在新建页面…");
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
@@ -184,6 +200,7 @@ impl CloudSessionHandles {
         Ok::<_, String>(view)
       }
       .await;
+      drop(pending);
       if h.active_auth_epoch.get_untracked() != auth_epoch
         || h.active_origin.get_untracked() != origin
         || h.active_workspace_id.get_untracked() != ws_id
@@ -253,7 +270,7 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
-            h.cloud_status.set(format!("云端新建页面失败：{err}"));
+            h.report_failure("新建页面", &failure_reason(&err), &err);
           }
         }
       }
@@ -284,15 +301,14 @@ impl CloudSessionHandles {
       {
         Ok(meta) => Some((vid, meta)),
         Err(err) => {
-          self
-            .cloud_status
-            .set(format!("加密工作区未解锁，无法新建文件夹：{err}"));
+          self.report_failure("新建文件夹", "请先解锁这个加密工作区", &err.to_string());
           return;
         }
       }
     } else {
       None
     };
+    let pending = self.toast.pending("正在新建文件夹…");
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
@@ -325,6 +341,7 @@ impl CloudSessionHandles {
         Ok::<_, String>(view)
       }
       .await;
+      drop(pending);
       if h.active_auth_epoch.get_untracked() != auth_epoch
         || h.active_origin.get_untracked() != origin
         || h.active_workspace_id.get_untracked() != ws_id
@@ -388,7 +405,7 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
-            h.cloud_status.set(format!("云端新建文件夹失败：{err}"));
+            h.report_failure("新建文件夹", &failure_reason(&err), &err);
           }
         }
       }
@@ -528,7 +545,7 @@ impl CloudSessionHandles {
           );
           h.refresh_workspace(origin, ws.id, ws.name, None);
         }
-        Err(err) => h.cloud_status.set(format!("云端新建工作区失败：{err}")),
+        Err(err) => h.report_failure("新建工作区", &failure_reason(&err), &err),
       }
     });
   }
@@ -967,5 +984,27 @@ impl CloudSessionHandles {
         }
       }
     });
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::failure_reason;
+
+  #[test]
+  fn failures_are_explained_without_technical_detail() {
+    let post = "POST /api/workspaces/403/folders failed: ";
+    assert_eq!(
+      failure_reason(&format!("{post}HTTP 403: forbidden")),
+      "没有编辑权限"
+    );
+    assert_eq!(
+      failure_reason(&format!("{post}HTTP 500")),
+      "服务器返回错误 500"
+    );
+    assert_eq!(
+      failure_reason(&format!("{post}network error: JsValue(TypeError)")),
+      "没有收到服务器的回应，请检查网络后重试"
+    );
   }
 }

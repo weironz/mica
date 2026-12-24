@@ -1363,6 +1363,7 @@ fn pages_section_header(
             .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
             .on_press(move || {
               crate::tooltip::hide_tooltip();
+              show_pages.set(true); // or the new row stays out of sight
               (cb_p.on_new_page)();
             })
             .child(dynamic(move || {
@@ -1382,6 +1383,7 @@ fn pages_section_header(
             .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
             .on_press(move || {
               crate::tooltip::hide_tooltip();
+              show_pages.set(true);
               (cb_f.on_new_folder)();
             })
             .child(dynamic(move || {

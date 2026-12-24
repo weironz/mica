@@ -516,6 +516,7 @@ pub(crate) struct CloudSessionHandles {
   /// Login attempt that published the current shared connector.
   pub active_auth_epoch: Signal<Option<u64>>,
   pub cloud_status: Signal<String>,
+  pub toast: crate::toast::ToastHost,
   pub auth_gen: Signal<u64>,
   pub cloud_load_gen: Signal<u64>,
   pub views_refresh_gen: Signal<u64>,
