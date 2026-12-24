@@ -253,20 +253,6 @@ pub fn api_router() -> Router<AppState> {
       get(e2ee::get_key_info),
     )
     .route(
-      "/workspaces/{workspace_id}/e2ee/board",
-      get(e2ee::get_board)
-        .put(e2ee::put_board)
-        .layer(axum::extract::DefaultBodyLimit::max(
-          e2ee::MAX_E2EE_SNAPSHOT_BYTES * 4 / 3 + 64 * 1024,
-        )),
-    )
-    .route(
-      "/workspaces/{workspace_id}/documents/{document_id}/e2ee/compact",
-      post(e2ee::compact_document).layer(axum::extract::DefaultBodyLimit::max(
-        e2ee::MAX_E2EE_SNAPSHOT_BYTES * 4 / 3 + 64 * 1024,
-      )),
-    )
-    .route(
       "/workspaces/{workspace_id}/documents/{document_id}/e2ee/updates",
       post(e2ee::push_document_update).layer(axum::extract::DefaultBodyLimit::max(
         e2ee::MAX_E2EE_UPDATE_BYTES * 4 / 3 + 64 * 1024,

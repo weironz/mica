@@ -10,7 +10,8 @@
 > - **连接**：加密工作区的文档 WebSocket 必须带 `e2ee=1`（否则 426）与 `client=web|desktop`。
 > - **多人与轮换**：三期已支持成员密钥分发与 `key_epoch` 轮换。历史密文仍以旧 epoch 密钥封装，客户端保留全部已取得的历史密钥；遇到没有的 epoch 先停在该处拉取自己的密钥包裹，不跳过。
 > - **拒收**：`error` 帧为 `key_epoch_mismatch` 时附带当前 `key_epoch`，客户端换用新密钥重新封装未确认的编辑。只读成员不能推送或压实。
-> - **压实**：发起前先拉取追平到最新 `rid`，再提交快照。
+> - **压实**：发起前先拉取追平到最新 `rid`，再提交快照，只走 WebSocket。
+> - **白板**：只有随正文加密的内嵌白板；独立加密白板（`K_board` 与 `e2ee_workspace_boards` 表）没有客户端用过，已由迁移 0049 删除。
 > - **密钥延续**：轮换后仍能读旧内容的密钥链、设备配对的核验码协议、账号身份与备份码，以
 >   [e2ee-key-continuity.md](e2ee-key-continuity.md) 为准，取代本文 §2.4 的配对流程。
 
@@ -22,7 +23,7 @@
 
 为 Mica 引入**工作区级可选的端到端加密能力（`encryption_mode = 'e2ee_v1'`）**：
 
-1. **零知识服务端**：加密工作区的文档正文（`MicaDoc` CRDT 增量与快照）、白板状态（`mica-board`）、目录树节点名称与图标、历史版本及图片/文件附件，离开客户端前即完成加密；服务端、数据库与对象存储仅持有密文与最小路由元数据。
+1. **零知识服务端**：加密工作区的文档正文（`MicaDoc` CRDT 增量与快照）、内嵌白板（随正文加密）、目录树节点名称与图标、历史版本及图片/文件附件，离开客户端前即完成加密；服务端、数据库与对象存储仅持有密文与最小路由元数据。
 2. **对现有工作区零影响**：普通明文工作区（`encryption_mode = 'none'`）保持 100% 既有同步、搜索、公开分享、多人协作、云端 AI 与远程 MCP 路径不变。
 3. **全栈纯 Rust 单一实现**：新增零 C 依赖纯 Rust crate `crates/mica-crypto`，桌面端 / WebAssembly / Android / iOS / CLI 共享完全同一份密码学原语、信封编解码与 AAD 构造逻辑。
 4. **对标 Quiet.md 的无门槛多端体验**：默认通过「已信任设备扫码 / 一键授权」同步密钥，不强制用户记住复杂主密码，同时以 256-bit 恢复码作为全部设备丢失时的唯一兜底。
@@ -45,7 +46,7 @@
 | --- | :---: | :---: | --- |
 | 实时多端 CRDT 同步 & 离线编辑 | ✅ | ✅ | 改为密文追加日志 + 客户端压实 |
 | 文档缩略图 & 拟物文件夹卡片 | ✅ | ✅ | 客户端本地解密缓存生成 |
-| 无限白板 & 内嵌画板 | ✅ | ✅ | 密文存储 |
+| 内嵌白板 | ✅ | ✅ | 随页面正文加密 |
 | 版本历史 & 命名检查点 | ✅ | ✅ | 存入 `e2ee_document_versions` |
 | 图片上传 / 预览 / 灯箱下载复制 | ✅ | ✅ | 客户端分块加密上传、解密渲染 |
 | 全文搜索 & 反向链接 & 关系图 | 服务端 + 本地 | **仅本地索引** | 客户端后台拉齐密文在本地建索引 |
@@ -77,7 +78,6 @@ flowchart TD
     CSPRNG["CSPRNG (256-bit)"] --> WMK["Workspace Master Key (WMK, 32B)"]
     WMK --> KCV["KCV = HMAC-SHA256(WMK, 'mica-e2ee-v1/kcv' || ws_id)[0..16]"]
     WMK --> KMeta["K_meta = HKDF(WMK, 'mica-e2ee-v1/meta/' || ws_id || '/e' || epoch)"]
-    WMK --> KBoard["K_board = HKDF(WMK, 'mica-e2ee-v1/board/' || ws_id || '/e' || epoch)"]
     WMK --> KDoc["K_doc(doc_id) = HKDF(WMK, 'mica-e2ee-v1/doc/' || ws_id || '/' || doc_id || '/e' || epoch)"]
 
     RecCode["Recovery Code (256-bit, 8x5 Crockford Base32 + CRC)"] --> Argon["Argon2id (salt_16B, m=64MiB, t=3, p=1)"]
@@ -116,7 +116,6 @@ flowchart TD
 | 历史版本检查点 | `K_doc` | `"doc_ver" \|\| ws_id \|\| doc_id \|\| version_id \|\| key_epoch` | 防版本串改 |
 | 目录树节点元数据 | `K_meta` | `"view_meta" \|\| ws_id \|\| view_id \|\| key_epoch` | 防节点名跨视图交换 |
 | 工作区名称 | `K_meta` | `"ws_name" \|\| ws_id \|\| key_epoch` | 防工作区名篡改 |
-| 工作区独立白板 | `K_board` | `"ws_board" \|\| ws_id \|\| key_epoch` | 防白板跨区调包 |
 | 分块附件 Blob（第 `i` 块） | `File DEK` | `"file_chunk" \|\| ws_id \|\| file_id \|\| chunk_idx(u32) \|\| is_final(u8)` | 防块重排、防尾部截断、防跨工作区引用 |
 
 ### 2.4 无密码多端配对协议（X25519 + ML-KEM-768 混合封装）
@@ -315,15 +314,7 @@ ALTER TABLE files
   ADD COLUMN is_encrypted boolean NOT NULL DEFAULT false,
   ADD COLUMN chunk_size   integer;
 
--- 8. 加密独立白板表
-CREATE TABLE e2ee_workspace_boards (
-  workspace_id uuid PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
-  key_epoch    integer NOT NULL CHECK (key_epoch >= 1),
-  ciphertext   bytea NOT NULL,
-  updated_at   timestamptz NOT NULL DEFAULT now()
-);
-
--- 9. 一次性设备配对信箱（仅存公钥与密文，5 分钟 TTL 自动过期清理）
+-- 8. 一次性设备配对信箱（仅存公钥与密文，5 分钟 TTL 自动过期清理）
 CREATE TABLE e2ee_device_pairings (
   id             uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
   workspace_id   uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -341,7 +332,7 @@ CREATE TABLE e2ee_device_pairings (
 
 CREATE INDEX idx_e2ee_pairings_user_expires ON e2ee_device_pairings(user_id, expires_at);
 
--- 10. 强隔离触发器：拒绝在加密工作区写入明文同步、公开分享、邀请与第二成员
+-- 9. 强隔离触发器：拒绝在加密工作区写入明文同步、公开分享、邀请与第二成员
 CREATE FUNCTION reject_plaintext_ops_in_e2ee_workspace() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -418,7 +409,7 @@ CREATE TRIGGER trg_e2ee_single_member_v1
 
 - **复用现有路由**：`GET /ws/workspaces/{workspace_id}/documents/{document_id}?v=1&e2ee=1`
 - **旧客户端拦截**：若目标工作区为 `e2ee_v1` 而客户端未声明 `e2ee=1`，服务端在升级前返回 HTTP `426 Upgrade Required` 与 JSON 错误码 `E2EE_CLIENT_REQUIRED`，避免旧客户端连入后误发明文帧。
-- **单帧上限**：继续遵循 `MAX_INCOMING_MESSAGE = 4 MiB`（`ws.rs:79`）；若单次压实快照超过 3 MiB（base64 后接近上限），走专用 REST 端点 `POST /api/workspaces/{ws}/documents/{doc}/e2ee/compact`（支持二进制 body，复用独立上限控制）。
+- **单帧上限**：继续遵循 `MAX_INCOMING_MESSAGE = 4 MiB`（`ws.rs:79`）；压实快照同样受此限制。原设计让大快照走专用 REST 端点，客户端从未接上，已删除。
 - **Presence 帧**：加密工作区仍允许 `presence.update`（一期单人多设备只传设备别名或关闭光标广播，绝不带正文内容）。
 
 ### 4.2 帧定义（全部使用 `e2ee.*` 命名空间，与明文 `sync.*` 严格隔离）
@@ -529,7 +520,7 @@ CREATE TRIGGER trg_e2ee_single_member_v1
 }
 ```
 
-#### 4. 客户端发起压实 `e2ee.compact`（小快照走 WS，大快照走同语义 REST）
+#### 4. 客户端发起压实 `e2ee.compact`（只走 WS）
 ```json
 {
   "type": "e2ee.compact",

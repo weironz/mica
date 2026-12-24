@@ -1,6 +1,6 @@
 //! L3 end-to-end encrypted runtime bridge helpers for local ciphertext-only
-//! `VaultStore` reads/writes, icon/rename ciphertext updates, encrypted cloud
-//! version checkpoints (`e2ee/versions`), and encrypted workspace board helpers.
+//! `VaultStore` reads/writes, icon/rename ciphertext updates, and encrypted cloud
+//! version checkpoints (`e2ee/versions`).
 //!
 //! Kept in a dedicated module so `lib.rs` stays concise and well below the
 //! 4,000-line file-size ceiling.

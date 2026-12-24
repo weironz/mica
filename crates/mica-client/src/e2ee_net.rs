@@ -1,16 +1,16 @@
 //! Cloud HTTP client methods for `e2ee_v1` encrypted workspaces, hybrid device
-//! pairing, E2EE compaction/versions/boards, and encrypted file uploads.
+//! pairing, E2EE versions, and encrypted file uploads.
 
 use mica_api_types::{
   View, Workspace,
   e2ee::{
     ApprovePairingRequest, ChallengePairingRequest, CreateE2eeVersionRequest,
-    CreateE2eeWorkspaceRequest, E2eeCompactRequest, E2eeCompactResponse, E2eeMemberListResponse,
-    E2eeMemberWrapRecord, E2eeMyWrapsResponse, E2eePushUpdateRequest, E2eePushUpdateResponse,
-    E2eeUserIdentityResponse, E2eeVersionEntry, E2eeVersionListResponse, E2eeWorkspaceKeyInfo,
-    GrantE2eeMemberWrapRequest, PairingListResponse, PairingRecord, RegisterE2eeIdentityRequest,
-    RevealPairingRequest, RotateE2eeEpochRequest, RotateE2eeEpochResponse, StartPairingRequest,
-    StartPairingResponse, StoreE2eeEpochLinksRequest, UpdateE2eeWorkspaceRequest,
+    CreateE2eeWorkspaceRequest, E2eeMemberListResponse, E2eeMemberWrapRecord, E2eeMyWrapsResponse,
+    E2eePushUpdateRequest, E2eePushUpdateResponse, E2eeUserIdentityResponse, E2eeVersionEntry,
+    E2eeVersionListResponse, E2eeWorkspaceKeyInfo, GrantE2eeMemberWrapRequest, PairingListResponse,
+    PairingRecord, RegisterE2eeIdentityRequest, RevealPairingRequest, RotateE2eeEpochRequest,
+    RotateE2eeEpochResponse, StartPairingRequest, StartPairingResponse, StoreE2eeEpochLinksRequest,
+    UpdateE2eeWorkspaceRequest,
   },
 };
 use serde_json::{Value, json};
@@ -180,24 +180,6 @@ impl CloudConnector {
     serde_json::from_str(&raw).map_err(|e| format!("invalid push_e2ee_update response: {e}"))
   }
 
-  /// `POST /api/workspaces/{ws}/documents/{doc}/e2ee/compact`
-  pub async fn compact_e2ee_document(
-    &self,
-    workspace_id: Uuid,
-    document_id: Uuid,
-    req: &E2eeCompactRequest,
-  ) -> Result<E2eeCompactResponse, String> {
-    let body = serde_json::to_value(req).map_err(|e| e.to_string())?;
-    let raw = self
-      .authed_post_json(
-        &format!("/api/workspaces/{workspace_id}/documents/{document_id}/e2ee/compact"),
-        &body,
-        30,
-      )
-      .await?;
-    serde_json::from_str(&raw).map_err(|e| format!("invalid compact response: {e}"))
-  }
-
   /// `GET /api/workspaces/{ws}/documents/{doc}/e2ee/versions`
   pub async fn list_e2ee_versions(
     &self,
@@ -231,48 +213,6 @@ impl CloudConnector {
       )
       .await?;
     serde_json::from_str(&raw).map_err(|e| format!("invalid e2ee version response: {e}"))
-  }
-
-  /// `GET /api/workspaces/{ws}/e2ee/board`
-  pub async fn get_e2ee_board(&self, workspace_id: Uuid) -> Result<Option<(i32, String)>, String> {
-    let raw = self
-      .authed_get(
-        &format!("/api/workspaces/{workspace_id}/e2ee/board"),
-        E2EE_API_TIMEOUT_SECS,
-      )
-      .await?;
-    let val: Value =
-      serde_json::from_str(&raw).map_err(|e| format!("invalid e2ee board json: {e}"))?;
-    let Some(board) = val.get("board").and_then(Value::as_object) else {
-      return Ok(None);
-    };
-    let epoch = board.get("key_epoch").and_then(Value::as_i64).unwrap_or(1) as i32;
-    let ct = board
-      .get("ciphertext_b64")
-      .and_then(Value::as_str)
-      .unwrap_or("")
-      .to_string();
-    Ok(Some((epoch, ct)))
-  }
-
-  /// `PUT /api/workspaces/{ws}/e2ee/board`
-  pub async fn put_e2ee_board(
-    &self,
-    workspace_id: Uuid,
-    key_epoch: i32,
-    ciphertext_b64: &str,
-  ) -> Result<(), String> {
-    let _ = self
-      .authed_put_json(
-        &format!("/api/workspaces/{workspace_id}/e2ee/board"),
-        &json!({
-          "key_epoch": key_epoch,
-          "ciphertext_b64": ciphertext_b64,
-        }),
-        30,
-      )
-      .await?;
-    Ok(())
   }
 
   /// `POST /api/e2ee/pairings`

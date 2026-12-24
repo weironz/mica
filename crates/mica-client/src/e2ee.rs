@@ -875,40 +875,6 @@ impl E2eeKeyManager {
     Ok((epoch as i32, STANDARD.encode(&env)))
   }
 
-  /// Encrypt a workspace board payload (JSON / yrs bytes) into a base64 `MCE1`
-  /// envelope along with its `key_epoch` for `PUT /api/workspaces/{ws}/e2ee/board`.
-  pub fn encrypt_workspace_board_b64(
-    &self,
-    origin: &str,
-    workspace_id: Uuid,
-    plain_bytes: &[u8],
-  ) -> Result<(i32, String), E2eeClientError> {
-    let (epoch, wmk) = self
-      .get_key(origin, workspace_id)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
-    let env = wmk.encrypt_workspace_board(workspace_id, epoch, plain_bytes)?;
-    Ok((epoch as i32, STANDARD.encode(&env)))
-  }
-
-  /// Decrypt a base64 `MCE1` workspace board envelope fetched from
-  /// `GET /api/workspaces/{ws}/e2ee/board`.
-  pub fn decrypt_workspace_board_b64(
-    &self,
-    origin: &str,
-    workspace_id: Uuid,
-    key_epoch: i32,
-    ciphertext_b64: &str,
-  ) -> Result<Vec<u8>, E2eeClientError> {
-    let bytes = STANDARD
-      .decode(ciphertext_b64.trim())
-      .map_err(|_| E2eeClientError::InvalidBase64("e2ee_board"))?;
-    let ep = key_epoch.max(1) as u32;
-    let wmk = self
-      .get_key_for_epoch(origin, workspace_id, ep)
-      .ok_or(E2eeClientError::WorkspaceLocked)?;
-    Ok(wmk.decrypt_workspace_board(workspace_id, ep, &bytes)?)
-  }
-
   /// Seal a document checkpoint into a [`CreateE2eeVersionRequest`] (encrypted
   /// Yrs state + optional encrypted label + referenced `file_id`s for Blob GC).
   pub fn prepare_create_e2ee_version(
@@ -992,10 +958,6 @@ impl E2eeVaultBridge {
 
   fn doc_ct_key(origin: &str, doc_id: Uuid) -> String {
     format!("e2ee_doc:{origin}:{doc_id}")
-  }
-
-  fn board_ct_key(origin: &str, workspace_id: Uuid) -> String {
-    format!("e2ee_board:{origin}:{workspace_id}")
   }
 
   /// Replace all cached views for an `e2ee_v1` workspace in `store.db` with
@@ -1160,44 +1122,6 @@ impl E2eeVaultBridge {
   ) -> Result<(), E2eeClientError> {
     let doc = doc_from_markdown(markdown, None);
     Self::save_doc_ciphertext(vault, origin, workspace_id, doc_id, &doc, key_manager)
-  }
-
-  /// Persist an encrypted workspace board snapshot (`MCE1`) into `store.db`.
-  pub fn save_board_ciphertext(
-    vault: &VaultStore,
-    origin: &str,
-    workspace_id: Uuid,
-    board_bytes: &[u8],
-    key_manager: &E2eeKeyManager,
-  ) -> Result<(), E2eeClientError> {
-    let (_epoch, b64) =
-      key_manager.encrypt_workspace_board_b64(origin, workspace_id, board_bytes)?;
-    vault
-      .set_pref(&Self::board_ct_key(origin, workspace_id), &b64)
-      .map_err(E2eeClientError::Storage)
-  }
-
-  /// Load and decrypt a cached E2EE workspace board snapshot from `store.db`.
-  pub fn load_board_decrypted(
-    vault: &VaultStore,
-    origin: &str,
-    workspace_id: Uuid,
-    key_manager: &E2eeKeyManager,
-  ) -> Result<Option<Vec<u8>>, E2eeClientError> {
-    if !key_manager.is_unlocked(origin, workspace_id) {
-      return Err(E2eeClientError::WorkspaceLocked);
-    }
-    let Some(b64) = vault.get_pref(&Self::board_ct_key(origin, workspace_id)) else {
-      return Ok(None);
-    };
-    let epoch = STANDARD
-      .decode(b64.trim())
-      .ok()
-      .and_then(|bytes| peek_envelope_epoch(&bytes).ok())
-      .ok_or(E2eeClientError::InvalidBase64("e2ee_board"))?;
-    let plain =
-      key_manager.decrypt_workspace_board_b64(origin, workspace_id, epoch as i32, &b64)?;
-    Ok(Some(plain))
   }
 
   /// Export an unlocked `e2ee_v1` workspace's live views (with decrypted titles)
@@ -1651,7 +1575,7 @@ mod tests {
   }
 
   #[test]
-  fn encrypted_board_version_checkpoint_and_views_ciphertext_replace() {
+  fn encrypted_version_checkpoint_and_views_ciphertext_replace() {
     let vault = VaultStore::in_memory();
     let km = E2eeKeyManager::in_memory();
     let origin = "https://mica.test::u1";
@@ -1661,25 +1585,7 @@ mod tests {
     let ws_id = req.workspace_id;
     km.install_key(origin, ws_id, 1, wmk, false).unwrap();
 
-    // 1. Encrypted workspace board round-trip (cloud b64 + local SQLite ciphertext).
-    let board_json = r#"{"nodes":[{"id":"n1","text":"绝密路线图"}]}"#.as_bytes();
-    let (epoch, ct_b64) = km
-      .encrypt_workspace_board_b64(origin, ws_id, board_json)
-      .unwrap();
-    assert_eq!(epoch, 1);
-    assert!(!ct_b64.contains("绝密路线图"));
-    let plain_board = km
-      .decrypt_workspace_board_b64(origin, ws_id, epoch, &ct_b64)
-      .unwrap();
-    assert_eq!(plain_board, board_json);
-
-    E2eeVaultBridge::save_board_ciphertext(&vault, origin, ws_id, board_json, &km).unwrap();
-    let cached_board = E2eeVaultBridge::load_board_decrypted(&vault, origin, ws_id, &km)
-      .unwrap()
-      .unwrap();
-    assert_eq!(cached_board, board_json);
-
-    // 2. Encrypted version checkpoint round-trip (label + Yrs state + file refs).
+    // 1. Encrypted version checkpoint round-trip (label + Yrs state + file refs).
     let doc_id = Uuid::new_v4();
     let img_fid = Uuid::new_v4();
     let blocks = vec![
@@ -1726,7 +1632,7 @@ mod tests {
     assert_eq!(dec_label.as_deref(), Some("发布前里程碑"));
     assert!(dec_md.contains("绝密版本正文 V2"));
 
-    // 3. replace_workspace_views_ciphertext scrubs plaintext columns in store.db.
+    // 2. replace_workspace_views_ciphertext scrubs plaintext columns in store.db.
     let vid = Uuid::new_v4();
     let enc_meta = km
       .encrypt_view_meta(origin, ws_id, vid, "私密文件夹", Some("🛡️".into()))

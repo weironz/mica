@@ -156,7 +156,7 @@ pub struct ApprovePairingRequest {
   pub wrapped_identity_b64: Option<String>,
 }
 
-/// Request payload for client-side E2EE snapshot compaction (REST or WS).
+/// A client-side E2EE snapshot compaction, as sent in the `e2ee.compact` frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct E2eeCompactRequest {
   pub key_epoch: i32,
@@ -165,14 +165,6 @@ pub struct E2eeCompactRequest {
   pub ciphertext_b64: String,
   #[serde(default)]
   pub referenced_file_ids: Vec<Uuid>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct E2eeCompactResponse {
-  pub status: String,
-  pub snapshot_gen: i64,
-  pub base_rid: i64,
-  pub pruned_rows: i64,
 }
 
 /// Request payload to append a single encrypted CRDT update over REST

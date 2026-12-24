@@ -7,7 +7,7 @@
 //! - Authenticated encryption via `XChaCha20-Poly1305` (192-bit CSPRNG nonces).
 //! - Mandatory structured AAD binding every ciphertext to its exact domain,
 //!   workspace, entity ID, key epoch, and ordering metadata.
-//! - Domain-separated HKDF-SHA256 subkeys per document / metadata / board.
+//! - Domain-separated HKDF-SHA256 subkeys per document / metadata.
 //! - Argon2id recovery code wrapping (Option A) enabling future recovery-code
 //!   rotation without re-encrypting workspace documents.
 //! - Hybrid post-quantum device pairing (`X25519 + ML-KEM-768`) with a 6-digit

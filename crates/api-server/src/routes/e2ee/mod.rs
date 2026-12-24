@@ -35,7 +35,7 @@ use chrono::{DateTime, Utc};
 use mica_api_types::{
   Workspace,
   e2ee::{
-    CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest, E2eeCompactRequest, E2eeCompactResponse,
+    CreateE2eeVersionRequest, CreateE2eeWorkspaceRequest, E2eeCompactRequest,
     E2eePushUpdateRequest, E2eePushUpdateResponse, E2eeVersionEntry, E2eeVersionListResponse,
     E2eeWorkspaceKeyInfo, ENCRYPTION_MODE_E2EE_V1, UpdateE2eeWorkspaceRequest,
   },
@@ -43,14 +43,14 @@ use mica_api_types::{
 use mica_app_core::AppState;
 use mica_crypto::{KCV_LEN, is_valid_envelope_header, peek_envelope_epoch};
 use mica_infra::{ApiError, ApiResult};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::routes::auth::{existing_user_id_from_headers, user_id_from_headers};
 use crate::routes::workspaces::{fetch_workspace_for_user, next_member_position, workspace_role};
 
-/// Maximum accepted ciphertext size for a single document snapshot or board (8 MiB).
+/// Maximum accepted ciphertext size for a single document snapshot (8 MiB).
 pub(crate) const MAX_E2EE_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum accepted ciphertext size for a single incremental update frame (2 MiB).
 pub(crate) const MAX_E2EE_UPDATE_BYTES: usize = 2 * 1024 * 1024;
@@ -62,17 +62,6 @@ const MAX_REF_FILES_PER_CALL: usize = 4096;
 #[derive(Debug, Serialize)]
 pub struct E2eeWorkspaceResponse {
   pub workspace: Workspace,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct E2eeBoardPayload {
-  pub key_epoch: i32,
-  pub ciphertext_b64: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct E2eeBoardResponse {
-  pub board: Option<E2eeBoardPayload>,
 }
 
 #[derive(Debug, FromRow)]
@@ -614,8 +603,7 @@ pub(crate) async fn append_e2ee_update(
   Ok(AppendedUpdate { rid, is_new: true })
 }
 
-/// Shared atomic CAS compaction transaction used by both REST `POST .../e2ee/compact`
-/// and WebSocket `e2ee.compact`.
+/// Atomic CAS compaction transaction behind the WebSocket `e2ee.compact` frame.
 pub(crate) async fn execute_e2ee_compaction(
   db: &PgPool,
   workspace_id: Uuid,
@@ -786,35 +774,6 @@ pub(crate) async fn execute_e2ee_compaction(
     base_rid: req.compacted_up_to_rid,
     pruned_rows: pruned,
   })
-}
-
-/// `POST /api/workspaces/{workspace_id}/documents/{document_id}/e2ee/compact`
-pub async fn compact_document(
-  State(state): State<AppState>,
-  headers: HeaderMap,
-  Path((workspace_id, document_id)): Path<(Uuid, Uuid)>,
-  Json(payload): Json<E2eeCompactRequest>,
-) -> ApiResult<Json<E2eeCompactResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
-  ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
-  match execute_e2ee_compaction(&state.db, workspace_id, document_id, &payload).await? {
-    CompactOutcome::Ok {
-      snapshot_gen,
-      base_rid,
-      pruned_rows,
-    } => Ok(Json(E2eeCompactResponse {
-      status: "ok".into(),
-      snapshot_gen,
-      base_rid,
-      pruned_rows,
-    })),
-    CompactOutcome::Conflict {
-      current_snapshot_gen,
-      current_base_rid,
-    } => Err(ApiError::Conflict(format!(
-      "snapshot_gen conflict: current_snapshot_gen={current_snapshot_gen}, current_base_rid={current_base_rid}"
-    ))),
-  }
 }
 
 /// `POST /api/workspaces/{workspace_id}/documents/{document_id}/e2ee/updates`
@@ -1000,72 +959,6 @@ pub async fn create_version(
     encrypted_label_b64: encrypted_label.map(|b| STANDARD.encode(b)),
     ciphertext_b64: STANDARD.encode(ciphertext),
     created_at,
-  }))
-}
-
-/// `GET /api/workspaces/{workspace_id}/e2ee/board`
-pub async fn get_board(
-  State(state): State<AppState>,
-  headers: HeaderMap,
-  Path(workspace_id): Path<Uuid>,
-) -> ApiResult<Json<E2eeBoardResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
-  let _ = ensure_e2ee_workspace_member(&state.db, workspace_id, user_id).await?;
-
-  let row: Option<(i32, Vec<u8>)> = sqlx::query_as(
-    "SELECT key_epoch, ciphertext FROM e2ee_workspace_boards WHERE workspace_id = $1",
-  )
-  .bind(workspace_id)
-  .fetch_optional(&state.db)
-  .await?;
-
-  Ok(Json(E2eeBoardResponse {
-    board: row.map(|(key_epoch, ciphertext)| E2eeBoardPayload {
-      key_epoch,
-      ciphertext_b64: STANDARD.encode(ciphertext),
-    }),
-  }))
-}
-
-/// `PUT /api/workspaces/{workspace_id}/e2ee/board`
-pub async fn put_board(
-  State(state): State<AppState>,
-  headers: HeaderMap,
-  Path(workspace_id): Path<Uuid>,
-  Json(payload): Json<E2eeBoardPayload>,
-) -> ApiResult<Json<E2eeBoardResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
-  let ws = ensure_e2ee_workspace_writer(&state.db, workspace_id, user_id).await?;
-  if payload.key_epoch != ws.e2ee_key_epoch {
-    return Err(ApiError::BadRequest("key_epoch mismatch".into()));
-  }
-  let ciphertext = decode_mce1_b64(
-    "ciphertext_b64",
-    &payload.ciphertext_b64,
-    MAX_E2EE_SNAPSHOT_BYTES,
-  )?;
-
-  sqlx::query(
-    r#"
-      INSERT INTO e2ee_workspace_boards (workspace_id, key_epoch, ciphertext, updated_at)
-      VALUES ($1, $2, $3, now())
-      ON CONFLICT (workspace_id) DO UPDATE SET
-        key_epoch = EXCLUDED.key_epoch,
-        ciphertext = EXCLUDED.ciphertext,
-        updated_at = now()
-    "#,
-  )
-  .bind(workspace_id)
-  .bind(payload.key_epoch)
-  .bind(&ciphertext)
-  .execute(&state.db)
-  .await?;
-
-  Ok(Json(E2eeBoardResponse {
-    board: Some(E2eeBoardPayload {
-      key_epoch: payload.key_epoch,
-      ciphertext_b64: STANDARD.encode(ciphertext),
-    }),
   }))
 }
 

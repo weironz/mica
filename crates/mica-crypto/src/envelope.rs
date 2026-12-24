@@ -145,12 +145,6 @@ pub fn aad_workspace_name(ws_id: Uuid, key_epoch: u32) -> Vec<u8> {
   b.finish()
 }
 
-pub fn aad_workspace_board(ws_id: Uuid, key_epoch: u32) -> Vec<u8> {
-  let mut b = AadBuilder::new("ws_board");
-  b.push_uuid(ws_id).push_u32(key_epoch);
-  b.finish()
-}
-
 pub fn aad_file_chunk(ws_id: Uuid, file_id: Uuid, chunk_idx: u32, is_final: bool) -> Vec<u8> {
   let mut b = AadBuilder::new("file_chunk");
   b.push_uuid(ws_id)

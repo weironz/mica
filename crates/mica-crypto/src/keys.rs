@@ -12,8 +12,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::{
   CryptoError,
   envelope::{
-    aad_doc_snapshot, aad_doc_update, aad_doc_version, aad_view_meta, aad_workspace_board,
-    aad_workspace_name, decrypt_envelope, encrypt_envelope,
+    aad_doc_snapshot, aad_doc_update, aad_doc_version, aad_view_meta, aad_workspace_name,
+    decrypt_envelope, encrypt_envelope,
   },
 };
 
@@ -132,15 +132,6 @@ impl WorkspaceMasterKey {
   pub fn derive_meta_key(&self, ws_id: Uuid, key_epoch: u32) -> DerivedKey {
     let mut info = Vec::with_capacity(48);
     info.extend_from_slice(b"mica-e2ee-v1/meta/");
-    info.extend_from_slice(ws_id.as_bytes());
-    info.extend_from_slice(&key_epoch.to_be_bytes());
-    self.derive_subkey(&info)
-  }
-
-  /// Derive the workspace standalone whiteboard key `K_board`.
-  pub fn derive_board_key(&self, ws_id: Uuid, key_epoch: u32) -> DerivedKey {
-    let mut info = Vec::with_capacity(48);
-    info.extend_from_slice(b"mica-e2ee-v1/board/");
     info.extend_from_slice(ws_id.as_bytes());
     info.extend_from_slice(&key_epoch.to_be_bytes());
     self.derive_subkey(&info)
@@ -294,28 +285,6 @@ impl WorkspaceMasterKey {
     let bytes = decrypt_envelope(k.as_bytes(), key_epoch, envelope, &aad)?;
     String::from_utf8(bytes).map_err(|_| CryptoError::InvalidPayload)
   }
-
-  pub fn encrypt_workspace_board(
-    &self,
-    ws_id: Uuid,
-    key_epoch: u32,
-    board_bytes: &[u8],
-  ) -> Result<Vec<u8>, CryptoError> {
-    let k = self.derive_board_key(ws_id, key_epoch);
-    let aad = aad_workspace_board(ws_id, key_epoch);
-    encrypt_envelope(k.as_bytes(), key_epoch, board_bytes, &aad)
-  }
-
-  pub fn decrypt_workspace_board(
-    &self,
-    ws_id: Uuid,
-    key_epoch: u32,
-    envelope: &[u8],
-  ) -> Result<Vec<u8>, CryptoError> {
-    let k = self.derive_board_key(ws_id, key_epoch);
-    let aad = aad_workspace_board(ws_id, key_epoch);
-    decrypt_envelope(k.as_bytes(), key_epoch, envelope, &aad)
-  }
 }
 
 #[cfg(test)]
@@ -336,7 +305,7 @@ mod tests {
     );
     assert_ne!(
       wmk.derive_meta_key(ws, 1).as_bytes(),
-      wmk.derive_board_key(ws, 1).as_bytes()
+      wmk.derive_epoch_link_key(ws, 1).as_bytes()
     );
 
     let kcv = wmk.kcv(ws);
@@ -392,18 +361,11 @@ mod tests {
       Err(CryptoError::AuthenticationFailed)
     );
 
-    // Workspace name & board round-trip
+    // Workspace name round-trip
     let enc_name = wmk.encrypt_workspace_name(ws, 1, "核心加密库").unwrap();
     assert_eq!(
       wmk.decrypt_workspace_name(ws, 1, &enc_name).unwrap(),
       "核心加密库"
-    );
-    let enc_board = wmk
-      .encrypt_workspace_board(ws, 1, b"{\"nodes\":[]}")
-      .unwrap();
-    assert_eq!(
-      wmk.decrypt_workspace_board(ws, 1, &enc_board).unwrap(),
-      b"{\"nodes\":[]}"
     );
   }
 }
