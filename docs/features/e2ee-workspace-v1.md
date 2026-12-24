@@ -409,7 +409,7 @@ CREATE TRIGGER trg_e2ee_single_member_v1
 
 - **复用现有路由**：`GET /ws/workspaces/{workspace_id}/documents/{document_id}?v=1&e2ee=1`
 - **旧客户端拦截**：若目标工作区为 `e2ee_v1` 而客户端未声明 `e2ee=1`，服务端在升级前返回 HTTP `426 Upgrade Required` 与 JSON 错误码 `E2EE_CLIENT_REQUIRED`，避免旧客户端连入后误发明文帧。
-- **单帧上限**：继续遵循 `MAX_INCOMING_MESSAGE = 4 MiB`（`ws.rs:79`）；压实快照同样受此限制。原设计让大快照走专用 REST 端点，客户端从未接上，已删除。
+- **单帧上限**：继续遵循 `MAX_INCOMING_MESSAGE = 4 MiB`（`ws.rs:79`）；压实快照放不下时客户端放弃压实，页面照常同步。原设计让大快照走专用 REST 端点，客户端从未接上，已删除。
 - **Presence 帧**：加密工作区仍允许 `presence.update`（一期单人多设备只传设备别名或关闭光标广播，绝不带正文内容）。
 
 ### 4.2 帧定义（全部使用 `e2ee.*` 命名空间，与明文 `sync.*` 严格隔离）

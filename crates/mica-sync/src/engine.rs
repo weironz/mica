@@ -36,13 +36,13 @@ use serde_json::Value;
 
 use crate::protocol::{
   COMPACT_CHECK_EVERY, COMPACT_THRESHOLD, LAG_RESYNC_DEBOUNCE_MS, LOCAL_UPDATE_MAX_RETRIES,
-  MAX_AUTO_REHEAL, MAX_PUSH_REJECTS, MAX_REPAIRS, MERGE_MAX_BYTES, MERGE_MIN_RUN, PING_EVERY_MS,
-  PUSH_WINDOW, PresenceUser, STALE_MS, SyncPhase, TimerKind, derive_sync_phase, frame_ping,
-  frame_presence_update, frame_sync_bootstrap, frame_sync_pull, frame_sync_push,
-  is_empty_yrs_update, local_update_retry_delay_ms, merge_run_length, merge_yrs_updates,
-  push_slice, reconnect_backoff_ms, repair_sv_for,
+  MAX_AUTO_REHEAL, MAX_FRAME_PAYLOAD_BYTES, MAX_PUSH_REJECTS, MAX_REPAIRS, MERGE_MAX_BYTES,
+  MERGE_MIN_RUN, PING_EVERY_MS, PUSH_WINDOW, PresenceUser, STALE_MS, SyncPhase, TimerKind,
+  derive_sync_phase, frame_ping, frame_presence_update, frame_sync_bootstrap, frame_sync_pull,
+  frame_sync_push, is_empty_yrs_update, local_update_retry_delay_ms, merge_run_length,
+  merge_yrs_updates, push_slice, reconnect_backoff_ms, repair_sv_for,
 };
-use crate::storage::{IdbMirrorOp, StorageError, SyncStorage};
+use crate::storage::{IdbMirrorOp, OutboxEntry, StorageError, SyncStorage};
 
 /// Configuration for constructing a [`SyncEngine`].
 #[derive(Debug, Clone, Default)]
@@ -708,7 +708,10 @@ impl SyncEngine {
     // Pull tail after base, resend queued local edits, handle B11 repair, persist base.
     let pull = self.pull_frame();
     self.send_ws(pull, effects);
-    self.flush_unacked(true, effects);
+    let server_sv = frame.get("sv").and_then(Value::as_str);
+    if !server_sv.is_some_and(|sv| self.push_oversized_outbox_as_diff(sv, effects)) {
+      self.flush_unacked(true, effects);
+    }
     if let Some(sv_b64) = repair_sv_for(frame, self.outbox_empty()) {
       self.push_repair(sv_b64, effects);
     }
@@ -1092,6 +1095,10 @@ impl SyncEngine {
       let clock = self.storage.as_mut().unwrap().append_outbox(diff)?;
       self.maybe_compact(effects);
       if self.socket_open && self.ready && !self.push_stalled {
+        if diff.len() > MAX_FRAME_PAYLOAD_BYTES {
+          self.stall_on_oversized_push(effects);
+          return Ok(());
+        }
         self.send_push_raw(&clock.to_string(), diff, effects);
         // Issue #159: advance ONLY the contiguous sent prefix so a live edit
         // during a capped merge window cannot skip unsent earlier clocks.
@@ -1141,8 +1148,12 @@ impl SyncEngine {
       if pending.is_empty() {
         return;
       }
+      if pending[0].bytes.len() > MAX_FRAME_PAYLOAD_BYTES {
+        self.stall_on_oversized_push(effects);
+        return;
+      }
 
-      // Fold ≥8 queued entries (up to 4 MiB) into a single merged push unless
+      // Fold ≥8 queued entries (up to `MERGE_MAX_BYTES`) into a single merged push unless
       // this run was previously rejected and is being de-merged to isolate a
       // poison entry.
       let de_merging = self.de_merge_from.contains(&pending[0].clock);
@@ -1173,6 +1184,10 @@ impl SyncEngine {
       };
       let available = PUSH_WINDOW.saturating_sub(used);
       for entry in pending.iter().take(available) {
+        // Later edits may build on this one; it stalls the queue once first in line.
+        if entry.bytes.len() > MAX_FRAME_PAYLOAD_BYTES {
+          break;
+        }
         self.send_push_raw(&entry.clock.to_string(), &entry.bytes, effects);
         if entry.clock > self.sent_through_clock {
           self.sent_through_clock = entry.clock;
@@ -1201,11 +1216,51 @@ impl SyncEngine {
       .collect()
     };
     for idx in indices {
+      if self.unacked[idx].bytes.len() > MAX_FRAME_PAYLOAD_BYTES {
+        self.stall_on_oversized_push(effects);
+        return;
+      }
       self.unacked[idx].sent = true;
       let id = self.unacked[idx].id.clone();
       let bytes = self.unacked[idx].bytes.clone();
       self.send_push_raw(&id, &bytes, effects);
     }
+  }
+
+  /// The server would close the socket on this push, after every reconnect.
+  fn stall_on_oversized_push(&mut self, effects: &mut Vec<SyncEffect>) {
+    self.push_stalled = true;
+    effects.push(SyncEffect::Fault {
+      reason: "push_too_large".to_string(),
+      count: 1,
+    });
+  }
+
+  /// With an edit in the outbox that is too large to send, send what the server
+  /// lacks instead: undoing the edit makes that small, but not the queued edit.
+  /// Returns whether it did.
+  fn push_oversized_outbox_as_diff(&mut self, sv_b64: &str, effects: &mut Vec<SyncEffect>) -> bool {
+    let (Some(store), Some(doc)) = (self.storage.as_deref(), self.doc.as_ref()) else {
+      return false;
+    };
+    let pushed = store.cursor().map(|c| c.pushed_clock).unwrap_or(0);
+    let pending = store.outbox_after(pushed).unwrap_or_default();
+    let oversized = |e: &OutboxEntry| e.bytes.len() > MAX_FRAME_PAYLOAD_BYTES;
+    if !self.use_append_log() || !pending.iter().any(oversized) {
+      return false;
+    }
+    let sv = STANDARD.decode(sv_b64).unwrap_or_default();
+    let Ok(diff) = doc.encode_diff(&sv) else {
+      return false;
+    };
+    if diff.len() > MAX_FRAME_PAYLOAD_BYTES {
+      return false;
+    }
+    let (from, through) = (pending[0].clock, pending[pending.len() - 1].clock);
+    self.run_from.insert(through, from);
+    self.send_push_raw(&through.to_string(), &diff, effects);
+    self.sent_through_clock = self.sent_through_clock.max(through);
+    true
   }
 
   fn push_repair(&mut self, sv_b64: &str, effects: &mut Vec<SyncEffect>) {
@@ -1222,7 +1277,7 @@ impl SyncEngine {
     let Ok(diff) = doc.encode_diff(&sv_bytes) else {
       return;
     };
-    if is_empty_yrs_update(&diff) {
+    if is_empty_yrs_update(&diff) || diff.len() > MAX_FRAME_PAYLOAD_BYTES {
       return;
     }
     let id = format!("repair-{}", self.repairs);

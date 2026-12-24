@@ -14,8 +14,14 @@ use serde_json::{Value, json};
 /// Max concurrent un-acked pushes in flight (both append-log and in-memory).
 pub const PUSH_WINDOW: usize = 64;
 
-/// Max raw byte sum folded into a single merged push (well below server 64 MiB frame cap).
-pub const MERGE_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Most raw bytes one outgoing frame may carry. The server closes the socket on
+/// a message over 4 MiB (`MAX_INCOMING_MESSAGE`), and a frame that is resent
+/// after every reconnect then never lets the page settle. Base64 adds a third;
+/// the rest is room for the JSON around it (up to 4096 file ids).
+pub const MAX_FRAME_PAYLOAD_BYTES: usize = 3 * 1024 * 1024 - 128 * 1024;
+
+/// Max raw byte sum folded into a single merged push.
+pub const MERGE_MAX_BYTES: usize = MAX_FRAME_PAYLOAD_BYTES;
 
 /// Minimum queued backlog length required before folding into one merged push.
 pub const MERGE_MIN_RUN: usize = 8;

@@ -86,6 +86,8 @@ struct DocSyncInner {
   e2ee_engine: Option<E2eeSyncEngine>,
   e2ee_reconnect_attempt: u32,
   e2ee_compact_timer_gen: u64,
+  /// Why an edit of this page cannot reach the server; shown until all are sent.
+  unsynced: Option<String>,
   ws_handle: Option<WsHandle>,
   ws_epoch: u64,
   timer_gens: HashMap<TimerKind, u64>,
@@ -335,6 +337,7 @@ impl DocSyncController {
       inner.engine = None;
       inner.e2ee_engine = None;
       inner.e2ee_reconnect_attempt = 0;
+      inner.unsynced = None;
       inner.e2ee_compact_timer_gen = inner.e2ee_compact_timer_gen.wrapping_add(1);
       inner.ws_handle = None;
       inner.ws_epoch = 0;
@@ -594,6 +597,7 @@ impl DocSyncController {
       inner.coalesce_gen = inner.coalesce_gen.wrapping_add(1);
       inner.e2ee_engine = None;
       inner.e2ee_reconnect_attempt = 0;
+      inner.unsynced = None;
       inner.e2ee_compact_timer_gen = inner.e2ee_compact_timer_gen.wrapping_add(1);
       inner.target = None;
       inner.client_id = None;
@@ -895,14 +899,16 @@ impl DocSyncController {
           }
         }
         SyncEffect::SyncPhaseChanged(phase) => {
-          self.sync_phase.set(phase);
           let peer_count = self.presence_users.get_untracked().len();
-          self.update_badge(phase, peer_count);
+          self.show_phase(phase, peer_count);
         }
         SyncEffect::PresenceChanged(users) => {
           let peer_count = users.len();
           self.presence_users.set(users);
           self.update_badge(self.sync_phase.get_untracked(), peer_count);
+        }
+        SyncEffect::Fault { reason, .. } if reason == "push_too_large" => {
+          self.show_unsynced("一次编辑的内容太大".into());
         }
         SyncEffect::Fault { reason, count } => {
           self
@@ -1210,8 +1216,7 @@ impl DocSyncController {
           if phase == SyncPhase::Synced {
             self.sync_e2ee_engine_to_bridge(sgen, true);
           }
-          self.sync_phase.set(phase);
-          self.update_badge(phase, 0);
+          self.show_phase(phase, 0);
         }
         E2eeSyncEffect::CompactionHalted { reason } => {
           self
@@ -1222,6 +1227,10 @@ impl DocSyncController {
           self
             .cloud_status
             .set(format!("云端未接受加密同步（{code}）：{message}"));
+          let queued = |e: &E2eeSyncEngine| e.pending_count() > 0;
+          if self.inner.borrow().e2ee_engine.as_ref().is_some_and(queued) {
+            self.show_unsynced(message);
+          }
         }
         E2eeSyncEffect::KeyRequired { epoch: needed } => {
           let Some((cache_origin, ws_id)) = self
@@ -1431,7 +1440,30 @@ impl DocSyncController {
     });
   }
 
+  fn show_phase(&self, phase: SyncPhase, peer_count: usize) {
+    let unsynced = {
+      let mut inner = self.inner.borrow_mut();
+      if phase == SyncPhase::Synced {
+        inner.unsynced = None;
+      }
+      inner.unsynced.is_some()
+    };
+    let shown = if unsynced { SyncPhase::Offline } else { phase };
+    self.sync_phase.set(shown);
+    self.update_badge(shown, peer_count);
+  }
+
+  fn show_unsynced(&self, reason: String) {
+    self.inner.borrow_mut().unsynced = Some(reason);
+    self.show_phase(SyncPhase::Offline, 0);
+  }
+
   fn update_badge(&self, phase: SyncPhase, peer_count: usize) {
+    if let Some(reason) = self.inner.borrow().unsynced.as_ref() {
+      let label = format!("有改动没有同步，只保存在本机：{reason}");
+      self.sync_badge.set(label);
+      return;
+    }
     let is_e2ee = self.inner.borrow().e2ee_engine.is_some();
     let base = match (is_e2ee, phase) {
       (true, SyncPhase::Synced) => "🔒 已加密同步",
@@ -2223,6 +2255,20 @@ mod tests {
         "wire frame must never contain plaintext"
       );
       ctrl.apply_e2ee_effects(1, 1, push_effs);
+
+      // An edit the server will not take is shown, not reported as synced; it
+      // stays shown while the socket comes and goes, until everything is sent.
+      let refused = E2eeSyncEffect::ServerRefused {
+        code: "too_large".into(),
+        message: "太大".into(),
+      };
+      let connecting = E2eeSyncEffect::StatusChanged(SyncPhase::Syncing);
+      ctrl.apply_e2ee_effects(1, 1, vec![refused, connecting]);
+      assert_eq!(ctrl.sync_phase.get_untracked(), SyncPhase::Offline);
+      assert!(sync_badge.get_untracked().contains("没有同步"));
+      let synced = E2eeSyncEffect::StatusChanged(SyncPhase::Synced);
+      ctrl.apply_e2ee_effects(1, 1, vec![synced]);
+      assert_eq!(sync_badge.get_untracked(), "🔒 已加密同步");
 
       // Verify VaultStore holds ZERO plaintext markdown on disk, while E2eeVaultBridge
       // decrypts BOTH remote & local edits seamlessly!

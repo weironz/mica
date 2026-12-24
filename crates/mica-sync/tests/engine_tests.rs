@@ -613,7 +613,7 @@ fn backlog_under_8_pushes_individually_and_8_or_more_merges() {
 
 #[test]
 fn issue_159_live_edit_during_capped_merge_window_does_not_skip_unsent_clocks() {
-  // Build 10 valid diffs each > 512 KiB so 8 entries fit under 4 MiB and 9..10 remain unsent.
+  // Build 10 valid diffs each > 512 KiB so only some fit in one frame and the rest remain unsent.
   let mut seed_doc = make_doc("big");
   let base = seed_doc.encode_state();
   let big_chunk = "A".repeat(520 * 1024);
@@ -637,13 +637,15 @@ fn issue_159_live_edit_during_capped_merge_window_does_not_skip_unsent_clocks() 
   engine.handle_event(SyncEvent::Connect);
   engine.handle_event(SyncEvent::SocketOpened { epoch: 1 });
 
-  // Capped merge window sends run 1..=7 or 1..=8 (depends on overhead); verify < 10.
+  // Capped merge window sends only the first few.
   let after_base = engine.handle_event(SyncEvent::SocketFrame {
     epoch: 1,
     json: json!({ "type": "sync.base", "base": STANDARD.encode(&base), "base_rid": 1 }).to_string(),
   });
   let merged = ws_pushes(&after_base);
   assert_eq!(merged.len(), 1);
+  // The server closes the socket on anything over 4 MiB.
+  assert!(merged[0].to_string().len() < 4 * 1024 * 1024);
   let run_end: i64 = merged[0]["id"].as_str().unwrap().parse().unwrap();
   assert!((1..10).contains(&run_end));
 
@@ -2035,4 +2037,108 @@ fn memory_mirror_snapshot_rehydrate_simulates_web_tab_reload() {
     engine2.doc().unwrap().to_blocks()[1].text,
     "tab1 + remote + local"
   );
+}
+
+/// The server closes the socket on a push over 4 MiB, so it is held back and
+/// reported instead of being resent after every reconnect.
+#[test]
+fn an_edit_too_large_for_one_frame_stalls_the_queue_instead_of_looping() {
+  let mut seed_doc = make_doc("big");
+  let base = seed_doc.encode_state();
+  let texts = ["small", &"A".repeat(3_300_000), "after"];
+  let outbox = (1..).zip(texts).map(|(clock, text)| OutboxEntry {
+    clock,
+    bytes: edit_doc(&mut seed_doc, text),
+  });
+  let store = MemoryMirrorStorage::hydrate(IdbHydrateSnapshot {
+    base: Some(base.clone()),
+    outbox: outbox.collect(),
+    cursor: SyncCursor {
+      last_synced_rid: 1,
+      pushed_clock: 0,
+    },
+    ..Default::default()
+  });
+  let mut engine = SyncEngine::new(SyncConfig::default(), Some(Box::new(store)));
+  engine.handle_event(SyncEvent::Connect);
+  engine.handle_event(SyncEvent::SocketOpened { epoch: 1 });
+  let opened = engine.handle_event(SyncEvent::SocketFrame {
+    epoch: 1,
+    json: json!({ "type": "sync.base", "base": STANDARD.encode(&base), "base_rid": 1 }).to_string(),
+  });
+  let pushes = ws_pushes(&opened);
+  assert_eq!(pushes.len(), 1);
+  assert_eq!(pushes[0]["id"], "1");
+
+  let acked = engine.handle_event(SyncEvent::SocketFrame {
+    epoch: 1,
+    json: json!({ "type": "sync.ack", "ack_id": "1", "rid": 2 }).to_string(),
+  });
+  assert!(ws_pushes(&acked).is_empty());
+  assert!(acked.contains(&SyncEffect::Fault {
+    reason: "push_too_large".into(),
+    count: 1,
+  }));
+  assert!(!engine.outbox_empty());
+}
+
+/// Undoing the edit does not shrink its queued entry; the next connection sends
+/// what the server lacks instead, and one ack settles the whole queue.
+#[test]
+fn undoing_an_edit_too_large_to_send_lets_the_page_sync_again() {
+  let mut server = make_doc("big");
+  let base = server.encode_state();
+  let hydrate = IdbHydrateSnapshot {
+    base: Some(base.clone()),
+    cursor: SyncCursor {
+      last_synced_rid: 1,
+      pushed_clock: 0,
+    },
+    ..Default::default()
+  };
+  let store = MemoryMirrorStorage::hydrate(hydrate);
+  let mut engine = SyncEngine::new(SyncConfig::default(), Some(Box::new(store)));
+  let sync_base = |sv: Vec<u8>| {
+    json!({ "type": "sync.base", "base": STANDARD.encode(&base), "base_rid": 1, "sv": STANDARD.encode(sv) })
+      .to_string()
+  };
+  engine.handle_event(SyncEvent::Connect);
+  engine.handle_event(SyncEvent::SocketOpened { epoch: 1 });
+  let json = sync_base(server.state_vector());
+  engine.handle_event(SyncEvent::SocketFrame { epoch: 1, json });
+
+  // Typed while online: reported, not sent. Nor is what follows it.
+  let huge = edit_doc(engine.doc_mut().unwrap(), &"A".repeat(3_300_000));
+  let effects = engine.handle_event(SyncEvent::ApplyLocalDiff(huge));
+  assert!(ws_pushes(&effects).is_empty());
+  let is_fault =
+    |e: &SyncEffect| matches!(e, SyncEffect::Fault { reason, .. } if reason == "push_too_large");
+  assert!(effects.iter().any(is_fault));
+  let doc = engine.doc_mut().unwrap();
+  let sv = doc.state_vector();
+  doc.text_delete("p1", 3, 3_300_000);
+  doc.text_insert("p1", 3, " kept");
+  let undo = doc.encode_diff(&sv).unwrap();
+  let effects = engine.handle_event(SyncEvent::ApplyLocalDiff(undo));
+  assert!(ws_pushes(&effects).is_empty());
+
+  engine.handle_event(SyncEvent::SocketClosed {
+    epoch: 1,
+    reason: String::new(),
+  });
+  engine.handle_event(SyncEvent::Connect);
+  engine.handle_event(SyncEvent::SocketOpened { epoch: 2 });
+  let json = sync_base(server.state_vector());
+  let pushes = ws_pushes(&engine.handle_event(SyncEvent::SocketFrame { epoch: 2, json }));
+  assert_eq!(pushes.len(), 1);
+  let update = STANDARD
+    .decode(pushes[0]["payload"]["update"].as_str().unwrap())
+    .unwrap();
+  server.apply_update(&update).unwrap();
+  assert_eq!(server.to_blocks()[1].text, "big kept");
+  engine.handle_event(SyncEvent::SocketFrame {
+    epoch: 2,
+    json: json!({ "type": "sync.ack", "ack_id": pushes[0]["id"], "rid": 2 }).to_string(),
+  });
+  assert!(engine.outbox_empty());
 }

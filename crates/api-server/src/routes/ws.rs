@@ -76,6 +76,7 @@ pub const WS_PROTOCOL_VERSION: u32 = 1;
 /// base64), so at the default ONE editor socket could pin >200 MB. Outgoing
 /// frames are deliberately NOT capped: `max_message_size` governs reads only,
 /// and bootstrap/fan-out must carry whatever the document actually is.
+/// Clients stay under it with `mica_sync::protocol::MAX_FRAME_PAYLOAD_BYTES`.
 pub(crate) const MAX_INCOMING_MESSAGE: usize = 4 * 1024 * 1024;
 
 /// Every socket's upgrade, capped — one function so the message-size test

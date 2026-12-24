@@ -95,7 +95,7 @@ fn merge_run_length_handles_empty_cap_and_oversized_first() {
   // Single entry over cap still returns 1 so the outbox never stalls.
   assert_eq!(merge_run_length(&[5_000_000, 100], MERGE_MAX_BYTES), 1);
   // Exact boundary fits.
-  assert_eq!(merge_run_length(&[512 * 1024; 10], MERGE_MAX_BYTES), 8);
+  assert_eq!(merge_run_length(&[512 * 1024; 10], MERGE_MAX_BYTES), 5);
 }
 
 #[test]

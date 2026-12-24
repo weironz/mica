@@ -13,7 +13,7 @@ use mica_crypto::WorkspaceMasterKey;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::protocol::SyncPhase;
+use crate::protocol::{MAX_FRAME_PAYLOAD_BYTES, SyncPhase};
 
 /// Tuning thresholds for client-side encrypted snapshot compaction (RFC §5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,8 @@ pub enum E2eeCompactionState {
     until_ms: u64,
   },
   /// Safety halt: any decryption error permanently disables compaction for this
-  /// session so a partial view can NEVER overwrite the server snapshot.
+  /// session so a partial view can NEVER overwrite the server snapshot. Also set
+  /// when the page is too large for one frame; it syncs on without a snapshot.
   Halted {
     reason: String,
   },
@@ -445,6 +446,13 @@ impl E2eeSyncEngine {
       if self.pending[idx].in_flight {
         continue;
       }
+      if self.pending[idx].yrs_update.len() > MAX_FRAME_PAYLOAD_BYTES {
+        effects.push(E2eeSyncEffect::ServerRefused {
+          code: "too_large".into(),
+          message: "一次编辑的内容太大".into(),
+        });
+        continue;
+      }
       let op_id = self.pending[idx].client_op_id;
       let env = self.keys[&self.key_epoch]
         .encrypt_doc_update(
@@ -626,13 +634,14 @@ impl E2eeSyncEngine {
         } else {
           self.queue_unsent_local_edits()?;
           self.bootstrapped = true;
+          // First, so that an edit refused below is not reported as synced.
+          effects.push(E2eeSyncEffect::StatusChanged(SyncPhase::Synced));
           self.flush_pending(&mut effects)?;
           if self.compaction == E2eeCompactionState::CatchingUp {
             self.compact_now(now_ms, &mut effects)?;
           }
           let refs_incomplete = val.get("refs_incomplete").and_then(|v| v.as_bool());
           self.maybe_schedule_compaction(now_ms, refs_incomplete.unwrap_or(false));
-          effects.push(E2eeSyncEffect::StatusChanged(SyncPhase::Synced));
         }
       }
       "e2ee.update" => {
@@ -803,6 +812,12 @@ impl E2eeSyncEngine {
     let next_gen = expected_gen + 1;
     let compacted_up_to_rid = self.pulled_rid;
     let state = self.doc.encode_state();
+    if state.len() > MAX_FRAME_PAYLOAD_BYTES {
+      self.compaction = E2eeCompactionState::Halted {
+        reason: "page too large to compact".into(),
+      };
+      return Ok(());
+    }
     let referenced_file_ids = extract_doc_file_ids(&self.doc);
     let env = wmk
       .encrypt_doc_snapshot(
@@ -1502,5 +1517,66 @@ mod tests {
     deliver(&mut b, &mut server, &compact, run_at);
     assert!(server.file_refs.contains_key(&file));
     assert!(server.snapshot.is_some());
+  }
+
+  /// A page with `chunks` paragraphs of 1.1 MB, each pushed on its own.
+  fn large_page(server: &mut MockE2eeServer, chunks: usize) -> E2eeSyncEngine {
+    let ids = (Uuid::new_v4(), Uuid::new_v4());
+    let key = WorkspaceMasterKey::generate();
+    let cfg = E2eeCompactionConfig {
+      min_updates: 2,
+      ..Default::default()
+    };
+    let mut dev = engine(ids, 1, vec![(1, key)], empty_doc(), cfg);
+    let open = dev.on_connected();
+    settle(&mut dev, server, open);
+    let (_doc, state) = mk_doc_with_para("root_1", "p", "", None);
+    let push = dev.push_local_update(state, true).unwrap();
+    settle(&mut dev, server, push);
+    for i in 0..chunks {
+      let push = add_para(&mut dev, &format!("p{i}"), &"x".repeat(1_100_000));
+      settle(&mut dev, server, push);
+    }
+    dev
+  }
+
+  #[test]
+  fn a_page_too_large_for_one_frame_is_never_offered_as_a_snapshot() {
+    // The control: a page that fits is compacted, within the server's cap.
+    let mut server = MockE2eeServer::new();
+    let mut dev = large_page(&mut server, 2);
+    let pull = dev.tick_compaction(1_000_000).unwrap();
+    let compact = frames(&deliver(&mut dev, &mut server, &pull, 1_000_000));
+    assert_eq!(compact.len(), 1);
+    assert!(compact[0].len() < 4 * 1024 * 1024);
+
+    let mut server = MockE2eeServer::new();
+    let mut dev = large_page(&mut server, 3);
+    for round in 1..4 {
+      let now = round * 1_000_000;
+      let pull = dev.tick_compaction(now).unwrap();
+      assert!(frames(&deliver(&mut dev, &mut server, &pull, now)).is_empty());
+      dev.on_disconnected();
+      let open = dev.on_connected();
+      settle(&mut dev, &mut server, open);
+    }
+    // It still syncs.
+    let before = dev.last_rid();
+    let push = add_para(&mut dev, "after", "still synced");
+    settle(&mut dev, &mut server, push);
+    assert_eq!(dev.last_rid(), before + 1);
+  }
+
+  #[test]
+  fn an_edit_too_large_for_one_frame_is_reported_and_kept() {
+    let mut server = MockE2eeServer::new();
+    let mut dev = large_page(&mut server, 0);
+    let before = dev.last_rid();
+    let effects = add_para(&mut dev, "huge", &"x".repeat(3_300_000));
+    assert!(frames(&effects).is_empty());
+    let refused = |e: &E2eeSyncEffect| matches!(e, E2eeSyncEffect::ServerRefused { code, .. } if code == "too_large");
+    assert!(effects.iter().any(refused));
+    assert_eq!(dev.pending_count(), 1);
+    assert_eq!(dev.last_rid(), before);
   }
 }
