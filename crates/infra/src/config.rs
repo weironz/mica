@@ -320,8 +320,7 @@ impl AppConfig {
       .map(|v| v.trim().trim_end_matches('/').to_string())
       .filter(|v| !v.is_empty())
       .unwrap_or_else(|| "http://localhost:8080".to_string());
-    let mcp_http_enabled =
-      mcp_http_enabled(env::var("MICA_MCP_HTTP_ENABLED").ok().as_deref());
+    let mcp_http_enabled = mcp_http_enabled(env::var("MICA_MCP_HTTP_ENABLED").ok().as_deref());
 
     Ok(Self {
       environment,
@@ -407,7 +406,13 @@ mod mcp_http_enabled_tests {
     for raw in [None, Some(""), Some("true"), Some("1"), Some("invalid")] {
       assert!(mcp_http_enabled(raw), "expected ON for {raw:?}");
     }
-    for raw in [Some("false"), Some("0"), Some("no"), Some("off"), Some(" OFF ")] {
+    for raw in [
+      Some("false"),
+      Some("0"),
+      Some("no"),
+      Some("off"),
+      Some(" OFF "),
+    ] {
       assert!(!mcp_http_enabled(raw), "expected OFF for {raw:?}");
     }
   }

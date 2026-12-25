@@ -222,7 +222,10 @@ mod tests {
       summarize_user_agent("mica-desktop/0.15.16 (Macintosh; macOS)"),
       "macOS · Mica Desktop"
     );
-    assert_eq!(summarize_user_agent("mica-cli/0.15.16 (Linux)"), "Linux · Mica CLI");
+    assert_eq!(
+      summarize_user_agent("mica-cli/0.15.16 (Linux)"),
+      "Linux · Mica CLI"
+    );
     assert_eq!(summarize_user_agent(""), "未知设备");
   }
 }

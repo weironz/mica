@@ -33,8 +33,12 @@ pub struct ReadingPosition {
 
 /// Canonical per-(origin, account, doc) storage key.
 pub fn reading_position_key(origin: &str, account: &str, doc_id: Uuid) -> String {
-  serde_json::json!([origin.trim(), account.trim().to_ascii_lowercase(), doc_id.to_string()])
-    .to_string()
+  serde_json::json!([
+    origin.trim(),
+    account.trim().to_ascii_lowercase(),
+    doc_id.to_string()
+  ])
+  .to_string()
 }
 
 /// Resolve the target scroll offset for a previously saved reading position.
@@ -61,14 +65,10 @@ pub struct ReadingPositionMap {
 
 impl ReadingPositionMap {
   pub fn from_json(raw: &str) -> Self {
-    let parsed: HashMap<String, ReadingPosition> =
-      serde_json::from_str(raw).unwrap_or_default();
+    let parsed: HashMap<String, ReadingPosition> = serde_json::from_str(raw).unwrap_or_default();
     let mut entries = HashMap::new();
     for (k, v) in parsed {
-      if v.top.is_finite()
-        && v.top >= 0.0
-        && v.ratio.is_finite()
-        && (0.0..=1.0).contains(&v.ratio)
+      if v.top.is_finite() && v.top >= 0.0 && v.ratio.is_finite() && (0.0..=1.0).contains(&v.ratio)
       {
         entries.insert(k, v);
       }
@@ -202,11 +202,13 @@ impl ReadingPositionContext {
       return;
     }
     let key = self.key_for(doc_id);
-    if self
-      .map
-      .borrow_mut()
-      .record(key, top, content_h, viewport_h, Utc::now().timestamp_millis())
-    {
+    if self.map.borrow_mut().record(
+      key,
+      top,
+      content_h,
+      viewport_h,
+      Utc::now().timestamp_millis(),
+    ) {
       self.dirty.set(true);
     }
   }

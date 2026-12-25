@@ -763,7 +763,10 @@ pub async fn revoke_share(db: &PgPool, workspace_id: Uuid, document_id: Uuid) ->
 
 /// The public read path: resolve a token OR custom slug to its active share.
 /// Missing or revoked shares return None so the caller answers 404.
-pub async fn fetch_share_by_token(db: &PgPool, token_or_slug: &str) -> ApiResult<Option<ShareRecord>> {
+pub async fn fetch_share_by_token(
+  db: &PgPool,
+  token_or_slug: &str,
+) -> ApiResult<Option<ShareRecord>> {
   sqlx::query_as::<_, ShareRecord>(
     "SELECT id, token, workspace_id, document_id, created_by, created_at, allow_indexing, \
             slug, password_hash, expires_at \

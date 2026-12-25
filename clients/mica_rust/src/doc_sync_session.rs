@@ -109,10 +109,7 @@ impl DocSyncInner {
   /// Exact count of local edits saved in memory/vault that have NOT yet been
   /// confirmed by the server (coalesce queue + plaintext unacked + E2EE outbox).
   fn pending_local_count(&self) -> usize {
-    let engine_unacked = self
-      .engine
-      .as_ref()
-      .map_or(0, |e| e.unacked_diffs().len());
+    let engine_unacked = self.engine.as_ref().map_or(0, |e| e.unacked_diffs().len());
     let e2ee_pending = self
       .e2ee_engine
       .as_ref()
@@ -2407,7 +2404,15 @@ mod tests {
   fn per_page_sync_receipt_tracks_pending_offline_and_server_ack() {
     // Offline with queued local edits must clearly state saved locally & pending sync.
     assert_eq!(
-      format_sync_receipt_badge(false, SyncPhase::Offline, 0, 3, Some(10), Some("02:10:00"), None),
+      format_sync_receipt_badge(
+        false,
+        SyncPhase::Offline,
+        0,
+        3,
+        Some(10),
+        Some("02:10:00"),
+        None
+      ),
       "已存本机 · 3 条改动待同步"
     );
     assert_eq!(
@@ -2416,22 +2421,54 @@ mod tests {
     );
     // Syncing with pending edits shows exact unacked count, never claiming confirmed.
     assert_eq!(
-      format_sync_receipt_badge(false, SyncPhase::Syncing, 0, 2, Some(10), Some("02:10:00"), None),
+      format_sync_receipt_badge(
+        false,
+        SyncPhase::Syncing,
+        0,
+        2,
+        Some(10),
+        Some("02:10:00"),
+        None
+      ),
       "正在同步（2 条待确认）…"
     );
     // Defensive guard: Synced with pending_local > 0 downgrades to Syncing.
     assert_eq!(
-      format_sync_receipt_badge(false, SyncPhase::Synced, 0, 1, Some(10), Some("02:10:00"), None),
+      format_sync_receipt_badge(
+        false,
+        SyncPhase::Synced,
+        0,
+        1,
+        Some(10),
+        Some("02:10:00"),
+        None
+      ),
       "正在同步（1 条待确认）…"
     );
     // Server-confirmed receipt with zero pending edits shows exact confirmed seq + time.
     assert_eq!(
-      format_sync_receipt_badge(false, SyncPhase::Synced, 1, 0, Some(42), Some("02:15:30"), None),
+      format_sync_receipt_badge(
+        false,
+        SyncPhase::Synced,
+        1,
+        0,
+        Some(42),
+        Some("02:15:30"),
+        None
+      ),
       "已实时同步 · 云端已确认 #42 (02:15:30) · 2 人在线"
     );
     // Blocked edits override all other phases.
     assert_eq!(
-      format_sync_receipt_badge(false, SyncPhase::Synced, 0, 0, Some(42), None, Some("超出单帧上限")),
+      format_sync_receipt_badge(
+        false,
+        SyncPhase::Synced,
+        0,
+        0,
+        Some(42),
+        None,
+        Some("超出单帧上限")
+      ),
       "有改动没有同步，只保存在本机：超出单帧上限"
     );
   }

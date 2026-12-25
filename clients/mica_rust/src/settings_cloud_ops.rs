@@ -633,35 +633,38 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
 
   props.on_disable_totp = Some({
     let cc_a = cc.clone();
-    Rc::new(move |password: String, code: String, done: SettingsResultCb| {
-      if !is_cloud_signed_in.get_untracked() {
-        done(Err("请先登录云端账号".to_string()));
-        return;
-      }
-      let auth_epoch = active_auth_epoch.get_untracked();
-      let mut conn = cc_a.borrow().clone();
-      app_owner.run(move || {
-        spawn(async move {
-          let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
-            let (pw, cd) = (password.clone(), code.clone());
-            async move { c.disable_totp(&pw, &cd).await }
-          })
-          .await;
-          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
-          {
-            return;
-          }
-          match res {
-            Ok(((), _)) => {
-              totp_status_sig.set(crate::net::TotpStatus::default());
-              totp_setup_sig.set(None);
-              done(Ok(()));
+    Rc::new(
+      move |password: String, code: String, done: SettingsResultCb| {
+        if !is_cloud_signed_in.get_untracked() {
+          done(Err("请先登录云端账号".to_string()));
+          return;
+        }
+        let auth_epoch = active_auth_epoch.get_untracked();
+        let mut conn = cc_a.borrow().clone();
+        app_owner.run(move || {
+          spawn(async move {
+            let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
+              let (pw, cd) = (password.clone(), code.clone());
+              async move { c.disable_totp(&pw, &cd).await }
+            })
+            .await;
+            if active_auth_epoch.get_untracked() != auth_epoch
+              || !is_cloud_signed_in.get_untracked()
+            {
+              return;
             }
-            Err(e) => done(Err(e)),
-          }
+            match res {
+              Ok(((), _)) => {
+                totp_status_sig.set(crate::net::TotpStatus::default());
+                totp_setup_sig.set(None);
+                done(Ok(()));
+              }
+              Err(e) => done(Err(e)),
+            }
+          });
         });
-      });
-    })
+      },
+    )
   });
 
   props.on_revoke_session = Some({
@@ -767,7 +770,10 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
               let id = tid.clone();
               let n = name.clone();
               let w = ws_ids.clone();
-              async move { c.update_token_scoped(&id, &n, can_write, w.as_deref()).await }
+              async move {
+                c.update_token_scoped(&id, &n, can_write, w.as_deref())
+                  .await
+              }
             })
             .await;
             if active_auth_epoch.get_untracked() != auth_epoch

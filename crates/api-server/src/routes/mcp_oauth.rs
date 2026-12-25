@@ -54,10 +54,7 @@ pub fn router() -> Router<AppState> {
       "/.well-known/oauth-authorization-server",
       get(authorization_server_metadata),
     )
-    .route(
-      "/oauth/authorize",
-      get(authorize_get).post(authorize_post),
-    )
+    .route("/oauth/authorize", get(authorize_get).post(authorize_post))
     .route("/oauth/token", ip_throttled(post(token_endpoint)))
     .route("/oauth/revoke", ip_throttled(post(revoke_endpoint)))
 }
@@ -99,7 +96,8 @@ pub(crate) fn validate_redirect_uri(raw: &str) -> Result<reqwest::Url, String> {
   if trimmed.is_empty() || trimmed.len() > 2048 {
     return Err("redirect_uri is required and must be <= 2048 chars".into());
   }
-  let url = reqwest::Url::parse(trimmed).map_err(|_| "redirect_uri is not a valid URL".to_string())?;
+  let url =
+    reqwest::Url::parse(trimmed).map_err(|_| "redirect_uri is not a valid URL".to_string())?;
   if url.fragment().is_some() {
     return Err("redirect_uri must not contain a fragment".into());
   }
@@ -165,8 +163,7 @@ fn parse_requested_scopes(raw: Option<&str>) -> Vec<String> {
 }
 
 fn csrf_token_for(secret: &str, user_id: Uuid, client_id: &str, challenge: &str) -> String {
-  let mut mac =
-    HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
+  let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
   mac.update(b"mica-oauth-csrf-v1:");
   mac.update(user_id.as_bytes());
   mac.update(b":");
@@ -257,8 +254,8 @@ async fn authorize_get(
     );
   }
 
-  let session_user = cookie_value(&headers, SESSION_COOKIE)
-    .and_then(|tok| user_id_from_token(&state, &tok).ok());
+  let session_user =
+    cookie_value(&headers, SESSION_COOKIE).and_then(|tok| user_id_from_token(&state, &tok).ok());
 
   let Some(user_id) = session_user else {
     return safe_html(
@@ -293,7 +290,12 @@ async fn authorize_get(
     .map(str::trim)
     .filter(|s| !s.is_empty())
     .unwrap_or(q.client_id.trim());
-  let csrf = csrf_token_for(&state.config.jwt_secret, user_id, &q.client_id, &q.code_challenge);
+  let csrf = csrf_token_for(
+    &state.config.jwt_secret,
+    user_id,
+    &q.client_id,
+    &q.code_challenge,
+  );
 
   let mut ws_html = String::new();
   for (ws_id, ws_name, enc_mode) in &workspaces {
@@ -356,8 +358,8 @@ async fn authorize_post(
   if !state.config.mcp_http_enabled {
     return (StatusCode::NOT_FOUND, "Remote MCP is disabled").into_response();
   }
-  let Some(user_id) = cookie_value(&headers, SESSION_COOKIE)
-    .and_then(|tok| user_id_from_token(&state, &tok).ok())
+  let Some(user_id) =
+    cookie_value(&headers, SESSION_COOKIE).and_then(|tok| user_id_from_token(&state, &tok).ok())
   else {
     return (StatusCode::UNAUTHORIZED, "session required").into_response();
   };
@@ -393,7 +395,12 @@ async fn authorize_post(
     return (StatusCode::BAD_REQUEST, "invalid OAuth parameters").into_response();
   };
 
-  let expected_csrf = csrf_token_for(&state.config.jwt_secret, user_id, &q.client_id, &q.code_challenge);
+  let expected_csrf = csrf_token_for(
+    &state.config.jwt_secret,
+    user_id,
+    &q.client_id,
+    &q.code_challenge,
+  );
   if fields.get("csrf").map(String::as_str) != Some(expected_csrf.as_str()) {
     return (StatusCode::FORBIDDEN, "invalid CSRF token").into_response();
   }
@@ -551,10 +558,18 @@ async fn token_endpoint(
   body: Bytes,
 ) -> Response {
   if !state.config.mcp_http_enabled {
-    return oauth_error(StatusCode::NOT_FOUND, "invalid_request", "Remote MCP is disabled");
+    return oauth_error(
+      StatusCode::NOT_FOUND,
+      "invalid_request",
+      "Remote MCP is disabled",
+    );
   }
   let Ok(req) = parse_token_request(&headers, &body) else {
-    return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "malformed token request");
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_request",
+      "malformed token request",
+    );
   };
 
   match req.grant_type.as_str() {
@@ -569,11 +584,23 @@ async fn token_endpoint(
 }
 
 async fn handle_auth_code_grant(state: &AppState, req: TokenRequestBody) -> Response {
-  let Some(code) = req.code.as_deref().filter(|c| c.starts_with(OAUTH_CODE_PREFIX)) else {
-    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "missing or invalid code");
+  let Some(code) = req
+    .code
+    .as_deref()
+    .filter(|c| c.starts_with(OAUTH_CODE_PREFIX))
+  else {
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_grant",
+      "missing or invalid code",
+    );
   };
   let Some(verifier) = req.code_verifier.as_deref() else {
-    return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "code_verifier is required");
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_request",
+      "code_verifier is required",
+    );
   };
   let code_hash = sha256_hex(code);
 
@@ -591,21 +618,49 @@ async fn handle_auth_code_grant(state: &AppState, req: TokenRequestBody) -> Resp
   .await
   {
     Ok(Some(r)) => r,
-    Ok(None) => return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "code is invalid or expired"),
-    Err(_) => return oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "database error"),
+    Ok(None) => {
+      return oauth_error(
+        StatusCode::BAD_REQUEST,
+        "invalid_grant",
+        "code is invalid or expired",
+      );
+    }
+    Err(_) => {
+      return oauth_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server_error",
+        "database error",
+      );
+    }
   };
 
   if row.expires_at <= Utc::now() {
     return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "code expired");
   }
-  if req.client_id.as_deref().is_some_and(|cid| cid != row.client_id) {
-    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "client_id mismatch");
+  if req
+    .client_id
+    .as_deref()
+    .is_some_and(|cid| cid != row.client_id)
+  {
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_grant",
+      "client_id mismatch",
+    );
   }
   if req.redirect_uri.as_deref() != Some(row.redirect_uri.as_str()) {
-    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "redirect_uri mismatch");
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_grant",
+      "redirect_uri mismatch",
+    );
   }
   if !verify_pkce_s256(verifier, &row.code_challenge) {
-    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "PKCE verification failed");
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_grant",
+      "PKCE verification failed",
+    );
   }
 
   let access_token = mint_secret(OAT_PREFIX);
@@ -635,7 +690,11 @@ async fn handle_auth_code_grant(state: &AppState, req: TokenRequestBody) -> Resp
   .await
   .is_err()
   {
-    return oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "failed to mint token");
+    return oauth_error(
+      StatusCode::INTERNAL_SERVER_ERROR,
+      "server_error",
+      "failed to mint token",
+    );
   }
 
   (
@@ -653,8 +712,16 @@ async fn handle_auth_code_grant(state: &AppState, req: TokenRequestBody) -> Resp
 }
 
 async fn handle_refresh_grant(state: &AppState, req: TokenRequestBody) -> Response {
-  let Some(rt) = req.refresh_token.as_deref().filter(|t| t.starts_with(ORT_PREFIX)) else {
-    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "invalid refresh_token");
+  let Some(rt) = req
+    .refresh_token
+    .as_deref()
+    .filter(|t| t.starts_with(ORT_PREFIX))
+  else {
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_grant",
+      "invalid refresh_token",
+    );
   };
   let rt_hash = sha256_hex(rt);
   let new_access = mint_secret(OAT_PREFIX);
@@ -689,11 +756,21 @@ async fn handle_refresh_grant(state: &AppState, req: TokenRequestBody) -> Respon
   .await
   {
     Ok(v) => v,
-    Err(_) => return oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "database error"),
+    Err(_) => {
+      return oauth_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server_error",
+        "database error",
+      );
+    }
   };
 
   let Some(scopes) = scopes else {
-    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "refresh_token is invalid or expired");
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_grant",
+      "refresh_token is invalid or expired",
+    );
   };
 
   (
@@ -804,7 +881,10 @@ mod tests {
     let expected = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
     assert_eq!(pkce_s256_challenge(verifier), expected);
     assert!(verify_pkce_s256(verifier, expected));
-    assert!(!verify_pkce_s256("wrong-verifier-with-enough-length-0123456789abcdef", expected));
+    assert!(!verify_pkce_s256(
+      "wrong-verifier-with-enough-length-0123456789abcdef",
+      expected
+    ));
     assert!(!verify_pkce_s256("too-short", expected));
   }
 
@@ -820,7 +900,9 @@ mod tests {
 
   #[test]
   fn url_form_pairs_decodes_spaces_and_utf8() {
-    let pairs = url_form_pairs(b"grant_type=authorization_code&client_name=Mica+Web%20%E5%AE%A2%E6%88%B7%E7%AB%AF");
+    let pairs = url_form_pairs(
+      b"grant_type=authorization_code&client_name=Mica+Web%20%E5%AE%A2%E6%88%B7%E7%AB%AF",
+    );
     assert_eq!(pairs[0], ("grant_type".into(), "authorization_code".into()));
     assert_eq!(pairs[1], ("client_name".into(), "Mica Web 客户端".into()));
   }

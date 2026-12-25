@@ -96,9 +96,8 @@ async fn handle_mcp_post(
   // resource metadata so OAuth 2.1 MCP clients auto-discover `/oauth/authorize`.
   let unauthorized_with_challenge = || {
     let base = state.config.app_base_url.trim_end_matches('/');
-    let www_auth = format!(
-      "Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\""
-    );
+    let www_auth =
+      format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"");
     let mut resp = ApiError::Unauthorized.into_response();
     if let Ok(val) = axum::http::HeaderValue::from_str(&www_auth) {
       resp.headers_mut().insert(header::WWW_AUTHENTICATE, val);
@@ -106,8 +105,8 @@ async fn handle_mcp_post(
     resp
   };
 
-  let Some(token) = bearer_token(&headers)
-    .filter(|t| t.starts_with(PAT_PREFIX) || t.starts_with(OAT_PREFIX))
+  let Some(token) =
+    bearer_token(&headers).filter(|t| t.starts_with(PAT_PREFIX) || t.starts_with(OAT_PREFIX))
   else {
     return Ok(unauthorized_with_challenge());
   };

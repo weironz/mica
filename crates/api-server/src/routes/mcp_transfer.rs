@@ -145,12 +145,11 @@ async fn verify_issuing_credential_alive(
   api_token_id: Option<Uuid>,
   oauth_token_id: Option<Uuid>,
 ) -> ApiResult<()> {
-  let user_alive: bool = sqlx::query_scalar(
-    "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL)",
-  )
-  .bind(user_id)
-  .fetch_one(db)
-  .await?;
+  let user_alive: bool =
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL)")
+      .bind(user_id)
+      .fetch_one(db)
+      .await?;
   if !user_alive {
     return Err(ApiError::Unauthorized);
   }
@@ -302,7 +301,9 @@ pub async fn complete_upload_ticket(
       .bind(row.id)
       .execute(&state.db)
       .await;
-    return Err(ApiError::BadRequest("upload ticket has expired".to_string()));
+    return Err(ApiError::BadRequest(
+      "upload ticket has expired".to_string(),
+    ));
   }
 
   verify_issuing_credential_alive(
@@ -509,14 +510,22 @@ mod tests {
 
   #[test]
   fn upload_ticket_param_validation_enforces_size_and_filename_safety() {
-    assert!(validate_ticket_upload_params("arch.png", "image/png; charset=utf-8", 1024, 50_000_000).is_ok());
+    assert!(
+      validate_ticket_upload_params("arch.png", "image/png; charset=utf-8", 1024, 50_000_000)
+        .is_ok()
+    );
     assert!(validate_ticket_upload_params("../evil.png", "image/png", 1024, 50_000_000).is_err());
     assert!(validate_ticket_upload_params("a/b.png", "image/png", 1024, 50_000_000).is_err());
     assert!(validate_ticket_upload_params("ok.png", "not-a-mime", 1024, 50_000_000).is_err());
     assert!(validate_ticket_upload_params("ok.png", "image/png", 0, 50_000_000).is_err());
     assert!(
-      validate_ticket_upload_params("huge.bin", "application/octet-stream", MAX_MCP_UPLOAD_BYTES + 1, 100_000_000)
-        .is_err()
+      validate_ticket_upload_params(
+        "huge.bin",
+        "application/octet-stream",
+        MAX_MCP_UPLOAD_BYTES + 1,
+        100_000_000
+      )
+      .is_err()
     );
     assert!(validate_ticket_upload_params("ok.png", "image/png", 2048, 1024).is_err());
   }
@@ -525,8 +534,14 @@ mod tests {
   fn content_type_matching_accepts_params_and_octet_stream() {
     assert!(content_type_matches(None, "image/png"));
     assert!(content_type_matches(Some("image/png"), "image/png"));
-    assert!(content_type_matches(Some("IMAGE/PNG; charset=binary"), "image/png"));
-    assert!(content_type_matches(Some("application/octet-stream"), "image/png"));
+    assert!(content_type_matches(
+      Some("IMAGE/PNG; charset=binary"),
+      "image/png"
+    ));
+    assert!(content_type_matches(
+      Some("application/octet-stream"),
+      "image/png"
+    ));
     assert!(!content_type_matches(Some("text/html"), "image/png"));
   }
 }

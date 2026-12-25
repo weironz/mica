@@ -25,8 +25,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::routes::auth::{
-  AuthResponse, OAT_PREFIX, PAT_PREFIX, SESSION_COOKIE, bearer_token, cookie_value,
-  sha256_hex, user_id_from_headers, user_id_from_token, verify_password,
+  AuthResponse, OAT_PREFIX, PAT_PREFIX, SESSION_COOKIE, bearer_token, cookie_value, sha256_hex,
+  user_id_from_headers, user_id_from_token, verify_password,
 };
 use crate::routes::sessions::extract_device_info;
 
@@ -217,11 +217,7 @@ fn unseal_secret(server_key: &str, user_id: Uuid, sealed: &str) -> Option<String
     return None;
   }
   let pad = derive_keystream(server_key, user_id, nonce, cipher.len());
-  let plain: Vec<u8> = cipher
-    .iter()
-    .zip(pad.iter())
-    .map(|(c, k)| c ^ k)
-    .collect();
+  let plain: Vec<u8> = cipher.iter().zip(pad.iter()).map(|(c, k)| c ^ k).collect();
   String::from_utf8(plain).ok()
 }
 
@@ -404,13 +400,12 @@ pub async fn setup(
   headers: HeaderMap,
 ) -> ApiResult<Json<TotpSetupResponse>> {
   let user_id = session_jwt_user_id(&state, &headers)?;
-  let email: String = sqlx::query_scalar(
-    "SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL",
-  )
-  .bind(user_id)
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::Unauthorized)?;
+  let email: String =
+    sqlx::query_scalar("SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL")
+      .bind(user_id)
+      .fetch_optional(&state.db)
+      .await?
+      .ok_or(ApiError::Unauthorized)?;
 
   let mut secret_bytes = [0u8; 20];
   OsRng.fill_bytes(&mut secret_bytes);
@@ -467,7 +462,9 @@ pub async fn verify_enable(
   let secret_b32 = unseal_secret(&state.config.jwt_secret, user_id, &row.secret_enc)
     .ok_or_else(|| ApiError::Internal("failed to unseal TOTP secret".to_string()))?;
   if !verify_totp_code(&secret_b32, &req.code, Utc::now().timestamp()) {
-    return Err(ApiError::BadRequest("invalid verification code".to_string()));
+    return Err(ApiError::BadRequest(
+      "invalid verification code".to_string(),
+    ));
   }
 
   let enabled_at: DateTime<Utc> = sqlx::query_scalar(
@@ -492,13 +489,12 @@ pub async fn disable(
   Json(req): Json<TotpDisableRequest>,
 ) -> ApiResult<StatusCode> {
   let user_id = session_jwt_user_id(&state, &headers)?;
-  let password_hash: String = sqlx::query_scalar(
-    "SELECT password_hash FROM users WHERE id = $1 AND deleted_at IS NULL",
-  )
-  .bind(user_id)
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::Unauthorized)?;
+  let password_hash: String =
+    sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1 AND deleted_at IS NULL")
+      .bind(user_id)
+      .fetch_optional(&state.db)
+      .await?
+      .ok_or(ApiError::Unauthorized)?;
 
   verify_password(&req.password, &password_hash).await?;
   if !verify_user_totp_or_recovery(&state, user_id, &req.code).await? {
@@ -569,7 +565,10 @@ mod tests {
     let other = Uuid::new_v4();
     let secret = "JBSWY3DPEHPK3PXP";
     let sealed = seal_secret("test-jwt-secret", uid, secret);
-    assert_eq!(unseal_secret("test-jwt-secret", uid, &sealed).as_deref(), Some(secret));
+    assert_eq!(
+      unseal_secret("test-jwt-secret", uid, &sealed).as_deref(),
+      Some(secret)
+    );
     assert!(unseal_secret("test-jwt-secret", other, &sealed).is_none());
     assert!(unseal_secret("wrong-key", uid, &sealed).is_none());
   }

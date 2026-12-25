@@ -354,7 +354,11 @@ impl CloudConnector {
     };
     parse_single_token(
       &self
-        .authed_patch_json(&format!("/api/auth/tokens/{tid}"), &payload, API_TIMEOUT_SECS)
+        .authed_patch_json(
+          &format!("/api/auth/tokens/{tid}"),
+          &payload,
+          API_TIMEOUT_SECS,
+        )
         .await?,
     )
   }

@@ -323,13 +323,17 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                             });
                           })
                           .child(
-                            text(if is_copied_md { "已复制 .md" } else { ".md 直链" })
-                              .text_size(px(11.5))
-                              .text_color(if is_copied_md {
-                                p.copy_done
-                              } else {
-                                p.text_muted
-                              }),
+                            text(if is_copied_md {
+                              "已复制 .md"
+                            } else {
+                              ".md 直链"
+                            })
+                            .text_size(px(11.5))
+                            .text_color(if is_copied_md {
+                              p.copy_done
+                            } else {
+                              p.text_muted
+                            }),
                           ),
                       ),
                   );
@@ -413,11 +417,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                                 };
                                 on_upd_slug(opts);
                               })
-                              .child(
-                                text("保存")
-                                  .text_size(px(11.5))
-                                  .text_color(p.text_primary),
-                              ),
+                              .child(text("保存").text_size(px(11.5)).text_color(p.text_primary)),
                           ),
                       )
                       .child(
@@ -472,11 +472,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                                   });
                                 }
                               })
-                              .child(
-                                text("设置")
-                                  .text_size(px(11.5))
-                                  .text_color(p.text_primary),
-                              ),
+                              .child(text("设置").text_size(px(11.5)).text_color(p.text_primary)),
                           )
                           .child(when(
                             move || meta.has_password,
@@ -496,11 +492,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                                     ..Default::default()
                                   });
                                 })
-                                .child(
-                                  text("清除")
-                                    .text_size(px(11.5))
-                                    .text_color(p.danger),
-                                )
+                                .child(text("清除").text_size(px(11.5)).text_color(p.danger))
                             },
                           )),
                       )
@@ -536,7 +528,9 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                                       ..Default::default()
                                     });
                                   })
-                                  .child(text("永不").text_size(px(11.5)).text_color(p.text_primary)),
+                                  .child(
+                                    text("永不").text_size(px(11.5)).text_color(p.text_primary),
+                                  ),
                               )
                               .child(
                                 button()
@@ -554,7 +548,9 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                                       ..Default::default()
                                     });
                                   })
-                                  .child(text("7 天").text_size(px(11.5)).text_color(p.text_primary)),
+                                  .child(
+                                    text("7 天").text_size(px(11.5)).text_color(p.text_primary),
+                                  ),
                               )
                               .child(
                                 button()
@@ -572,7 +568,9 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                                       ..Default::default()
                                     });
                                   })
-                                  .child(text("30 天").text_size(px(11.5)).text_color(p.text_primary)),
+                                  .child(
+                                    text("30 天").text_size(px(11.5)).text_color(p.text_primary),
+                                  ),
                               )
                               .child(
                                 text(format!("当前: {cur_exp}"))

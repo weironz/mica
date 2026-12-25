@@ -116,10 +116,7 @@ pub(crate) fn inline_publish_styles(body_html: &str, title: Option<&str>) -> Str
       "<table>",
       "<table style=\"width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;line-height:1.6;\">",
     ),
-    (
-      "<thead>",
-      "<thead style=\"background:#f6f5f1;\">",
-    ),
+    ("<thead>", "<thead style=\"background:#f6f5f1;\">"),
     (
       "<th>",
       "<th style=\"border:1px solid #e2dfd7;padding:8px 12px;text-align:left;font-weight:600;color:#22201d;\">",
@@ -136,10 +133,7 @@ pub(crate) fn inline_publish_styles(body_html: &str, title: Option<&str>) -> Str
       "<ol>",
       "<ol style=\"margin:0 0 14px;padding-left:22px;line-height:1.8;\">",
     ),
-    (
-      "<li>",
-      "<li style=\"margin:4px 0;\">",
-    ),
+    ("<li>", "<li style=\"margin:4px 0;\">"),
     (
       "<hr />",
       "<hr style=\"border:none;border-top:1px solid #e6e2d9;margin:22px 0;\" />",

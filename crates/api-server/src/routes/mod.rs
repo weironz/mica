@@ -156,9 +156,8 @@ pub fn public_api_router() -> Router<AppState> {
     // exact byte-size & live PAT/OAuth revocation checks).
     .route(
       "/public/mcp-uploads/{token}",
-      ip_throttled(axum::routing::put(mcp_transfer::complete_upload_ticket)).layer(
-        axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024),
-      ),
+      ip_throttled(axum::routing::put(mcp_transfer::complete_upload_ticket))
+        .layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)),
     )
     .route(
       "/public/mcp-downloads/{token}",
@@ -236,7 +235,10 @@ pub fn api_router() -> Router<AppState> {
     .route("/auth/totp/setup", post(totp::setup))
     .route("/auth/totp/verify", post(totp::verify_enable))
     .route("/auth/sessions", get(sessions::list_sessions))
-    .route("/auth/sessions/{family_id}", delete(sessions::revoke_session))
+    .route(
+      "/auth/sessions/{family_id}",
+      delete(sessions::revoke_session),
+    )
     .route("/stats/overview", get(stats::overview))
     .route("/stats/activity", get(stats::activity))
     .route("/export/markdown", get(documents::export_all_markdown))
@@ -626,10 +628,7 @@ pub fn api_router() -> Router<AppState> {
       "/workspaces/{workspace_id}/documents/{document_id}/restore",
       post(history::restore),
     )
-    .route(
-      "/workspaces/{workspace_id}/files",
-      get(files::list_files),
-    )
+    .route("/workspaces/{workspace_id}/files", get(files::list_files))
     .route(
       "/workspaces/{workspace_id}/files/presign",
       post(files::presign),

@@ -311,8 +311,15 @@ pub(crate) async fn complete_mfa_login(
   if &sha256_hex(&locked.password_hash)[..16] != expected_pw_hash_prefix {
     return Err(ApiError::Unauthorized);
   }
-  let response =
-    auth_response_locked(state, &mut tx, locked, Uuid::new_v4(), device_label, user_agent).await?;
+  let response = auth_response_locked(
+    state,
+    &mut tx,
+    locked,
+    Uuid::new_v4(),
+    device_label,
+    user_agent,
+  )
+  .await?;
   tx.commit().await?;
   Ok((auth_cookie_headers(state, &response), Json(response)))
 }

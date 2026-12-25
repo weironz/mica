@@ -995,12 +995,15 @@ async fn lookup_file_references(
     .fetch_all(db)
     .await?;
     for row in rows {
-      map.entry(row.file_id).or_default().push(FileReferenceEntry {
-        view_id: row.view_id,
-        document_id: row.document_id,
-        title: "[加密页面]".to_string(),
-        is_deleted: row.is_deleted.unwrap_or(false),
-      });
+      map
+        .entry(row.file_id)
+        .or_default()
+        .push(FileReferenceEntry {
+          view_id: row.view_id,
+          document_id: row.document_id,
+          title: "[加密页面]".to_string(),
+          is_deleted: row.is_deleted.unwrap_or(false),
+        });
     }
     return Ok(map);
   }

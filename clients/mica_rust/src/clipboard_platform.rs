@@ -693,8 +693,7 @@ pub fn copy_html_and_text_to_clipboard(html: &str, plain_text: &str) -> bool {
         .encode_utf16()
         .chain(std::iter::once(0u16))
         .collect();
-      let utf16_bytes =
-        std::slice::from_raw_parts(utf16.as_ptr() as *const u8, utf16.len() * 2);
+      let utf16_bytes = std::slice::from_raw_parts(utf16.as_ptr() as *const u8, utf16.len() * 2);
       let h_text = alloc_global_bytes(utf16_bytes);
       if !h_text.is_null() && SetClipboardData(CF_UNICODETEXT, h_text).is_null() {
         let _ = GlobalFree(h_text);

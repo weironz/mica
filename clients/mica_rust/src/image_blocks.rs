@@ -1658,9 +1658,7 @@ const MAX_AUTO_REHOST_PER_PASTE: usize = 20;
 
 /// Snapshot all current `image` block IDs in `bridge` prior to a paste so we
 /// can identify newly pasted external image blocks afterward.
-pub fn snapshot_image_block_ids(
-  bridge: &MicaDocumentBridge,
-) -> std::collections::HashSet<String> {
+pub fn snapshot_image_block_ids(bridge: &MicaDocumentBridge) -> std::collections::HashSet<String> {
   (0..bridge.block_len())
     .filter_map(|i| bridge.block_at(i))
     .filter(|b| b.kind == "image")

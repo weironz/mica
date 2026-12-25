@@ -136,8 +136,7 @@ fn share_unlock_cookie_name(share_id: Uuid) -> String {
 }
 
 fn share_unlock_cookie_value(secret: &str, share_id: Uuid, password_hash: &str) -> String {
-  let mut mac =
-    HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
+  let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
   mac.update(b"mica-share-unlock-v1:");
   mac.update(share_id.as_bytes());
   mac.update(b":");
@@ -333,7 +332,9 @@ pub async fn get_share(
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
   let share = store::fetch_active_share_for_doc(&state.db, workspace_id, document_id).await?;
-  Ok(Json(share.map_or_else(ShareResponse::none, ShareResponse::from_doc)))
+  Ok(Json(
+    share.map_or_else(ShareResponse::none, ShareResponse::from_doc),
+  ))
 }
 
 /// `POST …/documents/{id}/share` — publish page (idempotent).
@@ -425,7 +426,10 @@ pub async fn get_folder_share(
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
   ensure_live_folder_in_workspace(&state.db, workspace_id, view_id).await?;
   let share = store::fetch_active_folder_share(&state.db, workspace_id, view_id).await?;
-  Ok(Json(share.map_or_else(ShareResponse::none, ShareResponse::from_folder)))
+  Ok(Json(share.map_or_else(
+    ShareResponse::none,
+    ShareResponse::from_folder,
+  )))
 }
 
 /// `POST /api/workspaces/{ws}/views/{view_id}/share` — publish folder (idempotent).
@@ -694,7 +698,10 @@ pub async fn public_share_page(
   if want_md {
     let mut index_md = String::new();
     for pv in &subtree_pages {
-      index_md.push_str(&format!("- [{}](/s/{}.md?page={})\n", pv.name, lookup, pv.object_id));
+      index_md.push_str(&format!(
+        "- [{}](/s/{}.md?page={})\n",
+        pv.name, lookup, pv.object_id
+      ));
     }
     return share_markdown_response(&root_folder.name, index_md);
   }

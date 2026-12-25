@@ -29,11 +29,19 @@ pub async fn handle_http_jsonrpc(
   message: Value,
 ) -> Result<Option<Value>, Value> {
   let Some(obj) = message.as_object() else {
-    return Err(jsonrpc_error(Value::Null, -32600, "Invalid Request: expected a JSON object"));
+    return Err(jsonrpc_error(
+      Value::Null,
+      -32600,
+      "Invalid Request: expected a JSON object",
+    ));
   };
   if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
     let id = obj.get("id").cloned().unwrap_or(Value::Null);
-    return Err(jsonrpc_error(id, -32600, "Invalid Request: jsonrpc must be \"2.0\""));
+    return Err(jsonrpc_error(
+      id,
+      -32600,
+      "Invalid Request: jsonrpc must be \"2.0\"",
+    ));
   }
   let Some(method) = obj.get("method").and_then(Value::as_str) else {
     let id = obj.get("id").cloned().unwrap_or(Value::Null);
@@ -61,7 +69,11 @@ pub async fn handle_http_jsonrpc(
   if method == "initialize" {
     if write_json_line(&mut w, &message).await.is_err() {
       task.abort();
-      return Err(jsonrpc_error(req_id, -32603, "MCP server pipe closed during initialize"));
+      return Err(jsonrpc_error(
+        req_id,
+        -32603,
+        "MCP server pipe closed during initialize",
+      ));
     }
     let reply = read_response_for_id(&mut reader, &req_id).await;
     drop(w);
@@ -199,7 +211,11 @@ mod tests {
     .expect("tools/list ok")
     .expect("tools/list returns response");
     let tools = listed["result"]["tools"].as_array().expect("tools array");
-    assert!(tools.len() >= 40, "expected >=40 tools, got {}", tools.len());
+    assert!(
+      tools.len() >= 40,
+      "expected >=40 tools, got {}",
+      tools.len()
+    );
 
     // Remote HTTP MCP must refuse server-local file_path uploads.
     let local_err = handle_http_jsonrpc(

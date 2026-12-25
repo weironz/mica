@@ -148,7 +148,9 @@ impl AcpPanelController {
 }
 
 /// Resolve the executable + args for a given [`AcpAgentConfig`].
-pub fn resolve_agent_command(cfg: &AcpAgentConfig) -> Result<(String, Vec<String>, String), String> {
+pub fn resolve_agent_command(
+  cfg: &AcpAgentConfig,
+) -> Result<(String, Vec<String>, String), String> {
   if cfg.preset_id == "custom" {
     let cmd = cfg.custom_command.trim().to_string();
     if cmd.is_empty() {
@@ -236,13 +238,14 @@ pub fn run_acp_stdio_turn(
     .ok_or_else(|| "无法打开 ACP Agent stdout".to_string())?;
   let mut reader = BufReader::new(stdout);
 
-  let send_msg = |w: &mut std::process::ChildStdin, val: &serde_json::Value| -> Result<(), String> {
-    let mut line = val.to_string();
-    line.push('\n');
-    w.write_all(line.as_bytes())
-      .and_then(|_| w.flush())
-      .map_err(|e| format!("向 ACP Agent 发送消息失败: {e}"))
-  };
+  let send_msg =
+    |w: &mut std::process::ChildStdin, val: &serde_json::Value| -> Result<(), String> {
+      let mut line = val.to_string();
+      line.push('\n');
+      w.write_all(line.as_bytes())
+        .and_then(|_| w.flush())
+        .map_err(|e| format!("向 ACP Agent 发送消息失败: {e}"))
+    };
 
   // 1. initialize
   send_msg(
@@ -342,7 +345,10 @@ pub fn run_acp_stdio_turn(
       }
     }
     if val.get("id").and_then(serde_json::Value::as_i64) == Some(3) {
-      if let Some(err) = val.pointer("/error/message").and_then(serde_json::Value::as_str) {
+      if let Some(err) = val
+        .pointer("/error/message")
+        .and_then(serde_json::Value::as_str)
+      {
         let _ = child.kill();
         let _ = child.wait();
         return Err(err.to_string());
@@ -386,7 +392,10 @@ fn read_until_id(
       continue;
     };
     if val.get("id").and_then(serde_json::Value::as_i64) == Some(want_id) {
-      if let Some(err) = val.pointer("/error/message").and_then(serde_json::Value::as_str) {
+      if let Some(err) = val
+        .pointer("/error/message")
+        .and_then(serde_json::Value::as_str)
+      {
         return Err(err.to_string());
       }
       return Ok(val);
@@ -480,30 +489,31 @@ pub fn acp_agent_panel(props: AcpPanelProps) -> impl IntoElement {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-          let (tx, rx) = std::sync::mpsc::channel::<Result<(String, Vec<AcpToolReceipt>), String>>();
+          let (tx, rx) =
+            std::sync::mpsc::channel::<Result<(String, Vec<AcpToolReceipt>), String>>();
           let prompt_bg = q.clone();
           let attach_mcp = cfg.attach_workspace_mcp;
           let pat = cfg.mcp_pat.clone();
           std::thread::spawn(move || {
-            let _proxy_guard = if attach_mcp && crate::cloud_sync::is_cloud_origin(&orig) && is_signed
-            {
-              match crate::acp_proxy::EphemeralMcpProxy::start(
-                crate::acp_proxy::EphemeralProxyConfig {
-                  upstream_origin: srv,
-                  upstream_bearer: pat,
-                  workspace_id: ws_id,
-                  is_e2ee_workspace: is_e2ee,
-                },
-              ) {
-                Ok(p) => Some(p),
-                Err(e) => {
-                  let _ = tx.send(Err(e));
-                  return;
+            let _proxy_guard =
+              if attach_mcp && crate::cloud_sync::is_cloud_origin(&orig) && is_signed {
+                match crate::acp_proxy::EphemeralMcpProxy::start(
+                  crate::acp_proxy::EphemeralProxyConfig {
+                    upstream_origin: srv,
+                    upstream_bearer: pat,
+                    workspace_id: ws_id,
+                    is_e2ee_workspace: is_e2ee,
+                  },
+                ) {
+                  Ok(p) => Some(p),
+                  Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                  }
                 }
-              }
-            } else {
-              None
-            };
+              } else {
+                None
+              };
             let mcp_entry = _proxy_guard.as_ref().map(|p| p.mcp_server_config());
             let res = run_acp_stdio_turn(&cmd, &args, &prompt_bg, mcp_entry);
             // `_proxy_guard` drops right here on turn completion!
@@ -511,7 +521,8 @@ pub fn acp_agent_panel(props: AcpPanelProps) -> impl IntoElement {
           });
 
           type AcpTurnResult = Result<(String, Vec<AcpToolReceipt>), String>;
-          type SharedAcpRx = std::rc::Rc<std::cell::RefCell<Option<std::sync::mpsc::Receiver<AcpTurnResult>>>>;
+          type SharedAcpRx =
+            std::rc::Rc<std::cell::RefCell<Option<std::sync::mpsc::Receiver<AcpTurnResult>>>>;
           struct AcpPollCtx {
             app_owner: Owner,
             rx_shared: SharedAcpRx,
@@ -555,9 +566,12 @@ pub fn acp_agent_panel(props: AcpPanelProps) -> impl IntoElement {
               Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
                 let owner = ctx.app_owner;
                 owner.run(move || {
-                  drop(set_timeout(std::time::Duration::from_millis(60), move || {
-                    poll_acp_result(ctx);
-                  }));
+                  drop(set_timeout(
+                    std::time::Duration::from_millis(60),
+                    move || {
+                      poll_acp_result(ctx);
+                    },
+                  ));
                 });
               }
               _ => {

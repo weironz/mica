@@ -38,12 +38,15 @@ pub fn check_workspace_scope(message: &Value, allowed_workspace_id: Uuid) -> Res
   if message.get("method").and_then(Value::as_str) != Some("tools/call") {
     return Ok(());
   }
-  let Some(args) = message.pointer("/params/arguments").and_then(Value::as_object) else {
+  let Some(args) = message
+    .pointer("/params/arguments")
+    .and_then(Value::as_object)
+  else {
     return Ok(());
   };
   if let Some(ws_str) = args.get("workspace_id").and_then(Value::as_str) {
-    let parsed = Uuid::parse_str(ws_str.trim())
-      .map_err(|_| format!("invalid workspace_id '{ws_str}'"))?;
+    let parsed =
+      Uuid::parse_str(ws_str.trim()).map_err(|_| format!("invalid workspace_id '{ws_str}'"))?;
     if parsed != allowed_workspace_id {
       return Err(format!(
         "ACP proxy scope violation: workspace {parsed} is outside authorized workspace {allowed_workspace_id}"
@@ -108,8 +111,8 @@ mod desktop {
         );
       }
 
-      let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| format!("无法绑定本地回环端口: {e}"))?;
+      let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|e| format!("无法绑定本地回环端口: {e}"))?;
       listener
         .set_nonblocking(true)
         .map_err(|e| format!("配置回环监听失败: {e}"))?;
@@ -137,13 +140,7 @@ mod desktop {
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
-                handle_connection(
-                  stream,
-                  &token_bg,
-                  &upstream_url,
-                  &bearer,
-                  allowed_ws,
-                );
+                handle_connection(stream, &token_bg, &upstream_url, &bearer, allowed_ws);
               }
               Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(15));
@@ -278,7 +275,11 @@ mod desktop {
 
     let mut body = vec![0u8; content_length];
     if content_length > 0 && reader.read_exact(&mut body).is_err() {
-      write_http_response(&mut stream, "400 Bad Request", r#"{"error":"incomplete body"}"#);
+      write_http_response(
+        &mut stream,
+        "400 Bad Request",
+        r#"{"error":"incomplete body"}"#,
+      );
       return;
     }
 
