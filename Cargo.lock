@@ -2320,7 +2320,7 @@ dependencies = [
 
 [[package]]
 name = "mica-api-server"
-version = "0.15.20"
+version = "0.15.21"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "mica-cli"
-version = "0.15.20"
+version = "0.15.21"
 dependencies = [
  "anyhow",
  "chrono",
