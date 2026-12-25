@@ -728,3 +728,73 @@ fn regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_doc
     "deleting full-document selection after 3x Ctrl+A must also remove the table"
   );
 }
+
+#[test]
+fn regression_wide_page_table_keeps_narrow_first_column_compact_without_dead_whitespace() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1600.0), px(900.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+
+  // Switch page width to full width so the table renders on a wide (~1200px+) canvas.
+  app.press("id:ed-more").unwrap();
+  app.wait_for("id:page-menu-full-width").unwrap();
+  app.press("id:page-menu-full-width").unwrap();
+  app.settle();
+
+  let md = concat!(
+    "| 项目 | 内容 |\n",
+    "| --- | --- |\n",
+    "| 站点 | ReadyIDC |\n",
+    "| 管理 IP / BMC IP | `10.1.10.25` (OS 管理口) / `10.1.40.25` (BMC) |\n",
+    "| 标配存储基线 | 2 × 960 GB 系统盘 (`SAMSUNG MZQL2960HCJR-00A07`) + 8 × 3.84 TB 数据盘 (`SAMSUNG MZQL23T8HCLS-00A07`) |\n",
+    "| 故障硬件（待 RMA） | **Samsung PM9A3 3.84TB U.2 NVMe SSD**，型号 `SAMSUNG MZQL23T8HCLS-00A07`，原序列号 `S64HNT0Y611507` |\n\n",
+    "| 时间 (UTC+7) | 事件 / 阶段 | 证据来源与说明 |\n",
+    "| --- | --- | --- |\n",
+    "| `2026-12-25 23:56` ~ `12-26 00:12` | 整机 AC 断电与 Power Cycle | `boot -10` 内核日志记录 `nvme nvme2: controller is down; will reset: CSTS=0x3, PCI_STATUS=0x10`，`udisksd` 捕获原 SN `S64HNT0Y611507`，随后 `Device not ready; aborting reset` |\n"
+  );
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = md.to_owned();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:table-cell-0-0-0").unwrap();
+  app.wait_for("id:table-cell-1-0-2").unwrap();
+  app.settle();
+
+  let cell_width = |tid: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .into_iter()
+      .find(|n| n.test_id.as_deref() == Some(tid))
+      .unwrap_or_else(|| panic!("missing {tid}"))
+      .bounds
+      .size
+      .width
+      .0
+  };
+
+  let kv_col0 = cell_width("table-cell-0-0-0");
+  let kv_col1 = cell_width("table-cell-0-0-1");
+  let kv_total = kv_col0 + kv_col1;
+  assert!(
+    kv_total >= 1000.0,
+    "expected wide full-width KV table >=1000px, got {kv_total}"
+  );
+  assert!(
+    kv_col0 <= 215.0 && kv_col0 / kv_total < 0.20,
+    "wide-page 2-col KV key column must stay capped near its max-content width (<=215px, <20%), got col0={kv_col0}, col1={kv_col1}"
+  );
+
+  let tl_col0 = cell_width("table-cell-1-0-0");
+  let tl_col1 = cell_width("table-cell-1-0-1");
+  let tl_col2 = cell_width("table-cell-1-0-2");
+  let tl_total = tl_col0 + tl_col1 + tl_col2;
+  assert!(
+    tl_col0 <= 285.0 && tl_col1 <= 265.0 && tl_col2 / tl_total >= 0.56,
+    "wide-page 3-col timeline table must keep narrow timestamp/event columns compact and give >=56% to long description, got [{tl_col0}, {tl_col1}, {tl_col2}]"
+  );
+}

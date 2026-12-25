@@ -13,9 +13,11 @@
 ## 能力与交互规格
 
 ### 列宽与布局
-- **`CAP-05-01` 内容自适应列宽**：
-  - 未手动拖拽列宽时，根据整张表每列内容的视觉宽度（区分 CJK 宽字符与 ASCII 窄字符，表头略加权）自动分配各列占比：内容少的短列（如「项」「编号」「优先级」）保持紧凑，内容多的长列自动占据更多宽度（例如 2 列键值表自动约 18%/82%），严禁无脑均分导致大面积空白。
-  - 若用户在 `model.widths` 中保存了自定义列宽比例，优先尊重用户调整值。
+- **`CAP-05-01` 基于真实内容 `max-content` 封顶的自适应列宽**：
+  - 未手动拖拽列宽时，先结合单元格字符宽度（区分 CJK、ASCII 窄/宽字形、表头/加粗与行内代码胶囊左右内边距）估算每列真实的单行像素需求 `max_content_px`，再按当前可用页宽执行类 CSS `table-layout: auto` 水位分配（`distribute_adaptive_col_pixels`）：
+    - 当存在需要折行的长列时，单行需求不超过均分额度的短列（如「项目」「时间」「事件 / 阶段」）直接**封顶在自身 `max_content_px` 附近**（绝不随宽屏页宽按固定百分比被拉出大片空白），剩余全部宽度优先分配给长内容列以减少折行；
+    - 当全表均可单行放下时，短列仅获得极小呼吸留白，多余页宽主要分配给长内容列（对称/空表则保持均衡）。
+  - 若用户在 `model.widths` 中保存了自定义列宽比例，优先尊重用户调整值；点表角「自适应列宽」可一键恢复上述自适应计算。
 - **`CAP-05-02` 自适应页宽与超宽横向滚动**：常规列数表格（`table_width == 1.0` 且 `col_count * 100px <= avail`）默认自适应贴合页面宽度并隐藏横向滚动条；当列数过多导致最小可读总宽超出页面宽度，或用户向右拖拽最右侧边缘/把中间列拖超相邻列最小宽（`table_width > 1.0`，最高 `4.0` 倍页宽）时，实时开启独立横向滚动并在表格底部展示高辨识度的圆角轨道与比例自适应滑块滚动条，向左拖回页宽内后自动隐藏。
   - 手指上下滑动经过列分隔线时优先让外层页面垂直滚动，绝不误触列宽拖拽或锁死滚动；仅当水平位移明显超过阈值（`PanActivation::horizontal` + Web `touch-action: pan-y`）时才进入列宽拖拽预览，松手后保存并可在同一张表上连续再次拖动。提交列宽会重建表格视图，松手回调须先结束本次拖动，再提交文档。
 - **`CAP-05-03` 单元格所见即所得无跳变编辑与 `<br>` 多行换行**：展示态与点击聚焦编辑态共享同一套自动换行富文本渲染（含加粗、斜体、行内代码、删除线、链接、表头加粗与灰底色），仅叠加闪烁光标、浅蓝选区高亮与透明光标锚定 IME 代理；点击多行或表头单元格绝不塌陷为单行、绝不截断、绝不出现白底框或丢粗体，编辑文本时自动偏移保留已有行内 marks。GFM 表格中的 `<br>` / `<br/>` / `<br />` 行内 HTML 换行标签（行内代码 `` `<br>` `` 除外）在 `md-core` 编解码层统一归一为真实 `\n` 多行渲染并精确偏移周边 marks，导出 Markdown 时往返为 `<br>`、导出/粘贴 HTML 时保留 `<br />` / `<br>`，存量文档加载即生效。
@@ -46,6 +48,19 @@
 - **反例 4（点击单元格切换成单行白底 `input()`）**：聚焦单元格时把换行富文本替换成单行不透明输入框，导致多行文字瞬间塌陷截断、表头出现白底且丢失粗体与行内格式。必须保持单一富文本展示层，仅叠加光标/选区与透明 IME 代理。
 - **反例 5（列宽拖拽条仅挂在首行表头）**：把 `ColResize` 句柄只放在 `r == 0` 的单元格内，用户在第 2..N 行悬停竖线时既无箭头提示也不能拖动调宽。列分隔线拖拽层必须覆盖表格网格全高（`top_0..bottom_0`）。
 - **反例 6（单元格点击与格内拖选始终跳到尾部）**：① `cell_box.on_press_down`/`on_mouse_move` 把窗口级 `e.page_position` 传入 `hit_offset` 后却减去 `text_box.on_layout` 的父级局部坐标 `frame.origin`，导致算出的 `lx/ly` 远超格宽并恒落到 `max_off`；② 鼠标抬起时触发的 `on_press` 又无条件将 `desired_sel`/`visual_sel` 覆写回 `(end, end)` 冲掉格内选区；③ 缺少 `TextLayout` 折行兜底与聚焦时 `set_selection` 同步。根治方案：统一用 `cell_box` 局部坐标 `e.position` 命中、接入 `synthesize_wrapped_lines` 兜底、支持双击选词与三击全选、指针按下后拦截 `on_press` 尾部覆写，并在透明 IME 代理 `on_focus` 时同步 `desired_sel`。
+- **反例 7（自适应列宽按截断权重算纯百分比，导致宽屏页短列空出 150px+ 死白）**：原 `compute_adaptive_table_layout` 把每列长度强行 `clamp(4.0, 64.0)` 并 `.powf(0.85)` 压缩后再算纯比例 `shares`，渲染时直接 `avail * share`；在 1300px+ 宽屏页面下，2 列键值表第一列和 3 列时间线前两列会被硬拉到 260–360px，留下大片空白并挤压长描述列。必须改为按真实 `max_content_px`（含行内代码胶囊内边距）结合实时 `avail` 做水位封顶分配，短列锁在单行内容宽附近，剩余空间全给长列。
+
+---
+
+## 刻意不做的能力边界（Non-Goals）
+
+- **不支持手工拖拽调整表格行高（Row Height）**：
+  - **同类产品对照**：Typora、Obsidian、Notion、飞书普通文档表格均不提供手工拖行高；少数支持行高拖拽的笔记产品（如基于 Tiptap HTML 富文本 + 类 Office 同步路线的 `nowen-note`）是将 `<tr style="height: ...">` 写入 HTML 富文本样式。
+  - **Mica 刻意不做的原因**：
+    1. **Markdown round-trip 不变量**：GFM 表格语法不存在行高属性，手工拉高空白行在导出标准 Markdown、MCP 读写或其他 Markdown 编辑器打开时必然丢失或被迫污染源码；
+    2. **手势与交互冲突**：表格已承载全高列宽拖拽、行/列锚点胶囊、跨单元格自由框选与移动端垂直滚屏，在每条横线上叠加 `RowResize` 拖拽热区极易导致点击单元格末行、跨行框选或手机上下滑动误触；
+    3. **响应式断行割裂**：桌面端拖出的固定像素行高在窄屏/移动端内容自动折行后会截断或被迫失效，跨端表现不一致；
+    4. **更合理的既有解法**：行高由单元格内容与固定舒适内边距自动撑开最符合文档阅读直觉；需要多行或留白可直接使用单元格换行（`<br>`）；若未来确有整体紧凑度诉求，也应优先考虑整表密度预设（紧凑/标准），而非逐行手工拖像素高。
 
 ---
 
@@ -53,7 +68,7 @@
 
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| `CAP-05-01` 内容自适应列宽 | P0 | 全端 | ✅ | `table_view::tests::adaptive_table_column_widths_give_long_content_more_space` |
+| `CAP-05-01` 内容自适应列宽 | P0 | 全端 | ✅ | `table_view::tests::adaptive_table_column_widths_give_long_content_more_space` + `table_view::tests::wide_page_adaptive_table_caps_narrow_columns_to_max_content_without_dead_whitespace` + `app_flows::tables::regression_wide_page_table_keeps_narrow_first_column_compact_without_dead_whitespace` |
 | `CAP-05-02` 自适应页宽与超宽横向滚动 | P0 | 全端 | ✅ | `table_view::tests::wide_five_column_table_fits_page_width_by_default_and_overflows_only_after_drag` + `app_flows::regression_table_default_fits_page_live_column_drag_and_right_edge_resize` + `app_flows::regression_wide_many_column_table_auto_overflows_with_bottom_scrollbar` |
 | `CAP-05-03` 单元格所见即所得无跳变编辑、`<br>` 换行与 marks 保留 | P0 | 全端 | ✅ | `mica-md::table_cell_br_tags_decode_to_newlines_and_round_trip_without_affecting_code_spans` + `table_view::tests::splice_cell_marks_preserves_and_shifts_bold_marks_across_edits` + `app_flows::regression_table_wysiwyg_chrome_handles_expand_bars_and_hscroll` + `app_flows::regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_document` |
 | `CAP-05-04` 自由上下左右拖选多单元格 | P0 | 桌面/Web | ✅ | `table_view.rs::render_table_cell` |
@@ -76,3 +91,4 @@
 - **2026-12-10**（#207，`CAP-05-02` / `07`）表格全高列分隔线拖拽由按下即独占（`TouchClaim::on_start()`）改为水平激活门控（`TouchClaim::on_pan(PanActivation::horizontal(10px, 6px))`，Web 端自动附带 `touch-action: pan-y`），并记录按下初始 `page.x` 消除激活死区偏移；上下滑动遇到表格中线时原生优先垂直滚屏不再误触调宽，水平拖动仍实时跟手。新增移动端无头回归测试 `regression_vertical_scroll_over_table_divider_never_triggers_column_resize` 及浏览器测试覆盖。
 - **2026-12-22（表格 `<br>` 多行换行解码与表格内三段式 `Mod+A` 渐进全选，`CAP-05-03` / `05`）**：① 在 `crates/md-core/src/serialize/export_md.rs` 的 `encode_table_cell` 与 `decode_table_cell` 中将行内 HTML `<br>` / `<br/>` / `<br />` 标记统一归一为 `\n` 并精确偏移 UTF-16 marks（保留行内代码 `` `<br>` `` 原文），同步补齐 HTML 导出/剪贴板 `<br />` / `<br>` 渲染与 HTML 表格粘贴保留 `<br>`，使存量与新建表格均正确多行展示且无损往返；② 在 `table_view.rs` 与 `editor_view.rs` 补齐表格内三段式 `Mod+A`（单元格内全选 → 整表全选 → 退出表格选中全文并交还正文焦点）；新增 `mica-md::table_cell_br_tags_decode_to_newlines_and_round_trip_without_affecting_code_spans` 与 `app_flows::regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_document` 回归测试。
 - **2026-12-22（表格极轻暖灰斑马纹层次，`CAP-05-03`）**：在 `mica_theme.rs` 新增 `table_header_bg`（浅 `#F4F4F1` / 深 `#232323`）与 `table_stripe_bg`（浅 `#FAFAF8` / 深 `#1D1D1D`，自定义主题插件按 `surface_base`/`table_header_bg` 45% 自动混色派生），应用于 `table_view.rs` 偶数数据行、HTML/打印导出（`transfer.rs`）与公开分享页 CSS（`crates/markdown/src/lib.rs`），提升长表与多行参数表的横向可读性且不压低行内代码胶囊和蓝色选区对比度。
+- **2026-12-26（宽页表格 `max-content` 封顶自适应列宽优化 & 记录不做行高拖拽的边界决策，`CAP-05-01`）**：① `table_view.rs` 引入 `visual_cell_content_px`（区分 CJK、ASCII 窄/宽字符、加粗与行内代码胶囊内边距）与 `distribute_adaptive_col_pixels`（类 CSS `table-layout: auto` 水位封顶分配），并在 `live_col_pxs` 中对未自定义列宽的默认表格直接按实时 `base_grid_w` 动态分配，根治宽屏下 2 列键值表与 3 列时间线表短列拉出 150px+ 死白的问题，新增单元测试与全宽页 `app_flows` 回归测试；② 在能力规格中明确记录「刻意不支持手工拖拽表格行高（Row Height）」的架构与交互边界依据。

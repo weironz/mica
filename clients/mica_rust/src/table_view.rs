@@ -79,96 +79,272 @@ enum TableMenuKind {
   Col(usize),
 }
 
-fn visual_cell_units(text: &str) -> f32 {
-  text
-    .lines()
-    .map(|line| {
-      line
-        .chars()
-        .map(|c| if c.is_ascii() { 1.0_f32 } else { 1.85_f32 })
-        .sum::<f32>()
-    })
-    .fold(0.0_f32, f32::max)
+const MIN_CONTENT_COL_PX: f32 = 64.0;
+const CELL_HORIZONTAL_CHROME_PX: f32 = 34.0;
+
+fn visual_cell_content_px(cell: &TableCell, is_header: bool) -> f32 {
+  let text = cell.text.trim();
+  if text.is_empty() {
+    return MIN_CONTENT_COL_PX;
+  }
+  let mut max_line_px = 0.0_f32;
+  let mut cur_line_px = 0.0_f32;
+  let mut u16_pos = 0u32;
+  let mut active_code_span = false;
+
+  for ch in text.chars() {
+    let ch_u16 = ch.len_utf16() as u32;
+    if ch == '\n' {
+      max_line_px = max_line_px.max(cur_line_px);
+      cur_line_px = 0.0;
+      active_code_span = false;
+      u16_pos += ch_u16;
+      continue;
+    }
+    let in_code = cell
+      .marks
+      .iter()
+      .any(|m| m.kind == "code" && m.start <= u16_pos && u16_pos < m.end);
+    if in_code && !active_code_span {
+      // Inline code pill adds `px(3.0)` on both sides.
+      cur_line_px += 6.0;
+    }
+    active_code_span = in_code;
+
+    let in_bold = is_header
+      || cell
+        .marks
+        .iter()
+        .any(|m| m.kind == "bold" && m.start <= u16_pos && u16_pos < m.end);
+
+    let adv = if in_code {
+      if ch.is_ascii() { 7.2_f32 } else { 13.5_f32 }
+    } else if !ch.is_ascii() {
+      14.2_f32
+    } else if matches!(
+      ch,
+      ' '
+        | '.'
+        | ','
+        | ':'
+        | ';'
+        | '/'
+        | '-'
+        | '('
+        | ')'
+        | '['
+        | ']'
+        | '!'
+        | '|'
+        | 'i'
+        | 'l'
+        | 'I'
+        | 't'
+        | 'f'
+        | 'j'
+        | 'r'
+        | '1'
+    ) {
+      5.2_f32
+    } else if ch.is_ascii_uppercase() || matches!(ch, '%' | '@' | '&' | '#' | '~' | '=') {
+      9.0_f32
+    } else {
+      7.8_f32
+    };
+    cur_line_px += if in_bold && !in_code { adv * 1.06 } else { adv };
+    u16_pos += ch_u16;
+  }
+  max_line_px = max_line_px.max(cur_line_px);
+  (max_line_px + CELL_HORIZONTAL_CHROME_PX).max(MIN_CONTENT_COL_PX)
+}
+
+fn has_custom_column_widths(model: &TableModel) -> bool {
+  let col_count = model.rows.first().map_or(0, Vec::len).max(1);
+  let is_default_uniform = model.widths.iter().all(|&w| (w - 1.0).abs() <= 1e-4);
+  model.widths.len() == col_count && col_count > 1 && !is_default_uniform
+}
+
+fn compute_column_max_content_pxs(model: &TableModel) -> Vec<f32> {
+  let col_count = model.rows.first().map_or(0, Vec::len).max(1);
+  let mut max_px = vec![MIN_CONTENT_COL_PX; col_count];
+  for (r_idx, row) in model.rows.iter().enumerate() {
+    for (c_idx, cell) in row.iter().enumerate().take(col_count) {
+      let px = visual_cell_content_px(cell, r_idx == 0);
+      if px > max_px[c_idx] {
+        max_px[c_idx] = px;
+      }
+    }
+  }
+  max_px
+}
+
+/// Distributes `total_width` pixels across columns using CSS `table-layout: auto`
+/// water-filling capped at each column's true single-line `max_content_px`:
+/// - When every column fits on a single line (`sum(req) <= total_width`), short key
+///   columns stay compact near their natural pixel width and extra slack flows mostly
+///   to long content columns (or proportionally on small/symmetric tables).
+/// - When wrapping is needed (`sum(req) > total_width`), short columns whose single-line
+///   need is at or below the fair share are locked to their exact `max_content_px` (zero
+///   dead whitespace, zero unnecessary wrapping), and all remaining width is distributed
+///   among the long wrapping columns without ever stretching a column past its content need.
+pub fn distribute_adaptive_col_pixels(max_content_pxs: &[f32], total_width: f32) -> Vec<f32> {
+  let n = max_content_pxs.len();
+  if n == 0 {
+    return Vec::new();
+  }
+  let total = total_width.max(n as f32 * 40.0);
+  if n == 1 {
+    return vec![total];
+  }
+  let req: Vec<f32> = max_content_pxs
+    .iter()
+    .map(|&p| p.max(MIN_CONTENT_COL_PX))
+    .collect();
+  let sum_req: f32 = req.iter().sum();
+
+  if sum_req <= total {
+    let extra = total - sum_req;
+    let min_r = req.iter().copied().fold(f32::INFINITY, f32::min);
+    let max_r = req.iter().copied().fold(0.0_f32, f32::max);
+    let asymmetric = max_r >= 320.0 && max_r >= min_r * 2.0;
+    let weights: Vec<f32> = req
+      .iter()
+      .map(|&r| if asymmetric { r * r } else { r })
+      .collect();
+    let w_sum: f32 = weights.iter().sum::<f32>().max(0.001);
+    return req
+      .iter()
+      .zip(weights.iter())
+      .map(|(&r, &w)| r + extra * (w / w_sum))
+      .collect();
+  }
+
+  let mut fixed = vec![false; n];
+  let mut out = vec![0.0_f32; n];
+  let mut budget = total;
+  let mut remaining = n;
+
+  loop {
+    if remaining == 0 {
+      break;
+    }
+    let fair = budget / remaining as f32;
+    let mut locked_any = false;
+    for i in 0..n {
+      if !fixed[i] && req[i] <= fair {
+        out[i] = req[i];
+        fixed[i] = true;
+        budget = (budget - req[i]).max(0.0);
+        remaining -= 1;
+        locked_any = true;
+      }
+    }
+    if !locked_any {
+      break;
+    }
+  }
+
+  if remaining > 0 {
+    let floor = MIN_CONTENT_COL_PX.min(budget / remaining as f32);
+    loop {
+      let mut weight_sum = 0.0_f32;
+      for i in 0..n {
+        if !fixed[i] {
+          weight_sum += req[i].powf(0.85);
+        }
+      }
+      let weight_sum = weight_sum.max(0.001);
+      let mut clamped_any = false;
+      for i in 0..n {
+        if !fixed[i] {
+          let w = budget * (req[i].powf(0.85) / weight_sum);
+          if w > req[i] {
+            out[i] = req[i];
+            fixed[i] = true;
+            budget = (budget - req[i]).max(0.0);
+            remaining -= 1;
+            clamped_any = true;
+          } else if w < floor {
+            out[i] = floor;
+            fixed[i] = true;
+            budget = (budget - floor).max(0.0);
+            remaining -= 1;
+            clamped_any = true;
+          }
+        }
+      }
+      if !clamped_any || remaining == 0 {
+        if remaining > 0 {
+          let mut rem_w_sum = 0.0_f32;
+          for i in 0..n {
+            if !fixed[i] {
+              rem_w_sum += req[i].powf(0.85);
+            }
+          }
+          let rem_w_sum = rem_w_sum.max(0.001);
+          for i in 0..n {
+            if !fixed[i] {
+              out[i] = budget * (req[i].powf(0.85) / rem_w_sum);
+            }
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  let actual_sum: f32 = out.iter().sum();
+  if actual_sum > 0.001 && (actual_sum - total).abs() > 0.05 {
+    let scale = total / actual_sum;
+    for w in &mut out {
+      *w *= scale;
+    }
+  }
+  out
 }
 
 /// Computes content-adaptive column layout for a GFM table:
 /// - Default tables (`model.table_width == 1.0`) fit the page column width cleanly without
 ///   overflowing (`use_horizontal_scroll == false`); only tables explicitly widened past
-///   page width (`model.table_width > 1.0`) enable horizontal overflow.
+///   page width (`model.table_width > 1.0`) or very wide `>= 7` column tables enable overflow.
 /// - Respects user-adjusted `model.widths` whenever they deviate from the default `[1.0; N]`.
-/// - Otherwise measures every column's visual width (CJK-aware) so narrow key columns
-///   stay compact while long content columns automatically receive proportional space.
-/// - Returns `(use_horizontal_scroll, col_shares, col_pixels)`.
+/// - Otherwise measures every column's true single-line pixel requirement (`max_content_px`,
+///   CJK + inline-code aware) and distributes widths via `distribute_adaptive_col_pixels` so
+///   narrow key/timestamp columns stay compact while long content columns get the rest.
+/// - Returns `(use_horizontal_scroll, col_shares, max_content_pixels)`.
 pub fn compute_adaptive_table_layout(model: &TableModel) -> (bool, Vec<f32>, Vec<f32>) {
   let col_count = model.rows.first().map_or(0, Vec::len).max(1);
-  let is_default_uniform = model.widths.iter().all(|&w| (w - 1.0).abs() <= 1e-4);
-  let has_custom_widths = model.widths.len() == col_count && col_count > 1 && !is_default_uniform;
+  let has_custom_widths = has_custom_column_widths(model);
+  let max_content_pxs = compute_column_max_content_pxs(model);
+  let clamped_natural_total: f32 = max_content_pxs.iter().map(|&p| p.min(320.0)).sum();
 
-  let mut raw_units = vec![4.5_f32; col_count];
-  for (r_idx, row) in model.rows.iter().enumerate() {
-    for (c_idx, cell) in row.iter().enumerate().take(col_count) {
-      let u = visual_cell_units(cell.text.trim());
-      let weighted = if r_idx == 0 { u * 1.08 } else { u };
-      if weighted > raw_units[c_idx] {
-        raw_units[c_idx] = weighted;
-      }
-    }
-  }
-
-  let natural_pixels: Vec<f32> = raw_units
-    .iter()
-    .map(|&u| (u * 8.2 + 28.0).clamp(72.0, 320.0))
-    .collect();
-  let total_natural_px: f32 = natural_pixels.iter().sum();
   // Tables with <= 6 columns fit page width cleanly by default unless manually
   // widened (`table_width > 1.0`). Very wide tables (>= 7 columns whose natural
   // width exceeds 960px) automatically enable horizontal scrolling so cells are
   // never crushed into unreadable single-character vertical columns.
-  let wide_table = model.table_width > 1.001 || (col_count >= 7 && total_natural_px > 960.0);
+  let wide_table = model.table_width > 1.001 || (col_count >= 7 && clamped_natural_total > 960.0);
 
-  let mut weights: Vec<f32> = if has_custom_widths {
-    model.widths.iter().map(|&w| (w as f32).max(0.01)).collect()
-  } else {
-    raw_units
-      .iter()
-      .map(|&u| {
-        let clamped = u.clamp(4.0, 64.0);
-        if clamped <= 16.0 {
-          clamped
-        } else {
-          16.0 + (clamped - 16.0).powf(0.85) * 1.35
-        }
-      })
-      .collect()
-  };
-
-  let sum: f32 = weights.iter().sum::<f32>().max(0.001);
   if has_custom_widths {
+    let mut weights: Vec<f32> = model.widths.iter().map(|&w| (w as f32).max(0.01)).collect();
+    let sum: f32 = weights.iter().sum::<f32>().max(0.001);
     let floor = (0.02_f32).min(0.5 / col_count as f32);
     for w in &mut weights {
       *w = (*w / sum).max(floor);
     }
-  } else {
-    let min_share = (0.09_f32).min(0.65 / col_count as f32);
-    let max_share = (0.86_f32).max(1.0 / col_count as f32);
-    for w in &mut weights {
-      *w = (*w / sum).clamp(min_share, max_share);
-    }
-  }
-  let norm: f32 = weights.iter().sum::<f32>().max(0.001);
-  let shares: Vec<f32> = weights.into_iter().map(|w| w / norm).collect();
-
-  // Keep `col_pixels` in sync with custom column widths.
-  let col_pixels: Vec<f32> = if has_custom_widths {
-    shares
+    let norm: f32 = weights.iter().sum::<f32>().max(0.001);
+    let shares: Vec<f32> = weights.into_iter().map(|w| w / norm).collect();
+    let col_pixels: Vec<f32> = shares
       .iter()
-      .map(|&s| (s * total_natural_px).max(48.0))
-      .collect()
-  } else {
-    natural_pixels
-  };
+      .map(|&s| (s * clamped_natural_total).max(48.0))
+      .collect();
+    return (wide_table, shares, col_pixels);
+  }
 
-  (wide_table, shares, col_pixels)
+  let reference_grid_w = 800.0_f32.max(col_count as f32 * 100.0);
+  let ref_pxs = distribute_adaptive_col_pixels(&max_content_pxs, reference_grid_w);
+  let ref_sum: f32 = ref_pxs.iter().sum::<f32>().max(0.001);
+  let shares: Vec<f32> = ref_pxs.into_iter().map(|w| w / ref_sum).collect();
+  (wide_table, shares, max_content_pxs)
 }
 
 /// Shifts & preserves UTF-16 inline [`EditorMark`]s when a cell's plain text is edited
@@ -410,7 +586,8 @@ pub(crate) fn render_table_block_view(
   let model = TableModel::from_block_data(&block.data);
   let row_count = model.rows.len().max(1);
   let col_count = model.rows.first().map_or(0, Vec::len).max(1);
-  let (_wide_table, col_shares, _col_pixels) = compute_adaptive_table_layout(&model);
+  let custom_col_widths = has_custom_column_widths(&model);
+  let (_wide_table, col_shares, col_max_content_pxs) = compute_adaptive_table_layout(&model);
   let model_table_width = model.table_width as f32;
   let model_aligns: Vec<String> = (0..col_count)
     .map(|c| model.align_for(c).to_owned())
@@ -503,6 +680,7 @@ pub(crate) fn render_table_block_view(
   //   widths and text reflow at 60fps in real time without touching the CRDT undo stack.
   const MIN_AUTO_READABLE_COL_PX: f32 = 100.0;
   let shares_for_memo = col_shares.clone();
+  let max_pxs_for_memo = col_max_content_pxs;
   let live_col_pxs = computed(move || {
     if let Some(drag) = live_drag.get() {
       return drag.current_col_pxs;
@@ -516,10 +694,14 @@ pub(crate) fn render_table_block_view(
     } else {
       (avail * model_table_width).clamp(min_grid_w, max_grid_w)
     };
-    shares_for_memo
-      .iter()
-      .map(|&s| base_grid_w * s)
-      .collect::<Vec<f32>>()
+    if custom_col_widths {
+      shares_for_memo
+        .iter()
+        .map(|&s| base_grid_w * s)
+        .collect::<Vec<f32>>()
+    } else {
+      distribute_adaptive_col_pixels(&max_pxs_for_memo, base_grid_w)
+    }
   });
 
   let grid_w = computed(move || live_col_pxs.get().iter().sum::<f32>().max(120.0));
@@ -2500,6 +2682,96 @@ mod tests {
       shares[0] < 0.25 && shares[1] > 0.75,
       "short key column should stay compact (<25%), long value column >75%, got {:?}",
       shares
+    );
+  }
+
+  #[test]
+  fn wide_page_adaptive_table_caps_narrow_columns_to_max_content_without_dead_whitespace() {
+    // Case 1: 2-column KV table on a wide 1350px page (repro of user screenshot 1).
+    let kv_model = TableModel::new(
+      vec![
+        vec![TableCell::plain("项目"), TableCell::plain("内容")],
+        vec![TableCell::plain("站点"), TableCell::plain("ReadyIDC")],
+        vec![
+          TableCell::plain("管理 IP / BMC IP"),
+          TableCell::plain("10.1.10.25 (OS 管理口) / 10.1.40.25 (BMC)"),
+        ],
+        vec![
+          TableCell::plain("标配存储基线"),
+          TableCell::plain(
+            "2 × 960 GB 系统盘 (SAMSUNG MZQL2960HCJR-00A07) + 8 × 3.84 TB 数据盘 (SAMSUNG MZQL23T8HCLS-00A07)",
+          ),
+        ],
+        vec![
+          TableCell::plain("故障硬件（待 RMA）"),
+          TableCell::plain(
+            "Samsung PM9A3 3.84TB U.2 NVMe SSD，型号 SAMSUNG MZQL23T8HCLS-00A07，原序列号 S64HNT0Y611507，原固件 GDC5A02Q",
+          ),
+        ],
+      ],
+      true,
+      "left",
+      1.0,
+      None,
+      None,
+    );
+    let (_, _, kv_max_pxs) = compute_adaptive_table_layout(&kv_model);
+    let kv_wide = distribute_adaptive_col_pixels(&kv_max_pxs, 1350.0);
+    assert!(
+      kv_wide[0] >= 140.0 && kv_wide[0] <= 200.0,
+      "narrow KV key column on 1350px page must stay tightly capped near max-content (140..=200px), got {:?}",
+      kv_wide
+    );
+    assert!(
+      kv_wide[1] >= 1150.0,
+      "long KV value column must receive the remaining page width, got {:?}",
+      kv_wide
+    );
+
+    // Case 2: 3-column timeline table on a wide 1350px page (repro of user screenshot 2).
+    let timeline_model = TableModel::new(
+      vec![
+        vec![
+          TableCell::plain("时间 (UTC+7)"),
+          TableCell::plain("事件 / 阶段"),
+          TableCell::plain("证据来源与说明"),
+        ],
+        vec![
+          TableCell::new(
+            "2026-12-25 23:56 ~ 12-26 00:12",
+            vec![
+              EditorMark::new(0, 16, "code"),
+              EditorMark::new(19, 30, "code"),
+            ],
+          ),
+          TableCell::plain("整机 AC 断电与 Power Cycle"),
+          TableCell::plain(
+            "boot -10 内核日志记录 nvme nvme2: controller is down; will reset: CSTS=0x3, PCI_STATUS=0x10，udisksd 捕获原 SN S64HNT0Y611507，随后 Device not ready; aborting reset, CSTS=0x3、Disabling device after reset failure: -19",
+          ),
+        ],
+      ],
+      true,
+      "left",
+      1.0,
+      None,
+      None,
+    );
+    let (_, _, tl_max_pxs) = compute_adaptive_table_layout(&timeline_model);
+    let tl_wide = distribute_adaptive_col_pixels(&tl_max_pxs, 1350.0);
+    assert!(
+      tl_wide[0] >= 210.0 && tl_wide[0] <= 285.0,
+      "timestamp column on 1350px page must fit single-line without >100px wasted gap, got {:?}",
+      tl_wide
+    );
+    assert!(
+      tl_wide[1] >= 180.0 && tl_wide[1] <= 265.0,
+      "short event column must stay compact, got {:?}",
+      tl_wide
+    );
+    assert!(
+      tl_wide[2] >= 800.0,
+      "long evidence column must receive >=800px (>60%) instead of being squeezed under 50%, got {:?}",
+      tl_wide
     );
   }
 
