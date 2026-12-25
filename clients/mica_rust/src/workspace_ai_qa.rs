@@ -93,6 +93,50 @@ pub struct QaCitation {
   pub score: u32,
 }
 
+/// Structured AI tool operation receipt displayed as clickable chips under
+/// each AI answer (inspired by EdgeEver tool receipts, kept lean & pure Rust).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiToolReceipt {
+  pub action: &'static str,
+  pub label: String,
+  pub doc_id: Option<Uuid>,
+  pub doc_title: Option<String>,
+}
+
+/// Build structured operation receipts for a completed Q&A / summary turn.
+pub fn build_qa_tool_receipts(
+  provider_badge: &str,
+  citations: &[QaCitation],
+  is_local_fallback: bool,
+) -> Vec<AiToolReceipt> {
+  let mut out = Vec::with_capacity(citations.len() + 2);
+  out.push(AiToolReceipt {
+    action: "search",
+    label: format!("检索命中 {} 篇文档", citations.len()),
+    doc_id: None,
+    doc_title: None,
+  });
+  out.push(AiToolReceipt {
+    action: "model",
+    label: if is_local_fallback {
+      format!("离线摘录 · {provider_badge}")
+    } else {
+      format!("生成回答 · {provider_badge}")
+    },
+    doc_id: None,
+    doc_title: None,
+  });
+  for c in citations.iter().take(4) {
+    out.push(AiToolReceipt {
+      action: "read",
+      label: format!("已读取 《{}》", c.title),
+      doc_id: Some(c.doc_id),
+      doc_title: Some(c.title.clone()),
+    });
+  }
+  out
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QaTurn {
   pub question: String,
@@ -1190,6 +1234,55 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                           ),
                       );
                     }
+                    let receipts = build_qa_tool_receipts(
+                      &turn.provider_badge,
+                      &turn.citations,
+                      turn.is_local_fallback,
+                    );
+                    let mut receipt_strip = view()
+                      .test_id(&format!("ai-qa-receipts-{ti}"))
+                      .w_full()
+                      .flex_row()
+                      .flex_wrap()
+                      .items_center()
+                      .gap(px(5.0));
+                    for (ri, rc) in receipts.into_iter().enumerate() {
+                      if let (Some(did), Some(dtitle)) = (rc.doc_id, rc.doc_title) {
+                        let open_rc = on_open_doc.clone();
+                        receipt_strip = receipt_strip.child(
+                          button()
+                            .test_id(&format!("ai-qa-receipt-{ti}-{ri}"))
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .bg(p_in.surface_base)
+                            .border_1()
+                            .border_color(p_in.border_subtle)
+                            .on_press(move || {
+                              state.open.set(false);
+                              open_rc(did, dtitle.clone());
+                            })
+                            .child(
+                              text(format!("✓ {}", rc.label))
+                                .text_size(px(10.5))
+                                .text_color(p_in.text_muted),
+                            ),
+                        );
+                      } else {
+                        receipt_strip = receipt_strip.child(
+                          view()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .bg(p_in.surface_base)
+                            .child(
+                              text(format!("● {}", rc.label))
+                                .text_size(px(10.5))
+                                .text_color(p_in.text_faint),
+                            ),
+                        );
+                      }
+                    }
                     col = col.child(
                       view()
                         .test_id(&format!("ai-qa-turn-{ti}"))
@@ -1227,6 +1320,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                                 ),
                             ),
                         )
+                        .child(receipt_strip)
                         .child(
                           text(turn.answer)
                             .text_size(px(12.5))

@@ -8,7 +8,7 @@
 
 use std::{rc::Rc, time::Duration};
 
-use nsh_base::button;
+use nsh_base::{button, input};
 use nsh_core::{
   FadingEdge,
   color::Rgba,
@@ -16,11 +16,19 @@ use nsh_core::{
   prelude::*,
 };
 
-use crate::{mica_icons, mica_theme::palette};
+use crate::{mica_icons, mica_theme::palette, net::ShareUpdateOptions};
 
 /// Duration the green check confirmation (`已复制`) stays visible after copying
 /// (matches Flutter `kCopyDoneDuration = Duration(milliseconds: 1600)`).
 const COPY_DONE_DURATION: Duration = Duration::from_millis(1600);
+
+/// Extra metadata for an active public share (custom slug, password, expiry).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShareMeta {
+  pub slug: Option<String>,
+  pub has_password: bool,
+  pub expires_at: Option<String>,
+}
 
 /// Reactive state & callbacks driving [`share_dialog_modal`].
 #[derive(Clone)]
@@ -30,17 +38,19 @@ pub struct ShareDialogState {
   pub busy: Signal<bool>,
   pub shared: Signal<bool>,
   pub token: Signal<Option<String>>,
+  pub meta: Signal<ShareMeta>,
   pub origin: Signal<String>,
   pub error: Signal<Option<String>>,
   pub on_toggle_public: Rc<dyn Fn(bool)>,
+  pub on_update_options: Rc<dyn Fn(ShareUpdateOptions)>,
   pub on_close: Rc<dyn Fn()>,
 }
 
-/// Build the public read-only share URL `{origin}/s/{token}`, stripping any
+/// Build the public read-only share URL `{origin}/s/{token_or_slug}`, stripping any
 /// trailing slash on `origin`.
-pub fn build_share_url(origin: &str, token: &str) -> String {
+pub fn build_share_url(origin: &str, token_or_slug: &str) -> String {
   let base = origin.trim().trim_end_matches('/');
-  let tok = token.trim();
+  let tok = token_or_slug.trim();
   if base.is_empty() {
     format!("/s/{tok}")
   } else {
@@ -48,12 +58,20 @@ pub fn build_share_url(origin: &str, token: &str) -> String {
   }
 }
 
+/// Build the raw Markdown direct link `{origin}/s/{token_or_slug}.md`.
+pub fn build_share_markdown_url(origin: &str, token_or_slug: &str) -> String {
+  format!("{}.md", build_share_url(origin, token_or_slug))
+}
+
 /// Centered `440px` Share dialog modal.
 ///
 /// Renders nothing when `!state.open.get()`.
 pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> impl IntoElement {
   let copied = signal(false);
+  let copied_md = signal(false);
   let copy_gen = signal(0u64);
+  let slug_draft = signal(String::new());
+  let password_draft = signal(String::new());
   let open_sig = state.open;
 
   when(
@@ -147,9 +165,11 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                 let is_shared = st_body.shared.get();
                 let is_busy = st_body.busy.get();
                 let token_opt = st_body.token.get();
+                let meta = st_body.meta.get();
                 let origin = st_body.origin.get();
                 let error_opt = st_body.error.get();
                 let on_toggle = st_body.on_toggle_public.clone();
+                let on_update = st_body.on_update_options.clone();
 
                 let mut content = view().w_full().gap_3();
 
@@ -191,11 +211,15 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                     .child(pill_switch(is_shared, p.accent, p.border_strong)),
                 );
 
-                // Read-only public URL box + copy button with green check flash
+                // Read-only public URL box + `.md` direct link + password/expiry/slug controls
                 if is_shared && let Some(tok) = token_opt.filter(|t| !t.trim().is_empty()) {
-                  let url = build_share_url(&origin, &tok);
+                  let active_key = meta.slug.as_deref().unwrap_or(tok.as_str());
+                  let url = build_share_url(&origin, active_key);
+                  let md_url = build_share_markdown_url(&origin, active_key);
                   let url_for_copy = url.clone();
+                  let md_url_for_copy = md_url.clone();
                   let is_copied = copied.get();
+                  let is_copied_md = copied_md.get();
 
                   content = content.child(
                     view()
@@ -246,8 +270,6 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                             let next_gen = copy_gen.get_untracked().wrapping_add(1);
                             copy_gen.set(next_gen);
                             copied.set(true);
-                            // Run under `modal_owner` so rebuilding this `dynamic(...)`
-                            // body for `copied = true` does not cancel the reset timer.
                             modal_owner.run(move || {
                               drop(set_timeout(COPY_DONE_DURATION, move || {
                                 if copy_gen.get_untracked() == next_gen {
@@ -278,6 +300,285 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                             } else {
                               p.text_muted
                             }),
+                          ),
+                      )
+                      .child(
+                        button()
+                          .test_id("share-copy-md-btn")
+                          .accessibility_label("复制 .md 直链")
+                          .px_2()
+                          .py(px(4.0))
+                          .rounded(px(5.0))
+                          .flex_shrink_0()
+                          .border_1()
+                          .border_color(p.border_subtle)
+                          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                          .on_press(move || {
+                            drop(set_clipboard_text(md_url_for_copy.clone()));
+                            copied_md.set(true);
+                            modal_owner.run(move || {
+                              drop(set_timeout(COPY_DONE_DURATION, move || {
+                                copied_md.set(false);
+                              }));
+                            });
+                          })
+                          .child(
+                            text(if is_copied_md { "已复制 .md" } else { ".md 直链" })
+                              .text_size(px(11.5))
+                              .text_color(if is_copied_md {
+                                p.copy_done
+                              } else {
+                                p.text_muted
+                              }),
+                          ),
+                      ),
+                  );
+
+                  // Advanced options: custom slug, access password, expiration
+                  let on_upd_slug = on_update.clone();
+                  let on_upd_pw = on_update.clone();
+                  let on_clr_pw = on_update.clone();
+                  let on_exp_never = on_update.clone();
+                  let on_exp_7 = on_update.clone();
+                  let on_exp_30 = on_update.clone();
+                  let cur_slug = meta.slug.clone().unwrap_or_default();
+                  let cur_exp = meta
+                    .expires_at
+                    .as_deref()
+                    .map(|s| s.get(..10).unwrap_or(s).to_string())
+                    .unwrap_or_else(|| "永不过期".to_string());
+
+                  content = content.child(
+                    view()
+                      .w_full()
+                      .p_3()
+                      .rounded(px(8.0))
+                      .border_1()
+                      .border_color(p.border_subtle)
+                      .bg(p.surface_sunken)
+                      .gap_2()
+                      .child(
+                        view()
+                          .flex_row()
+                          .items_center()
+                          .gap_2()
+                          .child(
+                            text("自定义短链")
+                              .w(px(68.0))
+                              .text_size(px(12.0))
+                              .text_color(p.text_muted),
+                          )
+                          .child(
+                            input()
+                              .test_id("share-slug-input")
+                              .flex_1()
+                              .px_2()
+                              .py_1()
+                              .rounded(px(5.0))
+                              .border_1()
+                              .border_color(p.border_normal)
+                              .bg(p.surface_base)
+                              .text_size(px(12.0))
+                              .text_color(p.text_primary)
+                              .placeholder(if cur_slug.is_empty() {
+                                "可选，例如 my-note".to_string()
+                              } else {
+                                cur_slug.clone()
+                              })
+                              .value(move || slug_draft.get())
+                              .on_change(move |v: &str| slug_draft.set(v.to_owned())),
+                          )
+                          .child(
+                            button()
+                              .test_id("share-slug-save-btn")
+                              .disabled(is_busy)
+                              .px_2()
+                              .py_1()
+                              .rounded(px(5.0))
+                              .border_1()
+                              .border_color(p.border_normal)
+                              .bg(p.surface_base)
+                              .on_press(move || {
+                                let raw = slug_draft.get_untracked().trim().to_string();
+                                let opts = if raw.is_empty() {
+                                  ShareUpdateOptions {
+                                    clear_slug: true,
+                                    ..Default::default()
+                                  }
+                                } else {
+                                  ShareUpdateOptions {
+                                    slug: Some(raw),
+                                    ..Default::default()
+                                  }
+                                };
+                                on_upd_slug(opts);
+                              })
+                              .child(
+                                text("保存")
+                                  .text_size(px(11.5))
+                                  .text_color(p.text_primary),
+                              ),
+                          ),
+                      )
+                      .child(
+                        view()
+                          .flex_row()
+                          .items_center()
+                          .gap_2()
+                          .child(
+                            text("访问密码")
+                              .w(px(68.0))
+                              .text_size(px(12.0))
+                              .text_color(p.text_muted),
+                          )
+                          .child(
+                            input()
+                              .test_id("share-password-input")
+                              .masked(true)
+                              .flex_1()
+                              .px_2()
+                              .py_1()
+                              .rounded(px(5.0))
+                              .border_1()
+                              .border_color(p.border_normal)
+                              .bg(p.surface_base)
+                              .text_size(px(12.0))
+                              .text_color(p.text_primary)
+                              .placeholder(if meta.has_password {
+                                "已设密码（输入新密码修改）"
+                              } else {
+                                "可选（至少 4 位）"
+                              })
+                              .value(move || password_draft.get())
+                              .on_change(move |v: &str| password_draft.set(v.to_owned())),
+                          )
+                          .child(
+                            button()
+                              .test_id("share-password-save-btn")
+                              .disabled(is_busy)
+                              .px_2()
+                              .py_1()
+                              .rounded(px(5.0))
+                              .border_1()
+                              .border_color(p.border_normal)
+                              .bg(p.surface_base)
+                              .on_press(move || {
+                                let pw = password_draft.get_untracked().trim().to_string();
+                                if !pw.is_empty() {
+                                  password_draft.set(String::new());
+                                  on_upd_pw(ShareUpdateOptions {
+                                    password: Some(pw),
+                                    ..Default::default()
+                                  });
+                                }
+                              })
+                              .child(
+                                text("设置")
+                                  .text_size(px(11.5))
+                                  .text_color(p.text_primary),
+                              ),
+                          )
+                          .child(when(
+                            move || meta.has_password,
+                            move || {
+                              let clr = on_clr_pw.clone();
+                              button()
+                                .test_id("share-password-clear-btn")
+                                .disabled(is_busy)
+                                .px_2()
+                                .py_1()
+                                .rounded(px(5.0))
+                                .border_1()
+                                .border_color(p.danger)
+                                .on_press(move || {
+                                  clr(ShareUpdateOptions {
+                                    clear_password: true,
+                                    ..Default::default()
+                                  });
+                                })
+                                .child(
+                                  text("清除")
+                                    .text_size(px(11.5))
+                                    .text_color(p.danger),
+                                )
+                            },
+                          )),
+                      )
+                      .child(
+                        view()
+                          .flex_row()
+                          .items_center()
+                          .gap_2()
+                          .child(
+                            text("有效期")
+                              .w(px(68.0))
+                              .text_size(px(12.0))
+                              .text_color(p.text_muted),
+                          )
+                          .child(
+                            view()
+                              .flex_row()
+                              .items_center()
+                              .gap_1()
+                              .child(
+                                button()
+                                  .test_id("share-exp-never")
+                                  .disabled(is_busy)
+                                  .px_2()
+                                  .py_1()
+                                  .rounded(px(5.0))
+                                  .border_1()
+                                  .border_color(p.border_normal)
+                                  .bg(p.surface_base)
+                                  .on_press(move || {
+                                    on_exp_never(ShareUpdateOptions {
+                                      clear_expiry: true,
+                                      ..Default::default()
+                                    });
+                                  })
+                                  .child(text("永不").text_size(px(11.5)).text_color(p.text_primary)),
+                              )
+                              .child(
+                                button()
+                                  .test_id("share-exp-7d")
+                                  .disabled(is_busy)
+                                  .px_2()
+                                  .py_1()
+                                  .rounded(px(5.0))
+                                  .border_1()
+                                  .border_color(p.border_normal)
+                                  .bg(p.surface_base)
+                                  .on_press(move || {
+                                    on_exp_7(ShareUpdateOptions {
+                                      expires_in_days: Some(7),
+                                      ..Default::default()
+                                    });
+                                  })
+                                  .child(text("7 天").text_size(px(11.5)).text_color(p.text_primary)),
+                              )
+                              .child(
+                                button()
+                                  .test_id("share-exp-30d")
+                                  .disabled(is_busy)
+                                  .px_2()
+                                  .py_1()
+                                  .rounded(px(5.0))
+                                  .border_1()
+                                  .border_color(p.border_normal)
+                                  .bg(p.surface_base)
+                                  .on_press(move || {
+                                    on_exp_30(ShareUpdateOptions {
+                                      expires_in_days: Some(30),
+                                      ..Default::default()
+                                    });
+                                  })
+                                  .child(text("30 天").text_size(px(11.5)).text_color(p.text_primary)),
+                              )
+                              .child(
+                                text(format!("当前: {cur_exp}"))
+                                  .text_size(px(11.0))
+                                  .text_color(p.text_faint),
+                              ),
                           ),
                       ),
                   );

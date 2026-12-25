@@ -1,0 +1,827 @@
+//! Lightweight OAuth 2.1 (PKCE S256) server for Remote MCP web connectors
+//! (ChatGPT Web, Claude.ai, Cursor/VS Code remote MCP, etc.).
+//!
+//! Endpoints (mounted at root outside `/api`):
+//! - `GET /.well-known/oauth-protected-resource` (RFC 9728)
+//! - `GET /.well-known/oauth-authorization-server` (RFC 8414)
+//! - `GET /oauth/authorize` & `POST /oauth/authorize` (cookie-authenticated consent page,
+//!   zero inline JS under `SAFE_HTML_CSP`, optional workspace restriction)
+//! - `POST /oauth/token` (`authorization_code` + `refresh_token`)
+//! - `POST /oauth/revoke` (RFC 7009)
+//!
+//! Tokens follow Mica's hash-only credential model (`mica_oat_…` 1h access,
+//! `mica_ort_…` 30d refresh) and reuse the exact same `Auth` workspace-scope
+//! enforcement as Personal Access Tokens.
+
+use axum::{
+  Json, Router,
+  body::Bytes,
+  extract::{Query, State},
+  http::{HeaderMap, StatusCode, header},
+  response::{IntoResponse, Redirect, Response},
+  routing::{get, post},
+};
+use base64::Engine as _;
+use chrono::{DateTime, Duration, Utc};
+use hmac::{Hmac, Mac};
+use mica_app_core::AppState;
+use mica_infra::ApiResult;
+use mica_markdown::SAFE_HTML_CSP;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::routes::auth::{
+  OAT_PREFIX, ORT_PREFIX, SESSION_COOKIE, Scope, cookie_value, mint_secret, sha256_hex,
+  user_id_from_token,
+};
+
+type HmacSha256 = Hmac<Sha256>;
+
+const OAUTH_CODE_PREFIX: &str = "mica_oac_";
+const OAUTH_CODE_TTL_SECS: i64 = 300;
+const OAUTH_ACCESS_TTL_SECS: i64 = 3600;
+const OAUTH_REFRESH_TTL_DAYS: i64 = 30;
+
+pub fn router() -> Router<AppState> {
+  use crate::rate_limit::ip_throttled;
+  Router::new()
+    .route(
+      "/.well-known/oauth-protected-resource",
+      get(protected_resource_metadata),
+    )
+    .route(
+      "/.well-known/oauth-authorization-server",
+      get(authorization_server_metadata),
+    )
+    .route(
+      "/oauth/authorize",
+      get(authorize_get).post(authorize_post),
+    )
+    .route("/oauth/token", ip_throttled(post(token_endpoint)))
+    .route("/oauth/revoke", ip_throttled(post(revoke_endpoint)))
+}
+
+fn issuer_base(state: &AppState) -> String {
+  state.config.app_base_url.trim_end_matches('/').to_string()
+}
+
+/// RFC 9728 — OAuth 2.0 Protected Resource Metadata for `/mcp`.
+async fn protected_resource_metadata(State(state): State<AppState>) -> impl IntoResponse {
+  let base = issuer_base(&state);
+  Json(serde_json::json!({
+    "resource": format!("{base}/mcp"),
+    "authorization_servers": [base],
+    "bearer_methods_supported": ["header"],
+    "scopes_supported": ["read", "write"]
+  }))
+}
+
+/// RFC 8414 — OAuth 2.0 Authorization Server Metadata.
+async fn authorization_server_metadata(State(state): State<AppState>) -> impl IntoResponse {
+  let base = issuer_base(&state);
+  Json(serde_json::json!({
+    "issuer": base,
+    "authorization_endpoint": format!("{base}/oauth/authorize"),
+    "token_endpoint": format!("{base}/oauth/token"),
+    "revocation_endpoint": format!("{base}/oauth/revoke"),
+    "response_types_supported": ["code"],
+    "grant_types_supported": ["authorization_code", "refresh_token"],
+    "code_challenge_methods_supported": ["S256"],
+    "token_endpoint_auth_methods_supported": ["none"],
+    "scopes_supported": ["read", "write"]
+  }))
+}
+
+/// Validate an OAuth 2.1 `redirect_uri`: must be `https://` or loopback `http://`.
+pub(crate) fn validate_redirect_uri(raw: &str) -> Result<reqwest::Url, String> {
+  let trimmed = raw.trim();
+  if trimmed.is_empty() || trimmed.len() > 2048 {
+    return Err("redirect_uri is required and must be <= 2048 chars".into());
+  }
+  let url = reqwest::Url::parse(trimmed).map_err(|_| "redirect_uri is not a valid URL".to_string())?;
+  if url.fragment().is_some() {
+    return Err("redirect_uri must not contain a fragment".into());
+  }
+  match url.scheme() {
+    "https" => Ok(url),
+    "http" => {
+      let host = url.host_str().unwrap_or("");
+      if matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        Ok(url)
+      } else {
+        Err("non-loopback redirect_uri must use https".into())
+      }
+    }
+    _ => Err("redirect_uri must use https or loopback http".into()),
+  }
+}
+
+/// Compute RFC 7636 PKCE S256 challenge `BASE64URL_NO_PAD(SHA256(verifier))`.
+pub(crate) fn pkce_s256_challenge(code_verifier: &str) -> String {
+  let digest = Sha256::digest(code_verifier.as_bytes());
+  base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+}
+
+/// Verify PKCE S256 verifier against stored challenge (RFC 7636 length 43..=128).
+pub(crate) fn verify_pkce_s256(code_verifier: &str, expected_challenge: &str) -> bool {
+  let len = code_verifier.len();
+  if !(43..=128).contains(&len) {
+    return false;
+  }
+  if !code_verifier
+    .bytes()
+    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
+  {
+    return false;
+  }
+  let actual = pkce_s256_challenge(code_verifier);
+  actual.len() == expected_challenge.len()
+    && actual
+      .as_bytes()
+      .iter()
+      .zip(expected_challenge.as_bytes())
+      .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+      == 0
+}
+
+fn parse_requested_scopes(raw: Option<&str>) -> Vec<String> {
+  let mut scopes = Vec::new();
+  if let Some(s) = raw {
+    for part in s.split_whitespace() {
+      if let Some(parsed) = Scope::parse(part) {
+        let label = parsed.as_str().to_string();
+        if !scopes.contains(&label) {
+          scopes.push(label);
+        }
+      }
+    }
+  }
+  if scopes.is_empty() {
+    scopes.push("read".to_string());
+    scopes.push("write".to_string());
+  }
+  scopes
+}
+
+fn csrf_token_for(secret: &str, user_id: Uuid, client_id: &str, challenge: &str) -> String {
+  let mut mac =
+    HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
+  mac.update(b"mica-oauth-csrf-v1:");
+  mac.update(user_id.as_bytes());
+  mac.update(b":");
+  mac.update(client_id.as_bytes());
+  mac.update(b":");
+  mac.update(challenge.as_bytes());
+  base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+}
+
+fn html_escape(input: &str) -> String {
+  let mut out = String::with_capacity(input.len());
+  for ch in input.chars() {
+    match ch {
+      '&' => out.push_str("&amp;"),
+      '<' => out.push_str("&lt;"),
+      '>' => out.push_str("&gt;"),
+      '"' => out.push_str("&quot;"),
+      '\'' => out.push_str("&#39;"),
+      _ => out.push(ch),
+    }
+  }
+  out
+}
+
+fn safe_html(status: StatusCode, html: String) -> Response {
+  (
+    status,
+    [
+      (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+      (header::CONTENT_SECURITY_POLICY, SAFE_HTML_CSP),
+      (header::CACHE_CONTROL, "no-store"),
+      (header::X_FRAME_OPTIONS, "DENY"),
+    ],
+    html,
+  )
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthorizeQuery {
+  #[serde(default)]
+  response_type: String,
+  #[serde(default)]
+  client_id: String,
+  #[serde(default)]
+  client_name: Option<String>,
+  #[serde(default)]
+  redirect_uri: String,
+  #[serde(default)]
+  code_challenge: String,
+  #[serde(default)]
+  code_challenge_method: String,
+  #[serde(default)]
+  scope: Option<String>,
+  #[serde(default)]
+  state: Option<String>,
+}
+
+fn validate_authorize_params(q: &AuthorizeQuery) -> Result<reqwest::Url, String> {
+  if q.response_type != "code" {
+    return Err("response_type must be 'code'".into());
+  }
+  if q.client_id.trim().is_empty() || q.client_id.len() > 200 {
+    return Err("client_id is required".into());
+  }
+  if q.code_challenge_method != "S256" || q.code_challenge.trim().len() < 32 {
+    return Err("PKCE S256 code_challenge is required".into());
+  }
+  validate_redirect_uri(&q.redirect_uri)
+}
+
+async fn authorize_get(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Query(q): Query<AuthorizeQuery>,
+) -> Response {
+  if !state.config.mcp_http_enabled {
+    return (StatusCode::NOT_FOUND, "Remote MCP is disabled").into_response();
+  }
+  if let Err(msg) = validate_authorize_params(&q) {
+    return safe_html(
+      StatusCode::BAD_REQUEST,
+      format!(
+        "<!doctype html><meta charset=utf-8><title>授权请求无效 · Mica</title>\
+         <p style='font-family:sans-serif;padding:32px'>授权请求参数无效：{}</p>",
+        html_escape(&msg)
+      ),
+    );
+  }
+
+  let session_user = cookie_value(&headers, SESSION_COOKIE)
+    .and_then(|tok| user_id_from_token(&state, &tok).ok());
+
+  let Some(user_id) = session_user else {
+    return safe_html(
+      StatusCode::OK,
+      "<!doctype html><html lang='zh-CN'><meta charset=utf-8><title>登录以授权 MCP · Mica</title>\
+       <body style='font-family:system-ui,sans-serif;background:#f5f4f0;display:flex;justify-content:center;padding:48px'>\
+       <main style='background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:28px;max-width:420px;width:100%'>\
+       <h1 style='margin:0 0 8px;font-size:19px'>授权连接 Mica MCP</h1>\
+       <p style='color:#666;font-size:13.5px;line-height:1.6'>当前浏览器尚未登录此 Mica 实例。请先登录账号，再刷新此页面完成授权。</p>\
+       <p style='margin-top:18px'><a href='/' style='display:inline-block;background:#5464e8;color:#fff;padding:9px 18px;border-radius:8px;text-decoration:none;font-weight:600'>前往登录 Mica</a></p>\
+       </main></body></html>"
+        .to_string(),
+    );
+  };
+
+  let workspaces: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+    "SELECT w.id, w.name, w.encryption_mode \
+     FROM workspaces w \
+     JOIN workspace_members m ON m.workspace_id = w.id \
+     WHERE m.user_id = $1 ORDER BY w.name ASC",
+  )
+  .bind(user_id)
+  .fetch_all(&state.db)
+  .await
+  .unwrap_or_default();
+
+  let scopes = parse_requested_scopes(q.scope.as_deref());
+  let scope_str = scopes.join(" ");
+  let client_label = q
+    .client_name
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or(q.client_id.trim());
+  let csrf = csrf_token_for(&state.config.jwt_secret, user_id, &q.client_id, &q.code_challenge);
+
+  let mut ws_html = String::new();
+  for (ws_id, ws_name, enc_mode) in &workspaces {
+    let badge = if enc_mode.as_deref() == Some("e2ee_v1") {
+      " (E2EE)"
+    } else {
+      ""
+    };
+    ws_html.push_str(&format!(
+      "<label style='display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px'>\
+       <input type='checkbox' name='workspace_id' value='{ws_id}' /><span>{}{}</span></label>",
+      html_escape(ws_name),
+      badge
+    ));
+  }
+
+  let html = format!(
+    "<!doctype html><html lang='zh-CN'><meta charset=utf-8><title>授权 MCP 连接 · Mica</title>\
+     <body style='font-family:system-ui,sans-serif;background:#f5f4f0;display:flex;justify-content:center;padding:40px 16px'>\
+     <main style='background:#fff;border:1px solid #e4e1da;border-radius:14px;padding:26px 24px;max-width:460px;width:100%'>\
+     <h1 style='margin:0 0 6px;font-size:19px'>授权连接 Mica MCP</h1>\
+     <p style='margin:0 0 16px;color:#666;font-size:13px;line-height:1.5'>应用 <strong>{}</strong> 请求以 <code>{}</code> 权限访问你的 Mica 知识库。</p>\
+     <form method='POST' action='/oauth/authorize'>\
+       <input type='hidden' name='csrf' value='{}' />\
+       <input type='hidden' name='client_id' value='{}' />\
+       <input type='hidden' name='client_name' value='{}' />\
+       <input type='hidden' name='redirect_uri' value='{}' />\
+       <input type='hidden' name='code_challenge' value='{}' />\
+       <input type='hidden' name='code_challenge_method' value='S256' />\
+       <input type='hidden' name='scope' value='{}' />\
+       <input type='hidden' name='state' value='{}' />\
+       <div style='background:#faf9f6;border:1px solid #e4e1da;border-radius:9px;padding:12px 14px;margin-bottom:14px'>\
+         <div style='font-size:12.5px;font-weight:600;margin-bottom:6px'>可访问的工作区（全不勾选 = 全部工作区）</div>\
+         {}\
+       </div>\
+       <div style='display:flex;gap:10px'>\
+         <button type='submit' name='decision' value='approve' style='flex:1;height:38px;border:0;border-radius:8px;background:#5464e8;color:#fff;font-weight:600;cursor:pointer'>允许授权</button>\
+         <button type='submit' name='decision' value='deny' style='height:38px;padding:0 16px;border:1px solid #d5d2ca;border-radius:8px;background:#fff;color:#333;cursor:pointer'>拒绝</button>\
+       </div>\
+     </form></main></body></html>",
+    html_escape(client_label),
+    html_escape(&scope_str),
+    html_escape(&csrf),
+    html_escape(&q.client_id),
+    html_escape(client_label),
+    html_escape(&q.redirect_uri),
+    html_escape(&q.code_challenge),
+    html_escape(&scope_str),
+    html_escape(q.state.as_deref().unwrap_or("")),
+    ws_html,
+  );
+  safe_html(StatusCode::OK, html)
+}
+
+async fn authorize_post(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  body: Bytes,
+) -> Response {
+  if !state.config.mcp_http_enabled {
+    return (StatusCode::NOT_FOUND, "Remote MCP is disabled").into_response();
+  }
+  let Some(user_id) = cookie_value(&headers, SESSION_COOKIE)
+    .and_then(|tok| user_id_from_token(&state, &tok).ok())
+  else {
+    return (StatusCode::UNAUTHORIZED, "session required").into_response();
+  };
+
+  let mut fields: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+  let mut workspace_ids: Vec<Uuid> = Vec::new();
+  for (k, v) in url_form_pairs(&body) {
+    if k == "workspace_id" {
+      if let Ok(id) = Uuid::parse_str(&v)
+        && !workspace_ids.contains(&id)
+      {
+        workspace_ids.push(id);
+      }
+    } else {
+      fields.insert(k, v);
+    }
+  }
+
+  let q = AuthorizeQuery {
+    response_type: "code".to_string(),
+    client_id: fields.get("client_id").cloned().unwrap_or_default(),
+    client_name: fields.get("client_name").cloned(),
+    redirect_uri: fields.get("redirect_uri").cloned().unwrap_or_default(),
+    code_challenge: fields.get("code_challenge").cloned().unwrap_or_default(),
+    code_challenge_method: fields
+      .get("code_challenge_method")
+      .cloned()
+      .unwrap_or_default(),
+    scope: fields.get("scope").cloned(),
+    state: fields.get("state").cloned().filter(|s| !s.is_empty()),
+  };
+  let Ok(mut redirect) = validate_authorize_params(&q) else {
+    return (StatusCode::BAD_REQUEST, "invalid OAuth parameters").into_response();
+  };
+
+  let expected_csrf = csrf_token_for(&state.config.jwt_secret, user_id, &q.client_id, &q.code_challenge);
+  if fields.get("csrf").map(String::as_str) != Some(expected_csrf.as_str()) {
+    return (StatusCode::FORBIDDEN, "invalid CSRF token").into_response();
+  }
+
+  if fields.get("decision").map(String::as_str) != Some("approve") {
+    {
+      let mut pairs = redirect.query_pairs_mut();
+      pairs.append_pair("error", "access_denied");
+      if let Some(st) = q.state.as_deref() {
+        pairs.append_pair("state", st);
+      }
+    }
+    return Redirect::to(redirect.as_str()).into_response();
+  }
+
+  let ws_opt = if workspace_ids.is_empty() {
+    None
+  } else {
+    let count: i64 = sqlx::query_scalar(
+      "SELECT count(*) FROM workspace_members WHERE user_id = $1 AND workspace_id = ANY($2)",
+    )
+    .bind(user_id)
+    .bind(&workspace_ids)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(0);
+    if count as usize != workspace_ids.len() {
+      return (StatusCode::FORBIDDEN, "invalid workspace selection").into_response();
+    }
+    Some(workspace_ids)
+  };
+
+  let scopes = parse_requested_scopes(q.scope.as_deref());
+  let code = mint_secret(OAUTH_CODE_PREFIX);
+  let code_hash = sha256_hex(&code);
+  let expires_at = Utc::now() + Duration::seconds(OAUTH_CODE_TTL_SECS);
+  let client_name = q
+    .client_name
+    .as_deref()
+    .unwrap_or(&q.client_id)
+    .trim()
+    .chars()
+    .take(120)
+    .collect::<String>();
+
+  if sqlx::query(
+    r#"
+      INSERT INTO mcp_oauth_codes
+        (code_hash, client_id, client_name, redirect_uri, code_challenge, user_id, scopes, workspace_ids, expires_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    "#,
+  )
+  .bind(&code_hash)
+  .bind(q.client_id.trim())
+  .bind(&client_name)
+  .bind(q.redirect_uri.trim())
+  .bind(q.code_challenge.trim())
+  .bind(user_id)
+  .bind(&scopes)
+  .bind(&ws_opt)
+  .bind(expires_at)
+  .execute(&state.db)
+  .await
+  .is_err()
+  {
+    return (StatusCode::INTERNAL_SERVER_ERROR, "failed to store authorization code").into_response();
+  }
+
+  {
+    let mut pairs = redirect.query_pairs_mut();
+    pairs.append_pair("code", &code);
+    if let Some(st) = q.state.as_deref() {
+      pairs.append_pair("state", st);
+    }
+  }
+  Redirect::to(redirect.as_str()).into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct TokenRequestBody {
+  #[serde(default)]
+  grant_type: String,
+  #[serde(default)]
+  code: Option<String>,
+  #[serde(default)]
+  redirect_uri: Option<String>,
+  #[serde(default)]
+  client_id: Option<String>,
+  #[serde(default)]
+  code_verifier: Option<String>,
+  #[serde(default)]
+  refresh_token: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct OAuthTokenResponse {
+  access_token: String,
+  token_type: &'static str,
+  expires_in: i64,
+  refresh_token: String,
+  scope: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct OAuthCodeRow {
+  client_id: String,
+  client_name: String,
+  redirect_uri: String,
+  code_challenge: String,
+  user_id: Uuid,
+  scopes: Vec<String>,
+  workspace_ids: Option<Vec<Uuid>>,
+  expires_at: DateTime<Utc>,
+}
+
+fn oauth_error(status: StatusCode, code: &str, desc: &str) -> Response {
+  (
+    status,
+    [(header::CACHE_CONTROL, "no-store")],
+    Json(serde_json::json!({
+      "error": code,
+      "error_description": desc,
+    })),
+  )
+    .into_response()
+}
+
+fn parse_token_request(headers: &HeaderMap, body: &Bytes) -> Result<TokenRequestBody, String> {
+  let is_json = headers
+    .get(header::CONTENT_TYPE)
+    .and_then(|v| v.to_str().ok())
+    .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"));
+  if is_json {
+    serde_json::from_slice(body).map_err(|e| e.to_string())
+  } else {
+    let mut req = TokenRequestBody::default();
+    for (k, v) in url_form_pairs(body) {
+      match k.as_str() {
+        "grant_type" => req.grant_type = v,
+        "code" => req.code = Some(v),
+        "redirect_uri" => req.redirect_uri = Some(v),
+        "client_id" => req.client_id = Some(v),
+        "code_verifier" => req.code_verifier = Some(v),
+        "refresh_token" => req.refresh_token = Some(v),
+        _ => {}
+      }
+    }
+    Ok(req)
+  }
+}
+
+async fn token_endpoint(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  body: Bytes,
+) -> Response {
+  if !state.config.mcp_http_enabled {
+    return oauth_error(StatusCode::NOT_FOUND, "invalid_request", "Remote MCP is disabled");
+  }
+  let Ok(req) = parse_token_request(&headers, &body) else {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "malformed token request");
+  };
+
+  match req.grant_type.as_str() {
+    "authorization_code" => handle_auth_code_grant(&state, req).await,
+    "refresh_token" => handle_refresh_grant(&state, req).await,
+    _ => oauth_error(
+      StatusCode::BAD_REQUEST,
+      "unsupported_grant_type",
+      "use authorization_code or refresh_token",
+    ),
+  }
+}
+
+async fn handle_auth_code_grant(state: &AppState, req: TokenRequestBody) -> Response {
+  let Some(code) = req.code.as_deref().filter(|c| c.starts_with(OAUTH_CODE_PREFIX)) else {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "missing or invalid code");
+  };
+  let Some(verifier) = req.code_verifier.as_deref() else {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "code_verifier is required");
+  };
+  let code_hash = sha256_hex(code);
+
+  let row = match sqlx::query_as::<_, OAuthCodeRow>(
+    r#"
+      UPDATE mcp_oauth_codes
+      SET used_at = now()
+      WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
+      RETURNING client_id, client_name, redirect_uri, code_challenge,
+                user_id, scopes, workspace_ids, expires_at
+    "#,
+  )
+  .bind(&code_hash)
+  .fetch_optional(&state.db)
+  .await
+  {
+    Ok(Some(r)) => r,
+    Ok(None) => return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "code is invalid or expired"),
+    Err(_) => return oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "database error"),
+  };
+
+  if row.expires_at <= Utc::now() {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "code expired");
+  }
+  if req.client_id.as_deref().is_some_and(|cid| cid != row.client_id) {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "client_id mismatch");
+  }
+  if req.redirect_uri.as_deref() != Some(row.redirect_uri.as_str()) {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "redirect_uri mismatch");
+  }
+  if !verify_pkce_s256(verifier, &row.code_challenge) {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "PKCE verification failed");
+  }
+
+  let access_token = mint_secret(OAT_PREFIX);
+  let refresh_token = mint_secret(ORT_PREFIX);
+  let now = Utc::now();
+  let access_expires_at = now + Duration::seconds(OAUTH_ACCESS_TTL_SECS);
+  let refresh_expires_at = now + Duration::days(OAUTH_REFRESH_TTL_DAYS);
+
+  if sqlx::query(
+    r#"
+      INSERT INTO mcp_oauth_tokens
+        (user_id, client_id, client_name, scopes, workspace_ids,
+         access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    "#,
+  )
+  .bind(row.user_id)
+  .bind(&row.client_id)
+  .bind(&row.client_name)
+  .bind(&row.scopes)
+  .bind(&row.workspace_ids)
+  .bind(sha256_hex(&access_token))
+  .bind(sha256_hex(&refresh_token))
+  .bind(access_expires_at)
+  .bind(refresh_expires_at)
+  .execute(&state.db)
+  .await
+  .is_err()
+  {
+    return oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "failed to mint token");
+  }
+
+  (
+    StatusCode::OK,
+    [(header::CACHE_CONTROL, "no-store")],
+    Json(OAuthTokenResponse {
+      access_token,
+      token_type: "Bearer",
+      expires_in: OAUTH_ACCESS_TTL_SECS,
+      refresh_token,
+      scope: row.scopes.join(" "),
+    }),
+  )
+    .into_response()
+}
+
+async fn handle_refresh_grant(state: &AppState, req: TokenRequestBody) -> Response {
+  let Some(rt) = req.refresh_token.as_deref().filter(|t| t.starts_with(ORT_PREFIX)) else {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "invalid refresh_token");
+  };
+  let rt_hash = sha256_hex(rt);
+  let new_access = mint_secret(OAT_PREFIX);
+  let new_refresh = mint_secret(ORT_PREFIX);
+  let now = Utc::now();
+  let access_expires_at = now + Duration::seconds(OAUTH_ACCESS_TTL_SECS);
+  let refresh_expires_at = now + Duration::days(OAUTH_REFRESH_TTL_DAYS);
+
+  let scopes: Option<Vec<String>> = match sqlx::query_scalar(
+    r#"
+      UPDATE mcp_oauth_tokens t
+      SET access_token_hash = $2,
+          refresh_token_hash = $3,
+          access_expires_at = $4,
+          refresh_expires_at = $5,
+          last_used_at = now()
+      FROM users u
+      WHERE t.refresh_token_hash = $1
+        AND t.revoked_at IS NULL
+        AND t.refresh_expires_at > now()
+        AND u.id = t.user_id
+        AND u.deleted_at IS NULL
+      RETURNING t.scopes
+    "#,
+  )
+  .bind(&rt_hash)
+  .bind(sha256_hex(&new_access))
+  .bind(sha256_hex(&new_refresh))
+  .bind(access_expires_at)
+  .bind(refresh_expires_at)
+  .fetch_optional(&state.db)
+  .await
+  {
+    Ok(v) => v,
+    Err(_) => return oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "database error"),
+  };
+
+  let Some(scopes) = scopes else {
+    return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "refresh_token is invalid or expired");
+  };
+
+  (
+    StatusCode::OK,
+    [(header::CACHE_CONTROL, "no-store")],
+    Json(OAuthTokenResponse {
+      access_token: new_access,
+      token_type: "Bearer",
+      expires_in: OAUTH_ACCESS_TTL_SECS,
+      refresh_token: new_refresh,
+      scope: scopes.join(" "),
+    }),
+  )
+    .into_response()
+}
+
+/// RFC 7009 token revocation (always returns 200 OK even if unknown).
+async fn revoke_endpoint(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  body: Bytes,
+) -> ApiResult<StatusCode> {
+  let token = if headers
+    .get(header::CONTENT_TYPE)
+    .and_then(|v| v.to_str().ok())
+    .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"))
+  {
+    serde_json::from_slice::<serde_json::Value>(&body)
+      .ok()
+      .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(str::to_string))
+  } else {
+    url_form_pairs(&body)
+      .into_iter()
+      .find(|(k, _)| k == "token")
+      .map(|(_, v)| v)
+  };
+  if let Some(tok) = token.filter(|t| t.starts_with(OAT_PREFIX) || t.starts_with(ORT_PREFIX)) {
+    let hash = sha256_hex(&tok);
+    let _ = sqlx::query(
+      "UPDATE mcp_oauth_tokens SET revoked_at = now() \
+       WHERE (access_token_hash = $1 OR refresh_token_hash = $1) AND revoked_at IS NULL",
+    )
+    .bind(&hash)
+    .execute(&state.db)
+    .await;
+  }
+  Ok(StatusCode::OK)
+}
+
+/// Minimal `application/x-www-form-urlencoded` parser (handles `+` and `%XX`).
+pub(crate) fn url_form_pairs(body: &[u8]) -> Vec<(String, String)> {
+  let raw = String::from_utf8_lossy(body);
+  raw
+    .split('&')
+    .filter(|p| !p.is_empty())
+    .map(|pair| {
+      let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+      (percent_decode_form(k), percent_decode_form(v))
+    })
+    .collect()
+}
+
+fn percent_decode_form(input: &str) -> String {
+  let bytes = input.as_bytes();
+  let mut out = Vec::with_capacity(bytes.len());
+  let mut i = 0;
+  while i < bytes.len() {
+    match bytes[i] {
+      b'+' => {
+        out.push(b' ');
+        i += 1;
+      }
+      b'%' if i + 2 < bytes.len() => {
+        if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+          out.push((h << 4) | l);
+          i += 3;
+        } else {
+          out.push(b'%');
+          i += 1;
+        }
+      }
+      b => {
+        out.push(b);
+        i += 1;
+      }
+    }
+  }
+  String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+  match b {
+    b'0'..=b'9' => Some(b - b'0'),
+    b'a'..=b'f' => Some(b - b'a' + 10),
+    b'A'..=b'F' => Some(b - b'A' + 10),
+    _ => None,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn pkce_s256_verification_matches_rfc7636_vector() {
+    // RFC 7636 Appendix B test vector
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let expected = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+    assert_eq!(pkce_s256_challenge(verifier), expected);
+    assert!(verify_pkce_s256(verifier, expected));
+    assert!(!verify_pkce_s256("wrong-verifier-with-enough-length-0123456789abcdef", expected));
+    assert!(!verify_pkce_s256("too-short", expected));
+  }
+
+  #[test]
+  fn redirect_uri_allows_https_and_loopback_http_only() {
+    assert!(validate_redirect_uri("https://chatgpt.com/connector_platform_oauth_redirect").is_ok());
+    assert!(validate_redirect_uri("http://127.0.0.1:4312/cb").is_ok());
+    assert!(validate_redirect_uri("http://localhost:8080/callback").is_ok());
+    assert!(validate_redirect_uri("http://evil.example.com/cb").is_err());
+    assert!(validate_redirect_uri("javascript:alert(1)").is_err());
+    assert!(validate_redirect_uri("https://example.com/cb#frag").is_err());
+  }
+
+  #[test]
+  fn url_form_pairs_decodes_spaces_and_utf8() {
+    let pairs = url_form_pairs(b"grant_type=authorization_code&client_name=Mica+Web%20%E5%AE%A2%E6%88%B7%E7%AB%AF");
+    assert_eq!(pairs[0], ("grant_type".into(), "authorization_code".into()));
+    assert_eq!(pairs[1], ("client_name".into(), "Mica Web 客户端".into()));
+  }
+}

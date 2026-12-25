@@ -473,6 +473,18 @@ pub(crate) fn render_code_block_view(
 
   let title_editing = signal(false);
   let title_draft = signal(live_title.get_untracked());
+  // Local-only fold state for long code blocks (> 6 lines); never mutates Markdown.
+  const CODE_COLLAPSE_THRESHOLD_LINES: usize = 6;
+  const CODE_COLLAPSED_VISIBLE_LINES: f32 = 4.0;
+  let collapsed = signal(false);
+  let live_line_count = computed(move || {
+    let s = live_src.get();
+    if s.is_empty() {
+      1
+    } else {
+      s.bytes().filter(|&b| b == b'\n').count() + 1
+    }
+  });
 
   let br_caret_chk = bridge.clone();
   let is_caret_in_block = computed(move || {
@@ -1317,7 +1329,40 @@ pub(crate) fn render_code_block_view(
           br_card_press.set_selection(DocSelection::caret(idx, off));
           br_card_press.request_focus();
         })
-        .child(code_row)
+        .child(
+          view()
+            .w_full()
+            .max_h(move || {
+              if collapsed.get() && live_line_count.get() > CODE_COLLAPSE_THRESHOLD_LINES {
+                Length::from(px(code_line_h * CODE_COLLAPSED_VISIBLE_LINES + 4.0))
+              } else {
+                Length::Auto
+              }
+            })
+            .overflow_hidden()
+            .child(code_row),
+        )
+        .child(when(
+          move || collapsed.get() && live_line_count.get() > CODE_COLLAPSE_THRESHOLD_LINES,
+          move || {
+            button()
+              .test_id("code-expand-pill")
+              .w_full()
+              .mt(px(6.0))
+              .py(px(4.0))
+              .rounded(px(5.0))
+              .items_center()
+              .justify_center()
+              .bg(move || palette(dark_mode.get()).surface_hover)
+              .on_press(move || collapsed.set(false))
+              .child(
+                text(move || format!("展开全部 {} 行 ▾", live_line_count.get()))
+                  .text_size(px(11.5))
+                  .font_weight(FontWeight::MEDIUM)
+                  .text_color(move || palette(dark_mode.get()).accent),
+              )
+          },
+        ))
         .child(code_h_scrollbar)
         // Floating top-right hover/active toolbar (suppressed during drag-selection
         // so toolbar buttons never intercept DOM `elementFromPoint` hits mid-drag!)
@@ -1394,6 +1439,27 @@ pub(crate) fn render_code_block_view(
                       })
                       .text_size(px(12.0))
                       .text_color(move || palette(dark_mode.get()).text_muted),
+                    )
+                },
+              ))
+              .child(when(
+                move || live_line_count.get() > CODE_COLLAPSE_THRESHOLD_LINES,
+                move || {
+                  button()
+                    .test_id("code-collapse-btn")
+                    .accessibility_label("折叠或展开代码块")
+                    .h(px(24.0))
+                    .px_2()
+                    .rounded(px(5.0))
+                    .items_center()
+                    .justify_center()
+                    .bg(move || palette(dark_mode.get()).surface_hover)
+                    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).border_normal))
+                    .on_press(move || collapsed.set(!collapsed.get_untracked()))
+                    .child(
+                      text(move || if collapsed.get() { "展开" } else { "折叠" })
+                        .text_size(px(11.5))
+                        .text_color(move || palette(dark_mode.get()).text_muted),
                     )
                 },
               ))

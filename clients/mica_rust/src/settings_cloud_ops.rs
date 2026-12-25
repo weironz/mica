@@ -149,6 +149,7 @@ fn map_token_item(
     id: info.id,
     name: info.name,
     can_write: info.can_write,
+    workspace_ids: info.workspace_ids,
     workspace_scope_label,
     last_used_label: format_last_used(info.last_used_at.as_deref(), now),
     expires_label,
@@ -564,6 +565,140 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     })
   });
 
+  let totp_status_sig = props.totp_status;
+  let totp_setup_sig = props.totp_setup;
+  let active_sessions_sig = props.active_sessions;
+
+  props.on_start_totp_setup = Some({
+    let cc_a = cc.clone();
+    Rc::new(move |done: SettingsResultCb| {
+      if !is_cloud_signed_in.get_untracked() {
+        done(Err("请先登录云端账号".to_string()));
+        return;
+      }
+      let auth_epoch = active_auth_epoch.get_untracked();
+      let mut conn = cc_a.borrow().clone();
+      app_owner.run(move || {
+        spawn(async move {
+          let res =
+            cloud_sync::with_auto_refresh(&mut conn, |c| async move { c.setup_totp().await }).await;
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
+            return;
+          }
+          match res {
+            Ok((setup, _)) => {
+              totp_setup_sig.set(Some(setup));
+              done(Ok(()));
+            }
+            Err(e) => done(Err(e)),
+          }
+        });
+      });
+    })
+  });
+
+  props.on_verify_totp = Some({
+    let cc_a = cc.clone();
+    Rc::new(move |code: String, done: SettingsResultCb| {
+      if !is_cloud_signed_in.get_untracked() {
+        done(Err("请先登录云端账号".to_string()));
+        return;
+      }
+      let auth_epoch = active_auth_epoch.get_untracked();
+      let mut conn = cc_a.borrow().clone();
+      app_owner.run(move || {
+        spawn(async move {
+          let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
+            let cd = code.clone();
+            async move { c.verify_totp(&cd).await }
+          })
+          .await;
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
+            return;
+          }
+          match res {
+            Ok((st, _)) => {
+              totp_status_sig.set(st);
+              totp_setup_sig.set(None);
+              done(Ok(()));
+            }
+            Err(e) => done(Err(e)),
+          }
+        });
+      });
+    })
+  });
+
+  props.on_disable_totp = Some({
+    let cc_a = cc.clone();
+    Rc::new(move |password: String, code: String, done: SettingsResultCb| {
+      if !is_cloud_signed_in.get_untracked() {
+        done(Err("请先登录云端账号".to_string()));
+        return;
+      }
+      let auth_epoch = active_auth_epoch.get_untracked();
+      let mut conn = cc_a.borrow().clone();
+      app_owner.run(move || {
+        spawn(async move {
+          let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
+            let (pw, cd) = (password.clone(), code.clone());
+            async move { c.disable_totp(&pw, &cd).await }
+          })
+          .await;
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
+            return;
+          }
+          match res {
+            Ok(((), _)) => {
+              totp_status_sig.set(crate::net::TotpStatus::default());
+              totp_setup_sig.set(None);
+              done(Ok(()));
+            }
+            Err(e) => done(Err(e)),
+          }
+        });
+      });
+    })
+  });
+
+  props.on_revoke_session = Some({
+    let cc_a = cc.clone();
+    Rc::new(move |family_id: String, done: SettingsResultCb| {
+      if !is_cloud_signed_in.get_untracked() {
+        done(Err("请先登录云端账号".to_string()));
+        return;
+      }
+      let auth_epoch = active_auth_epoch.get_untracked();
+      let mut conn = cc_a.borrow().clone();
+      app_owner.run(move || {
+        spawn(async move {
+          let fid = family_id.clone();
+          let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
+            let id = fid.clone();
+            async move { c.revoke_session(&id).await }
+          })
+          .await;
+          if active_auth_epoch.get_untracked() != auth_epoch || !is_cloud_signed_in.get_untracked()
+          {
+            return;
+          }
+          match res {
+            Ok(((), _)) => {
+              let mut next = active_sessions_sig.get_untracked();
+              next.retain(|s| s.family_id != family_id);
+              active_sessions_sig.set(next);
+              done(Ok(()));
+            }
+            Err(e) => done(Err(e)),
+          }
+        });
+      });
+    })
+  });
+
   props.on_create_token = Some({
     let cc_a = cc.clone();
     Rc::new(
@@ -602,6 +737,54 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
                 list.insert(0, item);
                 tokens_sig.set(list);
                 done(Ok(created.token));
+              }
+              Err(e) => done(Err(e)),
+            }
+          });
+        });
+      },
+    )
+  });
+
+  props.on_update_token = Some({
+    let cc_a = cc.clone();
+    Rc::new(
+      move |token_id: String,
+            name: String,
+            can_write: bool,
+            ws_ids: Option<Vec<String>>,
+            done: SettingsResultCb| {
+        if !is_cloud_signed_in.get_untracked() {
+          done(Err("请先登录云端账号".to_string()));
+          return;
+        }
+        let auth_epoch = active_auth_epoch.get_untracked();
+        let mut conn = cc_a.borrow().clone();
+        app_owner.run(move || {
+          spawn(async move {
+            let tid = token_id.clone();
+            let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
+              let id = tid.clone();
+              let n = name.clone();
+              let w = ws_ids.clone();
+              async move { c.update_token_scoped(&id, &n, can_write, w.as_deref()).await }
+            })
+            .await;
+            if active_auth_epoch.get_untracked() != auth_epoch
+              || !is_cloud_signed_in.get_untracked()
+            {
+              return;
+            }
+            match res {
+              Ok((updated, _)) => {
+                let known = token_workspaces_sig.get_untracked();
+                let item = map_token_item(updated, Utc::now(), &known);
+                let mut list = tokens_sig.get_untracked();
+                if let Some(slot) = list.iter_mut().find(|t| t.id == item.id) {
+                  *slot = item;
+                }
+                tokens_sig.set(list);
+                done(Ok(()));
               }
               Err(e) => done(Err(e)),
             }
@@ -915,6 +1098,12 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
               |c| async move { c.list_ai_providers().await },
             )
             .await;
+          let totp_res =
+            cloud_sync::with_auto_refresh(&mut conn, |c| async move { c.get_totp_status().await })
+              .await;
+          let sess_res =
+            cloud_sync::with_auto_refresh(&mut conn, |c| async move { c.list_sessions().await })
+              .await;
           if active_auth_epoch.get_untracked() != auth_epoch
             || refresh_gen.get_untracked() != req_epoch
             || !is_cloud_signed_in.get_untracked()
@@ -935,6 +1124,12 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             && !provs.is_empty()
           {
             ai_providers_sig.set(map_ai_entries(provs));
+          }
+          if let Ok((st, _)) = totp_res {
+            totp_status_sig.set(st);
+          }
+          if let Ok((sessions, _)) = sess_res {
+            active_sessions_sig.set(sessions);
           }
         });
       });

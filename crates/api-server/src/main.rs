@@ -10,6 +10,8 @@ use tracing::info;
 
 mod blob_gc;
 mod bucket;
+#[cfg(test)]
+mod budget_tests;
 mod http_client;
 mod mail;
 mod metrics;

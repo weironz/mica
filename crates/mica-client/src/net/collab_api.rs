@@ -2,6 +2,26 @@
 
 use super::*;
 
+fn share_update_payload(opts: &ShareUpdateOptions) -> Value {
+  let mut obj = serde_json::Map::new();
+  if opts.clear_slug {
+    obj.insert("clear_slug".to_string(), json!(true));
+  } else if let Some(ref s) = opts.slug {
+    obj.insert("slug".to_string(), json!(s));
+  }
+  if opts.clear_password {
+    obj.insert("clear_password".to_string(), json!(true));
+  } else if let Some(ref p) = opts.password {
+    obj.insert("password".to_string(), json!(p));
+  }
+  if opts.clear_expiry {
+    obj.insert("clear_expiry".to_string(), json!(true));
+  } else if let Some(days) = opts.expires_in_days {
+    obj.insert("expires_in_days".to_string(), json!(days));
+  }
+  Value::Object(obj)
+}
+
 impl CloudConnector {
   // ── Document Sharing ────────────────────────────────────────────────────
 
@@ -36,6 +56,24 @@ impl CloudConnector {
     parse_share_state(&body, self.endpoints.base_url())
   }
 
+  /// Update slug / password / expiration on an active document share (`PATCH .../share`).
+  pub async fn update_share(
+    &self,
+    workspace_id: Uuid,
+    document_id: Uuid,
+    opts: &ShareUpdateOptions,
+  ) -> Result<ShareState, String> {
+    let payload = share_update_payload(opts);
+    let body = self
+      .authed_patch_json(
+        &format!("/api/workspaces/{workspace_id}/documents/{document_id}/share"),
+        &payload,
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    parse_share_state(&body, self.endpoints.base_url())
+  }
+
   /// Revoke the active public share link for a cloud document.
   pub async fn delete_share(
     &self,
@@ -51,6 +89,24 @@ impl CloudConnector {
     if body.trim().is_empty() {
       return Ok(ShareState::default());
     }
+    parse_share_state(&body, self.endpoints.base_url())
+  }
+
+  /// Update slug / password / expiration on an active folder share (`PATCH .../share`).
+  pub async fn update_folder_share(
+    &self,
+    workspace_id: Uuid,
+    view_id: Uuid,
+    opts: &ShareUpdateOptions,
+  ) -> Result<ShareState, String> {
+    let payload = share_update_payload(opts);
+    let body = self
+      .authed_patch_json(
+        &format!("/api/workspaces/{workspace_id}/views/{view_id}/share"),
+        &payload,
+        API_TIMEOUT_SECS,
+      )
+      .await?;
     parse_share_state(&body, self.endpoints.base_url())
   }
 
@@ -270,6 +326,39 @@ impl CloudConnector {
     )
   }
 
+  /// Update an existing Personal Access Token in place (`PATCH /api/auth/tokens/{id}`)
+  /// without rotating its secret.
+  pub async fn update_token_scoped(
+    &self,
+    token_id: &str,
+    name: &str,
+    can_write: bool,
+    workspace_ids: Option<&[String]>,
+  ) -> Result<ApiTokenInfo, String> {
+    let tid = token_id.trim();
+    if tid.is_empty() {
+      return Err("token id cannot be empty".to_string());
+    }
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+      return Err("token name cannot be empty".to_string());
+    }
+    let scopes = if can_write {
+      vec!["read", "write"]
+    } else {
+      vec!["read"]
+    };
+    let payload = match workspace_ids {
+      Some(ids) => json!({ "name": trimmed, "scopes": scopes, "workspace_ids": ids }),
+      None => json!({ "name": trimmed, "scopes": scopes, "clear_workspace_ids": true }),
+    };
+    parse_single_token(
+      &self
+        .authed_patch_json(&format!("/api/auth/tokens/{tid}"), &payload, API_TIMEOUT_SECS)
+        .await?,
+    )
+  }
+
   /// Revoke an existing Personal Access Token (`DELETE /api/auth/tokens/{id}`).
   pub async fn revoke_token(&self, token_id: &str) -> Result<(), String> {
     let trimmed = token_id.trim();
@@ -278,6 +367,70 @@ impl CloudConnector {
     }
     self
       .authed_delete(&format!("/api/auth/tokens/{trimmed}"), API_TIMEOUT_SECS)
+      .await?;
+    Ok(())
+  }
+
+  /// Query current account TOTP 2FA status (`GET /api/auth/totp`).
+  pub async fn get_totp_status(&self) -> Result<TotpStatus, String> {
+    let raw = self.authed_get("/api/auth/totp", API_TIMEOUT_SECS).await?;
+    serde_json::from_str(raw.trim()).map_err(|e| format!("invalid totp status: {e}"))
+  }
+
+  /// Start TOTP 2FA enrollment (`POST /api/auth/totp/setup`).
+  pub async fn setup_totp(&self) -> Result<TotpSetup, String> {
+    let raw = self
+      .authed_post_json("/api/auth/totp/setup", &json!({}), API_TIMEOUT_SECS)
+      .await?;
+    serde_json::from_str(raw.trim()).map_err(|e| format!("invalid totp setup: {e}"))
+  }
+
+  /// Verify a 6-digit TOTP code and activate 2FA (`POST /api/auth/totp/verify`).
+  pub async fn verify_totp(&self, code: &str) -> Result<TotpStatus, String> {
+    let raw = self
+      .authed_post_json(
+        "/api/auth/totp/verify",
+        &json!({ "code": code.trim() }),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(raw.trim()).map_err(|e| format!("invalid totp verify: {e}"))
+  }
+
+  /// Disable TOTP 2FA (`DELETE /api/auth/totp`).
+  pub async fn disable_totp(&self, password: &str, code: &str) -> Result<(), String> {
+    self
+      .authed_delete_json(
+        "/api/auth/totp",
+        &json!({ "password": password, "code": code.trim() }),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    Ok(())
+  }
+
+  /// List active signed-in device sessions (`GET /api/auth/sessions`).
+  pub async fn list_sessions(&self) -> Result<Vec<ActiveSession>, String> {
+    let raw = self
+      .authed_get("/api/auth/sessions", API_TIMEOUT_SECS)
+      .await?;
+    let val: Value =
+      serde_json::from_str(raw.trim()).map_err(|e| format!("invalid sessions response: {e}"))?;
+    let sessions = val
+      .get("sessions")
+      .cloned()
+      .unwrap_or_else(|| Value::Array(Vec::new()));
+    serde_json::from_value(sessions).map_err(|e| format!("invalid sessions list: {e}"))
+  }
+
+  /// Remotely sign out a single device session family (`DELETE /api/auth/sessions/{family_id}`).
+  pub async fn revoke_session(&self, family_id: &str) -> Result<(), String> {
+    let trimmed = family_id.trim();
+    if trimmed.is_empty() {
+      return Err("family_id cannot be empty".to_string());
+    }
+    self
+      .authed_delete(&format!("/api/auth/sessions/{trimmed}"), API_TIMEOUT_SECS)
       .await?;
     Ok(())
   }
@@ -823,6 +976,17 @@ impl CloudConnector {
     self.config.email = None;
     self.phase = SyncPhase::Offline;
     self.claims.switch_account(WorldOrigin::Local);
+  }
+
+  /// Forward a JSON-RPC 2.0 MCP call to `url` with a Bearer token (used by
+  /// Desktop ACP's ephemeral per-turn loopback proxy).
+  #[cfg(not(target_arch = "wasm32"))]
+  pub fn forward_mcp_jsonrpc_blocking(
+    url: &str,
+    bearer_token: &str,
+    json_body: &Value,
+  ) -> Result<String, String> {
+    http::send_http_blocking("POST", url, Some(bearer_token), Some(json_body), 120)
   }
 
   /// Update the target server URL. Clears auth if the host changed so tokens

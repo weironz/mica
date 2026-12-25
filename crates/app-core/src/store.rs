@@ -630,7 +630,9 @@ pub(crate) async fn lock_document_tx(
 // ── Public sharing (publish a page to a /s/{token} URL) ──────────────────────
 
 /// An active public share of a document. `token` is the unguessable capability
-/// that grants read-only access at the public route.
+/// that grants read-only access at the public route; `slug` is an optional
+/// custom short alias, `password_hash` gates access with an Argon2 password,
+/// and `expires_at` sets an automatic 410 Gone expiration.
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ShareRecord {
   pub id: Uuid,
@@ -640,6 +642,13 @@ pub struct ShareRecord {
   pub created_by: Uuid,
   pub created_at: DateTime<Utc>,
   pub allow_indexing: bool,
+  #[sqlx(default)]
+  pub slug: Option<String>,
+  #[serde(skip_serializing)]
+  #[sqlx(default)]
+  pub password_hash: Option<String>,
+  #[sqlx(default)]
+  pub expires_at: Option<DateTime<Utc>>,
 }
 
 /// The document's active (non-revoked) share, if any.
@@ -649,7 +658,8 @@ pub async fn fetch_active_share_for_doc(
   document_id: Uuid,
 ) -> ApiResult<Option<ShareRecord>> {
   sqlx::query_as::<_, ShareRecord>(
-    "SELECT id, token, workspace_id, document_id, created_by, created_at, allow_indexing \
+    "SELECT id, token, workspace_id, document_id, created_by, created_at, allow_indexing, \
+            slug, password_hash, expires_at \
      FROM document_shares \
      WHERE workspace_id = $1 AND document_id = $2 AND revoked_at IS NULL",
   )
@@ -680,7 +690,8 @@ pub async fn create_or_get_share(
   let inserted = sqlx::query_as::<_, ShareRecord>(
     "INSERT INTO document_shares (token, workspace_id, document_id, created_by) \
      VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING \
-     RETURNING id, token, workspace_id, document_id, created_by, created_at, allow_indexing",
+     RETURNING id, token, workspace_id, document_id, created_by, created_at, allow_indexing, \
+               slug, password_hash, expires_at",
   )
   .bind(&token)
   .bind(workspace_id)
@@ -694,6 +705,45 @@ pub async fn create_or_get_share(
       .await?
       .ok_or_else(|| ApiError::Internal("share vanished after conflict".to_string())),
   }
+}
+
+/// Update slug / password / expiration of an active document share.
+pub async fn update_share_options(
+  db: &PgPool,
+  workspace_id: Uuid,
+  document_id: Uuid,
+  slug: Option<Option<String>>,
+  password_hash: Option<Option<String>>,
+  expires_at: Option<Option<DateTime<Utc>>>,
+) -> ApiResult<ShareRecord> {
+  let current = fetch_active_share_for_doc(db, workspace_id, document_id)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+  let next_slug = slug.unwrap_or(current.slug);
+  let next_pw = password_hash.unwrap_or(current.password_hash);
+  let next_exp = expires_at.unwrap_or(current.expires_at);
+  sqlx::query_as::<_, ShareRecord>(
+    "UPDATE document_shares \
+     SET slug = $1, password_hash = $2, expires_at = $3 \
+     WHERE id = $4 AND revoked_at IS NULL \
+     RETURNING id, token, workspace_id, document_id, created_by, created_at, allow_indexing, \
+               slug, password_hash, expires_at",
+  )
+  .bind(&next_slug)
+  .bind(&next_pw)
+  .bind(next_exp)
+  .bind(current.id)
+  .fetch_optional(db)
+  .await
+  .map_err(|err| {
+    if let sqlx::Error::Database(ref dbe) = err
+      && dbe.code().as_deref() == Some("23505")
+    {
+      return ApiError::Conflict("custom share slug is already in use".to_string());
+    }
+    ApiError::from(err)
+  })?
+  .ok_or(ApiError::NotFound)
 }
 
 /// Soft-revoke the document's active share. Returns true if one was active.
@@ -711,15 +761,17 @@ pub async fn revoke_share(db: &PgPool, workspace_id: Uuid, document_id: Uuid) ->
   Ok(result.rows_affected() > 0)
 }
 
-/// The public read path: resolve a token to its active share. The token is the
-/// only credential; there is no workspace/auth context. A missing OR revoked
-/// token both return None so the caller answers with an indistinguishable 404.
-pub async fn fetch_share_by_token(db: &PgPool, token: &str) -> ApiResult<Option<ShareRecord>> {
+/// The public read path: resolve a token OR custom slug to its active share.
+/// Missing or revoked shares return None so the caller answers 404.
+pub async fn fetch_share_by_token(db: &PgPool, token_or_slug: &str) -> ApiResult<Option<ShareRecord>> {
   sqlx::query_as::<_, ShareRecord>(
-    "SELECT id, token, workspace_id, document_id, created_by, created_at, allow_indexing \
-     FROM document_shares WHERE token = $1 AND revoked_at IS NULL",
+    "SELECT id, token, workspace_id, document_id, created_by, created_at, allow_indexing, \
+            slug, password_hash, expires_at \
+     FROM document_shares \
+     WHERE (token = $1 OR lower(slug) = lower($1)) AND revoked_at IS NULL \
+     LIMIT 1",
   )
-  .bind(token)
+  .bind(token_or_slug)
   .fetch_optional(db)
   .await
   .map_err(ApiError::from)
@@ -734,6 +786,12 @@ pub struct FolderShareRecord {
   pub created_by: Uuid,
   pub created_at: DateTime<Utc>,
   pub allow_indexing: bool,
+  #[sqlx(default)]
+  pub slug: Option<String>,
+  #[sqlx(default)]
+  pub password_hash: Option<String>,
+  #[sqlx(default)]
+  pub expires_at: Option<DateTime<Utc>>,
 }
 
 pub async fn fetch_active_folder_share(
@@ -742,7 +800,8 @@ pub async fn fetch_active_folder_share(
   view_id: Uuid,
 ) -> ApiResult<Option<FolderShareRecord>> {
   sqlx::query_as::<_, FolderShareRecord>(
-    "SELECT id, token, workspace_id, view_id, created_by, created_at, allow_indexing \
+    "SELECT id, token, workspace_id, view_id, created_by, created_at, allow_indexing, \
+            slug, password_hash, expires_at \
      FROM folder_shares \
      WHERE workspace_id = $1 AND view_id = $2 AND revoked_at IS NULL",
   )
@@ -766,7 +825,8 @@ pub async fn create_or_get_folder_share(
   let inserted = sqlx::query_as::<_, FolderShareRecord>(
     "INSERT INTO folder_shares (token, workspace_id, view_id, created_by) \
      VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING \
-     RETURNING id, token, workspace_id, view_id, created_by, created_at, allow_indexing",
+     RETURNING id, token, workspace_id, view_id, created_by, created_at, allow_indexing, \
+               slug, password_hash, expires_at",
   )
   .bind(&token)
   .bind(workspace_id)
@@ -780,6 +840,44 @@ pub async fn create_or_get_folder_share(
       .await?
       .ok_or_else(|| ApiError::Internal("folder share vanished after conflict".to_string())),
   }
+}
+
+pub async fn update_folder_share_options(
+  db: &PgPool,
+  workspace_id: Uuid,
+  view_id: Uuid,
+  slug: Option<Option<String>>,
+  password_hash: Option<Option<String>>,
+  expires_at: Option<Option<DateTime<Utc>>>,
+) -> ApiResult<FolderShareRecord> {
+  let current = fetch_active_folder_share(db, workspace_id, view_id)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+  let next_slug = slug.unwrap_or(current.slug);
+  let next_pw = password_hash.unwrap_or(current.password_hash);
+  let next_exp = expires_at.unwrap_or(current.expires_at);
+  sqlx::query_as::<_, FolderShareRecord>(
+    "UPDATE folder_shares \
+     SET slug = $1, password_hash = $2, expires_at = $3 \
+     WHERE id = $4 AND revoked_at IS NULL \
+     RETURNING id, token, workspace_id, view_id, created_by, created_at, allow_indexing, \
+               slug, password_hash, expires_at",
+  )
+  .bind(&next_slug)
+  .bind(&next_pw)
+  .bind(next_exp)
+  .bind(current.id)
+  .fetch_optional(db)
+  .await
+  .map_err(|err| {
+    if let sqlx::Error::Database(ref dbe) = err
+      && dbe.code().as_deref() == Some("23505")
+    {
+      return ApiError::Conflict("custom share slug is already in use".to_string());
+    }
+    ApiError::from(err)
+  })?
+  .ok_or(ApiError::NotFound)
 }
 
 pub async fn revoke_folder_share(
@@ -800,13 +898,16 @@ pub async fn revoke_folder_share(
 
 pub async fn fetch_folder_share_by_token(
   db: &PgPool,
-  token: &str,
+  token_or_slug: &str,
 ) -> ApiResult<Option<FolderShareRecord>> {
   sqlx::query_as::<_, FolderShareRecord>(
-    "SELECT id, token, workspace_id, view_id, created_by, created_at, allow_indexing \
-     FROM folder_shares WHERE token = $1 AND revoked_at IS NULL",
+    "SELECT id, token, workspace_id, view_id, created_by, created_at, allow_indexing, \
+            slug, password_hash, expires_at \
+     FROM folder_shares \
+     WHERE (token = $1 OR lower(slug) = lower($1)) AND revoked_at IS NULL \
+     LIMIT 1",
   )
-  .bind(token)
+  .bind(token_or_slug)
   .fetch_optional(db)
   .await
   .map_err(ApiError::from)

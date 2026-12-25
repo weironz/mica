@@ -17,6 +17,8 @@
 //!   ZIP/Markdown/Notion/Folder import & export via native OS file dialogs, Cross-Workspace
 //!   Transfer dialog, and Feishu-style 1:1 Infinite Whiteboard with 3-way embedded block merge.
 
+pub mod acp_panel;
+pub mod acp_proxy;
 pub mod ai_dialog;
 #[cfg(any(target_os = "android", all(test, not(target_arch = "wasm32"))))]
 mod android;
@@ -35,6 +37,8 @@ mod block_code;
 pub mod block_marquee;
 pub mod block_views;
 pub mod board_view;
+#[cfg(test)]
+mod budget_tests;
 pub mod clipboard_platform;
 pub mod cloud_sync;
 pub mod command_palette;
@@ -84,6 +88,7 @@ mod peer_cursors;
 pub mod popout_windows;
 pub mod preview_render;
 pub mod property_panel;
+pub mod publish_copy;
 pub mod reading_position;
 pub mod responsive_shell;
 pub mod right_sidebar;
@@ -1607,6 +1612,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   provide_context(notifications_panel::NotificationsController::new(
     cloud_session.clone(),
   ));
+  provide_context(acp_panel::AcpPanelController::new());
   let import_progress_state = import_progress::ImportProgressState::new();
   provide_context(import_progress_state.clone());
   let split_handlers = split_view::build_split_handlers(split_view::SplitHandlersCtx {
@@ -2618,6 +2624,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
 
   // Sidebar callbacks (full 1:1 right-click + DnD + multi-select + Emoji + folder import/export)
   let share_target_folder: Signal<Option<Uuid>> = signal(None);
+  let share_meta: Signal<share_dialog::ShareMeta> = signal(share_dialog::ShareMeta::default());
   let open_share_for: Rc<dyn Fn(Option<Uuid>)> = {
     let cc = cloud_connector.clone();
     let e2_share = e2ee_state_for_share.clone();
@@ -2636,6 +2643,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         share_busy,
         share_enabled,
         share_token,
+        share_meta,
         share_error,
         share_target_folder,
         share_fetch_gen,
@@ -3285,6 +3293,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     busy: share_busy,
     shared: share_enabled,
     token: share_token,
+    meta: share_meta,
     error: share_error,
     target_folder: share_target_folder,
   });

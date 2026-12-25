@@ -520,6 +520,17 @@ pub(crate) struct FileArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateUploadUrlArgs {
+  pub(crate) workspace_id: Uuid,
+  /// Single-segment filename (e.g. `diagram.png` or `report.pdf`).
+  pub(crate) file_name: String,
+  /// MIME type of the file (e.g. `image/png`, `application/pdf`).
+  pub(crate) mime_type: String,
+  /// Exact byte size of the file to upload (1..=26214400).
+  pub(crate) byte_size: i64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(crate) struct TrashArgs {
   pub(crate) workspace_id: Uuid,
   /// The VIEW id to trash (its whole subtree goes to the recycle bin).

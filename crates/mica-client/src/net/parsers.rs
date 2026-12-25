@@ -92,19 +92,37 @@ pub(super) fn parse_share_state(raw_body: &str, base_url: &str) -> Result<ShareS
   let token = j_opt_str(&val, "token")
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty());
+  let slug = j_opt_str(&val, "slug")
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty());
+  let has_password = val
+    .get("has_password")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
+  let expires_at = j_opt_str(&val, "expires_at")
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty());
   let url = j_opt_str(&val, "url")
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty())
     .or_else(|| {
       shared
         .then(|| {
-          token
+          slug
             .as_deref()
+            .or(token.as_deref())
             .map(|t| format!("{}/s/{t}", base_url.trim_end_matches('/')))
         })
         .flatten()
     });
-  Ok(ShareState { shared, token, url })
+  Ok(ShareState {
+    shared,
+    token,
+    url,
+    slug,
+    has_password,
+    expires_at,
+  })
 }
 
 pub(super) fn parse_comment_item(val: &Value) -> CommentItem {
@@ -213,6 +231,12 @@ pub(super) fn parse_token_list(raw_body: &str) -> Result<Vec<ApiTokenInfo>, Stri
     .or_else(|| val.as_array())
     .ok_or_else(|| "token list response missing tokens array".to_string())?;
   Ok(arr.iter().map(parse_token_info).collect())
+}
+
+pub(super) fn parse_single_token(raw_body: &str) -> Result<ApiTokenInfo, String> {
+  let val: Value =
+    serde_json::from_str(raw_body.trim()).map_err(|e| format!("invalid token response: {e}"))?;
+  Ok(parse_token_info(&val))
 }
 
 pub(super) fn parse_created_token(raw_body: &str) -> Result<CreatedApiToken, String> {

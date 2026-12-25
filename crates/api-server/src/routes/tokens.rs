@@ -20,8 +20,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::routes::auth::{
-  PAT_PREFIX, SESSION_COOKIE, Scope, bearer_token, cookie_value, ensure_pat_mint_allowed_in_tx,
-  mint_secret, sha256_hex, user_and_iat_from_token, user_id_from_headers,
+  OAT_PREFIX, PAT_PREFIX, SESSION_COOKIE, Scope, bearer_token, cookie_value,
+  ensure_pat_mint_allowed_in_tx, mint_secret, sha256_hex, user_and_iat_from_token,
+  user_id_from_headers,
 };
 
 /// Longest expiry a token may ask for (ten years); omit it for no expiry.
@@ -60,10 +61,10 @@ pub async fn create_token(
   let token = bearer_token(&headers)
     .or_else(|| cookie_value(&headers, SESSION_COOKIE))
     .ok_or(ApiError::Unauthorized)?;
-  if token.starts_with(PAT_PREFIX) {
+  if token.starts_with(PAT_PREFIX) || token.starts_with(OAT_PREFIX) {
     // 403, not 401: the credential resolves fine — minting is simply not
-    // something a PAT may do, and re-authenticating with the same token
-    // changes nothing.
+    // something a PAT or OAuth token may do, and re-authenticating with the
+    // same token changes nothing.
     return Err(ApiError::Forbidden);
   }
   let (user_id, iat) = user_and_iat_from_token(&state, &token)?;
@@ -183,6 +184,158 @@ pub async fn list_tokens(
   Ok(Json(TokenListResponse { tokens }))
 }
 
+/// Request body for `PATCH /api/auth/tokens/{id}` (in-place metadata / scope /
+/// workspace allowlist update without rotating the token secret).
+#[derive(Debug, Deserialize)]
+pub struct UpdateTokenRequest {
+  #[serde(default)]
+  pub name: Option<String>,
+  #[serde(default)]
+  pub scopes: Option<Vec<String>>,
+  /// Set to a non-empty list to restrict this token to those workspaces.
+  #[serde(default)]
+  pub workspace_ids: Option<Vec<Uuid>>,
+  /// Set `true` to clear workspace restrictions (grant access to all workspaces
+  /// the account belongs to). Mutually exclusive with a non-empty `workspace_ids`.
+  #[serde(default)]
+  pub clear_workspace_ids: bool,
+}
+
+/// Normalize and validate an optional workspace allowlist for create/update.
+pub(crate) fn normalize_workspace_allowlist(
+  workspace_ids: Option<Vec<Uuid>>,
+) -> ApiResult<Option<Vec<Uuid>>> {
+  match workspace_ids {
+    None => Ok(None),
+    Some(ids) => {
+      let mut deduped = Vec::with_capacity(ids.len());
+      for id in ids {
+        if !deduped.contains(&id) {
+          deduped.push(id);
+        }
+      }
+      if deduped.is_empty() {
+        return Err(ApiError::BadRequest(
+          "workspace_ids must not be empty when specified (omit or pass clear_workspace_ids=true for all workspaces)".to_string(),
+        ));
+      }
+      Ok(Some(deduped))
+    }
+  }
+}
+
+/// `PATCH /api/auth/tokens/{id}` — update a PAT's name, scopes, or workspace
+/// allowlist in place without rotating its secret. Session JWT only.
+pub async fn update_token(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path(id): Path<Uuid>,
+  Json(req): Json<UpdateTokenRequest>,
+) -> ApiResult<Json<TokenInfo>> {
+  let token = bearer_token(&headers)
+    .or_else(|| cookie_value(&headers, SESSION_COOKIE))
+    .ok_or(ApiError::Unauthorized)?;
+  if token.starts_with(PAT_PREFIX) || token.starts_with(OAT_PREFIX) {
+    return Err(ApiError::Forbidden);
+  }
+  let (user_id, iat) = user_and_iat_from_token(&state, &token)?;
+
+  if req.clear_workspace_ids && req.workspace_ids.is_some() {
+    return Err(ApiError::BadRequest(
+      "cannot set both clear_workspace_ids=true and workspace_ids".to_string(),
+    ));
+  }
+
+  let new_name = match req.name {
+    Some(raw) => Some(super::names::normalize_name(&raw, "name")?),
+    None => None,
+  };
+  let new_scopes = match req.scopes {
+    Some(scopes) => {
+      if scopes.is_empty() {
+        return Err(ApiError::BadRequest(
+          "scopes must contain at least one of 'read' or 'write'".to_string(),
+        ));
+      }
+      let mut deduped = Vec::with_capacity(scopes.len());
+      for s in scopes {
+        if Scope::parse(&s).is_none() {
+          return Err(ApiError::BadRequest(format!(
+            "unknown scope '{s}' (use 'read' and/or 'write')"
+          )));
+        }
+        if !deduped.contains(&s) {
+          deduped.push(s);
+        }
+      }
+      Some(deduped)
+    }
+    None => None,
+  };
+  let update_workspaces = req.clear_workspace_ids || req.workspace_ids.is_some();
+  let new_workspace_ids = if req.clear_workspace_ids {
+    None
+  } else {
+    normalize_workspace_allowlist(req.workspace_ids)?
+  };
+
+  let mut tx = state.db.begin().await?;
+  let locked = ensure_pat_mint_allowed_in_tx(&mut tx, user_id, iat).await?;
+  if let Some(ref allowed) = new_workspace_ids {
+    let member_count: i64 = sqlx::query_scalar(
+      "SELECT count(*) FROM workspace_members WHERE user_id = $1 AND workspace_id = ANY($2)",
+    )
+    .bind(locked)
+    .bind(allowed)
+    .fetch_one(&mut *tx)
+    .await?;
+    if member_count as usize != allowed.len() {
+      return Err(ApiError::Forbidden);
+    }
+  }
+
+  let existing = sqlx::query_as::<_, TokenInfo>(
+    r#"
+      SELECT id, name, scopes, workspace_ids, created_at, last_used_at, expires_at
+      FROM api_tokens
+      WHERE id = $1 AND user_id = $2
+      FOR UPDATE
+    "#,
+  )
+  .bind(id)
+  .bind(locked)
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound)?;
+
+  let final_name = new_name.unwrap_or(existing.name);
+  let final_scopes = new_scopes.unwrap_or(existing.scopes);
+  let final_workspace_ids = if update_workspaces {
+    new_workspace_ids
+  } else {
+    existing.workspace_ids
+  };
+
+  let updated = sqlx::query_as::<_, TokenInfo>(
+    r#"
+      UPDATE api_tokens
+      SET name = $1, scopes = $2, workspace_ids = $3
+      WHERE id = $4 AND user_id = $5
+      RETURNING id, name, scopes, workspace_ids, created_at, last_used_at, expires_at
+    "#,
+  )
+  .bind(&final_name)
+  .bind(&final_scopes)
+  .bind(&final_workspace_ids)
+  .bind(id)
+  .bind(locked)
+  .fetch_one(&mut *tx)
+  .await?;
+  tx.commit().await?;
+
+  Ok(Json(updated))
+}
+
 /// `DELETE /api/auth/tokens/{id}` — revoke one of the caller's tokens.
 pub async fn revoke_token(
   State(state): State<AppState>,
@@ -199,4 +352,21 @@ pub async fn revoke_token(
     return Err(ApiError::NotFound);
   }
   Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn normalize_workspace_allowlist_dedupes_and_rejects_empty() {
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    assert_eq!(normalize_workspace_allowlist(None).unwrap(), None);
+    assert_eq!(
+      normalize_workspace_allowlist(Some(vec![a, b, a])).unwrap(),
+      Some(vec![a, b])
+    );
+    assert!(normalize_workspace_allowlist(Some(vec![])).is_err());
+  }
 }

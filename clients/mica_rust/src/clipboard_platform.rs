@@ -622,6 +622,95 @@ pub fn decode_data_uri(uri: &str) -> Option<(String, Vec<u8>)> {
   Some((mime.to_owned(), bytes))
 }
 
+/// Write BOTH rich HTML (`text/html` / Windows `HTML Format` `CF_HTML`) and a
+/// plain-text fallback onto the OS clipboard so rich editors (WeChat Official
+/// Account, Zhihu, Word, Notion, blogs) paste styled HTML while plain-text
+/// editors receive clean Markdown.
+pub fn copy_html_and_text_to_clipboard(html: &str, plain_text: &str) -> bool {
+  if html.is_empty() && plain_text.is_empty() {
+    return false;
+  }
+
+  #[cfg(target_os = "windows")]
+  {
+    use std::ffi::c_void;
+
+    const CF_UNICODETEXT: u32 = 13;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+      fn EmptyClipboard() -> i32;
+      fn RegisterClipboardFormatW(lpsz_format: *const u16) -> u32;
+      fn SetClipboardData(u_format: u32, h_mem: *mut c_void) -> *mut c_void;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+      fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> *mut c_void;
+      fn GlobalLock(h_mem: *mut c_void) -> *mut c_void;
+      fn GlobalUnlock(h_mem: *mut c_void) -> i32;
+      fn GlobalFree(h_mem: *mut c_void) -> *mut c_void;
+    }
+
+    unsafe fn alloc_global_bytes(data: &[u8]) -> *mut c_void {
+      let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE, data.len()) };
+      if handle.is_null() {
+        return std::ptr::null_mut();
+      }
+      let ptr = unsafe { GlobalLock(handle) };
+      if ptr.is_null() {
+        unsafe {
+          let _ = GlobalFree(handle);
+        }
+        return std::ptr::null_mut();
+      }
+      unsafe {
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len());
+        let _ = GlobalUnlock(handle);
+      }
+      handle
+    }
+
+    let Some(_session) = windows_clipboard_lock::WindowsClipboardSession::open() else {
+      drop(nsh_core::element::set_clipboard_text(plain_text.to_owned()));
+      return false;
+    };
+    unsafe {
+      if EmptyClipboard() == 0 {
+        return false;
+      }
+      let fmt_name: Vec<u16> = "HTML Format\0".encode_utf16().collect();
+      let cf_html_id = RegisterClipboardFormatW(fmt_name.as_ptr());
+      if cf_html_id != 0 {
+        let mut cf_bytes = nsh_core::platform::clipboard::cf_html(html).into_bytes();
+        cf_bytes.push(0);
+        let h_html = alloc_global_bytes(&cf_bytes);
+        if !h_html.is_null() && SetClipboardData(cf_html_id, h_html).is_null() {
+          let _ = GlobalFree(h_html);
+        }
+      }
+      let utf16: Vec<u16> = plain_text
+        .encode_utf16()
+        .chain(std::iter::once(0u16))
+        .collect();
+      let utf16_bytes =
+        std::slice::from_raw_parts(utf16.as_ptr() as *const u8, utf16.len() * 2);
+      let h_text = alloc_global_bytes(utf16_bytes);
+      if !h_text.is_null() && SetClipboardData(CF_UNICODETEXT, h_text).is_null() {
+        let _ = GlobalFree(h_text);
+      }
+    }
+    true
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = html;
+    drop(nsh_core::element::set_clipboard_text(plain_text.to_owned()));
+    true
+  }
+}
+
 /// Write an encoded raster image onto the system clipboard across all platforms:
 /// - **Desktop (Windows / macOS / Linux)**: ensures PNG and delegates to
 ///   `nsh_core::element::set_clipboard_image` (`nsh-platform-windows` v0.10.1+

@@ -284,6 +284,7 @@ async fn folder_share_renders_tree_db_filters_toc_and_enforces_subtree_and_e2ee_
   // 2. Folder overview cards view renders left sticky tree + card link.
   let resp_cards = documents::public_share_page(
     State(state.clone()),
+    HeaderMap::new(),
     Path(token.clone()),
     Query(SharePageQuery::default()),
   )
@@ -304,6 +305,7 @@ async fn folder_share_renders_tree_db_filters_toc_and_enforces_subtree_and_e2ee_
   // 3. Readonly database table mode (`?view=db&status=进行中&tag=架构`) filters & renders columns.
   let resp_db = documents::public_share_page(
     State(state.clone()),
+    HeaderMap::new(),
     Path(token.clone()),
     Query(SharePageQuery {
       page: None,
@@ -342,6 +344,7 @@ async fn folder_share_renders_tree_db_filters_toc_and_enforces_subtree_and_e2ee_
   set_state(vec![0xff]).await.unwrap();
   let resp = documents::public_share_page(
     State(state.clone()),
+    HeaderMap::new(),
     Path(token.clone()),
     Query(SharePageQuery::default()),
   )
@@ -354,6 +357,7 @@ async fn folder_share_renders_tree_db_filters_toc_and_enforces_subtree_and_e2ee_
   // 4. Reading a descendant page (`?page=<doc_in>`) renders sticky right-side TOC + heading anchors.
   let resp_sub = documents::public_share_page(
     State(state.clone()),
+    HeaderMap::new(),
     Path(token.clone()),
     Query(SharePageQuery {
       page: Some(doc_in),
@@ -379,6 +383,7 @@ async fn folder_share_renders_tree_db_filters_toc_and_enforces_subtree_and_e2ee_
   // 5. Out-of-subtree document MUST return 404 (never leak sibling workspace pages).
   let resp_leak = documents::public_share_page(
     State(state.clone()),
+    HeaderMap::new(),
     Path(token),
     Query(SharePageQuery {
       page: Some(doc_other),

@@ -339,10 +339,31 @@ pub(crate) fn page_more_menu_view(
           "page-menu-copy-md",
           "复制页面内容",
           dark_mode,
-          move || {
-            drop(set_clipboard_text(bridge.export_markdown()));
-            bridge.set_status_flash("已复制页面内容");
-            page_menu_open.set(false);
+          {
+            let br = bridge.clone();
+            move || {
+              drop(set_clipboard_text(br.export_markdown()));
+              br.set_status_flash("已复制页面内容");
+              page_menu_open.set(false);
+            }
+          },
+        ))
+        .child(menu_row(
+          "page-menu-copy-publish-html",
+          "复制为公众号 / 博客排版",
+          dark_mode,
+          {
+            let br = bridge.clone();
+            let title_sig = page_title_sig;
+            move || {
+              let title = title_sig.get_untracked();
+              let md = br.export_markdown();
+              match crate::publish_copy::copy_publish_html_to_clipboard(&title, &md, None, None) {
+                Ok(_) => br.set_status_flash("已复制带排版富文本（可直贴公众号 / 知乎）"),
+                Err(e) => br.set_status_flash(format!("复制排版失败：{e}")),
+              }
+              page_menu_open.set(false);
+            }
           },
         ))
         .child(menu_sep(dark_mode))

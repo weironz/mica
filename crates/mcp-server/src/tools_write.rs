@@ -974,6 +974,60 @@ impl MicaMcp {
       mime,
     )]))
   }
+
+  #[tool(
+    description = "Mint a short-lived (15 min), single-file, byte-size-bound presigned PUT \
+                       upload URL so a remote MCP caller can upload a local image/attachment \
+                       with `curl` without ever exposing the master PAT. Refused on E2EE workspaces.",
+    annotations(title = "Create presigned upload URL", read_only_hint = false)
+  )]
+  pub(crate) async fn mica_create_upload_url(
+    &self,
+    Parameters(CreateUploadUrlArgs {
+      workspace_id,
+      file_name,
+      mime_type,
+      byte_size,
+    }): Parameters<CreateUploadUrlArgs>,
+  ) -> Result<CallToolResult, McpError> {
+    writable!(self);
+    let body = json!({
+      "file_name": file_name,
+      "mime_type": mime_type,
+      "byte_size": byte_size,
+    });
+    tool_result(
+      self
+        .post(
+          &format!("/api/workspaces/{workspace_id}/files/mcp-upload-ticket"),
+          body,
+        )
+        .await,
+    )
+  }
+
+  #[tool(
+    description = "Mint a short-lived (15 min) presigned download URL for a stored attachment \
+                       without exposing the master PAT. The download URL live-checks PAT/OAuth \
+                       revocation and workspace scope on use. Refused on E2EE workspaces.",
+    annotations(title = "Create presigned download URL", read_only_hint = true)
+  )]
+  pub(crate) async fn mica_create_download_url(
+    &self,
+    Parameters(FileArgs {
+      workspace_id,
+      file_id,
+    }): Parameters<FileArgs>,
+  ) -> Result<CallToolResult, McpError> {
+    tool_result(
+      self
+        .post(
+          &format!("/api/workspaces/{workspace_id}/files/{file_id}/mcp-download-ticket"),
+          json!({}),
+        )
+        .await,
+    )
+  }
 }
 
 #[cfg(test)]

@@ -2,24 +2,37 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::{
   Json,
+  body::Bytes,
   extract::{Path, Query, State},
-  http::{HeaderMap, header},
-  response::{IntoResponse, Response},
+  http::{HeaderMap, HeaderValue, StatusCode, header},
+  response::{IntoResponse, Redirect, Response},
 };
+use base64::Engine as _;
+use chrono::{DateTime, Duration, Utc};
+use hmac::{Hmac, Mac};
 use mica_app_core::{
   AppState,
   store::{self},
 };
-use mica_infra::{ApiError, ApiResult};
+use mica_infra::{ApiError, ApiResult, Environment};
 use mica_markdown::{SAFE_HTML_CSP, export_html};
+use mica_md::compat::export_markdown;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use uuid::Uuid;
 
 use super::export::inline_blob_hrefs;
 use super::*;
-use crate::routes::auth::user_id_from_headers;
+use crate::routes::auth::{cookie_value, hash_password, user_id_from_headers, verify_password};
+use crate::routes::mcp_oauth::url_form_pairs;
+use crate::routes::password_reset::escape_html;
 
-// ── Public sharing (page & folder -> `/s/{token}`) ───────────────────────────
+type HmacSha256 = Hmac<Sha256>;
+
+const MAX_SHARE_EXPIRY_DAYS: i64 = 3650;
+const SHARE_UNLOCK_COOKIE_TTL_SECS: i64 = 7 * 24 * 3600;
+
+// ── Public sharing (page & folder -> `/s/{token}`, `/s/{slug}`, `/s/{id}.md`) ─
 
 #[derive(Debug, Serialize)]
 pub struct ShareResponse {
@@ -28,6 +41,270 @@ pub struct ShareResponse {
   /// The share token when shared; the client composes `{origin}/s/{token}`.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) token: Option<String>,
+  /// Optional custom short slug (`/s/{slug}`).
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) slug: Option<String>,
+  /// True when an access password is configured on this share.
+  #[serde(default)]
+  pub(crate) has_password: bool,
+  /// Optional expiration timestamp (RFC 3339).
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ShareOptionsRequest {
+  #[serde(default)]
+  pub slug: Option<String>,
+  #[serde(default)]
+  pub clear_slug: bool,
+  #[serde(default)]
+  pub password: Option<String>,
+  #[serde(default)]
+  pub clear_password: bool,
+  #[serde(default)]
+  pub expires_in_days: Option<i64>,
+  #[serde(default)]
+  pub clear_expiry: bool,
+}
+
+impl ShareResponse {
+  fn none() -> Self {
+    Self {
+      shared: false,
+      token: None,
+      slug: None,
+      has_password: false,
+      expires_at: None,
+    }
+  }
+
+  fn from_doc(share: store::ShareRecord) -> Self {
+    Self {
+      shared: true,
+      token: Some(share.token),
+      slug: share.slug,
+      has_password: share.password_hash.is_some(),
+      expires_at: share.expires_at,
+    }
+  }
+
+  fn from_folder(share: store::FolderShareRecord) -> Self {
+    Self {
+      shared: true,
+      token: Some(share.token),
+      slug: share.slug,
+      has_password: share.password_hash.is_some(),
+      expires_at: share.expires_at,
+    }
+  }
+}
+
+/// Validate a custom share slug (`[a-z0-9-]`, 3..=64 chars, no leading/trailing
+/// hyphen, no reserved prefix).
+pub(crate) fn normalize_share_slug(raw: &str) -> ApiResult<String> {
+  let slug = raw.trim().to_ascii_lowercase();
+  if slug.len() < 3 || slug.len() > 64 {
+    return Err(ApiError::BadRequest(
+      "share slug must be 3..=64 characters".to_string(),
+    ));
+  }
+  if slug.starts_with('-')
+    || slug.ends_with('-')
+    || slug.contains("--")
+    || !slug
+      .bytes()
+      .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+  {
+    return Err(ApiError::BadRequest(
+      "share slug may only contain lowercase letters, digits, and single hyphens".to_string(),
+    ));
+  }
+  if matches!(
+    slug.as_str(),
+    "api" | "ws" | "mcp" | "oauth" | "admin" | "static" | "assets" | "login" | "settings"
+  ) {
+    return Err(ApiError::BadRequest(format!(
+      "share slug '{slug}' is reserved"
+    )));
+  }
+  Ok(slug)
+}
+
+fn share_unlock_cookie_name(share_id: Uuid) -> String {
+  format!("mica_su_{}", share_id.simple())
+}
+
+fn share_unlock_cookie_value(secret: &str, share_id: Uuid, password_hash: &str) -> String {
+  let mut mac =
+    HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
+  mac.update(b"mica-share-unlock-v1:");
+  mac.update(share_id.as_bytes());
+  mac.update(b":");
+  mac.update(password_hash.as_bytes());
+  base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+}
+
+fn has_valid_share_unlock_cookie(
+  state: &AppState,
+  headers: &HeaderMap,
+  share_id: Uuid,
+  password_hash: &str,
+) -> bool {
+  let name = share_unlock_cookie_name(share_id);
+  let Some(val) = cookie_value(headers, &name) else {
+    return false;
+  };
+  let expected = share_unlock_cookie_value(&state.config.jwt_secret, share_id, password_hash);
+  val.len() == expected.len()
+    && val
+      .as_bytes()
+      .iter()
+      .zip(expected.as_bytes())
+      .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+      == 0
+}
+
+fn expired_share_response(want_md: bool) -> Response {
+  if want_md {
+    return (
+      StatusCode::GONE,
+      [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+      "This share link has expired.",
+    )
+      .into_response();
+  }
+  (
+    StatusCode::GONE,
+    [
+      (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+      (header::CONTENT_SECURITY_POLICY, SAFE_HTML_CSP),
+    ],
+    "<!doctype html><html lang='zh-CN'><meta charset=utf-8><title>链接已过期 · Mica</title>\
+     <body style='font-family:system-ui,sans-serif;background:#f5f4f0;display:flex;justify-content:center;padding:64px 16px'>\
+     <main style='background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:28px;max-width:420px;width:100%;text-align:center'>\
+     <h1 style='margin:0 0 8px;font-size:19px'>分享链接已过期</h1>\
+     <p style='margin:0;color:#666;font-size:13.5px'>该公开分享链接已超过有效期，请联系文档作者重新分享。</p>\
+     </main></body></html>",
+  )
+    .into_response()
+}
+
+fn password_gate_response(lookup_key: &str, bad_password: bool, want_md: bool) -> Response {
+  if want_md {
+    return (
+      StatusCode::UNAUTHORIZED,
+      [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+      "This share link is password protected. Unlock it in a browser first.",
+    )
+      .into_response();
+  }
+  let err_html = if bad_password {
+    "<div style='background:#fef0f0;border:1px solid #f3bcbc;color:#a52424;padding:8px 10px;border-radius:7px;font-size:12.5px;margin-bottom:12px'>访问密码错误，请重试。</div>"
+  } else {
+    ""
+  };
+  let html = format!(
+    "<!doctype html><html lang='zh-CN'><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+     <title>请输入访问密码 · Mica</title>\
+     <body style='font-family:system-ui,sans-serif;background:#f5f4f0;display:flex;justify-content:center;padding:64px 16px'>\
+     <main style='background:#fff;border:1px solid #e4e1da;border-radius:14px;padding:26px 24px;max-width:380px;width:100%'>\
+     <h1 style='margin:0 0 6px;font-size:18px'>受密码保护的分享页面</h1>\
+     <p style='margin:0 0 16px;color:#666;font-size:13px'>请输入作者设置的访问密码以查看内容。</p>\
+     {err_html}\
+     <form method='POST' action='/s/{}'>\
+       <input type='password' name='password' required autofocus placeholder='访问密码' \
+              style='width:100%;box-sizing:border-box;height:38px;border:1px solid #d5d2ca;border-radius:8px;padding:0 12px;font-size:14px;margin-bottom:12px' />\
+       <button type='submit' style='width:100%;height:38px;border:0;border-radius:8px;background:#5464e8;color:#fff;font-weight:600;cursor:pointer'>解锁查看</button>\
+     </form></main></body></html>",
+    escape_html(lookup_key),
+  );
+  (
+    StatusCode::UNAUTHORIZED,
+    [
+      (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+      (header::CONTENT_SECURITY_POLICY, SAFE_HTML_CSP),
+      (header::CACHE_CONTROL, "no-store"),
+    ],
+    html,
+  )
+    .into_response()
+}
+
+async fn resolve_share_option_updates(
+  db: &sqlx::PgPool,
+  exclude_share_id: Option<Uuid>,
+  req: &ShareOptionsRequest,
+) -> ApiResult<(
+  Option<Option<String>>,
+  Option<Option<String>>,
+  Option<Option<DateTime<Utc>>>,
+)> {
+  let slug_update = if req.clear_slug {
+    Some(None)
+  } else if let Some(raw) = req.slug.as_deref() {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+      Some(None)
+    } else {
+      let normalized = normalize_share_slug(trimmed)?;
+      // Enforce cross-table uniqueness between document_shares and folder_shares.
+      let conflict_doc: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM document_shares WHERE lower(slug) = lower($1) AND revoked_at IS NULL AND ($2::uuid IS NULL OR id <> $2))",
+      )
+      .bind(&normalized)
+      .bind(exclude_share_id)
+      .fetch_one(db)
+      .await?;
+      let conflict_folder: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM folder_shares WHERE lower(slug) = lower($1) AND revoked_at IS NULL AND ($2::uuid IS NULL OR id <> $2))",
+      )
+      .bind(&normalized)
+      .bind(exclude_share_id)
+      .fetch_one(db)
+      .await?;
+      if conflict_doc || conflict_folder {
+        return Err(ApiError::Conflict(
+          "custom share slug is already in use".to_string(),
+        ));
+      }
+      Some(Some(normalized))
+    }
+  } else {
+    None
+  };
+
+  let password_update = if req.clear_password {
+    Some(None)
+  } else if let Some(pw) = req.password.as_deref() {
+    let trimmed = pw.trim();
+    if trimmed.is_empty() {
+      None
+    } else if trimmed.len() < 4 || trimmed.len() > 128 {
+      return Err(ApiError::BadRequest(
+        "share password must be 4..=128 characters".to_string(),
+      ));
+    } else {
+      Some(Some(hash_password(trimmed).await?))
+    }
+  } else {
+    None
+  };
+
+  let expiry_update = if req.clear_expiry {
+    Some(None)
+  } else if let Some(days) = req.expires_in_days {
+    if !(1..=MAX_SHARE_EXPIRY_DAYS).contains(&days) {
+      return Err(ApiError::BadRequest(format!(
+        "expires_in_days must be between 1 and {MAX_SHARE_EXPIRY_DAYS}"
+      )));
+    }
+    Some(Some(Utc::now() + Duration::days(days)))
+  } else {
+    None
+  };
+
+  Ok((slug_update, password_update, expiry_update))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -56,10 +333,7 @@ pub async fn get_share(
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
   let share = store::fetch_active_share_for_doc(&state.db, workspace_id, document_id).await?;
-  Ok(Json(ShareResponse {
-    shared: share.is_some(),
-    token: share.map(|s| s.token),
-  }))
+  Ok(Json(share.map_or_else(ShareResponse::none, ShareResponse::from_doc)))
 }
 
 /// `POST …/documents/{id}/share` — publish page (idempotent).
@@ -86,10 +360,27 @@ pub async fn create_share(
     )
     .await;
   }
-  Ok(Json(ShareResponse {
-    shared: true,
-    token: Some(share.token),
-  }))
+  Ok(Json(ShareResponse::from_doc(share)))
+}
+
+/// `PATCH …/documents/{id}/share` — configure password, expiry, or custom slug.
+pub async fn update_share(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path((workspace_id, document_id)): Path<(Uuid, Uuid)>,
+  Json(req): Json<ShareOptionsRequest>,
+) -> ApiResult<Json<ShareResponse>> {
+  let user_id = user_id_from_headers(&state, &headers).await?;
+  ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
+  ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
+  let existing = store::fetch_active_share_for_doc(&state.db, workspace_id, document_id)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+  let (slug, pw, exp) = resolve_share_option_updates(&state.db, Some(existing.id), &req).await?;
+  let updated =
+    store::update_share_options(&state.db, workspace_id, document_id, slug, pw, exp).await?;
+  Ok(Json(ShareResponse::from_doc(updated)))
 }
 
 /// `DELETE …/documents/{id}/share` — unpublish page (soft-revoke).
@@ -103,10 +394,7 @@ pub async fn delete_share(
   crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
   store::revoke_share(&state.db, workspace_id, document_id).await?;
-  Ok(Json(ShareResponse {
-    shared: false,
-    token: None,
-  }))
+  Ok(Json(ShareResponse::none()))
 }
 
 async fn ensure_live_folder_in_workspace(
@@ -137,10 +425,7 @@ pub async fn get_folder_share(
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
   ensure_live_folder_in_workspace(&state.db, workspace_id, view_id).await?;
   let share = store::fetch_active_folder_share(&state.db, workspace_id, view_id).await?;
-  Ok(Json(ShareResponse {
-    shared: share.is_some(),
-    token: share.map(|s| s.token),
-  }))
+  Ok(Json(share.map_or_else(ShareResponse::none, ShareResponse::from_folder)))
 }
 
 /// `POST /api/workspaces/{ws}/views/{view_id}/share` — publish folder (idempotent).
@@ -165,10 +450,27 @@ pub async fn create_folder_share(
     "开启文件夹公开只读分享",
   )
   .await;
-  Ok(Json(ShareResponse {
-    shared: true,
-    token: Some(share.token),
-  }))
+  Ok(Json(ShareResponse::from_folder(share)))
+}
+
+/// `PATCH /api/workspaces/{ws}/views/{view_id}/share` — configure folder share options.
+pub async fn update_folder_share(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path((workspace_id, view_id)): Path<(Uuid, Uuid)>,
+  Json(req): Json<ShareOptionsRequest>,
+) -> ApiResult<Json<ShareResponse>> {
+  let user_id = user_id_from_headers(&state, &headers).await?;
+  ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+  crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
+  ensure_live_folder_in_workspace(&state.db, workspace_id, view_id).await?;
+  let existing = store::fetch_active_folder_share(&state.db, workspace_id, view_id)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+  let (slug, pw, exp) = resolve_share_option_updates(&state.db, Some(existing.id), &req).await?;
+  let updated =
+    store::update_folder_share_options(&state.db, workspace_id, view_id, slug, pw, exp).await?;
+  Ok(Json(ShareResponse::from_folder(updated)))
 }
 
 /// `DELETE /api/workspaces/{ws}/views/{view_id}/share` — unpublish folder.
@@ -182,10 +484,7 @@ pub async fn delete_folder_share(
   crate::routes::workspaces::ensure_plaintext_workspace(&state.db, workspace_id).await?;
   ensure_live_folder_in_workspace(&state.db, workspace_id, view_id).await?;
   store::revoke_folder_share(&state.db, workspace_id, view_id).await?;
-  Ok(Json(ShareResponse {
-    shared: false,
-    token: None,
-  }))
+  Ok(Json(ShareResponse::none()))
 }
 
 fn share_html_response(html: String) -> Response {
@@ -200,13 +499,82 @@ fn share_html_response(html: String) -> Response {
     .into_response()
 }
 
-/// `GET /s/{token}` — public read-only page OR folder (with directory tree,
-/// readonly database view, and sticky right-side reading outline TOC).
+/// `POST /s/{token}` — verify password for a password-protected page or folder
+/// share and set an `HttpOnly` unlock cookie.
+pub async fn unlock_share_page(
+  State(state): State<AppState>,
+  Path(token): Path<String>,
+  body: Bytes,
+) -> Response {
+  let lookup = token.strip_suffix(".md").unwrap_or(token.as_str());
+  let password = url_form_pairs(&body)
+    .into_iter()
+    .find(|(k, _)| k == "password")
+    .map(|(_, v)| v)
+    .unwrap_or_default();
+
+  let target: Option<(Uuid, Option<String>, Option<DateTime<Utc>>)> =
+    if let Ok(Some(share)) = store::fetch_share_by_token(&state.db, lookup).await {
+      Some((share.id, share.password_hash, share.expires_at))
+    } else if let Ok(Some(fshare)) = store::fetch_folder_share_by_token(&state.db, lookup).await {
+      Some((fshare.id, fshare.password_hash, fshare.expires_at))
+    } else {
+      None
+    };
+
+  let Some((share_id, pw_hash, expires_at)) = target else {
+    return (StatusCode::NOT_FOUND, "Not found").into_response();
+  };
+  if expires_at.is_some_and(|e| e <= Utc::now()) {
+    return expired_share_response(false);
+  }
+  let Some(pw_hash) = pw_hash else {
+    return Redirect::to(&format!("/s/{lookup}")).into_response();
+  };
+  if verify_password(&password, &pw_hash).await.is_err() {
+    return password_gate_response(lookup, true, false);
+  }
+  let cookie_name = share_unlock_cookie_name(share_id);
+  let cookie_val = share_unlock_cookie_value(&state.config.jwt_secret, share_id, &pw_hash);
+  let secure = if state.config.environment == Environment::Production {
+    "; Secure"
+  } else {
+    ""
+  };
+  let raw_cookie = format!(
+    "{cookie_name}={cookie_val}; Max-Age={SHARE_UNLOCK_COOKIE_TTL_SECS}; Path=/s/; HttpOnly; SameSite=Lax{secure}"
+  );
+  let mut resp = Redirect::to(&format!("/s/{lookup}")).into_response();
+  if let Ok(hv) = HeaderValue::from_str(&raw_cookie) {
+    resp.headers_mut().append(header::SET_COOKIE, hv);
+  }
+  resp
+}
+
+fn share_markdown_response(title: &str, markdown: String) -> Response {
+  let full = format!("# {title}\n\n{markdown}");
+  (
+    [
+      (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+      (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ],
+    full,
+  )
+    .into_response()
+}
+
+/// `GET /s/{token}` (and `/s/{slug}`, `/s/{token}.md`, `/s/{slug}.md`) — public
+/// read-only page OR folder (with password gate, expiration 410, and raw `.md`).
 pub async fn public_share_page(
   State(state): State<AppState>,
+  headers: HeaderMap,
   Path(token): Path<String>,
   Query(query): Query<SharePageQuery>,
 ) -> Response {
+  let (lookup, want_md) = match token.strip_suffix(".md") {
+    Some(base) => (base.to_string(), true),
+    None => (token.clone(), false),
+  };
   let not_found = || {
     (
       axum::http::StatusCode::NOT_FOUND,
@@ -217,7 +585,15 @@ pub async fn public_share_page(
   };
 
   // 1. Single document share?
-  if let Ok(Some(share)) = store::fetch_share_by_token(&state.db, &token).await {
+  if let Ok(Some(share)) = store::fetch_share_by_token(&state.db, &lookup).await {
+    if share.expires_at.is_some_and(|e| e <= Utc::now()) {
+      return expired_share_response(want_md);
+    }
+    if let Some(ref pw_hash) = share.password_hash
+      && !has_valid_share_unlock_cookie(&state, &headers, share.id, pw_hash)
+    {
+      return password_gate_response(&lookup, false, want_md);
+    }
     let Ok(Some(view)) =
       fetch_document_view(&state.db, share.workspace_id, share.document_id).await
     else {
@@ -227,6 +603,12 @@ pub async fn public_share_page(
       return not_found();
     };
     inline_blob_hrefs(&mut payload.blocks, share.workspace_id);
+    if want_md {
+      let Ok(md) = export_markdown(&payload) else {
+        return not_found();
+      };
+      return share_markdown_response(&view.name, md);
+    }
     let Ok(body) = export_html(&payload) else {
       return not_found();
     };
@@ -235,9 +617,17 @@ pub async fn public_share_page(
   }
 
   // 2. Folder share?
-  let Ok(Some(fshare)) = store::fetch_folder_share_by_token(&state.db, &token).await else {
+  let Ok(Some(fshare)) = store::fetch_folder_share_by_token(&state.db, &lookup).await else {
     return not_found();
   };
+  if fshare.expires_at.is_some_and(|e| e <= Utc::now()) {
+    return expired_share_response(want_md);
+  }
+  if let Some(ref pw_hash) = fshare.password_hash
+    && !has_valid_share_unlock_cookie(&state, &headers, fshare.id, pw_hash)
+  {
+    return password_gate_response(&lookup, false, want_md);
+  }
   let Ok(all_views) = sqlx::query_as::<_, View>(
     "SELECT id, workspace_id, parent_view_id, object_id, object_type::text AS object_type, name, icon, position, \
             is_deleted, created_by, created_at, updated_at, encrypted_meta \
@@ -280,11 +670,17 @@ pub async fn public_share_page(
       return not_found();
     };
     inline_blob_hrefs(&mut payload.blocks, fshare.workspace_id);
+    if want_md {
+      let Ok(md) = export_markdown(&payload) else {
+        return not_found();
+      };
+      return share_markdown_response(&page_view.name, md);
+    }
     let Ok(body) = export_html(&payload) else {
       return not_found();
     };
     let html = render_folder_share_page(
-      &token,
+      &lookup,
       root_folder,
       &subtree,
       Some((page_view, &body)),
@@ -293,6 +689,14 @@ pub async fn public_share_page(
       fshare.allow_indexing,
     );
     return share_html_response(html);
+  }
+
+  if want_md {
+    let mut index_md = String::new();
+    for pv in &subtree_pages {
+      index_md.push_str(&format!("- [{}](/s/{}.md?page={})\n", pv.name, lookup, pv.object_id));
+    }
+    return share_markdown_response(&root_folder.name, index_md);
   }
 
   // Folder home: status, tags and dates of every page, for the cards and the
@@ -319,7 +723,7 @@ pub async fn public_share_page(
     .collect();
 
   let html = render_folder_share_page(
-    &token,
+    &lookup,
     root_folder,
     &subtree,
     None,

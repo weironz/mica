@@ -75,6 +75,16 @@ pub fn export_html(snapshot: &DocumentSnapshotPayload) -> DocumentOperationResul
   mica_md::compat::export_html_highlighted(snapshot).map_err(DocumentOperationError::from)
 }
 
+/// Self-contained inline-CSS HTML tailored for pasting into WeChat Official
+/// Account, Zhihu, and blog editors (preserves headings, callouts, tables,
+/// highlighted code, RaTeX math, and Mermaid SVGs without `<style>` tags).
+pub fn export_publish_html(
+  snapshot: &DocumentSnapshotPayload,
+  title: Option<&str>,
+) -> DocumentOperationResult<String> {
+  mica_md::render_publish_html_with_title(snapshot, title).map_err(DocumentOperationError::from)
+}
+
 /// The document's own title, if it carries one.
 pub fn document_title(snapshot: &DocumentSnapshotPayload) -> Option<&str> {
   let root = block_index(snapshot, &snapshot.root_block_id).map(|i| &snapshot.blocks[i])?;

@@ -685,6 +685,7 @@ fn ShareToggleRegressionHarness() -> impl nsh_core::prelude::IntoElement {
     busy,
     shared,
     token,
+    meta: signal(mica_rust::share_dialog::ShareMeta::default()),
     origin,
     error,
     on_toggle_public: Rc::new(move |enable: bool| {
@@ -707,6 +708,7 @@ fn ShareToggleRegressionHarness() -> impl nsh_core::prelude::IntoElement {
         });
       });
     }),
+    on_update_options: Rc::new(|_| {}),
     on_close: Rc::new(move || open.set(false)),
   };
 

@@ -209,6 +209,7 @@ pub struct ApiTokenItem {
   pub id: String,
   pub name: String,
   pub can_write: bool,
+  pub workspace_ids: Option<Vec<String>>,
   pub workspace_scope_label: String,
   pub last_used_label: String,
   pub expires_label: String,
@@ -317,12 +318,25 @@ pub struct SettingsViewProps {
   pub on_change_password: Option<Rc<dyn Fn(String, String, SettingsResultCb)>>,
   pub on_delete_account: Option<Rc<dyn Fn(String, SettingsResultCb)>>,
 
+  /// Account security hardening: TOTP 2FA & active signed-in device sessions.
+  pub totp_status: Signal<crate::net::TotpStatus>,
+  pub totp_setup: Signal<Option<crate::net::TotpSetup>>,
+  pub active_sessions: Signal<Vec<crate::net::ActiveSession>>,
+  pub on_start_totp_setup: Option<Rc<dyn Fn(SettingsResultCb)>>,
+  pub on_verify_totp: Option<Rc<dyn Fn(String, SettingsResultCb)>>,
+  pub on_disable_totp: Option<Rc<dyn Fn(String, String, SettingsResultCb)>>,
+  pub on_revoke_session: Option<Rc<dyn Fn(String, SettingsResultCb)>>,
+  pub on_refresh_sessions: Option<Rc<dyn Fn()>>,
+
   pub tokens: Signal<Vec<ApiTokenItem>>,
   /// Available cloud workspaces `(id, name)` for optional workspace-scoped PATs.
   pub token_workspaces: Signal<Vec<(String, String)>>,
   #[allow(clippy::type_complexity)]
   pub on_create_token:
     Option<Rc<dyn Fn(String, bool, Option<u32>, Option<Vec<String>>, SettingsStringCb)>>,
+  #[allow(clippy::type_complexity)]
+  pub on_update_token:
+    Option<Rc<dyn Fn(String, String, bool, Option<Vec<String>>, SettingsResultCb)>>,
   pub on_revoke_token: Option<Rc<dyn Fn(String, SettingsResultCb)>>,
 
   pub export_preview: Signal<String>,
@@ -439,9 +453,18 @@ impl SettingsViewProps {
       on_update_profile: None,
       on_change_password: None,
       on_delete_account: None,
+      totp_status: signal(crate::net::TotpStatus::default()),
+      totp_setup: signal(None),
+      active_sessions: signal(Vec::new()),
+      on_start_totp_setup: None,
+      on_verify_totp: None,
+      on_disable_totp: None,
+      on_revoke_session: None,
+      on_refresh_sessions: None,
       tokens: signal(Vec::new()),
       token_workspaces: signal(Vec::new()),
       on_create_token: None,
+      on_update_token: None,
       on_revoke_token: None,
       export_preview: cb.export_preview,
       cache_stats: signal(LocalCacheStatsView::default()),

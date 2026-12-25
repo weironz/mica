@@ -52,7 +52,7 @@
 | `CAP-06-02` `min_rows(1)` 零底部死行 | P1 | 全端 | ✅ | `block_views.rs::render_code_block_view` |
 | `CAP-06-03` 懒挂载编辑态与 `` ``` `` 自动聚焦 | P0 | 全端 | ✅ | `app_flows::regression_typing_backtick_caret_focus_and_code_block_backspace` |
 | `CAP-06-04` / `05` 悬停工具条与顶层防遮挡语言选择 | P0 | 桌面/Web | ✅ | `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` |
-| `CAP-06-06` / `07` 换行/行号/标题/AI/删除 | P1 | 桌面/Web | ✅ | `app_flows::regression_capability_gaps_closed`（换行/行号/AI/删除 + `code-menu-title` 底部内联标题编辑并持久化 `code-block-caption`） |
+| `CAP-06-06` / `07` 换行/行号/标题/AI/删除/长代码块本地折叠 | P1 | 桌面/Web | ✅ | `app_flows::regression_capability_gaps_closed`（换行/行号/AI/删除 + `code-menu-title` 底部内联标题编辑并持久化 `code-block-caption`） + `budget_tests::per_block_typing_does_not_bump_structure_rev_budget` |
 | `CAP-06-08` 代码块内输入与 Backspace/Delete | P0 | 全端 | ✅ | `app_flows::regression_typing_backtick_caret_focus_and_code_block_backspace` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_list_tab_code_paste_and_backspace` + `text_geometry::tests::lines_usable_for_text_rejects_stale_longer_layout_after_backspace` |
 | `CAP-06-09` 光标在 `(0,0)` 或空块按 Backspace/Delete 删除代码块 | P0 | 桌面/Web | ✅ | `app_flows::regression_code_block_backspace_and_delete_after_live_focus` + `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-06-10` 语法高亮主题适配与自动语言识别 | P1 | 全端 | ✅ | `block_views::tests::resolve_code_block_language_display_detects_bash_and_hides_auto` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_capability_gaps_closed` |
@@ -62,6 +62,8 @@
 ---
 
 ## 演进记录
+
+- **2026-12-26（长代码块本地折叠与虚拟列表渲染预算，`CAP-06-06`）**：超过 6 行的代码块工具栏新增纯本地视图态「折叠 / 展开」切换（折叠后保留前 4 行并显示「展开全部 N 行 ▾」药丸，绝不修改 Markdown 围栏语法），并新增 `budget_tests::per_block_typing_does_not_bump_structure_rev_budget` 锁死块内输入零 `structure_rev` 抖动。
 
 - **2026-12-20**（#212，`CAP-06-01`）：修复代码块横向溢出时底部横向滚动条紧贴末行代码的问题；通过比较 `code-block-scroll` 视口宽度与 `code-block-editor` 内容宽度动态感知横向溢出（开启自动换行或未溢出时保持 `0px` 零额外增高），溢出时在 `code-block-scroll` 内部预留 `14px` 底部留白并相应将卡片外底距由 `12px` 收敛为 `4px`，使滚动条与代码文字之间保留清晰呼吸感，扩展 `mobile_code_block_does_not_wrap_long_lines_by_default` 断言溢出与非溢出双场景。
 - **2026-12-22（代码语言自动识别下沉后台、粘贴即固化与通用 HTML 属性识别，`CAP-06-04`/`05`/`10`）**：① 语言下拉菜单移除「自动识别」，以「纯文本」置顶兜底，工具栏胶囊永远只展示具体语言或「纯文本」（手动选中「纯文本」后锁定为 `plain` 不再自动改写）；② 粘贴无语言标记的代码块（或向空/未指定语言代码块粘贴代码）时在 `mica-editor` 即刻运行 `detect_code_language` 并将识别出的具体语言写入 `data.language`；③ `md-core` HTML 粘贴补齐编辑器无关的 `data-language` / `data-lang` / `data-code-language` 与命中已知语言表的 `lang` 属性（自动忽略 `en`/`zh-CN` 等自然语言），并补强 `| sh`、`bash -c`、`docker pull`/`kubectl get` 等明确 shell 命令行检测。

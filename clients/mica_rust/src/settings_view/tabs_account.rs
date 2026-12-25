@@ -638,6 +638,11 @@ fn cloud_signed_in_section(
           },
         )),
     )
+    .child(totp_and_sessions_cards(
+      props.clone(),
+      account_msg,
+      account_msg_err,
+    ))
     .child(
       setting_card(dm)
         .gap_2()
@@ -720,6 +725,340 @@ fn cloud_signed_in_section(
     )
 }
 
+fn totp_and_sessions_cards(
+  props: Rc<SettingsViewProps>,
+  account_msg: Signal<String>,
+  account_msg_err: Signal<bool>,
+) -> impl IntoElement {
+  let dm = props.dark_mode;
+  let totp_status = props.totp_status;
+  let totp_setup = props.totp_setup;
+  let active_sessions = props.active_sessions;
+  let on_start_totp = props.on_start_totp_setup.clone();
+  let on_verify_totp = props.on_verify_totp.clone();
+  let on_disable_totp = props.on_disable_totp.clone();
+  let on_revoke_session = props.on_revoke_session.clone();
+
+  let verify_code_draft = signal(String::new());
+  let disable_open = signal(false);
+  let disable_pw_draft = signal(String::new());
+  let disable_code_draft = signal(String::new());
+
+  view()
+    .w_full()
+    .gap_4()
+    .child(
+      setting_card(dm)
+        .test_id("settings-totp-card")
+        .gap_3()
+        .child(dynamic(move || {
+          let st = totp_status.get();
+          let setup_opt = totp_setup.get();
+          let p = palette(dm.get());
+          let start_cb = on_start_totp.clone();
+          let verify_cb = on_verify_totp.clone();
+          let disable_cb = on_disable_totp.clone();
+
+          let mut card = view().w_full().gap_2().child(
+            view()
+              .flex_row()
+              .items_center()
+              .justify_between()
+              .child(
+                view()
+                  .gap(px(2.0))
+                  .child(
+                    text("两步验证（TOTP 2FA）")
+                      .text_size(px(13.0))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(p.text_primary),
+                  )
+                  .child(
+                    text(if st.enabled {
+                      format!("已启用 · 剩余 {} 个一次性恢复码", st.recovery_codes_remaining)
+                    } else {
+                      "使用身份验证器 App（Google Authenticator / 1Password / Bitwarden）保护登录安全".to_string()
+                    })
+                    .text_size(px(11.5))
+                    .text_color(p.text_muted),
+                  ),
+              )
+              .child(if st.enabled {
+                danger_outline_btn("settings-totp-disable-toggle", "关闭 2FA", dm, move || {
+                  disable_open.set(!disable_open.get_untracked());
+                })
+                .into_element()
+              } else {
+                action_pill("settings-totp-setup-btn", "开启两步验证", dm, move || {
+                  if let Some(cb) = &start_cb {
+                    cb(Rc::new(move |res| {
+                      if let Err(e) = res {
+                        account_msg.set(e);
+                        account_msg_err.set(true);
+                      }
+                    }));
+                  }
+                })
+                .into_element()
+              }),
+          );
+
+          if let Some(setup) = setup_opt {
+            let secret_copy = setup.secret.clone();
+            let uri_copy = setup.otpauth_uri.clone();
+            let codes_joined = setup.recovery_codes.join("  ");
+            let codes_copy = setup.recovery_codes.join("\n");
+            card = card.child(
+              view()
+                .w_full()
+                .p_3()
+                .rounded(px(8.0))
+                .bg(p.surface_sunken)
+                .border_1()
+                .border_color(p.border_subtle)
+                .gap_2()
+                .child(
+                  text("1. 在身份验证器中添加下方密钥（或导入 otpauth URI）：")
+                    .text_size(px(12.0))
+                    .text_color(p.text_primary),
+                )
+                .child(
+                  view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                      text(setup.secret.clone())
+                        .flex_1()
+                        .selectable(true)
+                        .text_size(px(12.0))
+                        .font_family("Consolas")
+                        .text_color(p.text_primary),
+                    )
+                    .child(action_pill("settings-totp-copy-secret", "复制密钥", dm, move || {
+                      drop(set_clipboard_text(secret_copy.clone()));
+                    }))
+                    .child(action_pill("settings-totp-copy-uri", "复制 URI", dm, move || {
+                      drop(set_clipboard_text(uri_copy.clone()));
+                    })),
+                )
+                .child(
+                  text("2. 妥善保存一次性恢复码（仅此显示一次）：")
+                    .text_size(px(12.0))
+                    .text_color(p.text_muted),
+                )
+                .child(
+                  view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                      text(codes_joined)
+                        .flex_1()
+                        .selectable(true)
+                        .text_size(px(11.5))
+                        .font_family("Consolas")
+                        .text_color(p.text_primary),
+                    )
+                    .child(action_pill("settings-totp-copy-codes", "复制恢复码", dm, move || {
+                      drop(set_clipboard_text(codes_copy.clone()));
+                    })),
+                )
+                .child(
+                  view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                      styled_input(dm)
+                        .test_id("settings-totp-verify-input")
+                        .placeholder("输入 6 位动态验证码完成激活")
+                        .flex_1()
+                        .value(move || verify_code_draft.get())
+                        .on_change(move |v: &str| verify_code_draft.set(v.to_owned())),
+                    )
+                    .child(primary_btn(
+                      "settings-totp-verify-btn",
+                      "验证并启用",
+                      dm,
+                      move || {
+                        let code = verify_code_draft.get_untracked().trim().to_string();
+                        if code.is_empty() {
+                          return;
+                        }
+                        if let Some(cb) = &verify_cb {
+                          cb(
+                            code,
+                            Rc::new(move |res| match res {
+                              Ok(()) => {
+                                verify_code_draft.set(String::new());
+                                account_msg.set("两步验证已启用".into());
+                                account_msg_err.set(false);
+                              }
+                              Err(e) => {
+                                account_msg.set(e);
+                                account_msg_err.set(true);
+                              }
+                            }),
+                          );
+                        }
+                      },
+                    )),
+                ),
+            );
+          }
+
+          if st.enabled && disable_open.get() {
+            card = card.child(
+              view()
+                .w_full()
+                .p_3()
+                .rounded(px(8.0))
+                .bg(p.danger_wash)
+                .gap_2()
+                .child(
+                  styled_input(dm)
+                    .test_id("settings-totp-disable-pw")
+                    .placeholder("当前密码")
+                    .masked(true)
+                    .w_full()
+                    .value(move || disable_pw_draft.get())
+                    .on_change(move |v: &str| disable_pw_draft.set(v.to_owned())),
+                )
+                .child(
+                  view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                      styled_input(dm)
+                        .test_id("settings-totp-disable-code")
+                        .placeholder("6 位验证码或恢复码")
+                        .flex_1()
+                        .value(move || disable_code_draft.get())
+                        .on_change(move |v: &str| disable_code_draft.set(v.to_owned())),
+                    )
+                    .child(danger_solid_btn(
+                      "settings-totp-disable-confirm",
+                      "确认关闭",
+                      dm,
+                      move || {
+                        if let Some(cb) = &disable_cb {
+                          cb(
+                            disable_pw_draft.get_untracked(),
+                            disable_code_draft.get_untracked(),
+                            Rc::new(move |res| match res {
+                              Ok(()) => {
+                                disable_pw_draft.set(String::new());
+                                disable_code_draft.set(String::new());
+                                disable_open.set(false);
+                                account_msg.set("已关闭两步验证".into());
+                                account_msg_err.set(false);
+                              }
+                              Err(e) => {
+                                account_msg.set(e);
+                                account_msg_err.set(true);
+                              }
+                            }),
+                          );
+                        }
+                      },
+                    )),
+                ),
+            );
+          }
+
+          card
+        })),
+    )
+    .child(
+      setting_card(dm)
+        .test_id("settings-sessions-card")
+        .gap_2()
+        .child(
+          text("已登录设备")
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || palette(dm.get()).text_primary),
+        )
+        .child(dynamic(move || {
+          let sessions = active_sessions.get();
+          let p = palette(dm.get());
+          if sessions.is_empty() {
+            return view().child(
+              text("暂无可列出的活跃设备会话")
+                .text_size(px(12.0))
+                .text_color(p.text_faint),
+            );
+          }
+          let mut col = view().w_full().gap_2();
+          for sess in sessions {
+            let fid = sess.family_id.clone();
+            let revoke_cb = on_revoke_session.clone();
+            let last_seen = sess
+              .last_used_at
+              .get(..16)
+              .unwrap_or(&sess.last_used_at)
+              .replace('T', " ");
+            col = col.child(
+              view()
+                .w_full()
+                .py_1()
+                .border_b_1()
+                .border_color(p.border_subtle)
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                  view()
+                    .flex_1()
+                    .gap(px(2.0))
+                    .child(
+                      text(if sess.is_current {
+                        format!("{}（当前设备）", sess.device_label)
+                      } else {
+                        sess.device_label.clone()
+                      })
+                      .text_size(px(12.5))
+                      .font_weight(FontWeight::MEDIUM)
+                      .text_color(p.text_primary),
+                    )
+                    .child(
+                      text(format!("最近活跃：{last_seen}"))
+                        .text_size(px(11.0))
+                        .text_color(p.text_faint),
+                    ),
+                )
+                .child(danger_outline_btn(
+                  "settings-session-revoke",
+                  "下线",
+                  dm,
+                  move || {
+                    if let Some(cb) = &revoke_cb {
+                      cb(
+                        fid.clone(),
+                        Rc::new(move |res| match res {
+                          Ok(()) => {
+                            account_msg.set("已远程下线该设备".into());
+                            account_msg_err.set(false);
+                          }
+                          Err(e) => {
+                            account_msg.set(e);
+                            account_msg_err.set(true);
+                          }
+                        }),
+                      );
+                    }
+                  },
+                )),
+            );
+          }
+          col
+        })),
+    )
+}
+
 // ── Tab 3: API 令牌 ──────────────────────────────────────────────────────────
 
 fn mcp_http_endpoint_url(server_url: &str) -> String {
@@ -764,7 +1103,13 @@ pub(super) fn tokens_tab(
   let token_workspaces = props.token_workspaces;
   let server_url = props.server_url;
   let on_create = props.on_create_token.clone();
+  let on_update = props.on_update_token.clone();
   let on_revoke = props.on_revoke_token.clone();
+  let editing_token_id: Signal<Option<String>> = signal(None);
+  let edit_name_draft: Signal<String> = signal(String::new());
+  let edit_write_draft: Signal<bool> = signal(false);
+  let edit_restricted_draft: Signal<bool> = signal(false);
+  let edit_workspaces_draft: Signal<Vec<String>> = signal(Vec::new());
 
   view()
     .w_full()
@@ -1079,6 +1424,7 @@ pub(super) fn tokens_tab(
       let list = tokens.get();
       let p = palette(dm.get());
       let confirming = confirm_revoke_id.get();
+      let editing = editing_token_id.get();
       if list.is_empty() {
         return setting_card(dm)
           .items_center()
@@ -1100,7 +1446,12 @@ pub(super) fn tokens_tab(
       for tok in list {
         let tid = tok.id.clone();
         let is_conf = confirming.as_deref() == Some(tid.as_str());
+        let is_edit = editing.as_deref() == Some(tid.as_str());
         let (tid_ask, tid_do, rcb) = (tid.clone(), tid.clone(), on_revoke.clone());
+        let (tid_edit_open, tid_edit_save, ucb) = (tid.clone(), tid.clone(), on_update.clone());
+        let tok_name_init = tok.name.clone();
+        let tok_write_init = tok.can_write;
+        let tok_ws_init = tok.workspace_ids.clone();
         col = col.child(
           view()
             .w_full()
@@ -1180,15 +1531,192 @@ pub(super) fn tokens_tab(
                       .text_color(p.text_faint),
                     ),
                 )
-                .child(danger_outline_btn(
-                  "settings-token-revoke",
-                  "吊销",
-                  dm,
-                  move || {
-                    confirm_revoke_id.set(Some(tid_ask.clone()));
-                  },
-                )),
+                .child(
+                  view()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(action_pill(
+                      "settings-token-edit",
+                      "编辑",
+                      dm,
+                      move || {
+                        edit_name_draft.set(tok_name_init.clone());
+                        edit_write_draft.set(tok_write_init);
+                        if let Some(ids) = tok_ws_init.clone() {
+                          edit_restricted_draft.set(true);
+                          edit_workspaces_draft.set(ids);
+                        } else {
+                          edit_restricted_draft.set(false);
+                          edit_workspaces_draft.set(Vec::new());
+                        }
+                        confirm_revoke_id.set(None);
+                        editing_token_id.set(Some(tid_edit_open.clone()));
+                      },
+                    ))
+                    .child(danger_outline_btn(
+                      "settings-token-revoke",
+                      "吊销",
+                      dm,
+                      move || {
+                        editing_token_id.set(None);
+                        confirm_revoke_id.set(Some(tid_ask.clone()));
+                      },
+                    )),
+                ),
             )
+            .child(when(
+              move || is_edit,
+              move || {
+                let (ucb2, tid_save) = (ucb.clone(), tid_edit_save.clone());
+                view()
+                  .w_full()
+                  .p_3()
+                  .rounded(px(8.0))
+                  .bg(move || palette(dm.get()).surface_sunken)
+                  .border_1()
+                  .border_color(move || palette(dm.get()).border_subtle)
+                  .gap_2()
+                  .child(
+                    text("原地修改令牌（密钥不变，下次请求生效）")
+                      .text_size(px(11.5))
+                      .text_color(move || palette(dm.get()).text_muted),
+                  )
+                  .child(
+                    styled_input(dm)
+                      .test_id("settings-token-edit-name")
+                      .w_full()
+                      .value(move || edit_name_draft.get())
+                      .on_change(move |v: &str| edit_name_draft.set(v.to_owned())),
+                  )
+                  .child(
+                    view()
+                      .flex_row()
+                      .flex_wrap()
+                      .items_center()
+                      .gap_3()
+                      .child(
+                        segment_group(dm)
+                          .child(segment_btn(
+                            "token-edit-read",
+                            "只读",
+                            move || !edit_write_draft.get(),
+                            dm,
+                            move || edit_write_draft.set(false),
+                          ))
+                          .child(segment_btn(
+                            "token-edit-write",
+                            "读写",
+                            move || edit_write_draft.get(),
+                            dm,
+                            move || edit_write_draft.set(true),
+                          )),
+                      )
+                      .child(
+                        segment_group(dm)
+                          .child(segment_btn(
+                            "token-edit-ws-all",
+                            "全部工作区",
+                            move || !edit_restricted_draft.get(),
+                            dm,
+                            move || edit_restricted_draft.set(false),
+                          ))
+                          .child(segment_btn(
+                            "token-edit-ws-some",
+                            "限定工作区",
+                            move || edit_restricted_draft.get(),
+                            dm,
+                            move || edit_restricted_draft.set(true),
+                          )),
+                      ),
+                  )
+                  .child(when(
+                    move || edit_restricted_draft.get(),
+                    move || {
+                      dynamic(move || {
+                        let workspaces = token_workspaces.get();
+                        let chosen = edit_workspaces_draft.get();
+                        let p = palette(dm.get());
+                        let mut row = view().w_full().flex_row().flex_wrap().gap_1();
+                        for (ws_id, ws_name) in workspaces {
+                          let is_sel = chosen.iter().any(|x| x == &ws_id);
+                          let id_click = ws_id.clone();
+                          row = row.child(
+                            button()
+                              .px_2()
+                              .py_1()
+                              .rounded(px(6.0))
+                              .border_1()
+                              .border_color(if is_sel { p.accent } else { p.border_normal })
+                              .bg(if is_sel { p.accent_soft } else { p.surface_base })
+                              .on_press(move || {
+                                let mut next = edit_workspaces_draft.get_untracked();
+                                if let Some(pos) = next.iter().position(|x| x == &id_click) {
+                                  next.remove(pos);
+                                } else {
+                                  next.push(id_click.clone());
+                                }
+                                edit_workspaces_draft.set(next);
+                              })
+                              .child(
+                                text(if is_sel { format!("✓ {ws_name}") } else { ws_name })
+                                  .text_size(px(11.5))
+                                  .text_color(if is_sel { p.accent } else { p.text_primary }),
+                              ),
+                          );
+                        }
+                        row
+                      })
+                    },
+                  ))
+                  .child(
+                    view()
+                      .flex_row()
+                      .gap_2()
+                      .child(primary_btn(
+                        "settings-token-edit-save",
+                        "保存修改",
+                        dm,
+                        move || {
+                          let next_name = edit_name_draft.get_untracked().trim().to_string();
+                          if next_name.is_empty() {
+                            token_err.set("名称不能为空".into());
+                            return;
+                          }
+                          let ws_ids = if edit_restricted_draft.get_untracked() {
+                            let chosen = edit_workspaces_draft.get_untracked();
+                            if chosen.is_empty() {
+                              token_err.set("请至少选择一个允许访问的工作区".into());
+                              return;
+                            }
+                            Some(chosen)
+                          } else {
+                            None
+                          };
+                          token_err.set(String::new());
+                          if let Some(cb) = &ucb2 {
+                            cb(
+                              tid_save.clone(),
+                              next_name,
+                              edit_write_draft.get_untracked(),
+                              ws_ids,
+                              Rc::new(move |res| match res {
+                                Ok(()) => editing_token_id.set(None),
+                                Err(e) => token_err.set(e),
+                              }),
+                            );
+                          }
+                        },
+                      ))
+                      .child(action_pill(
+                        "settings-token-edit-cancel",
+                        "取消",
+                        dm,
+                        move || editing_token_id.set(None),
+                      )),
+                  )
+              },
+            ))
             .child(when(
               move || is_conf,
               move || {

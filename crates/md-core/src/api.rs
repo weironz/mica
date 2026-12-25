@@ -204,6 +204,9 @@ pub enum HtmlProfile {
   /// through verbatim for round-trip fidelity and relies on the host's CSP —
   /// Mica's share page has one, an SDK user's page may not.
   Strict,
+  /// Self-contained inline-CSS HTML for pasting into WeChat Official Account,
+  /// Zhihu, and blog editors that strip `<style>` and `class` attributes.
+  Publish,
 }
 
 /// Options for HTML rendering.
@@ -226,6 +229,7 @@ pub fn render_html(doc: &Document, options: &HtmlOptions) -> Result<String, MdEr
       let _strict = crate::html::html::StrictScope::enter();
       crate::compat::export_html(&doc)
     }
+    HtmlProfile::Publish => crate::html::publish::render(&doc),
   }
 }
 

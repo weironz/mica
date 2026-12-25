@@ -597,9 +597,12 @@ impl ServerHandler for MicaMcp {
          `dry_run: true` on `mica_update_document`, `mica_apply_edits`, or `mica_set_properties` \
          to validate anchors/matches and preview block counts without writing.\n\
          \n\
-         IMAGES: `mica_add_image` accepts EITHER a public `url` OR a local `file_path` on disk \
-         and returns paste-ready Markdown with content-addressed dedup. `mica_read_image` fetches \
-         the actual pixels so you can inspect stored images.\n\
+         IMAGES & FILES: `mica_add_image` accepts EITHER a public `url` OR (in local stdio mode) \
+         a local `file_path` on disk and returns paste-ready Markdown with content-addressed dedup. \
+         In remote HTTP MCP mode (where `file_path` is disabled), call `mica_create_upload_url` \
+         for a 15-min single-file PUT ticket (no master PAT needed) or `mica_create_download_url` \
+         for a 15-min download ticket. `mica_read_image` fetches the actual pixels so you can \
+         inspect stored images.\n\
          \n\
          REORGANISE & TRASH in bulk: prefer `mica_trash_views`, `mica_restore_views`, \
          `mica_move_views`, `mica_purge_views` over per-page loops. Trashing is reversible; \
@@ -1188,7 +1191,7 @@ mod handshake_tests {
     let tools = router.list_all();
     assert_eq!(
       tools.len(),
-      44,
+      46,
       "every tool must be listed — if you added one, bump this AND add it to the \
        get_info instructions, or it ships discoverable-but-unused"
     );

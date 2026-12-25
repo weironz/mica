@@ -10,7 +10,7 @@ use axum::{
     header::{AUTHORIZATION, SET_COOKIE},
   },
   middleware::Next,
-  response::Response,
+  response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Duration, Utc};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -45,6 +45,10 @@ const REGISTRATION_LOCK_KEY: i64 = 0x6d69_6361_7265_6731;
 pub struct LoginRequest {
   email: String,
   password: String,
+  /// Optional 6-digit TOTP or recovery code when signing in to a 2FA-enabled
+  /// account directly in one step.
+  #[serde(default)]
+  totp_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -209,8 +213,9 @@ pub async fn register(
 
 pub async fn login(
   State(state): State<AppState>,
+  headers: HeaderMap,
   Json(payload): Json<LoginRequest>,
-) -> ApiResult<(HeaderMap, Json<AuthResponse>)> {
+) -> ApiResult<Response> {
   let email = normalize_email(&payload.email)?;
 
   let user = sqlx::query_as::<_, UserRow>(
@@ -237,24 +242,79 @@ pub async fn login(
   // wrong password would tell a stranger the address is registered. Reaching this
   // line means the caller already knows the credentials.
   email_verify::ensure_verified(user.email_verified_at)?;
+
+  // TOTP 2FA gate (runs after password + email verification so 2FA enrollment
+  // is never leaked to an unauthenticated password guesser).
+  if super::totp::is_totp_enabled(&state.db, user.id).await? {
+    match payload
+      .totp_code
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      Some(code) => {
+        if !super::totp::verify_user_totp_or_recovery(&state, user.id, code).await? {
+          return Err(ApiError::Unauthorized);
+        }
+      }
+      None => {
+        let mfa_token = super::totp::mint_mfa_token(&state, user.id, &user.password_hash)?;
+        return Ok(
+          (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({
+              "error": "two-factor authentication required",
+              "code": "totp_required",
+              "mfa_token": mfa_token,
+            })),
+          )
+            .into_response(),
+        );
+      }
+    }
+  }
+
+  let (device_label, user_agent) = super::sessions::extract_device_info(&headers);
   let mut tx = state.db.begin().await?;
   // The refresh family is minted under the user-row lock (#123): a password
   // reset/change that ran while this login was in flight bumped the hash and
   // revoked every session, so a login that verified an OLD password longer ago
   // cannot mint a rotatable family the rotation never saw.
   let locked = lock_user_row(&mut tx, user.id).await?;
-  // Bind the ALREADY-VERIFIED password to the row state under the lock: if the
-  // stored hash changed between the verify above and this lock, a rotation
-  // committed in between and the old password must not mint a refresh family.
-  // No second Argon2 run — we compare the captured hash instead, so a normal
-  // login still hashes exactly once and the row lock is never held across a
-  // slow verify. Returns here drop `tx`, rolling it back.
   if locked.password_hash != user.password_hash {
     return Err(ApiError::Unauthorized);
   }
-  let response = auth_response_locked(&state, &mut tx, locked, Uuid::new_v4()).await?;
+  let response = auth_response_locked(
+    &state,
+    &mut tx,
+    locked,
+    Uuid::new_v4(),
+    Some(&device_label),
+    Some(&user_agent),
+  )
+  .await?;
   tx.commit().await?;
-  Ok((auth_cookie_headers(&state, &response), Json(response)))
+  Ok((auth_cookie_headers(&state, &response), Json(response)).into_response())
+}
+
+/// Complete a 2FA login challenge after `totp::login_totp` verified the code.
+pub(crate) async fn complete_mfa_login(
+  state: &AppState,
+  user_id: Uuid,
+  expected_pw_hash_prefix: &str,
+  device_label: Option<&str>,
+  user_agent: Option<&str>,
+) -> ApiResult<(HeaderMap, Json<AuthResponse>)> {
+  let mut tx = state.db.begin().await?;
+  let locked = lock_user_row(&mut tx, user_id).await?;
+  email_verify::ensure_verified(locked.email_verified_at)?;
+  if &sha256_hex(&locked.password_hash)[..16] != expected_pw_hash_prefix {
+    return Err(ApiError::Unauthorized);
+  }
+  let response =
+    auth_response_locked(state, &mut tx, locked, Uuid::new_v4(), device_label, user_agent).await?;
+  tx.commit().await?;
+  Ok((auth_cookie_headers(state, &response), Json(response)))
 }
 
 /// Issuance for a fresh sign-in, run inside the caller's user-row-lock
@@ -265,6 +325,8 @@ async fn auth_response_locked(
   tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
   user: UserRow,
   family_id: Uuid,
+  device_label: Option<&str>,
+  user_agent: Option<&str>,
 ) -> ApiResult<AuthResponse> {
   let now = Utc::now();
   let expires_at = now + Duration::seconds(state.config.access_token_ttl_seconds);
@@ -284,6 +346,8 @@ async fn auth_response_locked(
     state.config.refresh_token_ttl_seconds,
     user.id,
     family_id,
+    device_label,
+    user_agent,
   )
   .await?;
   Ok(AuthResponse {
@@ -609,6 +673,11 @@ pub async fn delete_user_and_owned(
     "DELETE FROM comment_threads WHERE created_by = $1",
     "DELETE FROM workspace_members WHERE user_id = $1",
     "DELETE FROM api_tokens WHERE user_id = $1",
+    "DELETE FROM mcp_oauth_tokens WHERE user_id = $1",
+    "DELETE FROM mcp_oauth_codes WHERE user_id = $1",
+    "DELETE FROM mcp_pending_uploads WHERE user_id = $1",
+    "DELETE FROM mcp_download_tokens WHERE user_id = $1",
+    "DELETE FROM user_totp WHERE user_id = $1",
     "DELETE FROM refresh_tokens WHERE user_id = $1",
     "DELETE FROM password_reset_tokens WHERE user_id = $1",
     "DELETE FROM email_verification_tokens WHERE user_id = $1",
@@ -645,6 +714,8 @@ async fn auth_response_in_family(
   state: &AppState,
   user: UserRow,
   family_id: Uuid,
+  device_label: Option<&str>,
+  user_agent: Option<&str>,
 ) -> ApiResult<AuthResponse> {
   let now = Utc::now();
   let expires_at = now + Duration::seconds(state.config.access_token_ttl_seconds);
@@ -660,11 +731,13 @@ async fn auth_response_in_family(
   )
   .map_err(|error| ApiError::Internal(error.to_string()))?;
 
-  let refresh_token = mint_refresh_token(
+  let refresh_token = mint_refresh_token_with_device(
     &state.db,
     state.config.refresh_token_ttl_seconds,
     user.id,
     family_id,
+    device_label,
+    user_agent,
   )
   .await?;
 
@@ -693,25 +766,31 @@ pub const REFRESH_PREFIX: &str = "mica_rt_";
 /// exists outside the client). Takes the pool rather than [AppState] so the
 /// rotation can be tested against a real database without an HTTP stack — the
 /// interesting logic here IS the SQL, so a test that mocks it tests nothing.
+#[cfg(test)]
 pub async fn mint_refresh_token(
   db: &sqlx::PgPool,
   ttl_seconds: i64,
   user_id: Uuid,
   family_id: Uuid,
 ) -> ApiResult<String> {
+  mint_refresh_token_with_device(db, ttl_seconds, user_id, family_id, None, None).await
+}
+
+async fn mint_refresh_token_with_device(
+  db: &sqlx::PgPool,
+  ttl_seconds: i64,
+  user_id: Uuid,
+  family_id: Uuid,
+  device_label: Option<&str>,
+  user_agent: Option<&str>,
+) -> ApiResult<String> {
   let token = mint_secret(REFRESH_PREFIX);
   let expires_at = Utc::now() + Duration::seconds(ttl_seconds);
 
-  // Never mint into a family that has been revoked. `refresh` spends the old
-  // token and then mints the new one, so a replay burning the family in between
-  // would otherwise resurrect it with a live token. INSERT…SELECT…WHERE NOT
-  // EXISTS is one statement, so the check and the insert cannot be split.
-  //
-  // A fresh sign-in passes trivially: its family has no rows yet.
   let inserted = sqlx::query(
     r#"
-      INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at)
-      SELECT $1, $2, $3, $4
+      INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at, device_label, user_agent, last_used_at)
+      SELECT $1, $2, $3, $4, $5, $6, now()
       WHERE NOT EXISTS (
         SELECT 1 FROM refresh_tokens
         WHERE family_id = $3 AND revoked_at IS NOT NULL
@@ -722,6 +801,8 @@ pub async fn mint_refresh_token(
   .bind(sha256_hex(&token))
   .bind(family_id)
   .bind(expires_at)
+  .bind(device_label)
+  .bind(user_agent)
   .execute(db)
   .await?;
 
@@ -740,13 +821,15 @@ async fn mint_refresh_token_in_tx(
   ttl_seconds: i64,
   user_id: Uuid,
   family_id: Uuid,
+  device_label: Option<&str>,
+  user_agent: Option<&str>,
 ) -> ApiResult<String> {
   let token = mint_secret(REFRESH_PREFIX);
   let expires_at = Utc::now() + Duration::seconds(ttl_seconds);
   let inserted = sqlx::query(
     r#"
-      INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at)
-      SELECT $1, $2, $3, $4
+      INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at, device_label, user_agent, last_used_at)
+      SELECT $1, $2, $3, $4, $5, $6, now()
       WHERE NOT EXISTS (
         SELECT 1 FROM refresh_tokens
         WHERE family_id = $3 AND revoked_at IS NOT NULL
@@ -757,6 +840,8 @@ async fn mint_refresh_token_in_tx(
   .bind(sha256_hex(&token))
   .bind(family_id)
   .bind(expires_at)
+  .bind(device_label)
+  .bind(user_agent)
   .execute(&mut **tx)
   .await?;
   if inserted.rows_affected() == 0 {
@@ -850,7 +935,15 @@ pub async fn refresh(
   .await?
   .ok_or(ApiError::Unauthorized)?;
 
-  let response = auth_response_in_family(&state, user, family_id).await?;
+  let (device_label, user_agent) = super::sessions::extract_device_info(&headers);
+  let response = auth_response_in_family(
+    &state,
+    user,
+    family_id,
+    Some(&device_label),
+    Some(&user_agent),
+  )
+  .await?;
   Ok((auth_cookie_headers(&state, &response), Json(response)))
 }
 
@@ -911,6 +1004,16 @@ pub(super) async fn revoke_user_sessions_in_tx(
     .bind(user_id)
     .execute(&mut **tx)
     .await?;
+  sqlx::query(
+    "UPDATE mcp_oauth_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+  )
+  .bind(user_id)
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query("DELETE FROM mcp_oauth_codes WHERE user_id = $1")
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
   Ok(())
 }
 
@@ -931,6 +1034,8 @@ pub async fn revoke_family(db: &sqlx::PgPool, family_id: Uuid) -> ApiResult<()> 
 }
 
 pub(crate) const PAT_PREFIX: &str = "mica_pat_";
+pub(crate) const OAT_PREFIX: &str = "mica_oat_";
+pub(crate) const ORT_PREFIX: &str = "mica_ort_";
 
 /// API token permission scopes. `write` implies `read`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -956,13 +1061,16 @@ impl Scope {
   }
 }
 
-/// A resolved caller: their user id, granted scopes, and optional workspace
-/// allowlist (only set on workspace-scoped PATs; `None` = unrestricted).
+/// A resolved caller: their user id, granted scopes, optional workspace
+/// allowlist (set on workspace-scoped PATs or OAuth grants; `None` = unrestricted),
+/// and optional issuing PAT / OAuth grant IDs for live-revocation checks.
 #[derive(Debug, Clone)]
 pub(crate) struct Auth {
   pub user_id: Uuid,
   pub scopes: Vec<Scope>,
   pub workspace_ids: Option<Vec<Uuid>>,
+  pub token_id: Option<Uuid>,
+  pub oauth_token_id: Option<Uuid>,
 }
 
 impl Auth {
@@ -986,10 +1094,20 @@ impl Auth {
 
 #[derive(FromRow)]
 struct PatRow {
+  id: Uuid,
   user_id: Uuid,
   scopes: Vec<String>,
   workspace_ids: Option<Vec<Uuid>>,
   expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(FromRow)]
+struct OAuthTokenRow {
+  id: Uuid,
+  user_id: Uuid,
+  scopes: Vec<String>,
+  workspace_ids: Option<Vec<Uuid>>,
+  access_expires_at: DateTime<Utc>,
 }
 
 pub(crate) fn sha256_hex(input: &str) -> String {
@@ -1001,17 +1119,23 @@ pub(crate) fn sha256_hex(input: &str) -> String {
   out
 }
 
-/// Resolve a bearer token — a PAT (`mica_pat_…`, looked up in the DB) or a JWT
-/// access token (full scope) — into the caller's id and scopes.
+/// Resolve a bearer token — a PAT (`mica_pat_…`), an MCP OAuth access token
+/// (`mica_oat_…`), or a JWT access token (full scope) — into the caller's id,
+/// scopes, and optional workspace allowlist.
 pub(crate) async fn resolve_token(state: &AppState, token: &str) -> ApiResult<Auth> {
   if token.starts_with(PAT_PREFIX) {
     return resolve_pat(&state.db, token).await;
+  }
+  if token.starts_with(OAT_PREFIX) {
+    return resolve_oauth_token(&state.db, token).await;
   }
   let user_id = user_id_from_token(state, token)?;
   Ok(Auth {
     user_id,
     scopes: vec![Scope::Read, Scope::Write],
     workspace_ids: None,
+    token_id: None,
+    oauth_token_id: None,
   })
 }
 
@@ -1026,7 +1150,7 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> ApiResult<Au
 pub(crate) async fn resolve_pat(db: &sqlx::PgPool, token: &str) -> ApiResult<Auth> {
   let hash = sha256_hex(token);
   let row = sqlx::query_as::<_, PatRow>(
-    "SELECT t.user_id, t.scopes, t.workspace_ids, t.expires_at \
+    "SELECT t.id, t.user_id, t.scopes, t.workspace_ids, t.expires_at \
      FROM api_tokens t \
      JOIN users u ON u.id = t.user_id AND u.deleted_at IS NULL \
      WHERE t.token_hash = $1",
@@ -1060,6 +1184,46 @@ pub(crate) async fn resolve_pat(db: &sqlx::PgPool, token: &str) -> ApiResult<Aut
     user_id: row.user_id,
     scopes,
     workspace_ids: row.workspace_ids,
+    token_id: Some(row.id),
+    oauth_token_id: None,
+  })
+}
+
+/// Resolve an MCP OAuth 2.1 access token (`mica_oat_…`) against `mcp_oauth_tokens`
+/// joined with a live `users` row.
+pub(crate) async fn resolve_oauth_token(db: &sqlx::PgPool, token: &str) -> ApiResult<Auth> {
+  let hash = sha256_hex(token);
+  let row = sqlx::query_as::<_, OAuthTokenRow>(
+    "SELECT t.id, t.user_id, t.scopes, t.workspace_ids, t.access_expires_at \
+     FROM mcp_oauth_tokens t \
+     JOIN users u ON u.id = t.user_id AND u.deleted_at IS NULL \
+     WHERE t.access_token_hash = $1 AND t.revoked_at IS NULL",
+  )
+  .bind(&hash)
+  .fetch_optional(db)
+  .await?
+  .ok_or(ApiError::Unauthorized)?;
+
+  if row.access_expires_at <= Utc::now() {
+    return Err(ApiError::Unauthorized);
+  }
+
+  let _ = sqlx::query(
+    "UPDATE mcp_oauth_tokens SET last_used_at = now() \
+     WHERE id = $1 \
+       AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+  )
+  .bind(row.id)
+  .execute(db)
+  .await;
+
+  let scopes = row.scopes.iter().filter_map(|s| Scope::parse(s)).collect();
+  Ok(Auth {
+    user_id: row.user_id,
+    scopes,
+    workspace_ids: row.workspace_ids,
+    token_id: None,
+    oauth_token_id: Some(row.id),
   })
 }
 
@@ -1575,7 +1739,7 @@ async fn dummy_password_hash() -> &'static str {
     .await
 }
 
-async fn verify_password(password: &str, password_hash: &str) -> ApiResult<()> {
+pub(crate) async fn verify_password(password: &str, password_hash: &str) -> ApiResult<()> {
   let password = password.to_string();
   let password_hash = password_hash.to_string();
   tokio::task::spawn_blocking(move || {

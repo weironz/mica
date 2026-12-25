@@ -2,6 +2,7 @@
 
 pub(crate) mod clipboard;
 pub mod paste;
+pub mod publish;
 
 // The file name is the S1 layout contract (html/html.rs), so the module name
 // intentionally matches its container.

@@ -34,6 +34,7 @@ pub use api::{
   render_html_body, serialize, serialize_body, serialize_inline,
 };
 pub use html::paste::{HtmlNode, html_to_markdown};
+pub use html::publish::render_with_title as render_publish_html_with_title;
 pub use ids::BlockIds;
 pub use model::{
   Block, Document, DocumentSnapshotPayload, InlineText, Mark, MdError, SCHEMA_VERSION,

@@ -786,9 +786,9 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
         app_owner: p.app_owner,
         tree: p.tree,
         docs_store: p.docs_store,
-        vault: p.vault,
+        vault: p.vault.clone(),
         cloud_connector: p.cloud_connector,
-        e2ee_state: p.e2ee_state,
+        e2ee_state: p.e2ee_state.clone(),
         active_origin: p.active_origin,
         active_workspace_id: p.active_workspace_id,
         overview_folder: p.overview_folder,
@@ -801,6 +801,33 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
         }),
       },
     ))
+    .child({
+      let acp_vault = p.vault;
+      let acp_e2ee = p.e2ee_state;
+      let acp_owner = p.app_owner;
+      let acp_origin = p.active_origin;
+      let acp_ws = p.active_workspace_id;
+      let acp_srv = p.server_url;
+      let acp_signed = p.is_cloud_signed_in;
+      dynamic(move || {
+        if let Some(ctl) = use_context::<crate::acp_panel::AcpPanelController>() {
+          crate::acp_panel::acp_agent_panel(crate::acp_panel::AcpPanelProps {
+            controller: ctl,
+            app_owner: acp_owner,
+            vault: acp_vault.clone(),
+            e2ee_state: acp_e2ee.clone(),
+            active_origin: acp_origin,
+            active_workspace_id: acp_ws,
+            server_url: acp_srv,
+            is_cloud_signed_in: acp_signed,
+            dark_mode,
+          })
+          .into_element()
+        } else {
+          view().into_element()
+        }
+      })
+    })
     .child({
       let on_open_notif_doc = p.on_select_doc.clone();
       dynamic(move || {

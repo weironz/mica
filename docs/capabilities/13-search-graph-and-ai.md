@@ -35,12 +35,14 @@
 | --- | --- | --- | --- | --- |
 | `CAP-13-01` / `02` 全局搜索（工作区/文件夹/页面 + 云端跨工作区检索 + 表格/标签索引 + 高亮 + 键盘） | P0 | 全端 | ✅ | `search_view::tests` + `app_flows::board_and_e2e::regression_cloud_search_*` + `mica_core::search_text::tests` + `mica_client::net::tests` + `e2e/input_keys.mjs` |
 | `CAP-13-03` 知识关系图谱（力导向布局 + 缩放/平移/跳转） | P1 | 桌面/Web | ✅ | `graph_dialog::tests` + `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` |
-| `CAP-13-04` / `05` 全局/行内/代码块 AI 与服务商配置 | P1 | 桌面/Web | ✅ | `ai_dialog::tests` + `mica-editor::ai_block_edits_apply_atomically_and_reject_stale_snapshot` + `net::tests` + `routes::ai*` + 真实 DeepSeek API 非流式/SSE 实测 + 真实 Chromium `e2e/web_e2e.mjs` `[18]`（管理员 `PATCH /api/ai/settings` 配置 OpenAI SSE 服务端 → `/ai` 唤起行内流式 AI → `/ws/ai` 流式输出落入正文 → `Ctrl+Z` 原子撤销） |
+| `CAP-13-04` / `05` 全局/行内/代码块 AI、工具操作回执、桌面 ACP 本地 Agent 侧栏与服务商配置 | P1 | 桌面/Web | ✅ | `ai_dialog::tests` + `workspace_ai_qa::build_qa_tool_receipts` + `acp_panel::tests::resolve_agent_command_supports_presets_and_custom_commands` + `acp_proxy::tests::ephemeral_proxy_enforces_token_and_workspace_scope_and_stops_on_drop` + `mica-editor::ai_block_edits_apply_atomically_and_reject_stale_snapshot` + `net::tests` + `routes::ai*` + 真实 DeepSeek API 非流式/SSE 实测 + 真实 Chromium `e2e/web_e2e.mjs` `[18]`（管理员 `PATCH /api/ai/settings` 配置 OpenAI SSE 服务端 → `/ai` 唤起行内流式 AI → `/ws/ai` 流式输出落入正文 → `Ctrl+Z` 原子撤销） |
 | `CAP-13-06` 全局命令面板 | P0 | 桌面/Web | ✅ | `command_palette::tests` + `app_flows::short_windows` + `e2e/short_window_menus.mjs` |
 
 ---
 
 ## 演进记录
+
+- **2026-12-26（桌面端原生 ACP 本地 Agent 侧栏 + 单轮临时回环 MCP 代理 + AI 工具操作回执，`CAP-13-04`）**：① 新增桌面端专属 `acp_proxy.rs`（`127.0.0.1:0` 单轮临时回环 HTTP MCP 代理 + 随机一次性令牌 + 本地 `workspace_id` 越权拦截 + `e2ee_v1` 零知识硬拒绝 + RAII `Drop` 销毁）与 `acp_panel.rs`（预设支持 Claude Code / Codex / OpenCode / Gemini CLI 与自定义 ACP 命令，通过 `Ctrl+K` 命令面板直达）；② `workspace_ai_qa.rs` 与 ACP 回复卡片统一展示可点击的结构化操作回执条（`build_qa_tool_receipts`，标注检索命中篇数、模型来源与已读取文档直达跳转）。
 
 - **2026-11-23**：沉淀全局搜索、知识关系图谱与多入口 AI 助手规格。
 - **2026-12-10**（#208）：`search_view` 接入云端 `GET /api/search?q=...&include_folders=true&prefer_workspace=...` 异步检索（120 ms 防抖、请求序号 + 账号/origin 代际防陈旧、加载态提示、断网自动回退本地 SQLite 缓存并保留未保存编辑）及跨工作区命中直达；L1/L2 统一通过 `mica_core::search_text::content_text_from_blocks` 索引表格单元格、YAML front-matter 标签与内嵌白板文本。

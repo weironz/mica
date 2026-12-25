@@ -204,6 +204,19 @@ pub(crate) fn build_palette_entries(
       run: cb.on_open_ai_qa.clone(),
     },
     PaletteAction {
+      id: "cmd-acp-agent".into(),
+      group: "命令",
+      icon: "🤖",
+      title: "本地 ACP Agent 助手（Claude / Codex / OpenCode）".into(),
+      subtitle: "直连本机 CLI Agent 并通过单轮临时 MCP 代理操作工作区".into(),
+      shortcut: "",
+      run: Rc::new(move || {
+        if let Some(ctl) = use_context::<crate::acp_panel::AcpPanelController>() {
+          ctl.open_panel();
+        }
+      }),
+    },
+    PaletteAction {
       id: "cmd-database".into(),
       group: "命令",
       icon: "🗂",

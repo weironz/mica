@@ -442,7 +442,7 @@ fn reset_email_html(link: &str) -> String {
 }
 
 /// Escape for HTML text content.
-pub(super) fn escape_html(input: &str) -> String {
+pub(crate) fn escape_html(input: &str) -> String {
   input
     .replace('&', "&amp;")
     .replace('<', "&lt;")

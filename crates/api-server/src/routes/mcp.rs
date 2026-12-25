@@ -20,7 +20,9 @@ use mica_app_core::AppState;
 use mica_infra::ApiError;
 use serde_json::Value;
 
-use crate::routes::auth::{PAT_PREFIX, Scope, bearer_token, resolve_pat};
+use crate::routes::auth::{
+  OAT_PREFIX, PAT_PREFIX, Scope, bearer_token, resolve_oauth_token, resolve_pat,
+};
 
 /// Maximum JSON-RPC request body accepted on `POST /mcp` (2 MiB).
 pub const MAX_MCP_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -89,11 +91,39 @@ async fn handle_mcp_post(
     return Err(ApiError::Forbidden);
   }
 
-  // Strictly Bearer PAT (`mica_pat_…`) — never session cookies or JWTs.
-  let Some(pat) = bearer_token(&headers).filter(|t| t.starts_with(PAT_PREFIX)) else {
-    return Err(ApiError::Unauthorized);
+  // Strictly Bearer PAT (`mica_pat_…`) or MCP OAuth access token (`mica_oat_…`)
+  // — never session cookies or JWTs. On 401, advertise RFC 9728 protected
+  // resource metadata so OAuth 2.1 MCP clients auto-discover `/oauth/authorize`.
+  let unauthorized_with_challenge = || {
+    let base = state.config.app_base_url.trim_end_matches('/');
+    let www_auth = format!(
+      "Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\""
+    );
+    let mut resp = ApiError::Unauthorized.into_response();
+    if let Ok(val) = axum::http::HeaderValue::from_str(&www_auth) {
+      resp.headers_mut().insert(header::WWW_AUTHENTICATE, val);
+    }
+    resp
   };
-  let auth = resolve_pat(&state.db, &pat).await?;
+
+  let Some(token) = bearer_token(&headers)
+    .filter(|t| t.starts_with(PAT_PREFIX) || t.starts_with(OAT_PREFIX))
+  else {
+    return Ok(unauthorized_with_challenge());
+  };
+  let auth = if token.starts_with(PAT_PREFIX) {
+    match resolve_pat(&state.db, &token).await {
+      Ok(a) => a,
+      Err(ApiError::Unauthorized) => return Ok(unauthorized_with_challenge()),
+      Err(e) => return Err(e),
+    }
+  } else {
+    match resolve_oauth_token(&state.db, &token).await {
+      Ok(a) => a,
+      Err(ApiError::Unauthorized) => return Ok(unauthorized_with_challenge()),
+      Err(e) => return Err(e),
+    }
+  };
   if !auth.grants(Scope::Read) {
     return Err(ApiError::Forbidden);
   }
@@ -124,7 +154,7 @@ async fn handle_mcp_post(
   match mica_mcp_server::handle_http_jsonrpc(
     internal_base,
     state.config.app_base_url.clone(),
-    pat,
+    token,
     read_only,
     message,
   )
@@ -190,6 +220,8 @@ mod tests {
       user_id: Uuid::new_v4(),
       scopes: vec![Scope::Read, Scope::Write],
       workspace_ids: Some(vec![ws_a]),
+      token_id: None,
+      oauth_token_id: None,
     };
 
     assert!(workspace_scoped_request_allowed(
@@ -247,6 +279,8 @@ mod tests {
       user_id: Uuid::new_v4(),
       scopes: vec![Scope::Read, Scope::Write],
       workspace_ids: None,
+      token_id: None,
+      oauth_token_id: None,
     };
     assert!(workspace_scoped_request_allowed(
       &unrestricted,

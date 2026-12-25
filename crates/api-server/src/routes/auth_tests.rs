@@ -11,6 +11,8 @@ mod tests {
       user_id: Uuid::nil(),
       scopes,
       workspace_ids: None,
+      token_id: None,
+      oauth_token_id: None,
     }
   }
 

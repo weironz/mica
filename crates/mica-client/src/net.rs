@@ -61,6 +61,23 @@ pub struct ShareState {
   pub shared: bool,
   pub token: Option<String>,
   pub url: Option<String>,
+  #[serde(default)]
+  pub slug: Option<String>,
+  #[serde(default)]
+  pub has_password: bool,
+  #[serde(default)]
+  pub expires_at: Option<String>,
+}
+
+/// Optional settings updated via `PATCH .../share`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShareUpdateOptions {
+  pub slug: Option<String>,
+  pub clear_slug: bool,
+  pub password: Option<String>,
+  pub clear_password: bool,
+  pub expires_in_days: Option<i64>,
+  pub clear_expiry: bool,
 }
 
 /// Individual comment message inside a [`CommentThread`].
@@ -119,6 +136,42 @@ pub struct ApiTokenInfo {
   pub created_at: String,
   pub expires_at: Option<String>,
   pub last_used_at: Option<String>,
+}
+
+/// TOTP 2FA enrollment status returned by `GET /api/auth/totp`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpStatus {
+  pub enabled: bool,
+  #[serde(default)]
+  pub enabled_at: Option<String>,
+  #[serde(default)]
+  pub recovery_codes_remaining: usize,
+}
+
+/// Pending TOTP 2FA setup returned once by `POST /api/auth/totp/setup`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpSetup {
+  pub secret: String,
+  pub otpauth_uri: String,
+  #[serde(default)]
+  pub recovery_codes: Vec<String>,
+}
+
+/// One active signed-in device session returned by `GET /api/auth/sessions`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveSession {
+  pub family_id: String,
+  pub device_label: String,
+  #[serde(default)]
+  pub user_agent: String,
+  #[serde(default)]
+  pub created_at: String,
+  #[serde(default)]
+  pub last_used_at: String,
+  #[serde(default)]
+  pub expires_at: String,
+  #[serde(default)]
+  pub is_current: bool,
 }
 
 /// Newly minted Personal Access Token including its one-time plaintext secret.
@@ -830,6 +883,16 @@ impl CloudConnector {
   /// Authenticate via `POST /api/auth/login`, persist token & email in memory,
   /// and advance [`ClaimTracker`] to the cloud origin.
   pub async fn login(&mut self, email: &str, password: &str) -> Result<String, String> {
+    self.login_with_totp(email, password, None).await
+  }
+
+  /// Sign in with optional 6-digit TOTP or recovery code.
+  pub async fn login_with_totp(
+    &mut self,
+    email: &str,
+    password: &str,
+    totp_code: Option<&str>,
+  ) -> Result<String, String> {
     self.require_server()?;
     let email_trimmed = email.trim();
     if email_trimmed.is_empty() || password.is_empty() {
@@ -837,7 +900,10 @@ impl CloudConnector {
     }
 
     let claim = self.claims.capture();
-    let payload = json!({ "email": email_trimmed, "password": password });
+    let mut payload = json!({ "email": email_trimmed, "password": password });
+    if let Some(code) = totp_code.map(str::trim).filter(|s| !s.is_empty()) {
+      payload["totp_code"] = json!(code);
+    }
     let body = send_http(
       "POST",
       &self.endpoints.login(),
@@ -1872,7 +1938,7 @@ impl CloudConnector {
     .map_err(|e| format!("DELETE {path} failed: {e}"))
   }
 
-  async fn authed_delete_json(
+  pub(crate) async fn authed_delete_json(
     &self,
     path: &str,
     payload: &Value,

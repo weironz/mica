@@ -24,7 +24,7 @@ use crate::{
   editor_bridge::MicaDocumentBridge,
   net::{CloudConfig, CloudConnector},
   right_sidebar::{BacklinkEntry, SnapshotEntry},
-  share_dialog::ShareDialogState,
+  share_dialog::{ShareDialogState, ShareMeta},
   sidebar::WorkspaceSwitcherCallbacks,
   storage::{DEFAULT_ORIGIN, VaultStore},
   transfer::ArchiveExportFormat,
@@ -254,6 +254,7 @@ pub(crate) struct ShareModalCtx {
   pub(crate) busy: Signal<bool>,
   pub(crate) shared: Signal<bool>,
   pub(crate) token: Signal<Option<String>>,
+  pub(crate) meta: Signal<ShareMeta>,
   pub(crate) error: Signal<Option<String>>,
   /// `Some(view_id)` when sharing a folder; `None` when sharing `active_doc`.
   pub(crate) target_folder: Signal<Option<Uuid>>,
@@ -275,6 +276,7 @@ pub(crate) fn open_share_dialog_for(
   busy: Signal<bool>,
   shared: Signal<bool>,
   token: Signal<Option<String>>,
+  meta: Signal<ShareMeta>,
   error: Signal<Option<String>>,
   target_folder: Signal<Option<Uuid>>,
   fetch_gen: Signal<u64>,
@@ -285,6 +287,7 @@ pub(crate) fn open_share_dialog_for(
   busy.set(false);
   shared.set(false);
   token.set(None);
+  meta.set(ShareMeta::default());
   open.set(true);
   if e2ee_state.is_workspace_encrypted(active_workspace_id.get_untracked()) {
     loading.set(false);
@@ -335,6 +338,11 @@ pub(crate) fn open_share_dialog_for(
           Ok((st, _)) => {
             shared.set(st.shared);
             token.set(st.token);
+            meta.set(ShareMeta {
+              slug: st.slug,
+              has_password: st.has_password,
+              expires_at: st.expires_at,
+            });
             error.set(None);
           }
           Err(e) => error.set(Some(e)),
@@ -358,15 +366,18 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
     busy,
     shared,
     token,
+    meta,
     error,
     target_folder,
   } = ctx;
+  let cc_for_opts = cloud_connector.clone();
   ShareDialogState {
     open,
     loading,
     busy,
     shared,
     token,
+    meta,
     origin: server_url,
     error,
     on_toggle_public: {
@@ -403,22 +414,14 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
                 } else {
                   c.delete_folder_share(ws, tid)
                     .await
-                    .map(|_| crate::net::ShareState {
-                      shared: false,
-                      token: None,
-                      url: None,
-                    })
+                    .map(|_| crate::net::ShareState::default())
                 }
               } else if enable {
                 c.create_share(ws, tid).await
               } else {
                 c.delete_share(ws, tid)
                   .await
-                  .map(|_| crate::net::ShareState {
-                    shared: false,
-                    token: None,
-                    url: None,
-                  })
+                  .map(|_| crate::net::ShareState::default())
               }
             })
             .await;
@@ -436,6 +439,67 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
               Ok((st, _)) => {
                 shared.set(st.shared);
                 token.set(st.token);
+                meta.set(ShareMeta {
+                  slug: st.slug,
+                  has_password: st.has_password,
+                  expires_at: st.expires_at,
+                });
+                error.set(None);
+              }
+              Err(e) => error.set(Some(e)),
+            }
+          });
+        });
+      })
+    },
+    on_update_options: {
+      let update_gen = signal(0u64);
+      Rc::new(move |opts: crate::net::ShareUpdateOptions| {
+        let orig = active_origin.get_untracked();
+        if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
+          return;
+        }
+        let folder_id = target_folder.get_untracked();
+        let target_id = match folder_id {
+          Some(fid) => Some(fid),
+          None => active_doc.get_untracked(),
+        };
+        let Some(tid) = target_id else {
+          return;
+        };
+        let ws = active_workspace_id.get_untracked();
+        let cc_a = cc_for_opts.clone();
+        let epoch = update_gen.get_untracked().wrapping_add(1);
+        update_gen.set(epoch);
+        busy.set(true);
+        error.set(None);
+        app_owner.run(move || {
+          spawn(async move {
+            let mut conn = cc_a.borrow().clone();
+            let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
+              let o = opts.clone();
+              async move {
+                if folder_id.is_some() {
+                  c.update_folder_share(ws, tid, &o).await
+                } else {
+                  c.update_share(ws, tid, &o).await
+                }
+              }
+            })
+            .await;
+            if update_gen.get_untracked() != epoch {
+              return;
+            }
+            busy.set(false);
+            match res {
+              Ok((st, _)) => {
+                shared.set(st.shared);
+                token.set(st.token);
+                meta.set(ShareMeta {
+                  slug: st.slug,
+                  has_password: st.has_password,
+                  expires_at: st.expires_at,
+                });
                 error.set(None);
               }
               Err(e) => error.set(Some(e)),

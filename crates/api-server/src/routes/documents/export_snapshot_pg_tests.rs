@@ -242,6 +242,7 @@ async fn plugin_fence_html_export_and_public_share_escape_the_source() {
     .unwrap();
   let public = super::public_share_page(
     State(state),
+    axum::http::HeaderMap::new(),
     Path(share.token),
     axum::extract::Query(Default::default()),
   )

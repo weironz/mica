@@ -92,6 +92,9 @@ fn the_manifest_is_exactly_these_44_tools() {
     "mica_list_members",
     "mica_remove_member",
     "mica_delete_file",
+    // Remote MCP presigned single-file tickets
+    "mica_create_upload_url",
+    "mica_create_download_url",
   ]
   .to_vec();
   expected.sort_unstable();
@@ -143,6 +146,7 @@ fn read_only_hints_flag_exactly_the_read_tools() {
     "mica_get_backlinks",
     "mica_get_graph",
     "mica_read_image",
+    "mica_create_download_url",
     "mica_list_trash",
     "mica_list_versions",
     "mica_export_workspace",

@@ -26,11 +26,15 @@ mod import_notifications;
 mod invitations;
 mod legal;
 pub mod mcp;
+pub mod mcp_oauth;
+mod mcp_transfer;
 mod names;
 pub mod notifications;
 mod password_reset;
+mod sessions;
 mod stats;
 mod tokens;
+mod totp;
 mod workspaces;
 pub mod ws;
 
@@ -49,9 +53,10 @@ pub fn ws_router() -> Router<AppState> {
     .route("/ws/ai", get(ai_ws::ai_socket))
 }
 
-/// Top-level built-in Streamable HTTP MCP route (`POST /mcp`).
+/// Top-level built-in Streamable HTTP MCP route (`POST /mcp`) plus OAuth 2.1
+/// metadata and authorization endpoints (`/.well-known/oauth-*`, `/oauth/*`).
 pub fn mcp_router() -> Router<AppState> {
-  mcp::router()
+  mcp::router().merge(mcp_oauth::router())
 }
 
 /// The privacy statement and terms of service. Outside `/api` and unauthenticated
@@ -63,10 +68,15 @@ pub fn legal_router() -> Router<AppState> {
 }
 
 /// The public share page, mounted OUTSIDE `/api` so it never sees the auth
-/// scope-guard — the token in the path is the only credential. Clean URL
-/// `/s/{token}`; nginx proxies `/s/` to the backend.
+/// scope-guard — the token (or custom slug) in the path is the only credential.
+/// Clean URL `/s/{token}`, `/s/{slug}`, `/s/{id}.md`, plus `POST /s/{token}`
+/// (Argon2-throttled password unlock); nginx proxies `/s/` to the backend.
 pub fn share_router() -> Router<AppState> {
-  Router::new().route("/s/{token}", get(documents::public_share_page))
+  use crate::rate_limit::argon2_throttled;
+  Router::new().route(
+    "/s/{token}",
+    get(documents::public_share_page).merge(argon2_throttled(post(documents::unlock_share_page))),
+  )
 }
 
 /// The server-rendered inbox-proof pages, mounted OUTSIDE `/api` like the share
@@ -109,6 +119,7 @@ pub fn public_api_router() -> Router<AppState> {
     // Sign-up and sign-in hash a password, so they carry the Argon2 gate too.
     .route("/auth/register", argon2_throttled(post(auth::register)))
     .route("/auth/login", argon2_throttled(post(auth::login)))
+    .route("/auth/login/totp", ip_throttled(post(totp::login_totp)))
     // You refresh precisely BECAUSE the access token is dead — demanding a live
     // one here would be a deadlock; the refresh token in the body is the
     // credential. Throttled, but no Argon2 gate: rotation is a DB token swap,
@@ -141,6 +152,18 @@ pub fn public_api_router() -> Router<AppState> {
       "/workspaces/{workspace_id}/files/{file_id}/blob/{filename}",
       get(files::blob_named),
     )
+    // Short-lived single-file Remote MCP upload/download tickets (15-min TTL,
+    // exact byte-size & live PAT/OAuth revocation checks).
+    .route(
+      "/public/mcp-uploads/{token}",
+      ip_throttled(axum::routing::put(mcp_transfer::complete_upload_ticket)).layer(
+        axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024),
+      ),
+    )
+    .route(
+      "/public/mcp-downloads/{token}",
+      ip_throttled(get(mcp_transfer::use_download_ticket)),
+    )
 }
 
 /// The signed-in routes that nonetheless VERIFY the current password with
@@ -152,6 +175,7 @@ pub fn api_argon2_router() -> Router<AppState> {
   Router::new()
     .route("/auth/password", post(auth::change_password))
     .route("/auth/me", delete(auth::delete_account))
+    .route("/auth/totp", delete(totp::disable))
 }
 
 /// `/api` with its guard stack on: the protected [`api_router`] under
@@ -204,7 +228,15 @@ pub fn api_router() -> Router<AppState> {
       "/auth/tokens",
       get(tokens::list_tokens).post(tokens::create_token),
     )
-    .route("/auth/tokens/{id}", delete(tokens::revoke_token))
+    .route(
+      "/auth/tokens/{id}",
+      patch(tokens::update_token).delete(tokens::revoke_token),
+    )
+    .route("/auth/totp", get(totp::status))
+    .route("/auth/totp/setup", post(totp::setup))
+    .route("/auth/totp/verify", post(totp::verify_enable))
+    .route("/auth/sessions", get(sessions::list_sessions))
+    .route("/auth/sessions/{family_id}", delete(sessions::revoke_session))
     .route("/stats/overview", get(stats::overview))
     .route("/stats/activity", get(stats::activity))
     .route("/export/markdown", get(documents::export_all_markdown))
@@ -556,12 +588,14 @@ pub fn api_router() -> Router<AppState> {
       "/workspaces/{workspace_id}/documents/{document_id}/share",
       get(documents::get_share)
         .post(documents::create_share)
+        .patch(documents::update_share)
         .delete(documents::delete_share),
     )
     .route(
       "/workspaces/{workspace_id}/views/{view_id}/share",
       get(documents::get_folder_share)
         .post(documents::create_folder_share)
+        .patch(documents::update_folder_share)
         .delete(documents::delete_folder_share),
     )
     .route(
@@ -611,6 +645,14 @@ pub fn api_router() -> Router<AppState> {
     .route(
       "/workspaces/{workspace_id}/files/import-url",
       post(files::import_url),
+    )
+    .route(
+      "/workspaces/{workspace_id}/files/mcp-upload-ticket",
+      post(mcp_transfer::create_upload_ticket),
+    )
+    .route(
+      "/workspaces/{workspace_id}/files/{file_id}/mcp-download-ticket",
+      post(mcp_transfer::create_download_ticket),
     )
     // The blob capability link GETs live in `public_api_router` above.
     .route(
