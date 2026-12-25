@@ -474,6 +474,29 @@ fn detect(c: &str) -> &'static str {
   if has(r"\bvoid\s+main\b") || c.contains("Widget build(") {
     return "dart";
   }
+  // System & application logs (syslog / journalctl / dmesg / ISO8601 structured logs).
+  // Checked before the leading-`[` JSON heuristic so `dmesg` (`[Fri Dec 25 ...]` or
+  // `[ 12.345678]`) is never misclassified as JSON.
+  let is_log = re(
+    r"^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\S+\s+[\w.-]+(?:\[\d+\])?:",
+    true,
+  )
+  .count(&chars)
+    >= 2
+    || has_line(
+      r"^\[(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\s+\d{4})?\]\s+\S",
+    )
+    || re(r"^\[\s*\d+\.\d{3,6}\]\s+\S", true).count(&chars) >= 2
+    || re(
+      r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s+(?:\[?(?:INFO|WARN|WARNING|ERROR|ERR|FATAL|DEBUG|TRACE|CRIT|CRITICAL)\]?|\S+\s+\[?(?:INFO|WARN|WARNING|ERROR|ERR|FATAL|DEBUG|TRACE)\]?)",
+      true,
+    )
+    .count(&chars)
+      >= 2;
+  if is_log {
+    return "log";
+  }
+
   let lead = c.trim_start_matches(is_dart_ws);
   if lead.starts_with('{') || lead.starts_with('[') {
     return "json";
@@ -606,5 +629,34 @@ mod tests {
       "plaintext"
     );
     assert_eq!(detect_code_language("containerlab version"), "plaintext");
+  }
+
+  #[test]
+  fn detects_and_highlights_syslog_dmesg_and_iso_logs() {
+    let syslog = "\
+=== boot -11 (2026-09-23 18:10:28) ===
+Sep 23 18:10:29 b300-25 kernel: nvme nvme5: pci function 0001:8f:00.0
+# 全部 10 块盘（nvme0..nvme9）均为 129/0/0 default/read/poll queues
+Oct 08 06:33:16 b300-25 kernel: nvme nvme2: controller is down; will reset: CSTS=0x3, PCI_STATUS=0x10
+Oct 08 06:33:16 b300-25 udisksd[220785]: Error performing housekeeping for drive /org/freedesktop/UDisks2/drives/SAMSUNG";
+    assert_eq!(detect_code_language(syslog), "log");
+
+    let tokens = highlight_code(syslog, "log");
+    assert!(tokens.iter().any(|t| t.role == Role::Comment));
+    assert!(tokens.iter().any(|t| t.role == Role::Keyword));
+    assert!(tokens.iter().any(|t| t.role == Role::Function));
+    assert!(tokens.iter().any(|t| t.role == Role::Key));
+    assert!(tokens.iter().any(|t| t.role == Role::String));
+    assert!(tokens.iter().any(|t| t.role == Role::Number));
+
+    let dmesg_t = "\
+[Fri Dec 25 16:59:52 2026] pci 0001:8f:00.0: [144d:a80a] type 00 class 0x010802 PCIe Endpoint
+[Fri Dec 25 16:59:52 2026] pci 0001:8f:00.0: enabling Extended Tags";
+    assert_eq!(detect_code_language(dmesg_t), "log");
+
+    let iso_log = "\
+2026-12-26T01:10:00Z INFO api-server started
+2026-12-26T01:10:05Z ERROR db pool timeout";
+    assert_eq!(detect_code_language(iso_log), "log");
   }
 }

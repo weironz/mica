@@ -541,6 +541,12 @@ impl ServerHandler for MicaMcp {
          and returns paste-ready Markdown with content-addressed dedup. `mica_read_image` fetches \
          the actual pixels so you can inspect stored images.\n\
          \n\
+         CODE FENCES: choose accurate syntax-highlight fence languages instead of defaulting \
+         everything to ```text — use ```log for syslog/dmesg/journalctl/application logs, \
+         ```bash for commands and shell sessions, ```ini / ```yaml / ```toml / ```env / ```nginx \
+         for configs, ```http for HTTP requests/responses, and ```text only for plain tables or \
+         ASCII diagrams.\n\
+         \n\
          REORGANISE & TRASH in bulk: prefer `mica_trash_views`, `mica_restore_views`, \
          `mica_move_views`, `mica_purge_views` over per-page loops. Trashing is reversible; \
          purging (`mica_purge_*` / `mica_empty_trash`), `mica_delete_workspace` (requires \

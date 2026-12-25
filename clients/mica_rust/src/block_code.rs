@@ -8,12 +8,12 @@ use mica_editor::{
   DocPosition, DocSelection, EditorCommand,
   utf16::{utf16_len, utf16_slice},
 };
-use nsh_base::{button, input};
+use nsh_base::{ScrollbarMode, button, input, scrollbar};
 use nsh_core::{
   SubmitBehavior,
   color::Rgba,
   element::{Align, ElementRef, Placement, element_ref, overlay, scroll, text_measurer},
-  geometry::{Bounds, Length, Point, Points, px, relative},
+  geometry::{Axis, Bounds, Length, Point, Points, px, relative},
   prelude::*,
 };
 use serde_json::Value;
@@ -51,8 +51,18 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     aliases: &[],
   },
   CodeLanguageOption {
+    id: "batch",
+    label: "Batch",
+    aliases: &["bat", "cmd", "dos"],
+  },
+  CodeLanguageOption {
     id: "c",
     label: "C",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "cmake",
+    label: "CMake",
     aliases: &[],
   },
   CodeLanguageOption {
@@ -76,6 +86,11 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     aliases: &[],
   },
   CodeLanguageOption {
+    id: "csv",
+    label: "CSV / TSV",
+    aliases: &["tsv"],
+  },
+  CodeLanguageOption {
     id: "dart",
     label: "Dart",
     aliases: &[],
@@ -91,6 +106,16 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     aliases: &["docker"],
   },
   CodeLanguageOption {
+    id: "elixir",
+    label: "Elixir",
+    aliases: &["ex", "exs"],
+  },
+  CodeLanguageOption {
+    id: "env",
+    label: "Env (.env)",
+    aliases: &["dotenv"],
+  },
+  CodeLanguageOption {
     id: "go",
     label: "Go",
     aliases: &["golang"],
@@ -101,6 +126,16 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     aliases: &["gql"],
   },
   CodeLanguageOption {
+    id: "groovy",
+    label: "Groovy",
+    aliases: &["gradle"],
+  },
+  CodeLanguageOption {
+    id: "haskell",
+    label: "Haskell",
+    aliases: &["hs", "lhs"],
+  },
+  CodeLanguageOption {
     id: "hcl",
     label: "Terraform (HCL)",
     aliases: &["tf", "terraform", "tfvars", "opentofu"],
@@ -108,12 +143,17 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
   CodeLanguageOption {
     id: "html",
     label: "HTML",
-    aliases: &["htm"],
+    aliases: &["htm", "vue", "svelte"],
+  },
+  CodeLanguageOption {
+    id: "http",
+    label: "HTTP",
+    aliases: &["https", "rest"],
   },
   CodeLanguageOption {
     id: "ini",
     label: "INI",
-    aliases: &["conf", "cfg"],
+    aliases: &["conf", "cfg", "systemd", "service", "unit", "properties"],
   },
   CodeLanguageOption {
     id: "java",
@@ -134,6 +174,16 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     id: "kotlin",
     label: "Kotlin",
     aliases: &["kt", "kts"],
+  },
+  CodeLanguageOption {
+    id: "latex",
+    label: "LaTeX",
+    aliases: &["tex"],
+  },
+  CodeLanguageOption {
+    id: "log",
+    label: "Log (日志)",
+    aliases: &["syslog", "dmesg", "journal", "journalctl", "logs"],
   },
   CodeLanguageOption {
     id: "lua",
@@ -166,6 +216,21 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     aliases: &[],
   },
   CodeLanguageOption {
+    id: "nix",
+    label: "Nix",
+    aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "objective-c",
+    label: "Objective-C",
+    aliases: &["objc", "mm"],
+  },
+  CodeLanguageOption {
+    id: "perl",
+    label: "Perl",
+    aliases: &["pl", "pm"],
+  },
+  CodeLanguageOption {
     id: "php",
     label: "PHP",
     aliases: &[],
@@ -181,9 +246,19 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     aliases: &["prometheus"],
   },
   CodeLanguageOption {
+    id: "protobuf",
+    label: "Protobuf",
+    aliases: &["proto", "proto3"],
+  },
+  CodeLanguageOption {
     id: "python",
     label: "Python",
     aliases: &["py"],
+  },
+  CodeLanguageOption {
+    id: "r",
+    label: "R",
+    aliases: &["rlang"],
   },
   CodeLanguageOption {
     id: "ruby",
@@ -199,6 +274,11 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     id: "scala",
     label: "Scala",
     aliases: &[],
+  },
+  CodeLanguageOption {
+    id: "scss",
+    label: "SCSS / Less",
+    aliases: &["sass", "less"],
   },
   CodeLanguageOption {
     id: "shell",
@@ -234,6 +314,11 @@ const CODE_LANGUAGES: &[CodeLanguageOption] = &[
     id: "yaml",
     label: "YAML",
     aliases: &["yml"],
+  },
+  CodeLanguageOption {
+    id: "zig",
+    label: "Zig",
+    aliases: &[],
   },
 ];
 
@@ -329,6 +414,13 @@ pub(crate) fn render_code_block_view(
   let layout_rev = signal(0u64);
   let scroll_viewport_w = signal(0.0_f32);
   let code_content_w = signal(0.0_f32);
+  let row_alive = Rc::new(std::cell::Cell::new(true));
+  {
+    let alive_cleanup = row_alive.clone();
+    cleanup(move || alive_cleanup.set(false));
+  }
+  let alive_editor_layout = row_alive.clone();
+  let alive_scroll_layout = row_alive;
 
   let lang_btn_ref: ElementRef = element_ref();
   let ai_btn_ref: ElementRef = element_ref();
@@ -441,6 +533,7 @@ pub(crate) fn render_code_block_view(
     let bid_sel = block_id.clone();
     let bid_click = block_id.clone();
     let bid_move = block_id.clone();
+    let br_layout = bridge.clone();
     let br_click = bridge.clone();
     let br_press = bridge.clone();
     let br_move = bridge.clone();
@@ -540,12 +633,16 @@ pub(crate) fn render_code_block_view(
       .relative()
       .cursor(Cursor::Text)
       .on_layout(move |b: &Bounds<Points>| {
+        if !alive_editor_layout.get() {
+          return;
+        }
         if (code_content_w.get_untracked() - b.size.width.0).abs() > 0.5 {
           code_content_w.set(b.size.width.0);
         }
         // Account for top margin on `node-view-code-block` so row-level
         // cross-block mouse dragging aligns with the exact code line coordinates.
-        let top_margin = if preceded_by_code.get_untracked() {
+        let idx = at.index();
+        let top_margin = if idx > 0 && br_layout.block_at(idx - 1).is_some_and(|p| p.is_code()) {
           0.0
         } else {
           8.0
@@ -1016,8 +1113,8 @@ pub(crate) fn render_code_block_view(
   });
   const CODE_CARD_PAD_TOP: f32 = 12.0;
   const CODE_CARD_PAD_BOTTOM_NORMAL: f32 = 12.0;
-  const CODE_CARD_PAD_BOTTOM_OVERFLOW: f32 = 4.0;
-  const CODE_SCROLLBAR_RESERVE_PX: f32 = 14.0;
+  const CODE_CARD_PAD_BOTTOM_OVERFLOW: f32 = 6.0;
+  let code_h_scroll_ref = element_ref();
 
   let code_row = view()
     .w_full()
@@ -1049,12 +1146,16 @@ pub(crate) fn render_code_block_view(
     ))
     .child(
       scroll()
+        .element_ref(&code_h_scroll_ref)
         .test_id("code-block-scroll")
         .horizontal()
-        .scrollbar(true)
+        .scrollbar(false)
         .flex_1()
         .min_w(px(0.0))
         .on_layout(move |b: &Bounds<Points>| {
+          if !alive_scroll_layout.get() {
+            return;
+          }
           if (scroll_viewport_w.get_untracked() - b.size.width.0).abs() > 0.5 {
             scroll_viewport_w.set(b.size.width.0);
           }
@@ -1069,16 +1170,70 @@ pub(crate) fn render_code_block_view(
                 Length::Auto
               }
             })
-            .pb(move || {
-              px(if h_overflow.get() {
-                CODE_SCROLLBAR_RESERVE_PX
-              } else {
-                0.0
-              })
-            })
             .child(code_text_box),
         ),
     );
+
+  // Always-visible horizontal scrollbar when code overflows horizontally (even when
+  // the pointer is NOT hovering over the card) so truncated lines are immediately
+  // discoverable; unmounted when code fits or soft-wrap is enabled (zero overhead).
+  let code_h_scrollbar = when(
+    move || h_overflow.get(),
+    move || {
+      view()
+        .w_full()
+        .mt(px(6.0))
+        .h(px(10.0))
+        .on_press_down(|_: &PressEvent| {})
+        .child(
+          scrollbar()
+            .test_id("code-block-horizontal-scrollbar")
+            .scroll(code_h_scroll_ref)
+            .axis(Axis::Horizontal)
+            .mode(ScrollbarMode::Always)
+            .min_thumb_length(px(40.0))
+            .w_full()
+            .h_full()
+            .rounded(px(5.0))
+            .p(px(2.0))
+            .bg(move || {
+              if dark_mode.get() {
+                Rgba {
+                  r: 1.0,
+                  g: 1.0,
+                  b: 1.0,
+                  a: 0.08,
+                }
+              } else {
+                Rgba {
+                  r: 0.09,
+                  g: 0.11,
+                  b: 0.15,
+                  a: 0.07,
+                }
+              }
+            })
+            .thumb_style(move |s| {
+              let color = if dark_mode.get() {
+                Rgba {
+                  r: 1.0,
+                  g: 1.0,
+                  b: 1.0,
+                  a: 0.34,
+                }
+              } else {
+                Rgba {
+                  r: 0.09,
+                  g: 0.11,
+                  b: 0.15,
+                  a: 0.32,
+                }
+              };
+              s.bg(color).rounded(px(3.0))
+            }),
+        )
+    },
+  );
 
   let layouts_row = layouts;
   let bid_row = block_id;
@@ -1163,6 +1318,7 @@ pub(crate) fn render_code_block_view(
           br_card_press.request_focus();
         })
         .child(code_row)
+        .child(code_h_scrollbar)
         // Floating top-right hover/active toolbar (suppressed during drag-selection
         // so toolbar buttons never intercept DOM `elementFromPoint` hits mid-drag!)
         .child(when(
@@ -1979,5 +2135,19 @@ mod tests {
     let plain = CODE_LANGUAGES.iter().find(|o| o.id == "plain").unwrap();
     assert!(code_language_matches_query(plain, "纯文本"));
     assert!(code_language_matches_query(plain, "txt"));
+
+    // Every concrete language in `mica_md::highlight::code_languages()` must be
+    // reachable in the UI picker `CODE_LANGUAGES` (no hidden engine languages).
+    for engine_lang in mica_md::highlight::code_languages() {
+      if matches!(engine_lang.as_str(), "auto" | "plaintext") {
+        continue;
+      }
+      assert!(
+        CODE_LANGUAGES
+          .iter()
+          .any(|opt| opt.id == engine_lang || opt.aliases.contains(&engine_lang.as_str())),
+        "engine language `{engine_lang}` is missing from UI picker CODE_LANGUAGES"
+      );
+    }
   }
 }

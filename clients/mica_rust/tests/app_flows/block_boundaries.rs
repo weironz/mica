@@ -165,17 +165,28 @@ fn mobile_code_block_does_not_wrap_long_lines_by_default() {
     editor_box.size.width.0,
     scroll_box.size.width.0
   );
-  // Issue #212: when code overflows horizontally, `code-block-scroll` reserves
-  // clear bottom breathing room below the text so the horizontal scrollbar does
-  // not hug or overlap the bottom line of code.
+  // When code overflows horizontally, an always-visible horizontal scrollbar
+  // (`code-block-horizontal-scrollbar`, visible even without mouse hover) sits
+  // cleanly below `code-block-editor` with breathing room so truncated lines are
+  // immediately obvious.
+  let h_bar = nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("code-block-horizontal-scrollbar"))
+    .expect("overflowing code block must render code-block-horizontal-scrollbar")
+    .bounds;
   assert!(
-    scroll_box.size.height.0 >= editor_box.size.height.0 + 12.0,
-    "overflowing code-block-scroll ({}) must reserve breathing room below code-block-editor ({}) for the horizontal scrollbar",
-    scroll_box.size.height.0,
-    editor_box.size.height.0
+    h_bar.size.height.0 >= 8.0,
+    "overflowing code block horizontal scrollbar must be visible at rest (height={})",
+    h_bar.size.height.0
+  );
+  assert!(
+    h_bar.origin.y.0 >= editor_box.origin.y.0 + editor_box.size.height.0 + 4.0,
+    "horizontal scrollbar (y={}) must sit cleanly below code-block-editor (bottom={}) without hugging code text",
+    h_bar.origin.y.0,
+    editor_box.origin.y.0 + editor_box.size.height.0
   );
 
-  // Conversely, a short non-overflowing code block must not add extra scrollbar reserve.
+  // Conversely, a short non-overflowing code block must collapse the scrollbar to 0px.
   app.press("id:toggle-sidebar-btn").unwrap();
   app.wait_for("id:mobile-left-drawer").unwrap();
   app.press("id:new-page-btn").unwrap();
@@ -187,21 +198,11 @@ fn mobile_code_block_does_not_wrap_long_lines_by_default() {
   app.wait_for("short").unwrap();
   app.settle();
   let short_nodes = app.screen().layout_nodes();
-  let short_scroll = short_nodes
-    .iter()
-    .find(|n| n.test_id.as_deref() == Some("code-block-scroll"))
-    .expect("short code scroll container")
-    .bounds;
-  let short_editor = short_nodes
-    .iter()
-    .find(|n| n.test_id.as_deref() == Some("code-block-editor"))
-    .expect("short code editor")
-    .bounds;
   assert!(
-    (short_scroll.size.height.0 - short_editor.size.height.0).abs() <= 2.0,
-    "non-overflowing code block must keep compact height without extra scrollbar reserve (scroll_h={}, editor_h={})",
-    short_scroll.size.height.0,
-    short_editor.size.height.0
+    !short_nodes
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some("code-block-horizontal-scrollbar")),
+    "non-overflowing code block must not mount the horizontal scrollbar"
   );
 }
 
