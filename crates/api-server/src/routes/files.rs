@@ -842,6 +842,13 @@ pub async fn get_file(
   Ok(Json(FileResponse { file, download_url }))
 }
 
+fn encrypted_blob_upstream_url(storage: &mica_infra::S3Config, object_key: &str) -> String {
+  // Always fetch from the server's own S3 endpoint (e.g. `S3_INTERNAL_ENDPOINT`
+  // inside Docker/compose) rather than `download_url`, which targets the
+  // browser-facing endpoint or CDN and may be unreachable from the API container.
+  storage.presign_get_server(object_key)
+}
+
 /// `GET /api/workspaces/{workspace_id}/files/{file_id}/encrypted-blob`
 ///
 /// Authenticated ciphertext-only download for `MCEF` encrypted attachments in
@@ -868,7 +875,7 @@ pub async fn encrypted_blob(
   }
 
   let upstream = crate::http_client::outbound_client()
-    .get(storage.download_url(&file.object_key))
+    .get(encrypted_blob_upstream_url(&storage, &file.object_key))
     .send()
     .await
     .map_err(|e| ApiError::Internal(format!("encrypted blob fetch failed: {}", e.without_url())))?;
@@ -1784,6 +1791,32 @@ mod tests {
     assert_eq!(forged.status(), StatusCode::FORBIDDEN);
     assert!(honest.status().is_success(), "PUT: {}", honest.status());
     assert_eq!(served_type.as_deref(), Some("application/octet-stream"));
+  }
+
+  #[test]
+  fn encrypted_blob_upstream_url_uses_internal_server_endpoint() {
+    let storage = mica_infra::S3Config {
+      endpoint: "http://127.0.0.1:9000".into(),
+      internal_endpoint: Some("http://rustfs:9000".into()),
+      region: "us-east-1".into(),
+      bucket: "mica".into(),
+      access_key: "ak".into(),
+      secret_key: "sk".into(),
+      presign_ttl_seconds: 300,
+      max_upload_bytes: 25 * 1024 * 1024,
+      public_base_url: Some("https://cdn.example.com/mica".into()),
+      force_path_style: true,
+    };
+    let key = "workspaces/65e11a88-3946-4640-80f4-d413b9bcff1b/deadbeef.mcef";
+    let url = encrypted_blob_upstream_url(&storage, key);
+    assert!(
+      url.starts_with("http://rustfs:9000/mica/workspaces/"),
+      "encrypted_blob must fetch via S3_INTERNAL_ENDPOINT, got: {url}"
+    );
+    assert!(
+      !url.contains("127.0.0.1") && !url.contains("cdn.example.com"),
+      "encrypted_blob must not use browser/CDN download_url: {url}"
+    );
   }
 
   #[test]
