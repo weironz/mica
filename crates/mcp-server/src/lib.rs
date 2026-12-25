@@ -496,6 +496,24 @@ impl ServerHandler for MicaMcp {
         "Mica note-workspace MCP. Documents are Markdown — the server derives block ops, so \
          you write Markdown, not block JSON.\n\
          \n\
+         MODEL & IDs: `folder` is the ONLY container and `page` is a leaf (never pass a page's \
+         `view_id` as `parent_view_id`). Every page has TWO UUIDs: use `view_id` for tree/trash/\
+         backlinks (`mica_move_*`, `mica_rename`, `mica_trash_*`, `mica_get_backlinks`) and \
+         `object_id` as `document_id` for body/version calls (`mica_read_document`, \
+         `mica_update_document`, `mica_apply_edits`).\n\
+         \n\
+         MARKDOWN DIALECT: page titles live in the view name (rendered automatically as H1), so \
+         NEVER repeat `# Page Title` at the top of the Markdown body. Inside GFM table cells, use \
+         `<br>` for multi-line breaks (never raw newlines). Supported rich syntax: block math on \
+         standalone `$$` lines, inline math `$...$` / `\\(...\\)`, GFM callouts \
+         (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`), `==highlight==`, ```mermaid diagrams, and \
+         `[[Page Name]]` / `[label](mica://page/<view_id>)` links (drive backlinks & graph). \
+         Avoid raw HTML layout tags (`<div>`, `<details>`, `<span style=...>`). For code fences, \
+         pick accurate languages instead of defaulting to ```text — use ```log for syslog/dmesg/\
+         journalctl/app logs, ```bash for commands/sessions, ```ini / ```yaml / ```toml / ```env \
+         / ```nginx for configs, ```http for HTTP messages, and ```text only for plain tables or \
+         ASCII diagrams.\n\
+         \n\
          NAVIGATE fast: omit `workspace_id` on `mica_search` to search ACROSS ALL WORKSPACES \
          in ONE call (every hit carries `workspace_id`, `view_id`, `object_id`, `parent_view_id`, \
          and `is_folder`). When the user hands you a PATH like `workspace/folder/page` (the app's \
@@ -540,12 +558,6 @@ impl ServerHandler for MicaMcp {
          IMAGES: `mica_add_image` accepts EITHER a public `url` OR a local `file_path` on disk \
          and returns paste-ready Markdown with content-addressed dedup. `mica_read_image` fetches \
          the actual pixels so you can inspect stored images.\n\
-         \n\
-         CODE FENCES: choose accurate syntax-highlight fence languages instead of defaulting \
-         everything to ```text — use ```log for syslog/dmesg/journalctl/application logs, \
-         ```bash for commands and shell sessions, ```ini / ```yaml / ```toml / ```env / ```nginx \
-         for configs, ```http for HTTP requests/responses, and ```text only for plain tables or \
-         ASCII diagrams.\n\
          \n\
          REORGANISE & TRASH in bulk: prefer `mica_trash_views`, `mica_restore_views`, \
          `mica_move_views`, `mica_purge_views` over per-page loops. Trashing is reversible; \
