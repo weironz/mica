@@ -209,6 +209,7 @@ pub struct ApiTokenItem {
   pub id: String,
   pub name: String,
   pub can_write: bool,
+  pub workspace_scope_label: String,
   pub last_used_label: String,
   pub expires_label: String,
   pub expired: bool,
@@ -317,7 +318,11 @@ pub struct SettingsViewProps {
   pub on_delete_account: Option<Rc<dyn Fn(String, SettingsResultCb)>>,
 
   pub tokens: Signal<Vec<ApiTokenItem>>,
-  pub on_create_token: Option<Rc<dyn Fn(String, bool, Option<u32>, SettingsStringCb)>>,
+  /// Available cloud workspaces `(id, name)` for optional workspace-scoped PATs.
+  pub token_workspaces: Signal<Vec<(String, String)>>,
+  #[allow(clippy::type_complexity)]
+  pub on_create_token:
+    Option<Rc<dyn Fn(String, bool, Option<u32>, Option<Vec<String>>, SettingsStringCb)>>,
   pub on_revoke_token: Option<Rc<dyn Fn(String, SettingsResultCb)>>,
 
   pub export_preview: Signal<String>,
@@ -435,6 +440,7 @@ impl SettingsViewProps {
       on_change_password: None,
       on_delete_account: None,
       tokens: signal(Vec::new()),
+      token_workspaces: signal(Vec::new()),
       on_create_token: None,
       on_revoke_token: None,
       export_preview: cb.export_preview,
@@ -670,6 +676,8 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
   let token_name_draft = signal(String::new());
   let token_write_draft = signal(false);
   let token_expiry_days: Signal<Option<u32>> = signal(Some(90));
+  let token_scope_restricted = signal(false);
+  let token_selected_workspaces: Signal<Vec<String>> = signal(Vec::new());
   let token_error = signal(String::new());
   let created_secret: Signal<Option<String>> = signal(None);
   let confirm_revoke_id: Signal<Option<String>> = signal(None);
@@ -911,6 +919,8 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
                           token_name_draft,
                           token_write_draft,
                           token_expiry_days,
+                          token_scope_restricted,
+                          token_selected_workspaces,
                           token_error,
                           created_secret,
                           confirm_revoke_id,

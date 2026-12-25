@@ -35,6 +35,7 @@ mica-md = { path = "../md-core" }
 mica-markdown = { path = "../markdown", features = ["render"] }
 mica-infra = { path = "../infra" }
 mica-interchange = { path = "../interchange" }
+mica-mcp-server = { path = "../mcp-server" }
 rand_core.workspace = true
 reqwest.workspace = true
 serde.workspace = true

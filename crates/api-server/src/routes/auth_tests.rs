@@ -10,6 +10,7 @@ mod tests {
     Auth {
       user_id: Uuid::nil(),
       scopes,
+      workspace_ids: None,
     }
   }
 

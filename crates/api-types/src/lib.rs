@@ -234,6 +234,8 @@ pub struct TokenInfo {
   pub id: Uuid,
   pub name: String,
   pub scopes: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub workspace_ids: Option<Vec<Uuid>>,
   pub created_at: DateTime<Utc>,
   #[serde(default)]
   pub last_used_at: Option<DateTime<Utc>>,
@@ -252,6 +254,8 @@ pub struct CreatedToken {
   pub id: Uuid,
   pub name: String,
   pub scopes: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub workspace_ids: Option<Vec<Uuid>>,
   /// The secret — shown ONCE, never retrievable again.
   pub token: String,
   pub created_at: DateTime<Utc>,

@@ -234,6 +234,19 @@ impl CloudConnector {
     can_write: bool,
     expires_in_days: Option<i64>,
   ) -> Result<CreatedApiToken, String> {
+    self
+      .create_token_scoped(name, can_write, expires_in_days, None)
+      .await
+  }
+
+  /// Mint a new Personal Access Token, optionally restricted to `workspace_ids`.
+  pub async fn create_token_scoped(
+    &self,
+    name: &str,
+    can_write: bool,
+    expires_in_days: Option<i64>,
+    workspace_ids: Option<&[String]>,
+  ) -> Result<CreatedApiToken, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
       return Err("token name cannot be empty".to_string());
@@ -246,6 +259,9 @@ impl CloudConnector {
     let mut payload = json!({ "name": trimmed, "scopes": scopes });
     if let Some(days) = expires_in_days {
       payload["expires_in_days"] = json!(days);
+    }
+    if let Some(ws_ids) = workspace_ids {
+      payload["workspace_ids"] = json!(ws_ids);
     }
     parse_created_token(
       &self
@@ -724,6 +740,39 @@ impl CloudConnector {
     let val: Value =
       serde_json::from_str(&raw).map_err(|e| format!("invalid import-url response: {e}"))?;
     parse_uploaded_file_value(&val, "image.png")
+  }
+
+  /// List attachments stored in `workspace_id` along with their reverse page
+  /// references (`GET /api/workspaces/{ws}/files`).
+  pub async fn list_workspace_files(
+    &self,
+    workspace_id: Uuid,
+  ) -> Result<WorkspaceFileList, String> {
+    let raw = self
+      .authed_get(
+        &format!("/api/workspaces/{workspace_id}/files?limit=200"),
+        API_TIMEOUT_SECS,
+      )
+      .await?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid files list response: {e}"))
+  }
+
+  /// Delete a stored attachment (`DELETE /api/workspaces/{ws}/files/{file_id}`).
+  /// Refused by the server with 409 if any page still references it unless
+  /// `force` is true.
+  pub async fn delete_workspace_file(
+    &self,
+    workspace_id: Uuid,
+    file_id: &str,
+    force: bool,
+  ) -> Result<(), String> {
+    let path = if force {
+      format!("/api/workspaces/{workspace_id}/files/{file_id}?force=true")
+    } else {
+      format!("/api/workspaces/{workspace_id}/files/{file_id}")
+    };
+    self.authed_delete(&path, API_TIMEOUT_SECS).await?;
+    Ok(())
   }
 
   /// Resolve a batch of `file_id`s to fresh signed download URLs

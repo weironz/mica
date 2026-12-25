@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use crate::routes::auth::user_id_from_headers;
+use crate::routes::auth::{auth_from_headers, user_id_from_headers};
 pub use mica_api_types::{Workspace, WorkspaceListResponse};
 
 #[derive(Debug, Deserialize)]
@@ -189,12 +189,13 @@ pub async fn list(
   State(state): State<AppState>,
   headers: HeaderMap,
 ) -> ApiResult<Json<WorkspaceListResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
+  let auth = auth_from_headers(&state, &headers).await?;
 
-  let workspaces = sqlx::query_as::<_, Workspace>(LIST_WORKSPACES_SQL)
-    .bind(user_id)
+  let mut workspaces = sqlx::query_as::<_, Workspace>(LIST_WORKSPACES_SQL)
+    .bind(auth.user_id)
     .fetch_all(&state.db)
     .await?;
+  workspaces.retain(|w| auth.allows_workspace(w.id));
 
   Ok(Json(WorkspaceListResponse { workspaces }))
 }

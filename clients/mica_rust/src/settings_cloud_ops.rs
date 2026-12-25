@@ -118,12 +118,38 @@ fn format_last_used(last_used_at: Option<&str>, now: DateTime<Utc>) -> String {
   raw.to_string()
 }
 
-fn map_token_item(info: crate::net::ApiTokenInfo, now: DateTime<Utc>) -> ApiTokenItem {
+fn format_token_workspace_scope(
+  workspace_ids: Option<&[String]>,
+  known_workspaces: &[(String, String)],
+) -> String {
+  let Some(ids) = workspace_ids else {
+    return "全部工作区".to_string();
+  };
+  if ids.is_empty() {
+    return "全部工作区".to_string();
+  }
+  if ids.len() == 1 {
+    if let Some((_, name)) = known_workspaces.iter().find(|(id, _)| id == &ids[0]) {
+      return format!("限定: {name}");
+    }
+    return "限定 1 个工作区".to_string();
+  }
+  format!("限定 {} 个工作区", ids.len())
+}
+
+fn map_token_item(
+  info: crate::net::ApiTokenInfo,
+  now: DateTime<Utc>,
+  known_workspaces: &[(String, String)],
+) -> ApiTokenItem {
   let (expires_label, expired) = format_token_expiry(info.expires_at.as_deref(), now);
+  let workspace_scope_label =
+    format_token_workspace_scope(info.workspace_ids.as_deref(), known_workspaces);
   ApiTokenItem {
     id: info.id,
     name: info.name,
     can_write: info.can_write,
+    workspace_scope_label,
     last_used_label: format_last_used(info.last_used_at.as_deref(), now),
     expires_label,
     expired,
@@ -302,7 +328,20 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
   props.on_refresh_trash = Some(ctx.on_refresh_trash.clone());
 
   let tokens_sig = props.tokens;
+  let token_workspaces_sig = props.token_workspaces;
   let ai_providers_sig = props.ai_providers;
+
+  {
+    let ws_list = cs.workspaces;
+    effect(move || {
+      let mapped: Vec<(String, String)> = ws_list
+        .get()
+        .into_iter()
+        .map(|w| (w.id.to_string(), w.name))
+        .collect();
+      token_workspaces_sig.set(mapped);
+    });
+  }
 
   props.on_upload_avatar = Some({
     let cc_a = cc.clone();
@@ -528,7 +567,11 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
   props.on_create_token = Some({
     let cc_a = cc.clone();
     Rc::new(
-      move |name: String, can_write: bool, exp: Option<u32>, done: SettingsStringCb| {
+      move |name: String,
+            can_write: bool,
+            exp: Option<u32>,
+            ws_ids: Option<Vec<String>>,
+            done: SettingsStringCb| {
         if !is_cloud_signed_in.get_untracked() {
           done(Err("请先登录云端账号后创建 API 令牌".to_string()));
           return;
@@ -539,7 +582,11 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
           spawn(async move {
             let res = cloud_sync::with_auto_refresh(&mut conn, move |c| {
               let n = name.clone();
-              async move { c.create_token(&n, can_write, exp.map(|d| d as i64)).await }
+              let w = ws_ids.clone();
+              async move {
+                c.create_token_scoped(&n, can_write, exp.map(|d| d as i64), w.as_deref())
+                  .await
+              }
             })
             .await;
             if active_auth_epoch.get_untracked() != auth_epoch
@@ -549,7 +596,8 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             }
             match res {
               Ok((created, _)) => {
-                let item = map_token_item(created.info, Utc::now());
+                let known = token_workspaces_sig.get_untracked();
+                let item = map_token_item(created.info, Utc::now(), &known);
                 let mut list = tokens_sig.get_untracked();
                 list.insert(0, item);
                 tokens_sig.set(list);
@@ -875,7 +923,13 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
           }
           if let Ok((toks, _)) = tok_res {
             let now = Utc::now();
-            tokens_sig.set(toks.into_iter().map(|t| map_token_item(t, now)).collect());
+            let known = token_workspaces_sig.get_untracked();
+            tokens_sig.set(
+              toks
+                .into_iter()
+                .map(|t| map_token_item(t, now, &known))
+                .collect(),
+            );
           }
           if let Ok((provs, _)) = ai_res
             && !provs.is_empty()

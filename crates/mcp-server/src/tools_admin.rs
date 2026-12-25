@@ -120,7 +120,7 @@ impl MicaMcp {
         tool_result(Ok(json!({
           "ok": true,
           "shared": true,
-          "url": format!("{}/s/{}", self.base, token),
+          "url": format!("{}/s/{}", self.public_base, token),
         })))
       }
       Err(error) => Ok(tool_error(error)),

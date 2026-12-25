@@ -72,9 +72,10 @@ check:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy --manifest-path clients/mica_rust/Cargo.toml --all-targets -- -D warnings
 
-[doc("Per-file Rust line-count gate (absolute + ratchet + delta; same as CI)")]
+[doc("Per-file Rust line-count + CAP verification matrix gate (same as CI)")]
 check-structure:
     bash scripts/check-file-size.sh
+    python3 scripts/check-capabilities-matrix.py
 
 [doc("Rust line-coverage summary (cargo-llvm-cov)")]
 coverage package="":

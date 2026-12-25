@@ -53,6 +53,7 @@
 | `CAP-08-04` 标题与正文紧凑间距 | P1 | 全端 | ✅ | `editor_view.rs` + `block_views.rs`（`idx == 0 => mt 2px`） |
 | `CAP-08-05` 4 档语义页面宽度 + 自定义 + 可用宽感知 + 页面菜单全宽开关 | P1 | 全端 | ✅ | `page_width::tests` + `settings_view::tests::page_width_presets_and_labels_cover_four_stops_and_custom` + `app_flows::regression_page_width_presets_custom_clamp_hint_and_page_menu_full_width` + `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` |
 | `CAP-08-06` 右下角字数徽章 | P2 | 全端 | ✅ | `editor_view.rs::editor-word-count` |
+| `CAP-08-07` 逐页阅读滚动位置记忆 | P1 | 全端 | ✅ | `reading_position::tests::reading_position_map_persists_clamps_and_prunes_lru` + `reading_position::tests::reading_position_key_isolates_origin_and_account` |
 
 ---
 
@@ -62,3 +63,4 @@
 - **2026-11-24**：移除编辑器左右边缘拖拽调整正文宽度的抓手，正文宽度统一由设置页 11 档滑块调节，左右空白区无缝支持块级框选。
 - **2026-11-27**：`ScrollMode::KeepVisible` 升级为按活动光标行精确垂直区间 `[caret_rel_top, caret_rel_bottom]` 与 `compute_keep_visible_scroll_target` 最小偏移滚动，彻底消除超高代码块顶部滚出视口一半时在末尾回车导致被遮住顶部跳出的问题（`CAP-08-02`）。
 - **2026-12-10（`CAP-08-05`）**：将 11 档固定像素滑块升级为 **4 档语义预设（紧凑 680px / 标准 800px / 宽 1040px / 全宽）+ 自定义像素（560–1800px，含 ±40px 步进）**，新增编辑区实时可用宽度提示（左右侧栏展开导致宽度被夹住时明确说明）并修复排版预览卡在 1200px 处停滞；在页面 `⋯` 菜单新增「全宽页面」快捷开关并记忆切换前非全宽宽度。
+- **2026-12-26（`CAP-08-07` 逐页阅读滚动位置记忆）**：新增 `reading_position.rs`，按 `(origin, account, doc_id)` 在本机 `VaultStore` 偏好中维护 LRU 160 篇的滚动位置（仅本机视图态、不进 CRDT 也不触发同步）；切回文档时自动恢复上次阅读偏移，显式通过大纲/搜索/评论跳转（`idx > 0`）时优先生效不覆盖目标。

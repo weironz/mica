@@ -114,6 +114,8 @@ pub struct ApiTokenInfo {
   pub id: String,
   pub name: String,
   pub can_write: bool,
+  #[serde(default)]
+  pub workspace_ids: Option<Vec<String>>,
   pub created_at: String,
   pub expires_at: Option<String>,
   pub last_used_at: Option<String>,
@@ -124,6 +126,43 @@ pub struct ApiTokenInfo {
 pub struct CreatedApiToken {
   pub info: ApiTokenInfo,
   pub token: String,
+}
+
+/// Page referencing a stored workspace attachment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceFileRef {
+  pub view_id: Option<String>,
+  pub document_id: String,
+  pub title: String,
+  #[serde(default)]
+  pub is_deleted: bool,
+}
+
+/// Stored workspace attachment with reverse page references.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceFileEntry {
+  pub id: String,
+  pub original_name: String,
+  pub mime_type: String,
+  pub byte_size: i64,
+  #[serde(default)]
+  pub is_encrypted: bool,
+  pub created_at: String,
+  #[serde(default)]
+  pub reference_count: usize,
+  #[serde(default)]
+  pub referenced_by: Vec<WorkspaceFileRef>,
+}
+
+/// Response from `GET /api/workspaces/{workspace_id}/files`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceFileList {
+  #[serde(default)]
+  pub files: Vec<WorkspaceFileEntry>,
+  #[serde(default)]
+  pub total_files: i64,
+  #[serde(default)]
+  pub total_bytes: i64,
 }
 
 /// Configured cloud AI provider entry.

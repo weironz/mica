@@ -25,6 +25,7 @@ mod import;
 mod import_notifications;
 mod invitations;
 mod legal;
+pub mod mcp;
 mod names;
 pub mod notifications;
 mod password_reset;
@@ -46,6 +47,11 @@ pub fn ws_router() -> Router<AppState> {
       get(ws::views_socket),
     )
     .route("/ws/ai", get(ai_ws::ai_socket))
+}
+
+/// Top-level built-in Streamable HTTP MCP route (`POST /mcp`).
+pub fn mcp_router() -> Router<AppState> {
+  mcp::router()
 }
 
 /// The privacy statement and terms of service. Outside `/api` and unauthenticated
@@ -587,6 +593,10 @@ pub fn api_router() -> Router<AppState> {
       post(history::restore),
     )
     .route(
+      "/workspaces/{workspace_id}/files",
+      get(files::list_files),
+    )
+    .route(
       "/workspaces/{workspace_id}/files/presign",
       post(files::presign),
     )
@@ -690,6 +700,7 @@ mod route_layer_tests {
       search_index_mlock: false,
       sync_tuning: Default::default(),
       app_base_url: "http://localhost:8080".to_string(),
+      mcp_http_enabled: true,
     };
     // Lazy: nothing dials out unless a handler runs a query, and every route
     // asserted here is refused (by its layer) or fails fast before that.

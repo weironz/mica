@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use super::*;
-use crate::routes::auth::user_id_from_headers;
+use crate::routes::auth::{auth_from_headers, user_id_from_headers};
 
 pub async fn list_views(
   State(state): State<AppState>,
@@ -237,20 +237,21 @@ pub async fn search_all_workspaces(
   headers: HeaderMap,
   Query(query): Query<SearchQuery>,
 ) -> ApiResult<Json<SearchResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
+  let auth = auth_from_headers(&state, &headers).await?;
 
   let needle = query.q.trim();
   if needle.is_empty() {
     return Ok(Json(SearchResponse { results: vec![] }));
   }
 
-  // Membership decides the scope, so there is no per-workspace authorization
-  // left to do: a workspace the caller is not a member of never enters the list.
-  let workspace_ids: Vec<Uuid> =
+  // Membership decides the scope, further narrowed by any workspace allowlist
+  // on a scoped PAT.
+  let mut workspace_ids: Vec<Uuid> =
     sqlx::query_scalar("SELECT workspace_id FROM workspace_members WHERE user_id = $1")
-      .bind(user_id)
+      .bind(auth.user_id)
       .fetch_all(&state.db)
       .await?;
+  workspace_ids.retain(|ws_id| auth.allows_workspace(*ws_id));
 
   let results = search_views(
     &state.db,

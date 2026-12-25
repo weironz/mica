@@ -245,11 +245,15 @@ async fn main() -> anyhow::Result<()> {
   // out of `document_snapshots`, and migration 0016 dropped that table. It had
   // already finished its job — 1428 bases built on 0.13.3, leaving 3735 bases for
   // 3735 documents — which is exactly the precondition that made the drop safe.
-  let app = app_router(state);
+  let mcp_loopback = routes::mcp::McpLoopbackBase::new();
+  let app = app_router(state, mcp_loopback.clone());
 
   let listener = TcpListener::bind(addr)
     .await
     .with_context(|| format!("failed to bind HTTP listener on {addr}"))?;
+  if let Ok(local_addr) = listener.local_addr() {
+    mcp_loopback.set(routes::mcp::loopback_url_for(local_addr));
+  }
 
   info!("HTTP server listening on {addr}");
   // Bound to something other than loopback means this port faces a network, and
@@ -279,7 +283,7 @@ async fn main() -> anyhow::Result<()> {
   Ok(())
 }
 
-fn app_router(state: AppState) -> Router {
+fn app_router(state: AppState, mcp_loopback: routes::mcp::McpLoopbackBase) -> Router {
   // `layered_api` assembles /api: the guarded half under the scope guard
   // (authenticate + enforce token scopes), the signed-in Argon2 pair under
   // guard + throttle, and the public half bare. WebSocket routes keep their
@@ -287,12 +291,13 @@ fn app_router(state: AppState) -> Router {
   Router::new()
     .nest("/api", routes::layered_api(&state))
     .merge(routes::ws_router())
+    .merge(routes::mcp_router())
     .merge(routes::share_router())
     .merge(routes::legal_router())
     .merge(routes::reset_router())
     // NOT under `/api`, and that placement IS the access control: nginx only
-    // proxies /api, /ws, /s and the two mail links, so this is reachable from
-    // the compose network and not from the internet. See metrics.rs.
+    // proxies /api, /ws, /mcp, /s and the two mail links, so this is reachable
+    // from the compose network and not from the internet. See metrics.rs.
     .route("/metrics", axum::routing::get(metrics::metrics_handler))
     // Outermost of our own layers, so a request that never reaches a handler —
     // the route-level throttles answer 429 inside it — is still counted. Those
@@ -304,6 +309,7 @@ fn app_router(state: AppState) -> Router {
     // The shared per-IP limiter + Argon2 semaphore the route-level throttles
     // (rate_limit.rs) extract.
     .layer(axum::Extension(rate_limit::AuthGuard::from_env()))
+    .layer(axum::Extension(mcp_loopback))
     // Outermost: a CORS preflight is answered before any inner layer sees it.
     .layer(cors_layer(&state.config))
     .with_state(state)

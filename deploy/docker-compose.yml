@@ -282,6 +282,9 @@ services:
       # Public origin used to build the emailed password-reset link
       # ({base}/reset-password?token=…). Defaults to https://<DOMAIN>.
       MICA_APP_BASE_URL: "${MICA_APP_BASE_URL:-https://${DOMAIN}}"
+      # Built-in Streamable HTTP MCP endpoint (`POST /mcp`, PAT-authenticated).
+      # ON unless explicitly set to off/0/false/no.
+      MICA_MCP_HTTP_ENABLED: "${MICA_MCP_HTTP_ENABLED:-}"
       # Password-reset email delivery. Default "log" writes the reset link to the
       # server log and sends nothing (the flow still works — the operator reads
       # the link out of the logs). Set MICA_MAIL_BACKEND=directmail plus the vars

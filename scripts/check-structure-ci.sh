@@ -36,3 +36,4 @@ else
   echo 'WARN  structure: no parent history; running absolute and ratchet checks only' >&2
   bash scripts/check-file-size.sh
 fi
+python3 scripts/check-capabilities-matrix.py

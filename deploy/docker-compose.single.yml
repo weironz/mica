@@ -207,6 +207,7 @@ services:
       DATABASE_MAX_CONNECTIONS: "${DATABASE_MAX_CONNECTIONS:-}"
       # Quickstart serves HTTP at SERVER_IP; the Traefik form defaults to HTTPS.
       MICA_APP_BASE_URL: "${MICA_APP_BASE_URL:-http://${SERVER_IP}}"
+      MICA_MCP_HTTP_ENABLED: "${MICA_MCP_HTTP_ENABLED:-}"
       MICA_MAIL_BACKEND: "${MICA_MAIL_BACKEND:-log}"
       MICA_MAIL_FROM: "${MICA_MAIL_FROM:-}"
       MICA_MAIL_FROM_NAME: "${MICA_MAIL_FROM_NAME:-}"

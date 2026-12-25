@@ -26,6 +26,7 @@ PROBES = {
     "MICA_AI_HTTP_TIMEOUT_SECS": "42",
     "DATABASE_MAX_CONNECTIONS": "7",
     "MICA_APP_BASE_URL": "https://custom.example.test",
+    "MICA_MCP_HTTP_ENABLED": "false",
     "MICA_MAIL_BACKEND": "directmail",
     "MICA_MAIL_FROM": "mail@example.test",
     "MICA_MAIL_FROM_NAME": "Mica Test",

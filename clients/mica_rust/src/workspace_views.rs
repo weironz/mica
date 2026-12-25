@@ -64,6 +64,12 @@ pub struct WorkspaceSettingsState {
   pub members: Signal<Vec<WorkspaceMemberEntry>>,
   pub pending_invitations: Signal<Vec<PendingInvitationEntry>>,
   pub invite_status: Signal<Option<(String, bool)>>,
+  pub files: Signal<Vec<mica_client::net::WorkspaceFileEntry>>,
+  pub files_loading: Signal<bool>,
+  pub files_loaded: Signal<bool>,
+  pub files_status: Signal<Option<(String, bool)>>,
+  pub on_load_files: Rc<dyn Fn()>,
+  pub on_delete_file: Rc<dyn Fn(String)>,
   pub on_rename: Rc<dyn Fn(String)>,
   pub on_invite: Rc<dyn Fn(String, String)>,
   pub on_revoke_invitation: Rc<dyn Fn(String)>,
@@ -115,6 +121,99 @@ pub(crate) fn build_workspace_settings_state(w: WorkspaceSettingsWiring) -> Work
     on_switch_workspace,
     e2ee_hooks,
   } = w;
+  let ws_files: Signal<Vec<mica_client::net::WorkspaceFileEntry>> = signal(Vec::new());
+  let ws_files_loading = signal(false);
+  let ws_files_loaded = signal(false);
+  let ws_files_status: Signal<Option<(String, bool)>> = signal(None);
+  let ws_files_gen = signal(0u64);
+
+  {
+    effect(move || {
+      let _ = active_workspace_id.get();
+      let _ = active_origin.get();
+      ws_files.set(Vec::new());
+      ws_files_loaded.set(false);
+      ws_files_loading.set(false);
+      ws_files_status.set(None);
+    });
+  }
+
+  let on_load_files: Rc<dyn Fn()> = {
+    let cs = cloud_session.clone();
+    Rc::new(move || {
+      let cur_ws = active_workspace_id.get_untracked();
+      let orig = active_origin.get_untracked();
+      if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
+        return;
+      }
+      let next_gen = ws_files_gen.get_untracked().wrapping_add(1);
+      ws_files_gen.set(next_gen);
+      ws_files_loading.set(true);
+      ws_files_status.set(None);
+      let mut conn = cs.cloud_connector.borrow().clone();
+      app_owner.run(move || {
+        spawn(async move {
+          let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| async move {
+            c.list_workspace_files(cur_ws).await
+          })
+          .await;
+          if active_origin.get_untracked() != orig
+            || active_workspace_id.get_untracked() != cur_ws
+            || ws_files_gen.get_untracked() != next_gen
+          {
+            return;
+          }
+          ws_files_loading.set(false);
+          match res {
+            Ok((list, _)) => {
+              ws_files.set(list.files);
+              ws_files_loaded.set(true);
+            }
+            Err(e) => {
+              ws_files_status.set(Some((format!("加载附件失败：{e}"), true)));
+            }
+          }
+        });
+      });
+    })
+  };
+
+  let on_delete_file: Rc<dyn Fn(String)> = {
+    let cs = cloud_session.clone();
+    Rc::new(move |file_id: String| {
+      let cur_ws = active_workspace_id.get_untracked();
+      let orig = active_origin.get_untracked();
+      if !crate::cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
+        return;
+      }
+      ws_files_status.set(None);
+      let mut conn = cs.cloud_connector.borrow().clone();
+      app_owner.run(move || {
+        spawn(async move {
+          let fid_req = file_id.clone();
+          let res = crate::cloud_sync::with_auto_refresh(&mut conn, move |c| {
+            let fid = fid_req.clone();
+            async move { c.delete_workspace_file(cur_ws, &fid, false).await }
+          })
+          .await;
+          if active_origin.get_untracked() != orig || active_workspace_id.get_untracked() != cur_ws
+          {
+            return;
+          }
+          match res {
+            Ok(((), _)) => {
+              ws_files.update(|list| list.retain(|f| f.id != file_id));
+              ws_files_status.set(Some(("已删除未引用附件".to_string(), false)));
+            }
+            Err(e) => {
+              ws_files_status.set(Some((format!("无法删除：{e}"), true)));
+            }
+          }
+        });
+      });
+    })
+  };
+
   WorkspaceSettingsState {
     open: workspace_settings_open,
     workspace_id: ws_settings_id_sig,
@@ -126,6 +225,12 @@ pub(crate) fn build_workspace_settings_state(w: WorkspaceSettingsWiring) -> Work
     members: ws_members,
     pending_invitations: ws_pending_invitations,
     invite_status: ws_invite_status,
+    files: ws_files,
+    files_loading: ws_files_loading,
+    files_loaded: ws_files_loaded,
+    files_status: ws_files_status,
+    on_load_files,
+    on_delete_file,
     on_rename: {
       let v = vault.clone();
       let cs = cloud_session.clone();
@@ -291,6 +396,7 @@ pub fn workspace_settings_modal(
       let st_close_bottom = state.clone();
       let st_details = state.clone();
       let st_rename = state.clone();
+      let st_files = state.clone();
       let st_members = state.clone();
       let st_del = state.clone();
 
@@ -367,6 +473,22 @@ pub fn workspace_settings_modal(
                   .gap(px(16.0))
                   .child(ws_details_section(st_details, dark_mode))
                   .child(ws_rename_section(st_rename, rename_draft, dark_mode))
+                  .child(when(
+                    {
+                      let is_cloud = st_files.is_cloud;
+                      move || is_cloud.get()
+                    },
+                    {
+                      let st_f = st_files.clone();
+                      move || {
+                        view()
+                          .w_full()
+                          .gap(px(16.0))
+                          .child(ws_divider(dark_mode))
+                          .child(ws_files_section(st_f.clone(), dark_mode))
+                      }
+                    },
+                  ))
                   .child(ws_divider(dark_mode))
                   .child(dynamic(move || {
                     if let Some(hooks) = st_members.e2ee_hooks.clone()
@@ -490,6 +612,181 @@ fn detail_row(label: &'static str, value: String, p: MicaPalette) -> impl IntoEl
         .text_color(p.text_primary)
         .truncate(),
     )
+}
+
+fn ws_files_section(state: WorkspaceSettingsState, dark_mode: Signal<bool>) -> impl IntoElement {
+  let on_load = state.on_load_files.clone();
+  let on_delete = state.on_delete_file.clone();
+  let files_sig = state.files;
+  let loading_sig = state.files_loading;
+  let loaded_sig = state.files_loaded;
+  let status_sig = state.files_status;
+
+  view()
+    .test_id("ws-files-section")
+    .w_full()
+    .gap(px(8.0))
+    .child(
+      view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+          text("附件与引用反查")
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || palette(dark_mode.get()).text_muted),
+        )
+        .child(
+          button()
+            .test_id("ws-files-refresh-btn")
+            .px_2p5()
+            .py_1()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(move || palette(dark_mode.get()).border_normal)
+            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+            .on_press(move || on_load())
+            .child(
+              text(move || {
+                if loading_sig.get() {
+                  "加载中…"
+                } else if loaded_sig.get() {
+                  "刷新附件"
+                } else {
+                  "查看附件"
+                }
+              })
+              .text_size(px(11.5))
+              .text_color(move || palette(dark_mode.get()).text_primary),
+            ),
+        ),
+    )
+    .child(when(
+      move || status_sig.get().is_some(),
+      move || {
+        let p = palette(dark_mode.get());
+        let (msg, is_err) = status_sig.get().unwrap_or_default();
+        text(msg)
+          .text_size(px(11.5))
+          .text_color(if is_err { p.danger } else { p.success })
+      },
+    ))
+    .child(when(
+      move || loaded_sig.get(),
+      move || {
+        let on_del = on_delete.clone();
+        dynamic(move || {
+          let list = files_sig.get();
+          let p = palette(dark_mode.get());
+          if list.is_empty() {
+            return view().w_full().child(
+              text("当前工作区暂无已上传附件。")
+                .text_size(px(12.0))
+                .text_color(p.text_faint),
+            );
+          }
+          let unref_count = list.iter().filter(|f| f.reference_count == 0).count();
+          let total_bytes: u64 = list.iter().map(|f| f.byte_size.max(0) as u64).sum();
+          let mut col = view().w_full().gap(px(6.0)).child(
+            text(format!(
+              "共 {} 个附件 · {} · {} 个未引用",
+              list.len(),
+              format_bytes_binary(total_bytes),
+              unref_count
+            ))
+            .text_size(px(11.5))
+            .text_color(p.text_faint),
+          );
+          for f in list.into_iter().take(50) {
+            let fid = f.id.clone();
+            let on_del_row = on_del.clone();
+            let ref_summary = if f.reference_count == 0 {
+              "未引用".to_string()
+            } else {
+              let titles: Vec<String> = f
+                .referenced_by
+                .iter()
+                .take(2)
+                .map(|r| {
+                  if r.is_deleted {
+                    format!("{}（回收站）", r.title)
+                  } else {
+                    r.title.clone()
+                  }
+                })
+                .collect();
+              if f.reference_count > 2 {
+                format!("被 {} 篇引用：{} 等", f.reference_count, titles.join("、"))
+              } else {
+                format!("被 {} 篇引用：{}", f.reference_count, titles.join("、"))
+              }
+            };
+            col = col.child(
+              view()
+                .w_full()
+                .px_2p5()
+                .py_1p5()
+                .rounded(px(6.0))
+                .bg(p.surface_sunken)
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                  view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap(px(2.0))
+                    .child(
+                      text(format!(
+                        "{} · {}",
+                        f.original_name,
+                        format_bytes_binary(f.byte_size.max(0) as u64)
+                      ))
+                      .text_size(px(12.0))
+                      .text_color(p.text_primary)
+                      .truncate(),
+                    )
+                    .child(
+                      text(ref_summary)
+                        .text_size(px(11.0))
+                        .text_color(if f.reference_count == 0 {
+                          p.warning
+                        } else {
+                          p.text_muted
+                        })
+                        .truncate(),
+                    ),
+                )
+                .child(if f.reference_count == 0 {
+                  button()
+                    .test_id(&format!("ws-file-del-{}", f.id))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(5.0))
+                    .border_1()
+                    .border_color(p.danger)
+                    .on_press(move || on_del_row(fid.clone()))
+                    .child(text("删除").text_size(px(11.0)).text_color(p.danger))
+                    .into_element()
+                } else {
+                  view()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(5.0))
+                    .bg(p.surface_hover)
+                    .child(text("引用中").text_size(px(11.0)).text_color(p.text_faint))
+                    .into_element()
+                }),
+            );
+          }
+          col
+        })
+      },
+    ))
 }
 
 fn ws_rename_section(

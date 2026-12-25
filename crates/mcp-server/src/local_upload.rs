@@ -61,6 +61,13 @@ impl MicaMcp {
     workspace_id: Uuid,
     raw_path: &str,
   ) -> Result<Value, McpError> {
+    if !self.allow_local_files {
+      return Err(McpError::invalid_params(
+        "local file_path uploads are disabled on remote HTTP MCP; pass a public image url instead"
+          .to_string(),
+        None,
+      ));
+    }
     let path = Path::new(raw_path.trim());
     if !path.exists() {
       return Err(McpError::invalid_params(

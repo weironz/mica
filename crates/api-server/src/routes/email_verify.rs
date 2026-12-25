@@ -365,6 +365,7 @@ mod resend_timing_pg {
       search_index_mlock: false,
       sync_tuning: Default::default(),
       app_base_url: "http://localhost:8080".to_string(),
+      mcp_http_enabled: true,
     }
   }
 

@@ -25,7 +25,7 @@ use super::{
   insert_page_tx, lock_workspace_tree, new_root_block_id, normalize_view_name,
   reject_mangled_latex,
 };
-use crate::routes::auth::user_id_from_headers;
+use crate::routes::auth::{auth_from_headers, user_id_from_headers};
 use crate::routes::ws;
 
 const MAX_BATCH_CREATE_ITEMS: usize = 100;
@@ -82,7 +82,8 @@ pub async fn resolve_path(
   headers: HeaderMap,
   Query(query): Query<ResolvePathQuery>,
 ) -> ApiResult<Json<Value>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
+  let auth = auth_from_headers(&state, &headers).await?;
+  let user_id = auth.user_id;
   let segments = split_path_segments(&query.path);
   if segments.is_empty() {
     return Err(ApiError::BadRequest(
@@ -93,6 +94,9 @@ pub async fn resolve_path(
   let (workspace, view_segments): (WorkspaceRow, &[String]) = if let Some(ws_id) =
     query.workspace_id
   {
+    if !auth.allows_workspace(ws_id) {
+      return Err(ApiError::Forbidden);
+    }
     ensure_workspace_member(&state.db, ws_id, user_id).await?;
     let ws_name: String = sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1")
       .bind(ws_id)
@@ -107,7 +111,7 @@ pub async fn resolve_path(
       &segments[..],
     )
   } else {
-    let workspaces: Vec<WorkspaceRow> = sqlx::query_as(
+    let mut workspaces: Vec<WorkspaceRow> = sqlx::query_as(
       r#"
           SELECT w.id, w.name
           FROM workspaces w
@@ -119,6 +123,7 @@ pub async fn resolve_path(
     .bind(user_id)
     .fetch_all(&state.db)
     .await?;
+    workspaces.retain(|w| auth.allows_workspace(w.id));
 
     let ws_seg = &segments[0];
     let mut matches: Vec<&WorkspaceRow> = workspaces.iter().filter(|w| w.name == *ws_seg).collect();

@@ -63,12 +63,12 @@
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
 | `CAP-03-01` 同应用复制/剪切粘贴无损（含单行纯文本对齐与单代码块纯代码复制） | P0 | 全端 | ✅ | `editor_bridge::tests::markdown_and_html_paste_round_trip_headings_quotes_lists_tables_and_images` + `editor_bridge::tests::single_line_copy_is_plain_in_text_flavor_and_round_trips_rich_html_in_mica` + `mica-editor::single_line_copy_prefers_plain_text_while_multiline_keeps_markdown` + `mica-editor::copy_inside_single_code_block_outputs_plain_code_without_markdown_fences` + `app_flows::regression_fifteen_editor_ux_fixes` |
-| `CAP-03-02` 整页复制 Markdown | P1 | 全端 | ✅ | `editor_view.rs::page-menu-copy-md` |
+| `CAP-03-02` 整页复制 Markdown | P1 | 全端 | ✅ | `editor_overlays.rs::page-menu-copy-md` |
 | `CAP-03-03` 跨应用导出 HTML | P1 | 桌面/Web | ✅ | `mica-editor::paste_markdown_copy_cut_and_set_link` |
 | `CAP-03-04` Windows `CF_HTML` 字节偏移切片 | P0 | Windows | ✅ | `clipboard_platform::tests::extract_cf_html_fragment_slices_exact_utf8_byte_offsets` |
 | `CAP-03-05` v0.14.11 / 浏览器富文本粘贴 | P0 | 桌面/Web | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` + `mica-md::embedded_html_body_div_paragraphs_and_inline_block_wrappers_keep_breaks` + `mica-md::chatgpt_data_math_source_and_katex_display_emit_math_blocks` + `editor_bridge::tests::gemini_web_cf_html_embedded_document_preserves_div_paragraph_breaks` + `editor_bridge::tests::chatgpt_web_cf_html_math_source_pastes_as_math_block_and_renders_cjk_svg` |
 | `CAP-03-06` 表格 vs 图片剪贴板仲裁 | P1 | 桌面/Web | ✅ | `clipboard_platform::tests::clipboard_html_table_vs_image_discrimination` |
-| `CAP-03-07` `Mod+Shift+V` 纯文本粘贴 | P1 | 桌面/Web | ✅ | `editor_view.rs::EditorKeyAction::PastePlain`（`mod+shift+v` 绑定 `paste_clipboard(..., true)`） |
+| `CAP-03-07` `Mod+Shift+V` 纯文本粘贴 | P1 | 桌面/Web | ✅ | `editor_keys.rs::EditorKeyAction::PastePlain`（`mod+shift+v` 绑定 `paste_clipboard(..., true)`） |
 | `CAP-03-08` 剪贴板截图与图片文件粘贴 | P0 | 桌面/Web | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` + `clipboard_platform::tests` |
 | `CAP-03-09` 裸 URL / 图片 URL / 公式粘贴 | P1 | 全端 | ✅ | `mica-editor::paste_heuristics_detect_urls_formulas_and_fence_repairs` |
 | `CAP-03-10` LLM 双围栏与语言修复 | P2 | 全端 | ✅ | `mica-editor::paste_heuristics_detect_urls_formulas_and_fence_repairs` |
@@ -94,3 +94,4 @@
 - **2026-12-23（图片剪切粘贴后丢文件引用与密钥，`CAP-03-12`）**：普通页面和加密页面都受影响。粘贴时按链接找回原图的块数据；服务端识别文件引用时也认图片链接，迁移 `0048` 让已有页面重新统计，以前粘贴过、文件还在的图片因此不会再被清理。以前在加密页面里丢了密钥的图片无法自动恢复，可用历史版本找回。
 - **2026-12-23（整页剪切再粘贴多出空标题，`CAP-03-01`）**：剪切后留下的空块沿用首块类型，而粘贴只复用空的普通段落，于是开头多出一个空标题或空列表项。改为类型相同也复用（回归：`cutting_a_whole_page_and_pasting_it_back_restores_it`）。
 - **2026-12-24（粘贴后几行并成一行，#215，`CAP-03-13`）**：剪贴板 HTML 没有把块内换行写成 `<br>`，粘贴时 `<br>` 也被当成空格。两侧一并修正。
+- **2026-12-26（富文本/Markdown 粘贴外链图片自动转存本地，`CAP-03-08`/`09`）**：开启「转存网络图片」时，除单行裸 URL 外，粘贴含 `<img src="https://...">` 或 `![](https://...)` 的富文本/多行 Markdown 亦自动识别本次新粘入的外链图片块（跳过已有块、同工作区 Mica Blob 链接并限流每批 20 张）并在后台调用 `rehost_external_image_block` 转存（回归：`image_blocks::tests::collect_new_external_image_blocks_filters_existing_own_blobs_and_caps_batch`）。

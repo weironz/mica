@@ -174,6 +174,9 @@ pub fn editor_view(
   let scroll_offset_y = signal(0.0_f32);
   let scroll_content_h = signal(0.0_f32);
   let scroll_viewport_h = signal(0.0_f32);
+  let reading_pos_ctx = use_context::<crate::reading_position::ReadingPositionContext>();
+  let reading_pos_pending_doc: Rc<Cell<Option<uuid::Uuid>>> = Rc::new(Cell::new(None));
+  let reading_pos_flush_gen = signal(0u64);
   let editor_scroll_anim = animated_value(0.0);
   let autoscroll_speed = signal(0.0_f32);
   let autoscroll_busy = signal(false);
@@ -659,13 +662,19 @@ pub fn editor_view(
     let lref = list_ref;
     let pref = paper_ref;
     let pw_scroll = header.page_width;
+    let pending_restore_jump = reading_pos_pending_doc.clone();
     effect(move || {
       if let Some((idx, mode, _seq)) = scroll_req.get() {
         match mode {
           ScrollMode::Jump => {
             if idx == 0 {
-              lref.scroll_to_offset(px(0.0), false);
+              if pending_restore_jump.get().is_none() {
+                lref.scroll_to_offset(px(0.0), false);
+              }
             } else {
+              // Explicit jump to a heading, search hit, or comment anchor always
+              // supersedes restoring the previous reading position.
+              pending_restore_jump.set(None);
               lref.scroll_to_index(idx as u32, Percentage(0.2), px(0.0), false);
             }
           }
@@ -1013,6 +1022,60 @@ pub fn editor_view(
         }
       },
     );
+  }
+
+  // Per-(origin, account, doc_id) reading scroll-position restore on doc switch.
+  if let Some(rp) = reading_pos_ctx.clone() {
+    let prev_doc = Rc::new(Cell::new(uuid::Uuid::nil()));
+    let pending_restore = reading_pos_pending_doc.clone();
+    let lref_rp = list_ref;
+    let scroll_req_rp = bridge.scroll_request_signal();
+    effect(move || {
+      let new_doc = rp.active_doc.get().unwrap_or(uuid::Uuid::nil());
+      let old_doc = prev_doc.replace(new_doc);
+      if !old_doc.is_nil() && old_doc != new_doc {
+        rp.record_in_memory(
+          old_doc,
+          scroll_offset_y.get_untracked(),
+          scroll_content_h.get_untracked(),
+          scroll_viewport_h.get_untracked(),
+        );
+        rp.flush();
+      }
+      if !new_doc.is_nil()
+        && let Some(saved) = rp.read(new_doc)
+        && saved.top >= crate::reading_position::MIN_SAVED_SCROLL_PX
+      {
+        pending_restore.set(Some(new_doc));
+        let rp_async = rp.clone();
+        let pending_async = pending_restore.clone();
+        spawn(async move {
+          timer(Duration::from_millis(48)).await;
+          let still_pending = pending_async.get() == Some(new_doc);
+          pending_async.set(None);
+          if !still_pending || rp_async.active_doc.get_untracked() != Some(new_doc) {
+            return;
+          }
+          // Skip restore if an explicit jump to block > 0 took place.
+          if let Some((idx, ScrollMode::Jump, _)) = scroll_req_rp.get_untracked()
+            && idx > 0
+          {
+            return;
+          }
+          let target_y = crate::reading_position::resolve_scroll_top(
+            saved,
+            scroll_content_h.get_untracked(),
+            scroll_viewport_h.get_untracked(),
+          );
+          if target_y >= crate::reading_position::MIN_SAVED_SCROLL_PX {
+            scroll_offset_y.set(target_y);
+            lref_rp.scroll_to_offset(px(target_y), false);
+          }
+        });
+      } else {
+        pending_restore.set(None);
+      }
+    });
   }
 
   let marquee = crate::block_marquee::BlockMarqueeState::new();
@@ -2001,16 +2064,41 @@ pub fn editor_view(
           .wheel_line_height(px(EDITOR_WHEEL_LINE_HEIGHT_PX))
           .estimated_item_size(px(48.0))
           .scrollbar(false)
-          .on_scroll(move |e: &ScrollEvent| {
-            scroll_offset_y.set(e.offset.y.0);
-            if e.content_size.height.0 > 0.0 {
-              scroll_content_h.set(e.content_size.height.0);
-            }
-            if e.size.height.0 > 0.0 {
-              scroll_viewport_h.set(e.size.height.0);
-            }
-            if has_text_selection.get_untracked() {
-              bubble_recalc_rev.update(|v| *v = v.wrapping_add(1));
+          .on_scroll({
+            let rp_scroll = reading_pos_ctx.clone();
+            let pending_scroll = reading_pos_pending_doc.clone();
+            move |e: &ScrollEvent| {
+              let y = e.offset.y.0;
+              scroll_offset_y.set(y);
+              if e.content_size.height.0 > 0.0 {
+                scroll_content_h.set(e.content_size.height.0);
+              }
+              if e.size.height.0 > 0.0 {
+                scroll_viewport_h.set(e.size.height.0);
+              }
+              if has_text_selection.get_untracked() {
+                bubble_recalc_rev.update(|v| *v = v.wrapping_add(1));
+              }
+              if let Some(ref rp) = rp_scroll
+                && let Some(cur_doc) = rp.active_doc.get_untracked()
+                && pending_scroll.get() != Some(cur_doc)
+              {
+                rp.record_in_memory(
+                  cur_doc,
+                  y,
+                  scroll_content_h.get_untracked(),
+                  scroll_viewport_h.get_untracked(),
+                );
+                let next_gen = reading_pos_flush_gen.get_untracked().wrapping_add(1);
+                reading_pos_flush_gen.set(next_gen);
+                let rp_flush = rp.clone();
+                spawn(async move {
+                  timer(Duration::from_millis(350)).await;
+                  if reading_pos_flush_gen.get_untracked() == next_gen {
+                    rp_flush.flush();
+                  }
+                });
+              }
             }
           })
           .flex_1()

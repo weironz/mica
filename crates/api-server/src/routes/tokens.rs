@@ -33,6 +33,11 @@ pub struct CreateTokenRequest {
   /// `read` and/or `write` (write implies read). Defaults to `["read"]`.
   #[serde(default)]
   scopes: Vec<String>,
+  /// Optional workspace allowlist. Omit (or null) for unrestricted access to
+  /// all workspaces the account belongs to; pass a non-empty list of workspace
+  /// UUIDs to restrict this token to only those workspaces.
+  #[serde(default)]
+  workspace_ids: Option<Vec<Uuid>>,
   /// Days until expiry; omit for a token that never expires.
   expires_in_days: Option<i64>,
 }
@@ -90,6 +95,24 @@ pub async fn create_token(
     }
   };
 
+  let workspace_ids: Option<Vec<Uuid>> = match req.workspace_ids {
+    None => None,
+    Some(ids) => {
+      let mut deduped = Vec::with_capacity(ids.len());
+      for id in ids {
+        if !deduped.contains(&id) {
+          deduped.push(id);
+        }
+      }
+      if deduped.is_empty() {
+        return Err(ApiError::BadRequest(
+          "workspace_ids must not be empty when specified (omit for all workspaces)".to_string(),
+        ));
+      }
+      Some(deduped)
+    }
+  };
+
   let token = mint_secret(PAT_PREFIX);
   let token_hash = sha256_hex(&token);
 
@@ -100,10 +123,22 @@ pub async fn create_token(
   // won, the rotation waits and its revoke catches the row we insert now.
   let mut tx = state.db.begin().await?;
   let locked = ensure_pat_mint_allowed_in_tx(&mut tx, user_id, iat).await?;
+  if let Some(ref allowed) = workspace_ids {
+    let member_count: i64 = sqlx::query_scalar(
+      "SELECT count(*) FROM workspace_members WHERE user_id = $1 AND workspace_id = ANY($2)",
+    )
+    .bind(locked)
+    .bind(allowed)
+    .fetch_one(&mut *tx)
+    .await?;
+    if member_count as usize != allowed.len() {
+      return Err(ApiError::Forbidden);
+    }
+  }
   let (id, created_at) = sqlx::query_as::<_, (Uuid, DateTime<Utc>)>(
     r#"
-      INSERT INTO api_tokens (user_id, name, token_hash, scopes, expires_at)
-      VALUES ($1, $2, $3, $4, $5)
+      INSERT INTO api_tokens (user_id, name, token_hash, scopes, workspace_ids, expires_at)
+      VALUES ($1, $2, $3, $4, $5, $6)
       RETURNING id, created_at
     "#,
   )
@@ -111,6 +146,7 @@ pub async fn create_token(
   .bind(&name)
   .bind(&token_hash)
   .bind(&scopes)
+  .bind(&workspace_ids)
   .bind(expires_at)
   .fetch_one(&mut *tx)
   .await?;
@@ -120,6 +156,7 @@ pub async fn create_token(
     id,
     name,
     scopes,
+    workspace_ids,
     token,
     created_at,
     expires_at,
@@ -134,7 +171,7 @@ pub async fn list_tokens(
   let user_id = user_id_from_headers(&state, &headers).await?;
   let tokens = sqlx::query_as::<_, TokenInfo>(
     r#"
-      SELECT id, name, scopes, created_at, last_used_at, expires_at
+      SELECT id, name, scopes, workspace_ids, created_at, last_used_at, expires_at
       FROM api_tokens
       WHERE user_id = $1
       ORDER BY created_at DESC

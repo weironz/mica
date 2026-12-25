@@ -956,19 +956,31 @@ impl Scope {
   }
 }
 
-/// A resolved caller: their user id and the scopes their credential grants.
+/// A resolved caller: their user id, granted scopes, and optional workspace
+/// allowlist (only set on workspace-scoped PATs; `None` = unrestricted).
 #[derive(Debug, Clone)]
 pub(crate) struct Auth {
   pub user_id: Uuid,
   pub scopes: Vec<Scope>,
+  pub workspace_ids: Option<Vec<Uuid>>,
 }
 
 impl Auth {
-  fn grants(&self, need: Scope) -> bool {
+  pub(crate) fn grants(&self, need: Scope) -> bool {
     match need {
       Scope::Read => self.scopes.contains(&Scope::Read) || self.scopes.contains(&Scope::Write),
       Scope::Write => self.scopes.contains(&Scope::Write),
     }
+  }
+
+  /// Whether this credential may access `workspace_id`. Unrestricted tokens
+  /// (`workspace_ids == None`) return `true` and fall through to normal
+  /// workspace membership checks.
+  pub(crate) fn allows_workspace(&self, workspace_id: Uuid) -> bool {
+    self
+      .workspace_ids
+      .as_ref()
+      .is_none_or(|allowed| allowed.contains(&workspace_id))
   }
 }
 
@@ -976,6 +988,7 @@ impl Auth {
 struct PatRow {
   user_id: Uuid,
   scopes: Vec<String>,
+  workspace_ids: Option<Vec<Uuid>>,
   expires_at: Option<DateTime<Utc>>,
 }
 
@@ -998,6 +1011,7 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> ApiResult<Au
   Ok(Auth {
     user_id,
     scopes: vec![Scope::Read, Scope::Write],
+    workspace_ids: None,
   })
 }
 
@@ -1009,10 +1023,10 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> ApiResult<Au
 ///
 /// Takes the pool, not `AppState`, for the same reason `ensure_user_exists`
 /// does: the rule stays testable against a real database alone.
-async fn resolve_pat(db: &sqlx::PgPool, token: &str) -> ApiResult<Auth> {
+pub(crate) async fn resolve_pat(db: &sqlx::PgPool, token: &str) -> ApiResult<Auth> {
   let hash = sha256_hex(token);
   let row = sqlx::query_as::<_, PatRow>(
-    "SELECT t.user_id, t.scopes, t.expires_at \
+    "SELECT t.user_id, t.scopes, t.workspace_ids, t.expires_at \
      FROM api_tokens t \
      JOIN users u ON u.id = t.user_id AND u.deleted_at IS NULL \
      WHERE t.token_hash = $1",
@@ -1045,19 +1059,30 @@ async fn resolve_pat(db: &sqlx::PgPool, token: &str) -> ApiResult<Auth> {
   Ok(Auth {
     user_id: row.user_id,
     scopes,
+    workspace_ids: row.workspace_ids,
   })
 }
 
 // The credential `scope_guard` already resolved for THIS request: the token
-// it saw and the user it maps to.
+// it saw and the full resolved `Auth` (user id, scopes, workspace allowlist).
 //
 // Every authenticated handler resolves its caller again through
-// `user_id_from_headers` — for a JWT that is CPU only, but for a PAT (the MCP /
-// CLI path) it was a second SELECT on every call. A task-local, not a header:
-// nothing a client sends can populate it, and it lives exactly as long as the
-// request's handler future.
+// `user_id_from_headers` / `auth_from_headers` — for a JWT that is CPU only,
+// but for a PAT (the MCP / CLI path) it was a second SELECT on every call. A
+// task-local, not a header: nothing a client sends can populate it, and it
+// lives exactly as long as the request's handler future.
 tokio::task_local! {
-  static RESOLVED: (String, Uuid);
+  static RESOLVED: (String, Auth);
+}
+
+pub(crate) async fn auth_from_headers(state: &AppState, headers: &HeaderMap) -> ApiResult<Auth> {
+  let token = bearer_token(headers)
+    .or_else(|| cookie_value(headers, SESSION_COOKIE))
+    .ok_or(ApiError::Unauthorized)?;
+  if let Ok(Some(auth)) = RESOLVED.try_with(|(seen, auth)| (*seen == token).then(|| auth.clone())) {
+    return Ok(auth);
+  }
+  resolve_token(state, &token).await
 }
 
 /// Same two sources as [`scope_guard`], and it has to stay that way.
@@ -1069,16 +1094,7 @@ tokio::task_local! {
 /// flaky server rather than a missing case. (Caught by the live smoke; no unit
 /// test was ever going to notice a handler it did not know existed.)
 pub(crate) async fn user_id_from_headers(state: &AppState, headers: &HeaderMap) -> ApiResult<Uuid> {
-  let token = bearer_token(headers)
-    .or_else(|| cookie_value(headers, SESSION_COOKIE))
-    .ok_or(ApiError::Unauthorized)?;
-  // Same token the guard resolved moments ago in this request → same answer.
-  if let Ok(Some(user_id)) =
-    RESOLVED.try_with(|(seen, user_id)| (*seen == token).then_some(*user_id))
-  {
-    return Ok(user_id);
-  }
-  Ok(resolve_token(state, &token).await?.user_id)
+  Ok(auth_from_headers(state, headers).await?.user_id)
 }
 
 /// The caller's id, but only if that account still EXISTS.
@@ -1429,11 +1445,44 @@ pub async fn scope_guard(
   if !auth.grants(need) {
     return Err(ApiError::Forbidden);
   }
-  Ok(
-    RESOLVED
-      .scope((token, auth.user_id), next.run(request))
-      .await,
-  )
+  if !workspace_scoped_request_allowed(&auth, request.method(), request.uri().path()) {
+    return Err(ApiError::Forbidden);
+  }
+  Ok(RESOLVED.scope((token, auth), next.run(request)).await)
+}
+
+/// Central workspace-scope enforcement for workspace-restricted PATs.
+///
+/// Unrestricted credentials (`workspace_ids == None`) always pass here.
+/// When a PAT is restricted to a set of workspace IDs:
+/// - Any `/workspaces/{uuid}[/...]` route is allowed iff `{uuid}` is in the
+///   allowlist.
+/// - Safe identity / workspace-filtered discovery routes (`GET /auth/me`,
+///   `GET /workspaces`, `GET /search`, `GET /paths/resolve`) are allowed and
+///   each handler filters its output to `auth.workspace_ids`.
+/// - Everything else (account mutations, creating/reordering/importing/dumping
+///   all workspaces, AI admin config, E2EE identity, token management) is
+///   refused with 403 Forbidden.
+pub(crate) fn workspace_scoped_request_allowed(
+  auth: &Auth,
+  method: &axum::http::Method,
+  path: &str,
+) -> bool {
+  let Some(allowed) = auth.workspace_ids.as_deref() else {
+    return true;
+  };
+  let trimmed = path.strip_prefix("/api").unwrap_or(path);
+  if let Some(rest) = trimmed.strip_prefix("/workspaces/") {
+    let seg = rest.split('/').next().unwrap_or("");
+    return seg
+      .parse::<Uuid>()
+      .is_ok_and(|ws_id| allowed.contains(&ws_id));
+  }
+  method.is_safe()
+    && matches!(
+      trimmed,
+      "/auth/me" | "/workspaces" | "/search" | "/paths/resolve"
+    )
 }
 
 // The unguarded routes (health probes and the mail-link endpoints whose

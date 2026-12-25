@@ -118,6 +118,11 @@ pub struct AppConfig {
   /// password?token=…`). Set `MICA_APP_BASE_URL`; defaults to
   /// `http://localhost:8080` for local dev. No trailing slash (one is stripped).
   pub app_base_url: String,
+  /// Whether the built-in Streamable HTTP MCP endpoint (`POST /mcp`) is
+  /// enabled. ON unless explicitly disabled via `MICA_MCP_HTTP_ENABLED=false`
+  /// (`0`/`no`/`off`). Requires a valid PAT (`Authorization: Bearer mica_pat_…`)
+  /// on every request and never accepts browser cookies or unauthenticated calls.
+  pub mcp_http_enabled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -315,6 +320,8 @@ impl AppConfig {
       .map(|v| v.trim().trim_end_matches('/').to_string())
       .filter(|v| !v.is_empty())
       .unwrap_or_else(|| "http://localhost:8080".to_string());
+    let mcp_http_enabled =
+      mcp_http_enabled(env::var("MICA_MCP_HTTP_ENABLED").ok().as_deref());
 
     Ok(Self {
       environment,
@@ -333,6 +340,7 @@ impl AppConfig {
       search_index_mlock,
       sync_tuning,
       app_base_url,
+      mcp_http_enabled,
     })
   }
 }
@@ -380,6 +388,29 @@ pub fn search_index_mlock(raw: Option<&str>) -> bool {
     raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
     Some("off" | "0" | "false" | "no")
   )
+}
+
+/// `MICA_MCP_HTTP_ENABLED`: on unless explicitly off (`off`/`0`/`false`/`no`).
+pub fn mcp_http_enabled(raw: Option<&str>) -> bool {
+  !matches!(
+    raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+    Some("off" | "0" | "false" | "no")
+  )
+}
+
+#[cfg(test)]
+mod mcp_http_enabled_tests {
+  use super::mcp_http_enabled;
+
+  #[test]
+  fn mcp_http_defaults_on_and_respects_explicit_off() {
+    for raw in [None, Some(""), Some("true"), Some("1"), Some("invalid")] {
+      assert!(mcp_http_enabled(raw), "expected ON for {raw:?}");
+    }
+    for raw in [Some("false"), Some("0"), Some("no"), Some("off"), Some(" OFF ")] {
+      assert!(!mcp_http_enabled(raw), "expected OFF for {raw:?}");
+    }
+  }
 }
 
 /// Per-workspace byte ceiling from the raw `MICA_WORKSPACE_QUOTA_BYTES`.

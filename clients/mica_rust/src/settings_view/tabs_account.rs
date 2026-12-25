@@ -722,17 +722,47 @@ fn cloud_signed_in_section(
 
 // ── Tab 3: API 令牌 ──────────────────────────────────────────────────────────
 
+fn mcp_http_endpoint_url(server_url: &str) -> String {
+  let base = server_url.trim().trim_end_matches('/');
+  if base.is_empty() {
+    "https://your-mica-server/mcp".to_string()
+  } else {
+    format!("{base}/mcp")
+  }
+}
+
+fn mcp_http_config_snippet(server_url: &str, secret: &str) -> String {
+  let url = mcp_http_endpoint_url(server_url);
+  serde_json::json!({
+    "mcpServers": {
+      "mica": {
+        "type": "http",
+        "url": url,
+        "headers": {
+          "Authorization": format!("Bearer {secret}")
+        }
+      }
+    }
+  })
+  .to_string()
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn tokens_tab(
   props: Rc<SettingsViewProps>,
   name_draft: Signal<String>,
   write_draft: Signal<bool>,
   expiry_days: Signal<Option<u32>>,
+  scope_restricted: Signal<bool>,
+  selected_workspaces: Signal<Vec<String>>,
   token_err: Signal<String>,
   created_secret: Signal<Option<String>>,
   confirm_revoke_id: Signal<Option<String>>,
 ) -> impl IntoElement {
   let dm = props.dark_mode;
   let tokens = props.tokens;
+  let token_workspaces = props.token_workspaces;
+  let server_url = props.server_url;
   let on_create = props.on_create_token.clone();
   let on_revoke = props.on_revoke_token.clone();
 
@@ -740,9 +770,14 @@ pub(super) fn tokens_tab(
     .w_full()
     .gap_4()
     .child(
-      text("用于 API、CLI 和定时备份的长期令牌。密钥只显示一次 —— 请当场复制。默认只读。")
-        .text_size(px(12.5))
-        .text_color(move || palette(dm.get()).text_muted),
+      text(move || {
+        format!(
+          "用于 API、CLI、定时备份与远程 HTTP MCP（{}）的长期令牌。密钥只显示一次 —— 请当场复制。默认只读。",
+          mcp_http_endpoint_url(&server_url.get())
+        )
+      })
+      .text_size(px(12.5))
+      .text_color(move || palette(dm.get()).text_muted),
     )
     .child(
       setting_card(dm)
@@ -835,6 +870,90 @@ pub(super) fn tokens_tab(
                 ),
             ),
         )
+        .child(
+          view()
+            .w_full()
+            .gap_2()
+            .child(
+              view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                  text("工作区范围")
+                    .text_size(px(12.5))
+                    .text_color(move || palette(dm.get()).text_muted),
+                )
+                .child(
+                  segment_group(dm)
+                    .child(segment_btn(
+                      "token-ws-scope-all",
+                      "全部工作区",
+                      move || !scope_restricted.get(),
+                      dm,
+                      move || scope_restricted.set(false),
+                    ))
+                    .child(segment_btn(
+                      "token-ws-scope-restricted",
+                      "限定工作区",
+                      move || scope_restricted.get(),
+                      dm,
+                      move || scope_restricted.set(true),
+                    )),
+                ),
+            )
+            .child(when(
+              move || scope_restricted.get(),
+              move || {
+                dynamic(move || {
+                  let workspaces = token_workspaces.get();
+                  let chosen = selected_workspaces.get();
+                  let p = palette(dm.get());
+                  if workspaces.is_empty() {
+                    return view().child(
+                      text("当前无可选云端工作区")
+                        .text_size(px(12.0))
+                        .text_color(p.text_faint),
+                    );
+                  }
+                  let mut row = view().w_full().flex_row().flex_wrap().gap_2();
+                  for (ws_id, ws_name) in workspaces {
+                    let is_sel = chosen.iter().any(|x| x == &ws_id);
+                    let id_click = ws_id.clone();
+                    row = row.child(
+                      button()
+                        .test_id(&format!("token-ws-chip-{ws_id}"))
+                        .px_2p5()
+                        .py_1()
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(if is_sel { p.accent } else { p.border_normal })
+                        .bg(if is_sel { p.accent_soft } else { p.surface_base })
+                        .on_press(move || {
+                          let mut next = selected_workspaces.get_untracked();
+                          if let Some(pos) = next.iter().position(|x| x == &id_click) {
+                            next.remove(pos);
+                          } else {
+                            next.push(id_click.clone());
+                          }
+                          selected_workspaces.set(next);
+                        })
+                        .child(
+                          text(if is_sel {
+                            format!("✓ {ws_name}")
+                          } else {
+                            ws_name
+                          })
+                          .text_size(px(12.0))
+                          .text_color(if is_sel { p.accent } else { p.text_primary }),
+                        ),
+                    );
+                  }
+                  row
+                })
+              },
+            )),
+        )
         .child(primary_btn(
           "settings-token-create-btn",
           "创建令牌",
@@ -845,6 +964,16 @@ pub(super) fn tokens_tab(
               token_err.set("名称不能为空".into());
               return;
             }
+            let ws_ids = if scope_restricted.get_untracked() {
+              let chosen = selected_workspaces.get_untracked();
+              if chosen.is_empty() {
+                token_err.set("请至少选择一个允许访问的工作区".into());
+                return;
+              }
+              Some(chosen)
+            } else {
+              None
+            };
             token_err.set(String::new());
             let (w, exp) = (write_draft.get_untracked(), expiry_days.get_untracked());
             if let Some(cb) = &on_create {
@@ -852,10 +981,13 @@ pub(super) fn tokens_tab(
                 name,
                 w,
                 exp,
+                ws_ids,
                 Rc::new(move |res| match res {
                   Ok(sec) => {
                     name_draft.set(String::new());
                     write_draft.set(false);
+                    scope_restricted.set(false);
+                    selected_workspaces.set(Vec::new());
                     created_secret.set(Some(sec));
                   }
                   Err(e) => token_err.set(e),
@@ -920,6 +1052,17 @@ pub(super) fn tokens_tab(
                 move || {
                   if let Some(sec) = created_secret.get_untracked() {
                     drop(set_clipboard_text(sec));
+                  }
+                },
+              ))
+              .child(action_pill(
+                "settings-token-copy-mcp",
+                "复制 HTTP MCP 配置",
+                dm,
+                move || {
+                  if let Some(sec) = created_secret.get_untracked() {
+                    let snippet = mcp_http_config_snippet(&server_url.get_untracked(), &sec);
+                    drop(set_clipboard_text(snippet));
                   }
                 },
               ))
@@ -1013,6 +1156,18 @@ pub(super) fn tokens_tab(
                                 } else {
                                   p.text_muted
                                 }),
+                            ),
+                        )
+                        .child(
+                          view()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.0))
+                            .bg(p.surface_hover)
+                            .child(
+                              text(tok.workspace_scope_label.clone())
+                                .text_size(px(11.0))
+                                .text_color(p.text_muted),
                             ),
                         ),
                     )

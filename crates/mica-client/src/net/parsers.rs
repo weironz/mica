@@ -183,10 +183,21 @@ pub(super) fn parse_token_info(val: &Value) -> ApiTokenInfo {
         .and_then(Value::as_array)
         .is_some_and(|arr| arr.iter().any(|s| s.as_str() == Some("write")))
     });
+  let workspace_ids = val
+    .get("workspace_ids")
+    .and_then(Value::as_array)
+    .map(|arr| {
+      arr
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect::<Vec<_>>()
+    });
   ApiTokenInfo {
     id: j_str(val, "id"),
     name: j_str(val, "name"),
     can_write,
+    workspace_ids,
     created_at: j_str(val, "created_at"),
     expires_at: j_opt_str(val, "expires_at"),
     last_used_at: j_opt_str(val, "last_used_at"),

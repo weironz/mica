@@ -2339,6 +2339,7 @@ dependencies = [
  "mica-infra",
  "mica-interchange",
  "mica-markdown",
+ "mica-mcp-server",
  "mica-md",
  "rand_core 0.6.4",
  "reqwest",

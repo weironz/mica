@@ -88,6 +88,11 @@ struct DocSyncInner {
   e2ee_compact_timer_gen: u64,
   /// Why an edit of this page cannot reach the server; shown until all are sent.
   unsynced: Option<String>,
+  /// Highest CRDT sequence number explicitly acknowledged by the server for
+  /// THIS open document session (cleared on detach / page switch).
+  confirmed_seq: Option<i64>,
+  /// Local `HH:MM:SS` timestamp when `confirmed_seq` was acknowledged.
+  confirmed_at_hms: Option<String>,
   ws_handle: Option<WsHandle>,
   ws_epoch: u64,
   timer_gens: HashMap<TimerKind, u64>,
@@ -101,6 +106,20 @@ struct DocSyncInner {
 }
 
 impl DocSyncInner {
+  /// Exact count of local edits saved in memory/vault that have NOT yet been
+  /// confirmed by the server (coalesce queue + plaintext unacked + E2EE outbox).
+  fn pending_local_count(&self) -> usize {
+    let engine_unacked = self
+      .engine
+      .as_ref()
+      .map_or(0, |e| e.unacked_diffs().len());
+    let e2ee_pending = self
+      .e2ee_engine
+      .as_ref()
+      .map_or(0, E2eeSyncEngine::pending_count);
+    self.pending_diffs.len() + engine_unacked + e2ee_pending
+  }
+
   /// The server answers 426 to an encrypted workspace's socket without `e2ee=1`.
   fn socket_url(&self) -> Option<String> {
     let target = self.target.as_ref()?;
@@ -338,6 +357,8 @@ impl DocSyncController {
       inner.e2ee_engine = None;
       inner.e2ee_reconnect_attempt = 0;
       inner.unsynced = None;
+      inner.confirmed_seq = None;
+      inner.confirmed_at_hms = None;
       inner.e2ee_compact_timer_gen = inner.e2ee_compact_timer_gen.wrapping_add(1);
       inner.ws_handle = None;
       inner.ws_epoch = 0;
@@ -523,8 +544,13 @@ impl DocSyncController {
 
     if should_flush_now {
       self.flush_coalesced_diffs(sgen);
+      let peers = self.presence_users.get_untracked().len();
+      self.update_badge(self.sync_phase.get_untracked(), peers);
       return;
     }
+
+    let peers = self.presence_users.get_untracked().len();
+    self.update_badge(self.sync_phase.get_untracked(), peers);
 
     let ctrl = self.clone();
     self.owner.run(move || {
@@ -598,6 +624,8 @@ impl DocSyncController {
       inner.e2ee_engine = None;
       inner.e2ee_reconnect_attempt = 0;
       inner.unsynced = None;
+      inner.confirmed_seq = None;
+      inner.confirmed_at_hms = None;
       inner.e2ee_compact_timer_gen = inner.e2ee_compact_timer_gen.wrapping_add(1);
       inner.target = None;
       inner.client_id = None;
@@ -923,7 +951,20 @@ impl DocSyncController {
             let _ = ops;
           }
         }
-        SyncEffect::ServerConnected | SyncEffect::AcceptedSeq(_) => {}
+        SyncEffect::ServerConnected => {}
+        SyncEffect::AcceptedSeq(seq) => {
+          {
+            let mut inner = self.inner.borrow_mut();
+            if inner.session_gen != sgen {
+              return;
+            }
+            let next = inner.confirmed_seq.map_or(seq, |prev| prev.max(seq));
+            inner.confirmed_seq = Some(next);
+            inner.confirmed_at_hms = Some(chrono::Local::now().format("%H:%M:%S").to_string());
+          }
+          let peer_count = self.presence_users.get_untracked().len();
+          self.update_badge(self.sync_phase.get_untracked(), peer_count);
+        }
       }
     }
   }
@@ -1441,14 +1482,23 @@ impl DocSyncController {
   }
 
   fn show_phase(&self, phase: SyncPhase, peer_count: usize) {
-    let unsynced = {
+    let (unsynced, unqueued) = {
       let mut inner = self.inner.borrow_mut();
-      if phase == SyncPhase::Synced {
+      let unqueued = inner.pending_diffs.len();
+      if phase == SyncPhase::Synced && unqueued == 0 {
         inner.unsynced = None;
       }
-      inner.unsynced.is_some()
+      (inner.unsynced.is_some(), unqueued)
     };
-    let shown = if unsynced { SyncPhase::Offline } else { phase };
+    let shown = if unsynced {
+      SyncPhase::Offline
+    } else if phase == SyncPhase::Synced && unqueued > 0 {
+      // Truth invariant: never display Synced while coalesced local diffs have
+      // not even been handed to the sync engine yet.
+      SyncPhase::Syncing
+    } else {
+      phase
+    };
     self.sync_phase.set(shown);
     self.update_badge(shown, peer_count);
   }
@@ -1459,29 +1509,84 @@ impl DocSyncController {
   }
 
   fn update_badge(&self, phase: SyncPhase, peer_count: usize) {
-    if let Some(reason) = self.inner.borrow().unsynced.as_ref() {
-      let label = format!("有改动没有同步，只保存在本机：{reason}");
-      self.sync_badge.set(label);
-      return;
-    }
-    let is_e2ee = self.inner.borrow().e2ee_engine.is_some();
-    let base = match (is_e2ee, phase) {
-      (true, SyncPhase::Synced) => "🔒 已加密同步",
-      (true, SyncPhase::Syncing) => "🔒 加密同步中…",
-      (true, SyncPhase::Offline) => "🔒 离线密文缓存",
-      (false, SyncPhase::Synced) => "已实时同步",
-      (false, SyncPhase::Syncing) => "正在同步…",
-      (false, SyncPhase::Offline) => "离线缓存",
-    };
-    let label = if peer_count > 0 {
-      format!("{base} · {} 人在线", peer_count + 1)
-    } else {
-      base.to_string()
+    let label = {
+      let inner = self.inner.borrow();
+      let pending = if phase == SyncPhase::Synced {
+        inner.pending_diffs.len()
+      } else {
+        inner.pending_local_count()
+      };
+      format_sync_receipt_badge(
+        inner.e2ee_engine.is_some(),
+        phase,
+        peer_count,
+        pending,
+        inner.confirmed_seq,
+        inner.confirmed_at_hms.as_deref(),
+        inner.unsynced.as_deref(),
+      )
     };
     if self.sync_badge.get_untracked() != label {
       self.sync_badge.set(label);
     }
   }
+}
+
+/// Pure per-page sync receipt formatter.
+///
+/// Guarantees that "云端已确认" is NEVER claimed while local unacked edits
+/// remain (`pending_local > 0`), while the link is offline, or while an edit is
+/// blocked (`unsynced_reason.is_some()`).
+pub(crate) fn format_sync_receipt_badge(
+  is_e2ee: bool,
+  phase: SyncPhase,
+  peer_count: usize,
+  pending_local: usize,
+  confirmed_seq: Option<i64>,
+  confirmed_at_hms: Option<&str>,
+  unsynced_reason: Option<&str>,
+) -> String {
+  if let Some(reason) = unsynced_reason {
+    return format!("有改动没有同步，只保存在本机：{reason}");
+  }
+  let effective_phase = if phase == SyncPhase::Synced && pending_local > 0 {
+    SyncPhase::Syncing
+  } else {
+    phase
+  };
+  let mut label = match (is_e2ee, effective_phase) {
+    (true, SyncPhase::Offline) if pending_local > 0 => {
+      format!("🔒 已存本机 · {pending_local} 条密文改动待同步")
+    }
+    (false, SyncPhase::Offline) if pending_local > 0 => {
+      format!("已存本机 · {pending_local} 条改动待同步")
+    }
+    (true, SyncPhase::Offline) => "🔒 离线密文缓存".to_string(),
+    (false, SyncPhase::Offline) => "离线缓存".to_string(),
+    (true, SyncPhase::Syncing) if pending_local > 0 => {
+      format!("🔒 加密同步中（{pending_local} 条待确认）…")
+    }
+    (false, SyncPhase::Syncing) if pending_local > 0 => {
+      format!("正在同步（{pending_local} 条待确认）…")
+    }
+    (true, SyncPhase::Syncing) => "🔒 加密同步中…".to_string(),
+    (false, SyncPhase::Syncing) => "正在同步…".to_string(),
+    (true, SyncPhase::Synced) => "🔒 已加密同步".to_string(),
+    (false, SyncPhase::Synced) => "已实时同步".to_string(),
+  };
+  if effective_phase == SyncPhase::Synced
+    && let Some(seq) = confirmed_seq
+  {
+    if let Some(hms) = confirmed_at_hms.filter(|s| !s.is_empty()) {
+      label.push_str(&format!(" · 云端已确认 #{seq} ({hms})"));
+    } else {
+      label.push_str(&format!(" · 云端已确认 #{seq}"));
+    }
+  }
+  if peer_count > 0 {
+    label.push_str(&format!(" · {} 人在线", peer_count + 1));
+  }
+  label
 }
 
 // ── Sidebar live views-change watcher (/ws/workspaces/{ws}/views) ────────────
@@ -2296,5 +2401,38 @@ mod tests {
 
       ctrl.close();
     });
+  }
+
+  #[test]
+  fn per_page_sync_receipt_tracks_pending_offline_and_server_ack() {
+    // Offline with queued local edits must clearly state saved locally & pending sync.
+    assert_eq!(
+      format_sync_receipt_badge(false, SyncPhase::Offline, 0, 3, Some(10), Some("02:10:00"), None),
+      "已存本机 · 3 条改动待同步"
+    );
+    assert_eq!(
+      format_sync_receipt_badge(true, SyncPhase::Offline, 0, 2, None, None, None),
+      "🔒 已存本机 · 2 条密文改动待同步"
+    );
+    // Syncing with pending edits shows exact unacked count, never claiming confirmed.
+    assert_eq!(
+      format_sync_receipt_badge(false, SyncPhase::Syncing, 0, 2, Some(10), Some("02:10:00"), None),
+      "正在同步（2 条待确认）…"
+    );
+    // Defensive guard: Synced with pending_local > 0 downgrades to Syncing.
+    assert_eq!(
+      format_sync_receipt_badge(false, SyncPhase::Synced, 0, 1, Some(10), Some("02:10:00"), None),
+      "正在同步（1 条待确认）…"
+    );
+    // Server-confirmed receipt with zero pending edits shows exact confirmed seq + time.
+    assert_eq!(
+      format_sync_receipt_badge(false, SyncPhase::Synced, 1, 0, Some(42), Some("02:15:30"), None),
+      "已实时同步 · 云端已确认 #42 (02:15:30) · 2 人在线"
+    );
+    // Blocked edits override all other phases.
+    assert_eq!(
+      format_sync_receipt_badge(false, SyncPhase::Synced, 0, 0, Some(42), None, Some("超出单帧上限")),
+      "有改动没有同步，只保存在本机：超出单帧上限"
+    );
   }
 }

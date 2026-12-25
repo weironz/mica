@@ -18,7 +18,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use super::*;
-use crate::routes::auth::user_id_from_headers;
+use crate::routes::auth::{auth_from_headers, user_id_from_headers};
 
 pub async fn move_view(
   State(state): State<AppState>,
@@ -668,7 +668,11 @@ pub async fn transfer_view(
   Path((src_workspace_id, view_id)): Path<(Uuid, Uuid)>,
   Json(request): Json<TransferRequest>,
 ) -> ApiResult<Json<TransferResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
+  let auth = auth_from_headers(&state, &headers).await?;
+  if !auth.allows_workspace(src_workspace_id) || !auth.allows_workspace(request.dest_workspace_id) {
+    return Err(ApiError::Forbidden);
+  }
+  let user_id = auth.user_id;
   let anchor = parse_transfer_anchor(request.before_view_id, request.after_view_id)?;
   transfer_roots(
     &state,
@@ -694,7 +698,11 @@ pub async fn batch_transfer_views(
   Path(src_workspace_id): Path<Uuid>,
   Json(request): Json<BatchTransferRequest>,
 ) -> ApiResult<Json<TransferResponse>> {
-  let user_id = user_id_from_headers(&state, &headers).await?;
+  let auth = auth_from_headers(&state, &headers).await?;
+  if !auth.allows_workspace(src_workspace_id) || !auth.allows_workspace(request.dest_workspace_id) {
+    return Err(ApiError::Forbidden);
+  }
+  let user_id = auth.user_id;
   let anchor = parse_transfer_anchor(request.before_view_id, request.after_view_id)?;
   // Same ceiling as the other batch routes, and for the same reason — except
   // here it also bounds how long ONE transaction holds its locks.

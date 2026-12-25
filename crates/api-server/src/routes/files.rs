@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::{
   Json,
-  extract::{Path, State},
+  extract::{Path, Query, State},
   http::{HeaderMap, StatusCode},
   response::{IntoResponse, Redirect, Response},
 };
@@ -898,14 +898,252 @@ pub async fn encrypted_blob(
   Ok(resp)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ListFilesQuery {
+  #[serde(default)]
+  limit: Option<i64>,
+  #[serde(default)]
+  offset: Option<i64>,
+  #[serde(default)]
+  only_unreferenced: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteFileQuery {
+  #[serde(default)]
+  force: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileReferenceEntry {
+  pub view_id: Option<Uuid>,
+  pub document_id: Uuid,
+  pub title: String,
+  pub is_deleted: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceFileListItem {
+  pub id: Uuid,
+  pub original_name: String,
+  pub mime_type: String,
+  pub byte_size: i64,
+  pub is_encrypted: bool,
+  pub created_at: chrono::DateTime<chrono::Utc>,
+  pub reference_count: usize,
+  pub referenced_by: Vec<FileReferenceEntry>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceFileListResponse {
+  pub files: Vec<WorkspaceFileListItem>,
+  pub total_files: i64,
+  pub total_bytes: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct FileSummaryRow {
+  id: Uuid,
+  original_name: String,
+  mime_type: String,
+  byte_size: i64,
+  is_encrypted: bool,
+  created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Look up every page in `workspace_id` that currently references `file_ids`
+/// (including pages in the recycle bin so deletion never breaks restorable
+/// pages).
+async fn lookup_file_references(
+  db: &sqlx::PgPool,
+  workspace_id: Uuid,
+  file_ids: &[Uuid],
+) -> ApiResult<std::collections::HashMap<Uuid, Vec<FileReferenceEntry>>> {
+  use std::collections::HashMap;
+  let mut map: HashMap<Uuid, Vec<FileReferenceEntry>> = HashMap::new();
+  if file_ids.is_empty() {
+    return Ok(map);
+  }
+  let enc_mode: Option<String> =
+    sqlx::query_scalar("SELECT encryption_mode FROM workspaces WHERE id = $1")
+      .bind(workspace_id)
+      .fetch_optional(db)
+      .await?;
+
+  if enc_mode.as_deref() == Some("e2ee_v1") {
+    #[derive(sqlx::FromRow)]
+    struct E2eeRefRow {
+      file_id: Uuid,
+      view_id: Option<Uuid>,
+      document_id: Uuid,
+      is_deleted: Option<bool>,
+    }
+    let rows = sqlx::query_as::<_, E2eeRefRow>(
+      r#"
+        SELECT r.file_id, v.id AS view_id, r.document_id, v.is_deleted
+        FROM e2ee_document_file_refs r
+        LEFT JOIN views v
+          ON v.object_id = r.document_id
+         AND v.workspace_id = r.workspace_id
+         AND v.object_type = 'document'
+        WHERE r.workspace_id = $1 AND r.file_id = ANY($2)
+        ORDER BY r.document_id ASC
+      "#,
+    )
+    .bind(workspace_id)
+    .bind(file_ids)
+    .fetch_all(db)
+    .await?;
+    for row in rows {
+      map.entry(row.file_id).or_default().push(FileReferenceEntry {
+        view_id: row.view_id,
+        document_id: row.document_id,
+        title: "[加密页面]".to_string(),
+        is_deleted: row.is_deleted.unwrap_or(false),
+      });
+    }
+    return Ok(map);
+  }
+
+  #[derive(sqlx::FromRow)]
+  struct PlainRefRow {
+    view_id: Uuid,
+    document_id: Uuid,
+    title: String,
+    is_deleted: bool,
+    file_ids: Vec<String>,
+  }
+  let id_strings: Vec<String> = file_ids.iter().map(Uuid::to_string).collect();
+  let wanted: std::collections::HashSet<Uuid> = file_ids.iter().copied().collect();
+  let rows = sqlx::query_as::<_, PlainRefRow>(
+    r#"
+      SELECT v.id AS view_id, v.object_id AS document_id, v.name AS title,
+             v.is_deleted, b.file_ids
+      FROM views v
+      JOIN document_yrs_base b ON b.document_id = v.object_id
+      WHERE v.workspace_id = $1
+        AND v.object_type = 'document'
+        AND b.file_ids IS NOT NULL
+        AND b.file_ids && $2::text[]
+      ORDER BY v.is_deleted ASC, v.updated_at DESC
+    "#,
+  )
+  .bind(workspace_id)
+  .bind(&id_strings)
+  .fetch_all(db)
+  .await?;
+  for row in rows {
+    for raw in row.file_ids {
+      if let Ok(fid) = raw.parse::<Uuid>()
+        && wanted.contains(&fid)
+      {
+        map.entry(fid).or_default().push(FileReferenceEntry {
+          view_id: Some(row.view_id),
+          document_id: row.document_id,
+          title: row.title.clone(),
+          is_deleted: row.is_deleted,
+        });
+      }
+    }
+  }
+  Ok(map)
+}
+
+/// `GET /api/workspaces/{workspace_id}/files` — list workspace attachments with
+/// reverse page references so operators and users can inspect storage usage and
+/// safely clean up unreferenced files.
+pub async fn list_files(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path(workspace_id): Path<Uuid>,
+  Query(query): Query<ListFilesQuery>,
+) -> ApiResult<Json<WorkspaceFileListResponse>> {
+  let user_id = user_id_from_headers(&state, &headers).await?;
+  ensure_workspace_member(&state.db, workspace_id, user_id).await?;
+
+  let limit = query.limit.unwrap_or(200).clamp(1, 500);
+  let offset = query.offset.unwrap_or(0).max(0);
+
+  let (total_files, total_bytes): (i64, i64) = sqlx::query_as(
+    "SELECT count(*)::bigint, coalesce(sum(byte_size), 0)::bigint FROM files WHERE workspace_id = $1",
+  )
+  .bind(workspace_id)
+  .fetch_one(&state.db)
+  .await?;
+
+  let rows = sqlx::query_as::<_, FileSummaryRow>(
+    r#"
+      SELECT id, original_name, mime_type, byte_size, is_encrypted, created_at
+      FROM files
+      WHERE workspace_id = $1
+      ORDER BY created_at DESC
+      LIMIT $2 OFFSET $3
+    "#,
+  )
+  .bind(workspace_id)
+  .bind(limit)
+  .bind(offset)
+  .fetch_all(&state.db)
+  .await?;
+
+  let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+  let mut refs_map = lookup_file_references(&state.db, workspace_id, &ids).await?;
+
+  let mut files: Vec<WorkspaceFileListItem> = rows
+    .into_iter()
+    .map(|row| {
+      let referenced_by = refs_map.remove(&row.id).unwrap_or_default();
+      let reference_count = referenced_by.len();
+      WorkspaceFileListItem {
+        id: row.id,
+        original_name: row.original_name,
+        mime_type: row.mime_type,
+        byte_size: row.byte_size,
+        is_encrypted: row.is_encrypted,
+        created_at: row.created_at,
+        reference_count,
+        referenced_by,
+      }
+    })
+    .collect();
+
+  if query.only_unreferenced {
+    files.retain(|f| f.reference_count == 0);
+  }
+
+  Ok(Json(WorkspaceFileListResponse {
+    files,
+    total_files,
+    total_bytes,
+  }))
+}
+
 /// `DELETE /api/workspaces/{workspace_id}/files/{file_id}`
+///
+/// Refuses with 409 Conflict when any page (including pages in the recycle bin)
+/// still references this file unless `?force=true` is passed explicitly.
 pub async fn delete_file(
   State(state): State<AppState>,
   headers: HeaderMap,
   Path((workspace_id, file_id)): Path<(Uuid, Uuid)>,
+  Query(query): Query<DeleteFileQuery>,
 ) -> ApiResult<Json<Value>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_editor(&state.db, workspace_id, user_id).await?;
+
+  if !query.force {
+    let refs = lookup_file_references(&state.db, workspace_id, &[file_id]).await?;
+    if let Some(pages) = refs.get(&file_id)
+      && !pages.is_empty()
+    {
+      let sample: Vec<&str> = pages.iter().take(3).map(|p| p.title.as_str()).collect();
+      return Err(ApiError::Conflict(format!(
+        "file is still referenced by {} page(s) ({}); remove references first or pass ?force=true",
+        pages.len(),
+        sample.join(", ")
+      )));
+    }
+  }
 
   let deleted = store::delete_file(&state.db, workspace_id, file_id).await?;
   if !deleted {

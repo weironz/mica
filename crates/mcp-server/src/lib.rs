@@ -47,8 +47,16 @@ fn request_timeout() -> Duration {
 struct MicaMcp {
   http: reqwest::Client,
   base: String,
+  /// Public-facing origin used for user-visible URLs such as `/s/{token}`
+  /// share links. Matches `base` in stdio mode, and `MICA_APP_BASE_URL` when
+  /// embedded inside `api-server` over loopback.
+  public_base: String,
   pat: String,
   read_only: bool,
+  /// Whether `mica_add_image(file_path=...)` is allowed to read files from the
+  /// host filesystem. `true` for local stdio `mica-cli mcp`, `false` for the
+  /// remote HTTP `/mcp` endpoint so remote callers can never read server files.
+  allow_local_files: bool,
   /// Warm read cache: document_id → its full Markdown (Phase 2). An agent working
   /// a workspace re-reads the same docs (scan → revisit a section); serving those
   /// from memory is the "like a local dir" win. SAFE because the agent is the
@@ -76,6 +84,35 @@ struct MicaMcp {
 
 impl MicaMcp {
   fn new(base: String, pat: String, read_only: bool) -> Self {
+    let base = base.trim_end_matches('/').to_string();
+    Self::with_options(base.clone(), base, pat, read_only, true)
+  }
+
+  /// Build an instance for the embedded Streamable HTTP `/mcp` route:
+  /// internal API calls target `internal_base` (loopback), user-visible share
+  /// links use `public_base`, and server-local `file_path` uploads are disabled.
+  pub(crate) fn new_http(
+    internal_base: String,
+    public_base: String,
+    pat: String,
+    read_only: bool,
+  ) -> Self {
+    Self::with_options(
+      internal_base.trim_end_matches('/').to_string(),
+      public_base.trim_end_matches('/').to_string(),
+      pat,
+      read_only,
+      false,
+    )
+  }
+
+  fn with_options(
+    base: String,
+    public_base: String,
+    pat: String,
+    read_only: bool,
+    allow_local_files: bool,
+  ) -> Self {
     Self {
       http: reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
@@ -84,9 +121,11 @@ impl MicaMcp {
         .tcp_nodelay(true)
         .build()
         .expect("building the MCP HTTP client (TLS backend init)"),
-      base: base.trim_end_matches('/').to_string(),
+      base,
+      public_base,
       pat,
       read_only,
+      allow_local_files,
       cache: Arc::new(Mutex::new(cache::BoundedMarkdownCache::new(
         cache::DEFAULT_MAX_ENTRIES,
         cache::DEFAULT_MAX_BYTES,
@@ -459,6 +498,7 @@ macro_rules! writable {
 
 mod args;
 mod cache;
+pub mod http_rpc;
 mod local_upload;
 mod markdown_windows;
 mod results;
@@ -468,6 +508,8 @@ mod tools_organize;
 mod tools_read;
 mod tools_trash;
 mod tools_write;
+
+pub use http_rpc::{handle_http_jsonrpc, jsonrpc_error};
 
 use markdown_windows::*;
 #[tool_handler]

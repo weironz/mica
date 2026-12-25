@@ -84,6 +84,7 @@ mod peer_cursors;
 pub mod popout_windows;
 pub mod preview_render;
 pub mod property_panel;
+pub mod reading_position;
 pub mod responsive_shell;
 pub mod right_sidebar;
 pub mod search_view;
@@ -1529,6 +1530,12 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   let focus_title_rev = signal(0u64);
   provide_context(editor_view::FocusTitleSignal(focus_title_rev));
   provide_context(editor_view::ReadingModeSignal(reading_mode));
+  provide_context(reading_position::ReadingPositionContext::new(
+    vault.clone(),
+    active_origin,
+    account_email,
+    active_doc,
+  ));
   let sidebar_inline_rename_ctl = sidebar::SidebarInlineRenameSignal::new();
   let sidebar_inline_rename = sidebar_inline_rename_ctl.active_view;
   provide_context(sidebar_inline_rename_ctl.clone());

@@ -1651,6 +1651,88 @@ pub fn selected_single_image_block(
   Some((idx, blk.id, resolved))
 }
 
+/// Maximum number of external images auto-rehosted from a single rich paste
+/// (prevents flooding connections on giant web captures; remaining images keep
+/// their URLs and can still be rehosted individually).
+const MAX_AUTO_REHOST_PER_PASTE: usize = 20;
+
+/// Snapshot all current `image` block IDs in `bridge` prior to a paste so we
+/// can identify newly pasted external image blocks afterward.
+pub fn snapshot_image_block_ids(
+  bridge: &MicaDocumentBridge,
+) -> std::collections::HashSet<String> {
+  (0..bridge.block_len())
+    .filter_map(|i| bridge.block_at(i))
+    .filter(|b| b.kind == "image")
+    .map(|b| b.id)
+    .collect()
+}
+
+/// Collect `(block_id, external_url)` pairs for newly pasted `image` blocks
+/// that have no `file_id`, point to an external `http(s)://` URL, and are not
+/// already blob links belonging to `ws_id`.
+pub fn collect_new_external_image_blocks(
+  bridge: &MicaDocumentBridge,
+  before_ids: &std::collections::HashSet<String>,
+  origin: &str,
+  ws_id: Uuid,
+) -> Vec<(String, String)> {
+  let mut out = Vec::new();
+  for i in 0..bridge.block_len() {
+    if out.len() >= MAX_AUTO_REHOST_PER_PASTE {
+      break;
+    }
+    let Some(blk) = bridge.block_at(i) else {
+      continue;
+    };
+    if blk.kind != "image" || before_ids.contains(&blk.id) {
+      continue;
+    }
+    let has_file_id = blk
+      .data
+      .get("file_id")
+      .and_then(|v| v.as_str())
+      .is_some_and(|s| !s.trim().is_empty());
+    if has_file_id {
+      continue;
+    }
+    let Some(url) = blk
+      .data
+      .get("url")
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|u| is_http_url(u))
+    else {
+      continue;
+    };
+    if parse_mica_blob_link(url, origin).is_some_and(|(link_ws, ..)| link_ws == ws_id) {
+      continue;
+    }
+    out.push((blk.id, url.to_string()));
+  }
+  out
+}
+
+/// After pasting rich HTML or Markdown, auto-rehost any newly inserted external
+/// image blocks when the user's「转存网络图片」setting is enabled.
+pub fn rehost_new_pasted_external_images(
+  bridge: &Rc<MicaDocumentBridge>,
+  ctx: &ImageContext,
+  before_ids: &std::collections::HashSet<String>,
+) -> usize {
+  if !ctx.rehost_images.get_untracked() {
+    return 0;
+  }
+  let origin = ctx.effective_cloud_origin().unwrap_or_default();
+  let ws_id = ctx.active_workspace_id.get_untracked();
+  let targets = collect_new_external_image_blocks(bridge, before_ids, &origin, ws_id);
+  let count = targets.len();
+  for (block_id, url) in targets {
+    rehost_external_image_block(bridge.clone(), ctx.clone(), block_id, url);
+  }
+  count
+}
+
 /// If `text` is a bare external image URL pasted while `rehost_images` is enabled,
 /// recognize and upload/re-host it asynchronously (also reusing same-workspace Mica blob links).
 pub fn try_handle_pasted_image_url(
@@ -3445,5 +3527,37 @@ mod tests {
       converted.starts_with(b"\x89PNG\r\n\x1a\n"),
       "converted payload must be a valid PNG"
     );
+  }
+
+  #[test]
+  fn collect_new_external_image_blocks_filters_existing_own_blobs_and_caps_batch() {
+    with_runtime(|| {
+      let ws = Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap();
+      let fid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+      let origin = "https://mica.cloudcele.com";
+      let bridge = MicaDocumentBridge::from_markdown("![old](https://cdn.example.com/old.png)");
+      let before = snapshot_image_block_ids(&bridge);
+      assert_eq!(before.len(), 1);
+
+      // Paste rich HTML containing: an external image, a same-workspace blob link,
+      // and a local file URI — only the new external image should be queued.
+      let html = format!(
+        "<p>Intro</p>\
+         <img src=\"https://cdn.example.com/new-1.png\" alt=\"a\" />\
+         <img src=\"{origin}/api/workspaces/{ws}/files/{fid}/blob/own.png\" alt=\"b\" />\
+         <img src=\"https://cdn.example.com/new-2.webp\" alt=\"c\" />"
+      );
+      bridge.paste_clipboard("", &html, false);
+
+      let found = collect_new_external_image_blocks(&bridge, &before, origin, ws);
+      let urls: Vec<&str> = found.iter().map(|(_, u)| u.as_str()).collect();
+      assert_eq!(
+        urls,
+        vec![
+          "https://cdn.example.com/new-1.png",
+          "https://cdn.example.com/new-2.webp"
+        ]
+      );
+    });
   }
 }

@@ -464,7 +464,15 @@ pub(crate) fn handle_clipboard_paste(
   if p.text.is_empty() && html.is_empty() {
     return false;
   }
+  let before_image_ids = if image_ctx.rehost_images.get_untracked() {
+    Some(crate::image_blocks::snapshot_image_block_ids(bridge))
+  } else {
+    None
+  };
   bridge.paste_clipboard(&p.text, &html, false);
+  if let Some(before_ids) = before_image_ids {
+    crate::image_blocks::rehost_new_pasted_external_images(bridge, image_ctx, &before_ids);
+  }
   true
 }
 
