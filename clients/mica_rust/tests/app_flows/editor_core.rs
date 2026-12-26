@@ -105,6 +105,38 @@ fn virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch() {
     .type_text("id:mica-editor-ime-sink", "graph LR\n  A[Start] --> B[End]")
     .unwrap();
   app.wait_for("id:code-lang-btn").unwrap();
+  {
+    let nodes = app.screen().layout_nodes();
+    let tb = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some("code-block-toolbar"))
+      .expect("code-block-toolbar visible while editing")
+      .bounds;
+    let card = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some("code-block-card"))
+      .expect("code-block-card laid out")
+      .bounds;
+    let scroll = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some("code-block-scroll"))
+      .expect("code-block-scroll laid out")
+      .bounds;
+    assert!(
+      tb.origin.y.0 + tb.size.height.0 <= card.origin.y.0 + 0.5,
+      "code-block-toolbar must sit outside above the shaded code card (toolbar={tb:?}, card={card:?})"
+    );
+    assert!(
+      tb.origin.y.0 + tb.size.height.0 <= scroll.origin.y.0,
+      "code-block-toolbar must not overlap code-block-scroll (toolbar={tb:?}, scroll={scroll:?})"
+    );
+    let tb_right = tb.origin.x.0 + tb.size.width.0;
+    let card_right = card.origin.x.0 + card.size.width.0;
+    assert!(
+      (tb_right - card_right).abs() <= 1.5,
+      "code-block-toolbar right edge should align flush with code card right edge (tb_right={tb_right}, card_right={card_right})"
+    );
+  }
   app.press("id:code-lang-btn").unwrap();
   app.wait_for("id:code-lang-picker").unwrap();
   app.type_text("id:code-lang-search", "mermaid").unwrap();
