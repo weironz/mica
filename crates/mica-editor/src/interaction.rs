@@ -22,6 +22,15 @@ pub fn is_atomic_selection_kind(kind: &str) -> bool {
   )
 }
 
+/// Returns `true` for non-prose block kinds where pressing `Enter` does not
+/// naturally split into a new prose paragraph (code blocks, tables, images,
+/// dividers, math blocks, Mermaid/board/database widgets). Two adjacent blocks
+/// of these kinds expose a compact clickable gap so the user can insert a prose
+/// paragraph between them (`#203`, `#217`).
+pub fn needs_inter_block_insert_gap(kind: &str) -> bool {
+  is_atomic_selection_kind(kind) || matches!(kind, "code_block" | "database")
+}
+
 // ── Touch Word Selection & Multi-Tap Counter (CAP-16-06) ─────────────────────
 
 fn is_wide_ideograph(ch: char) -> bool {
@@ -341,6 +350,14 @@ mod tests {
     assert!(!is_atomic_selection_kind("paragraph"));
     assert!(is_atomic_selection_kind("table"));
     assert!(is_atomic_selection_kind("board"));
+    assert!(needs_inter_block_insert_gap("code_block"));
+    assert!(needs_inter_block_insert_gap("table"));
+    assert!(needs_inter_block_insert_gap("database"));
+    assert!(needs_inter_block_insert_gap("image"));
+    assert!(needs_inter_block_insert_gap("divider"));
+    assert!(!needs_inter_block_insert_gap("paragraph"));
+    assert!(!needs_inter_block_insert_gap("heading"));
+    assert!(!needs_inter_block_insert_gap("bulleted_list"));
     assert_eq!(edge_autoscroll_speed(300.0, 600.0), 0.0);
     assert!(edge_autoscroll_speed(-40.0, 600.0) < edge_autoscroll_speed(50.0, 600.0));
     assert!(edge_autoscroll_speed(650.0, 600.0) > edge_autoscroll_speed(550.0, 600.0));

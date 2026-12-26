@@ -27,7 +27,7 @@
 - **`CAP-06-08` 完整代码编辑能力**：代码块内支持自由输入、多行编辑、正常 `Backspace`/`Delete` 删字、`Tab`/`Shift+Tab` 缩进、自动缩进与括号闭合、选区复制粘贴。
 - **`CAP-06-09` 空代码块或光标在最左侧 `(0, 0)` 按 `Backspace` / `Delete` 删除代码块**：当光标折叠位于代码块第 0 行第 0 列（最左侧）时按 `Backspace`，或代码块内容为空时按 `Backspace` / `Delete`，直接删除该代码块并将焦点平滑交回相邻正文块（支持 `Mod+Z` 一键撤销恢复）；当代码块非空时，`Delete` 保持代码内向前删字语义。
 - **`CAP-06-10` 语法高亮单一真相源**：语言识别与高亮配色遵循主题 Token（浅/深色自动切换），粘贴误标语言的修复仅作用于粘贴不覆盖用户手动选定的语言。
-- **`CAP-06-11` 相邻代码块之间紧凑留白点击插入正文**：相邻两张代码卡片之间不展示常驻「＋ 插入段落」提示文字，保持紧凑间距（`10px` 整段可点击隐形热区，指针悬停显示文本光标）；点击两块之间的空白区域即自动插入一个可立即输入的空段落并聚焦光标，两侧代码保持原样，按一次撤销恢复相邻。
+- **`CAP-06-11` 相邻非正文块之间紧凑留白点击插入正文**：相邻两张非正文块（代码块↔代码块、代码块↔表格、表格↔表格，以及图片/公式/Mermaid/白板/分割线等相邻原子块，由 `mica_editor::needs_inter_block_insert_gap` 统一判定并在 `atomic_blocks::render_atomic_block` 集中渲染）之间不展示常驻「＋ 插入段落」提示文字，保持紧凑间距（`10px` 整段可点击隐形热区，指针悬停显示文本光标，且表格相邻时自动收起负外边距避免遮盖热区）；点击两块之间的空白区域即自动插入一个可立即输入的空段落并聚焦光标，两侧块保持原样，按一次撤销恢复相邻。
 - **`CAP-06-12` 自定义围栏的源码回退**：当前设备未安装对应渲染器时，围栏以普通代码块打开。整块随 Markdown 导出或随其他块复制粘贴后，保留语言标识与原始文本（含末尾空行）。协作者可编辑源码并通过现有增量同步写回。HTML 导出与公开分享展示转义的源码。
   - Windows 启用与围栏匹配的只读渲染器后，该块原位呈现预览。Web 和 Android 的 v1 宿主继续使用可编辑源码。「编辑源码」切回原有代码块编辑器，「查看预览」按最新源码重绘。插件失败保留本块的源码入口，其他块可继续使用。停用或卸载后，现有围栏直接回到源码。[可安装的阅读时间线](../../examples/extensions/timeline.micaext) · [样例源码](../../examples/plugins/timeline/src/lib.rs) · [可导入的时间线页面](../../examples/extensions/timeline-preview.md)
 
@@ -56,13 +56,14 @@
 | `CAP-06-08` 代码块内输入与 Backspace/Delete | P0 | 全端 | ✅ | `app_flows::regression_typing_backtick_caret_focus_and_code_block_backspace` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_list_tab_code_paste_and_backspace` + `text_geometry::tests::lines_usable_for_text_rejects_stale_longer_layout_after_backspace` |
 | `CAP-06-09` 光标在 `(0,0)` 或空块按 Backspace/Delete 删除代码块 | P0 | 桌面/Web | ✅ | `app_flows::regression_code_block_backspace_and_delete_after_live_focus` + `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-06-10` 语法高亮主题适配与自动语言识别 | P1 | 全端 | ✅ | `block_views::tests::resolve_code_block_language_display_detects_bash_and_hides_auto` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_capability_gaps_closed` |
-| `CAP-06-11` 在相邻代码块之间插入和撤销正文段落 | P1 | 桌面/Web | ✅ | `app_flows::block_boundaries::adjacent_code_blocks_accept_a_paragraph_between_them` |
+| `CAP-06-11` 在相邻代码块/表格等非正文块之间插入和撤销正文段落 | P1 | 桌面/Web | ✅ | `app_flows::block_boundaries::adjacent_code_blocks_accept_a_paragraph_between_them` + `app_flows::block_boundaries::code_block_and_table_accept_a_paragraph_between_them_in_both_orders` |
 | `CAP-06-12` 自定义围栏源码回退 | P1 | 共享编辑内核、Windows、Web、服务端 | Windows 与 Chromium 同页联动已验，Android 真机待验 | [同页时间线回放](../../e2e/extension_timeline.mjs) · [编辑与复制](../../crates/mica-editor/tests/plugin_fences.rs) · [HTML 导出与公开分享](../../crates/api-server/src/routes/documents/export_snapshot_pg_tests.rs) |
 
 ---
 
 ## 演进记录
 
+- **2026-12-27（相邻非正文块统一支持点击插行，#217，`CAP-06-11`）**：在 L2 `mica_editor::interaction::needs_inter_block_insert_gap` 统一判定所有无正文行尾回车的非正文块（代码块、表格、图片、分割线、公式、Mermaid、白板、内嵌数据库），将原先仅存在于 `block_code.rs` 的 `10px` 点击插行热区上收至 `atomic_blocks.rs::render_atomic_block` 统一渲染（代码块↔代码块保持 `insert-between-code-blocks`，其余相邻对使用 `insert-between-blocks`），同时在 `table_view.rs` 与 `block_code.rs` 中消除相邻时的负/冗余外边距，避免表格顶/底操作条遮挡热区；新增 `code_block_and_table_accept_a_paragraph_between_them_in_both_orders` 验证双向插入、几何非重叠与撤销恢复。
 - **2026-12-26（代码块工具条迁至右上角外侧，`CAP-06-04`）**：将 `code-block-toolbar` 从代码块内侧右上角（`top: 6px, right: 8px`，长首行时遮挡代码且图标透明糊字）迁至代码块**右上角外侧上方**（`bottom: 100%` + `3px` 悬停桥接 + `right: 0` 齐平），采用与代码块同色系的扁平浅灰底 + `1px` 细边框，既保持灰色代码卡片严格贴合内容高度（零增高），又彻底消除首行代码遮挡；并在 `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` 补齐外侧非重叠几何断言。
 - **2026-12-26（长代码块本地折叠与虚拟列表渲染预算，`CAP-06-06`）**：超过 6 行的代码块工具栏新增纯本地视图态「折叠 / 展开」切换（折叠后保留前 4 行并显示「展开全部 N 行 ▾」药丸，绝不修改 Markdown 围栏语法），并新增 `budget_tests::per_block_typing_does_not_bump_structure_rev_budget` 锁死块内输入零 `structure_rev` 抖动。
 

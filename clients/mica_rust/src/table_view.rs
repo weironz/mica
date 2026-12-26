@@ -1367,6 +1367,28 @@ pub(crate) fn render_table_block_view(
   let col_refs_ov = col_handle_refs.clone();
   let row_refs_ov = row_handle_refs.clone();
   let taps = env.touch_tap_tracker.clone();
+  let br_prev_gap = bridge.clone();
+  let preceded_by_non_prose = computed(move || {
+    br_prev_gap.structure_rev_signal().get();
+    let idx = at.index();
+    idx > 0
+      && br_prev_gap.with_blocks(|blocks| {
+        blocks.get(idx - 1).is_some_and(|prev| {
+          br_prev_gap.block_rev_signal(&prev.id).get();
+          crate::atomic_blocks::block_needs_inter_block_gap(prev)
+        })
+      })
+  });
+  let br_next_gap = bridge.clone();
+  let followed_by_non_prose = computed(move || {
+    br_next_gap.structure_rev_signal().get();
+    br_next_gap.with_blocks(|blocks| {
+      blocks.get(at.index() + 1).is_some_and(|next| {
+        br_next_gap.block_rev_signal(&next.id).get();
+        crate::atomic_blocks::block_needs_inter_block_gap(next)
+      })
+    })
+  });
 
   view()
     .test_id("node-view-table")
@@ -1375,14 +1397,22 @@ pub(crate) fn render_table_block_view(
     .ml(px(-LEFT_GUTTER_PX))
     .mr(px(-RIGHT_ADD_W_PX))
     .mt(move || {
-      if at.index() == 0 {
+      if preceded_by_non_prose.get() {
+        // Keep the preceding non-prose block's 10px clickable insertion gap
+        // uncovered by this table's top column-handle gutter (`#217`).
+        px(0.0)
+      } else if at.index() == 0 {
         px(-4.0)
       } else {
         px(PROSE_STANDARD_MT_PX - TOP_GUTTER_PX)
       }
     })
     .mb(move || {
-      if needs_hscroll.get() {
+      if followed_by_non_prose.get() {
+        // Keep `table-add-row-bar` clear of the 10px inter-block insertion gap
+        // directly below this table (`#217`).
+        px(0.0)
+      } else if needs_hscroll.get() {
         px(PROSE_STANDARD_MB_PX)
       } else {
         px(PROSE_STANDARD_MB_PX - BOTTOM_ADD_GAP_PX - BOTTOM_ADD_H_PX + 1.0)

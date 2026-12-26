@@ -5,7 +5,7 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use mica_editor::{
-  DocPosition, DocSelection, EditorCommand,
+  DocPosition, DocSelection,
   utf16::{utf16_len, utf16_slice},
 };
 use nsh_base::{ScrollbarMode, button, input, scrollbar};
@@ -512,24 +512,24 @@ pub(crate) fn render_code_block_view(
   let code_font_tl = code_font;
 
   let gap_bridge_prev = bridge.clone();
-  let preceded_by_code = computed(move || {
+  let preceded_by_non_prose = computed(move || {
     gap_bridge_prev.structure_rev_signal().get();
     let idx = at.index();
     idx > 0
       && gap_bridge_prev.with_blocks(|blocks| {
         blocks.get(idx - 1).is_some_and(|prev| {
           gap_bridge_prev.block_rev_signal(&prev.id).get();
-          prev.is_code()
+          crate::atomic_blocks::block_needs_inter_block_gap(prev)
         })
       })
   });
   let gap_bridge = bridge.clone();
-  let followed_by_code = computed(move || {
+  let followed_by_non_prose = computed(move || {
     gap_bridge.structure_rev_signal().get();
     gap_bridge.with_blocks(|blocks| {
       blocks.get(at.index() + 1).is_some_and(|next| {
         gap_bridge.block_rev_signal(&next.id).get();
-        next.is_code()
+        crate::atomic_blocks::block_needs_inter_block_gap(next)
       })
     })
   });
@@ -654,7 +654,11 @@ pub(crate) fn render_code_block_view(
         // Account for top margin on `node-view-code-block` so row-level
         // cross-block mouse dragging aligns with the exact code line coordinates.
         let idx = at.index();
-        let top_margin = if idx > 0 && br_layout.block_at(idx - 1).is_some_and(|p| p.is_code()) {
+        let top_margin = if idx > 0
+          && br_layout
+            .block_at(idx - 1)
+            .is_some_and(|p| crate::atomic_blocks::block_needs_inter_block_gap(&p))
+        {
           0.0
         } else {
           8.0
@@ -1254,8 +1258,20 @@ pub(crate) fn render_code_block_view(
     .test_id("node-view-code-block")
     .relative()
     .w_full()
-    .mt(move || px(if preceded_by_code.get() { 0.0 } else { 8.0 }))
-    .mb(move || px(if followed_by_code.get() { 0.0 } else { 8.0 }))
+    .mt(move || {
+      px(if preceded_by_non_prose.get() {
+        0.0
+      } else {
+        8.0
+      })
+    })
+    .mb(move || {
+      px(if followed_by_non_prose.get() {
+        0.0
+      } else {
+        8.0
+      })
+    })
     .on_layout(move |b: &Bounds<Points>| {
       layouts_row.borrow_mut().update_row_frame(&bid_row, *b);
     })
@@ -1990,25 +2006,6 @@ pub(crate) fn render_code_block_view(
               .text_size(px(12.0))
               .text_color(move || palette(dark_mode.get()).text_muted),
           )
-      },
-    ))
-    .child(when(
-      move || followed_by_code.get(),
-      move || {
-        let bridge = bridge.clone();
-        button()
-          .test_id("insert-between-code-blocks")
-          .accessibility_label("在代码块之间插入段落")
-          .w_full()
-          .h(px(10.0))
-          .cursor(Cursor::Text)
-          .on_press(move || {
-            bridge.dispatch(EditorCommand::InsertEmptyParagraphAfter {
-              block_index: live_index(at),
-            });
-            focused_code.set(None);
-            bridge.request_focus();
-          })
       },
     ))
 }

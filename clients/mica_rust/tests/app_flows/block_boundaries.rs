@@ -322,3 +322,142 @@ fn long_first_line_backspace_wraps_multiline_title_without_horizontal_clipping()
     .wait_for("这一页是给 <details> 折叠渲染做真机验证用的，可以随时删。")
     .unwrap();
 }
+
+#[test]
+fn code_block_and_table_accept_a_paragraph_between_them_in_both_orders() {
+  let mut app = blank_page();
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = concat!(
+    "```text\ncmd before table\n```\n\n",
+    "| ColA | ColB |\n| --- | --- |\n| val1 | val2 |\n\n",
+    "```text\ncmd after table\n```",
+  )
+  .into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("cmd before table").unwrap();
+  app.wait_for("ColA").unwrap();
+  app.wait_for("cmd after table").unwrap();
+
+  // Issue #217: both `code_block -> table` and `table -> code_block` expose a
+  // tight, silent clickable insertion gap (<= 12.5px) uncovered by the table.
+  let nodes = app.screen().layout_nodes();
+  let mut gaps: Vec<_> = nodes
+    .iter()
+    .filter(|n| n.test_id.as_deref() == Some("insert-between-blocks"))
+    .map(|n| n.bounds)
+    .collect();
+  gaps.sort_by(|a, b| a.origin.y.0.total_cmp(&b.origin.y.0));
+  assert_eq!(
+    gaps.len(),
+    2,
+    "expected two inter-block gaps (code->table and table->code), got {gaps:?}"
+  );
+  for gap in &gaps {
+    assert!(
+      gap.size.height.0 <= 12.5 && gap.size.height.0 >= 8.0,
+      "inter-block gap height should stay ~10px (got {})",
+      gap.size.height.0
+    );
+  }
+  let table_bounds = nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("node-view-table"))
+    .expect("table bounds")
+    .bounds;
+  assert!(
+    gaps[0].origin.y.0 + gaps[0].size.height.0 <= table_bounds.origin.y.0 + 0.5,
+    "code->table gap must not be covered by table top gutter (gap={:?}, table={table_bounds:?})",
+    gaps[0]
+  );
+  assert!(
+    gaps[1].origin.y.0 >= table_bounds.origin.y.0 + table_bounds.size.height.0 - 0.5,
+    "table->code gap must sit cleanly below table (gap={:?}, table={table_bounds:?})",
+    gaps[1]
+  );
+
+  // 1. Click first gap (`code_block -> table`), undo restores it, re-click and type prose.
+  app.press("id:insert-between-blocks >> nth=0").unwrap();
+  app.settle();
+  let remaining = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .filter(|n| n.test_id.as_deref() == Some("insert-between-blocks"))
+    .count();
+  assert_eq!(
+    remaining, 1,
+    "first gap should disappear after inserting paragraph"
+  );
+
+  app.press_key("ctrl+z").unwrap();
+  app.settle();
+  let restored = app
+    .screen()
+    .layout_nodes()
+    .into_iter()
+    .filter(|n| n.test_id.as_deref() == Some("insert-between-blocks"))
+    .count();
+  assert_eq!(restored, 2, "undo should restore adjacency and both gaps");
+
+  app.press("id:insert-between-blocks >> nth=0").unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "代码块与表格之间的说明")
+    .unwrap();
+  app.wait_for("代码块与表格之间的说明").unwrap();
+
+  // 2. Click second remaining gap (`table -> code_block`) and insert prose there too.
+  app.press("id:insert-between-blocks").unwrap();
+  app
+    .wait_for_gone(
+      "id:insert-between-blocks",
+      std::time::Duration::from_secs(1),
+    )
+    .unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "表格与代码块之间的说明")
+    .unwrap();
+  app.wait_for("表格与代码块之间的说明").unwrap();
+
+  // Verify vertical order: code1 < prose1 < table < prose2 < code2.
+  let final_nodes = app.screen().layout_nodes();
+  let mut code_ys: Vec<f32> = final_nodes
+    .iter()
+    .filter(|n| n.test_id.as_deref() == Some("node-view-code-block"))
+    .map(|n| n.bounds.origin.y.0)
+    .collect();
+  code_ys.sort_by(f32::total_cmp);
+  let table_y = final_nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("node-view-table"))
+    .expect("table after insertions")
+    .bounds
+    .origin
+    .y
+    .0;
+  let prose1_y = final_nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("block-row-1"))
+    .expect("inserted paragraph between code1 and table")
+    .bounds
+    .origin
+    .y
+    .0;
+  let prose2_y = final_nodes
+    .iter()
+    .find(|n| n.test_id.as_deref() == Some("block-row-3"))
+    .expect("inserted paragraph between table and code2")
+    .bounds
+    .origin
+    .y
+    .0;
+  assert_eq!(code_ys.len(), 2);
+  assert!(
+    code_ys[0] < prose1_y && prose1_y < table_y && table_y < prose2_y && prose2_y < code_ys[1],
+    "unexpected vertical block order: code1={}, prose1={}, table={}, prose2={}, code2={}",
+    code_ys[0],
+    prose1_y,
+    table_y,
+    prose2_y,
+    code_ys[1]
+  );
+}

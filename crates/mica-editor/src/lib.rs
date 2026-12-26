@@ -25,8 +25,8 @@ pub use diff_ops::{compute_move_blocks_target, diff_block_ops, diff_block_patche
 pub use history::{EditorHistoryTracker, HistoryEndpoint, HistorySelection};
 pub use interaction::{
   MARQUEE_DRAG_SLOP, MARQUEE_GUTTER_WIDTH, MARQUEE_SCROLLBAR_STRIP, RectF, TouchTapTracker,
-  edge_autoscroll_speed, hit_block_range, is_atomic_selection_kind, starts_marquee_in_margin,
-  touch_selected_slice, touch_word_bounds,
+  edge_autoscroll_speed, hit_block_range, is_atomic_selection_kind, needs_inter_block_insert_gap,
+  starts_marquee_in_margin, touch_selected_slice, touch_word_bounds,
 };
 pub use marks::{
   EditorMark, apply_mark, apply_or_remove_mark, clip_marks, concat_marks, link_click_hit,

@@ -8,11 +8,21 @@
 //! atomic block kind is one arm here plus its view module — never another branch
 //! in `editor_view.rs` / `block_views.rs`.
 
-use nsh_core::{element::Position, prelude::*};
+use nsh_base::button;
+use nsh_core::{element::Position, geometry::px, prelude::*};
 
-use mica_editor::EditorBlock;
+use mica_editor::{EditorBlock, EditorCommand};
 
-use crate::block_views::BlockRenderEnv;
+use crate::{
+  block_views::{BlockRenderEnv, live_index},
+  editor_bridge::{MicaDocumentBridge, effective_block_kind},
+};
+
+/// Whether `block` is a non-prose block that needs a clickable inter-block gap
+/// when directly adjacent to another non-prose block (`#203`, `#217`).
+pub(crate) fn block_needs_inter_block_gap(block: &EditorBlock) -> bool {
+  mica_editor::needs_inter_block_insert_gap(effective_block_kind(block))
+}
 
 /// Render `block` with its registered atomic renderer; kinds that are not
 /// registered (paragraph, heading, list, quote, …) go to `prose`.
@@ -44,6 +54,51 @@ pub(crate) fn render_atomic_block(
   };
   let reading = env.bridge.reading_mode();
   let allow_pointer_in_reading = kind == "code_block";
+  let is_code_kind = kind == "code_block";
+  let gap_bridge = env.bridge.clone();
+  // `Some(true)` = adjacent code blocks (keeps legacy test id
+  // `insert-between-code-blocks`), `Some(false)` = any other adjacent
+  // non-prose pair such as code block <-> table (`insert-between-blocks`),
+  // `None` = followed by prose or end of document.
+  let followed_gap_kind = computed(move || {
+    if reading.get() {
+      return None;
+    }
+    gap_bridge.structure_rev_signal().get();
+    gap_bridge.with_blocks(|blocks| {
+      blocks.get(at.index() + 1).and_then(|next| {
+        gap_bridge.block_rev_signal(&next.id).get();
+        if block_needs_inter_block_gap(next) {
+          Some(is_code_kind && effective_block_kind(next) == "code_block")
+        } else {
+          None
+        }
+      })
+    })
+  });
+  let insert_bridge_code = env.bridge.clone();
+  let insert_bridge_other = env.bridge.clone();
+  let focused_code = env.focused_code_block;
+  let focused_cell = env.focused_table_cell;
+  let table_sel = env.table_selection;
+  let make_gap_btn =
+    move |test_id: &'static str, label: &'static str, bridge: std::rc::Rc<MicaDocumentBridge>| {
+      button()
+        .test_id(test_id)
+        .accessibility_label(label)
+        .w_full()
+        .h(px(10.0))
+        .cursor(Cursor::Text)
+        .on_press(move || {
+          bridge.dispatch(EditorCommand::InsertEmptyParagraphAfter {
+            block_index: live_index(at),
+          });
+          focused_code.set(None);
+          focused_cell.set(None);
+          table_sel.set(None);
+          bridge.request_focus();
+        })
+    };
   view()
     .pointer_events(move || {
       if reading.get() && !allow_pointer_in_reading {
@@ -55,6 +110,26 @@ pub(crate) fn render_atomic_block(
     .relative()
     .w_full()
     .child(body)
+    .child(when(
+      move || followed_gap_kind.get() == Some(true),
+      move || {
+        make_gap_btn(
+          "insert-between-code-blocks",
+          "在代码块之间插入段落",
+          insert_bridge_code.clone(),
+        )
+      },
+    ))
+    .child(when(
+      move || followed_gap_kind.get() == Some(false),
+      move || {
+        make_gap_btn(
+          "insert-between-blocks",
+          "在相邻块之间插入段落",
+          insert_bridge_other.clone(),
+        )
+      },
+    ))
     .child(crate::peer_cursors::layer(
       env.presence_users,
       block_id,
