@@ -13,6 +13,40 @@ use crate::MicaMcp;
 
 /// Protocol version advertised for synthetic per-request local handshakes.
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-03-26";
+/// Per-request in-memory duplex buffer size (64 KiB). `BufReader` / `write_all`
+/// stream larger JSON-RPC payloads smoothly across chunks without allocating
+/// multi-megabyte buffers per request.
+const DUPLEX_BUFFER_BYTES: usize = 64 * 1024;
+
+/// RAII guard that aborts the spawned `rmcp` server task if the HTTP handler
+/// future is cancelled (e.g. client disconnect) before normal shutdown.
+struct AbortOnDrop(Option<tokio::task::JoinHandle<()>>);
+
+impl AbortOnDrop {
+  fn new(handle: tokio::task::JoinHandle<()>) -> Self {
+    Self(Some(handle))
+  }
+
+  fn abort(&mut self) {
+    if let Some(handle) = self.0.take() {
+      handle.abort();
+    }
+  }
+
+  async fn join(mut self) {
+    if let Some(handle) = self.0.take() {
+      let _ = handle.await;
+    }
+  }
+}
+
+impl Drop for AbortOnDrop {
+  fn drop(&mut self) {
+    if let Some(handle) = self.0.take() {
+      handle.abort();
+    }
+  }
+}
 
 /// Dispatch one JSON-RPC 2.0 message against a fresh `MicaMcp` configured for
 /// remote HTTP execution (`allow_local_files = false`).
@@ -55,13 +89,13 @@ pub async fn handle_http_jsonrpc(
   };
 
   let server = MicaMcp::new_http(internal_base, public_base, pat, read_only);
-  let (client_io, server_io) = tokio::io::duplex(2 << 20);
-  let task = tokio::spawn(async move {
+  let (client_io, server_io) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+  let mut task = AbortOnDrop::new(tokio::spawn(async move {
     let (r, w) = tokio::io::split(server_io);
     if let Ok(running) = server.serve((r, w)).await {
       let _ = running.waiting().await;
     }
-  });
+  }));
 
   let (r, mut w) = tokio::io::split(client_io);
   let mut reader = BufReader::new(r);
@@ -78,7 +112,7 @@ pub async fn handle_http_jsonrpc(
     let reply = read_response_for_id(&mut reader, &req_id).await;
     drop(w);
     drop(reader);
-    let _ = task.await;
+    task.join().await;
     return reply
       .map(Some)
       .ok_or_else(|| jsonrpc_error(req_id, -32603, "MCP server closed before initialize reply"));
@@ -114,7 +148,7 @@ pub async fn handle_http_jsonrpc(
   let reply = read_response_for_id(&mut reader, &req_id).await;
   drop(w);
   drop(reader);
-  let _ = task.await;
+  task.join().await;
   reply
     .map(Some)
     .ok_or_else(|| jsonrpc_error(req_id, -32603, "MCP server closed before sending reply"))
@@ -244,5 +278,35 @@ mod tests {
       text.contains("disabled on remote HTTP MCP"),
       "local file_path must be rejected on HTTP MCP: {text}"
     );
+  }
+
+  #[tokio::test]
+  async fn abort_on_drop_cancels_spawned_task_on_disconnect() {
+    use std::sync::{
+      Arc,
+      atomic::{AtomicBool, Ordering},
+    };
+    struct FlagOnDrop(Arc<AtomicBool>);
+    impl Drop for FlagOnDrop {
+      fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+      }
+    }
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = cancelled.clone();
+    let guard = AbortOnDrop::new(tokio::spawn(async move {
+      let _marker = FlagOnDrop(flag);
+      std::future::pending::<()>().await;
+    }));
+    tokio::task::yield_now().await;
+    drop(guard);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+      while !cancelled.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+      }
+    })
+    .await
+    .expect("AbortOnDrop must cancel pending background task");
   }
 }

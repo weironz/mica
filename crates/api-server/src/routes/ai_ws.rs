@@ -358,8 +358,8 @@ mod terminal_tests {
   }
 
   impl Fixture {
-    async fn new() -> Self {
-      let url = std::env::var("DATABASE_URL").expect("AI socket tests require real Postgres");
+    async fn new() -> Option<Self> {
+      let url = mica_infra::test_database_url()?;
       let admin = sqlx::PgPool::connect(&url).await.unwrap();
       let name = format!("mica_fix_h_ai_{}", uuid::Uuid::new_v4().simple());
       sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
@@ -384,13 +384,13 @@ mod terminal_tests {
       )
       .unwrap();
       let state = AppState::new(config, db.clone(), Arc::new(mica_infra::LogMailer));
-      Self {
+      Some(Self {
         admin,
         db,
         name,
         state,
         token,
-      }
+      })
     }
 
     async fn cleanup(self) {
@@ -476,7 +476,9 @@ mod terminal_tests {
 
   #[tokio::test]
   async fn clean_upstream_eof_without_provider_finish_is_an_error() {
-    let fixture = Fixture::new().await;
+    let Some(fixture) = Fixture::new().await else {
+      return;
+    };
     let frames = fixture
       .frames(
         AiProvider::OpenAi,
@@ -493,7 +495,9 @@ mod terminal_tests {
 
   #[tokio::test]
   async fn openai_done_frame_is_the_only_success() {
-    let fixture = Fixture::new().await;
+    let Some(fixture) = Fixture::new().await else {
+      return;
+    };
     let frames = fixture
       .frames(
         AiProvider::OpenAi,
@@ -508,7 +512,9 @@ mod terminal_tests {
 
   #[tokio::test]
   async fn openai_sse_error_frame_propagates_as_error() {
-    let fixture = Fixture::new().await;
+    let Some(fixture) = Fixture::new().await else {
+      return;
+    };
     let frames = fixture.frames(AiProvider::OpenAi,
       "data: {\"choices\":[{\"delta\":{\"content\":\"Partial result\"}}]}\n\ndata: {\"error\":{\"message\":\"probe upstream failed\"}}\n\n").await;
     fixture.cleanup().await;
@@ -523,7 +529,9 @@ mod terminal_tests {
 
   #[tokio::test]
   async fn anthropic_message_stop_is_success() {
-    let fixture = Fixture::new().await;
+    let Some(fixture) = Fixture::new().await else {
+      return;
+    };
     let frames = fixture.frames(AiProvider::Anthropic,
       "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n").await;
     fixture.cleanup().await;
@@ -533,7 +541,9 @@ mod terminal_tests {
 
   #[tokio::test]
   async fn anthropic_error_event_propagates_as_error() {
-    let fixture = Fixture::new().await;
+    let Some(fixture) = Fixture::new().await else {
+      return;
+    };
     let frames = fixture.frames(AiProvider::Anthropic,
       "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Partial result\"}}\n\ndata: {\"type\":\"error\",\"error\":{\"message\":\"overloaded\"}}\n\n").await;
     fixture.cleanup().await;
@@ -562,7 +572,9 @@ mod terminal_tests {
       }
     }
 
-    let fixture = Fixture::new().await;
+    let Some(fixture) = Fixture::new().await else {
+      return;
+    };
     let dropped = Arc::new(AtomicBool::new(false));
     let observed = dropped.clone();
     let upstream = Router::new().route(

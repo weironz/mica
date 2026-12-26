@@ -25,8 +25,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::routes::auth::{
-  AuthResponse, OAT_PREFIX, PAT_PREFIX, SESSION_COOKIE, bearer_token, cookie_value, sha256_hex,
-  user_id_from_headers, user_id_from_token, verify_password,
+  AuthResponse, constant_time_eq, session_jwt_user_id, sha256_hex, user_id_from_headers,
+  verify_password,
 };
 use crate::routes::sessions::extract_device_info;
 
@@ -170,13 +170,11 @@ pub(crate) fn verify_totp_code(secret_b32: &str, code: &str, now_unix: i64) -> b
   false
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-  a.len() == b.len()
-    && a
-      .iter()
-      .zip(b.iter())
-      .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-      == 0
+#[cfg(test)]
+pub(crate) fn generate_totp_code_for_test(secret_b32: &str, now_unix: i64) -> String {
+  let secret = base32_decode(secret_b32).expect("valid base32 TOTP secret");
+  let step = u64::try_from(now_unix.div_euclid(TOTP_PERIOD_SECS)).expect("non-negative unix step");
+  totp_at_counter(&secret, step)
 }
 
 // ── Authenticated secret sealing (at-rest protection bound to user_id) ───────
@@ -275,16 +273,6 @@ fn generate_recovery_codes() -> Vec<String> {
     codes.push(s);
   }
   codes
-}
-
-fn session_jwt_user_id(state: &AppState, headers: &HeaderMap) -> ApiResult<Uuid> {
-  let token = bearer_token(headers)
-    .or_else(|| cookie_value(headers, SESSION_COOKIE))
-    .ok_or(ApiError::Unauthorized)?;
-  if token.starts_with(PAT_PREFIX) || token.starts_with(OAT_PREFIX) {
-    return Err(ApiError::Forbidden);
-  }
-  user_id_from_token(state, &token)
 }
 
 /// Mint a short-lived MFA challenge token when a 2FA-enabled account completes

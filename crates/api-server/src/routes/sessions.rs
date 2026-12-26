@@ -16,8 +16,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::routes::auth::{
-  OAT_PREFIX, PAT_PREFIX, REFRESH_COOKIE, SESSION_COOKIE, bearer_token, cookie_value,
-  revoke_family, sha256_hex, user_id_from_token,
+  REFRESH_COOKIE, cookie_value, revoke_family, session_jwt_user_id, sha256_hex,
 };
 
 #[derive(Debug, Serialize)]
@@ -105,22 +104,12 @@ pub(crate) fn summarize_user_agent(ua: &str) -> String {
   format!("{os} · {app}")
 }
 
-fn require_session_jwt(state: &AppState, headers: &HeaderMap) -> ApiResult<Uuid> {
-  let token = bearer_token(headers)
-    .or_else(|| cookie_value(headers, SESSION_COOKIE))
-    .ok_or(ApiError::Unauthorized)?;
-  if token.starts_with(PAT_PREFIX) || token.starts_with(OAT_PREFIX) {
-    return Err(ApiError::Forbidden);
-  }
-  user_id_from_token(state, &token)
-}
-
 /// `GET /api/auth/sessions` — list active sign-in device families.
 pub async fn list_sessions(
   State(state): State<AppState>,
   headers: HeaderMap,
 ) -> ApiResult<Json<SessionListResponse>> {
-  let user_id = require_session_jwt(&state, &headers)?;
+  let user_id = session_jwt_user_id(&state, &headers)?;
 
   let current_refresh = headers
     .get("x-mica-refresh-token")
@@ -193,7 +182,7 @@ pub async fn revoke_session(
   headers: HeaderMap,
   Path(family_id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
-  let user_id = require_session_jwt(&state, &headers)?;
+  let user_id = session_jwt_user_id(&state, &headers)?;
   let owned: bool = sqlx::query_scalar(
     "SELECT EXISTS (SELECT 1 FROM refresh_tokens WHERE family_id = $1 AND user_id = $2)",
   )

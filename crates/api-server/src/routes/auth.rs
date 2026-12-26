@@ -1126,6 +1126,38 @@ pub(crate) fn sha256_hex(input: &str) -> String {
   out
 }
 
+/// Constant-time byte slice equality for MAC/CSRF/PKCE/TOTP/cookie comparisons.
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+  a.len() == b.len()
+    && a
+      .iter()
+      .zip(b.iter())
+      .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+      == 0
+}
+
+/// Require a browser/app session JWT (via `Authorization: Bearer` or session
+/// cookie), refusing PAT (`mica_pat_…`) and OAuth (`mica_oat_…`) tokens with
+/// `403 Forbidden`. Returns `(user_id, iat)`.
+pub(crate) fn session_jwt_and_iat(
+  state: &AppState,
+  headers: &HeaderMap,
+) -> ApiResult<(Uuid, Option<u64>)> {
+  let token = bearer_token(headers)
+    .or_else(|| cookie_value(headers, SESSION_COOKIE))
+    .ok_or(ApiError::Unauthorized)?;
+  if token.starts_with(PAT_PREFIX) || token.starts_with(OAT_PREFIX) {
+    return Err(ApiError::Forbidden);
+  }
+  user_and_iat_from_token(state, &token)
+}
+
+/// Require a browser/app session JWT (refusing PAT/OAuth tokens with `403
+/// Forbidden`) and return its `user_id`.
+pub(crate) fn session_jwt_user_id(state: &AppState, headers: &HeaderMap) -> ApiResult<Uuid> {
+  session_jwt_and_iat(state, headers).map(|(uid, _)| uid)
+}
+
 /// Resolve a bearer token — a PAT (`mica_pat_…`), an MCP OAuth access token
 /// (`mica_oat_…`), or a JWT access token (full scope) — into the caller's id,
 /// scopes, and optional workspace allowlist.

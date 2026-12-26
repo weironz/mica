@@ -479,17 +479,7 @@ async fn sweep_pending_uploads(
   dry_run: bool,
   report: &mut SweepReport,
 ) {
-  let http = match reqwest::Client::builder()
-    .timeout(Duration::from_secs(30))
-    .build()
-  {
-    Ok(http) => http,
-    Err(error) => {
-      tracing::warn!(%error, "blob gc: cannot create storage client");
-      crate::metrics::METRICS.blob_gc_failed();
-      return;
-    }
-  };
+  let http = crate::http_client::outbound_client();
 
   let started = Instant::now();
   let mut cursor: Option<(chrono::DateTime<chrono::Utc>, String)> = None;

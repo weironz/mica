@@ -31,6 +31,8 @@ mod mcp_transfer;
 mod names;
 pub mod notifications;
 mod password_reset;
+#[cfg(test)]
+mod security_and_mcp_pg_tests;
 mod sessions;
 mod stats;
 mod tokens;

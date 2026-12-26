@@ -140,7 +140,10 @@ async fn a_write_committed_during_a_slow_refresh_is_still_indexed() {
   let db = pool(&url, None).await;
   wipe(&db).await;
   let (ws, doc, user) = seed_document(&db, "oldmarker").await;
-  let index = Arc::new(BodyIndex::new(false));
+  let index = Arc::new(BodyIndex::with_refresh_lap(
+    false,
+    Duration::from_millis(200),
+  ));
   index.refresh(&db).await.unwrap();
   assert_eq!(index.matching_ids("oldmarker").await, vec![doc]);
   // The view is created only now: the full load above is an ordinary read, and
@@ -199,8 +202,8 @@ async fn a_write_committed_during_a_slow_refresh_is_still_indexed() {
   .expect("the incremental SELECT must be waiting inside the shadow view");
   write_body(&db, doc, "newmarker").await;
   // A cursor taken after the SELECT would now skip this write even after its
-  // five-second overlap. Releasing late remains a valid interleaving.
-  tokio::time::sleep(Duration::from_secs(6)).await;
+  // 200ms overlap. Releasing late remains a valid interleaving.
+  tokio::time::sleep(Duration::from_millis(300)).await;
   barrier.commit().await.unwrap();
   slow_refresh
     .await

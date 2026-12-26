@@ -795,6 +795,10 @@ async fn concurrent_first_bootstrap_returns_one_universe() {
   let winner_doc = MicaDoc::from_blocks("r", &[para("r", ""), para("a", "Hello")]);
   let winner_state = winner_doc.encode_state();
   let mut tx = db.begin().await.unwrap();
+  let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
   sqlx::query(
     "INSERT INTO document_yrs_base(document_id,state,state_vector,base_rid,updated_at)
          VALUES ($1,$2,$3,0,now())",
@@ -811,7 +815,7 @@ async fn concurrent_first_bootstrap_returns_one_universe() {
   // winner's unique-index lock until the commit below releases it.
   let db2 = db.clone();
   let racer = tokio::spawn(async move { sync::bootstrap_base(&db2, doc).await });
-  tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+  wait_for_lock_waiter(&db, blocker).await;
   tx.commit().await.unwrap();
 
   let got = racer.await.unwrap().unwrap();
@@ -1106,14 +1110,17 @@ async fn concurrent_pushes_both_reach_the_base() {
     keep_margin: i64::MAX,
     ..tuning()
   };
+  let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
   let db2 = db.clone();
   let loser =
     tokio::spawn(
       async move { sync::push_update(&db2, ws, doc, user, &update_b, &retention).await },
     );
-  // B is now parked on the row lock. 500ms is the same margin the bootstrap
-  // test above uses to make "B has blocked" a certainty rather than a hope.
-  tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+  // Wait deterministically until B is parked on `tx`'s row lock.
+  wait_for_lock_waiter(&db, blocker).await;
   tx.commit().await.unwrap();
 
   let rid_b = loser.await.unwrap().unwrap();
@@ -1181,6 +1188,28 @@ async fn concurrent_pushes_both_reach_the_base() {
   cleanup(&db, ws, user).await;
 }
 
+/// Wait deterministically until some backend is blocked in Postgres by
+/// `blocker_pid` (replacing flaky fixed sleeps in concurrency tests).
+async fn wait_for_lock_waiter(db: &PgPool, blocker_pid: i32) {
+  tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    loop {
+      let waiting: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
+      )
+      .bind(blocker_pid)
+      .fetch_one(db)
+      .await
+      .unwrap();
+      if waiting {
+        break;
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+  })
+  .await
+  .expect("timed out waiting for concurrent query to block on transaction lock");
+}
+
 /// P0-01b: a REST/MCP op write and a WebSocket push, interleaved, must not
 /// overwrite each other.
 ///
@@ -1214,6 +1243,10 @@ async fn op_write_and_push_interleave_without_losing_either() {
   // Hold the lock, then let the push block on it while the op write's fold and
   // stream row sit uncommitted inside `tx` (same shape as the test above).
   let mut tx = db.begin().await.unwrap();
+  let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
   sqlx::query("SELECT id FROM documents WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
     .bind(doc)
     .bind(ws)
@@ -1268,7 +1301,7 @@ async fn op_write_and_push_interleave_without_losing_either() {
     )
     .await
   });
-  tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+  wait_for_lock_waiter(&db, blocker).await;
   tx.commit().await.unwrap();
 
   let applied = op.await.unwrap().unwrap();

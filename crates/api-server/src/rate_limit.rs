@@ -156,13 +156,20 @@ fn bucket_key(ip: IpAddr) -> IpAddr {
   }
 }
 
-/// Shared per-IP limiter + Argon2 concurrency gate for the auth endpoints.
+/// Shared per-IP limiter + Argon2 concurrency gate for auth endpoints, plus a
+/// dedicated higher-burst per-IP limiter and concurrency semaphore for `POST /mcp`.
 pub struct AuthGuard {
   limiter: RateLimiter,
   /// Bounds concurrent password hashes/verifies. Held for the whole auth
   /// request (its dominant cost IS the Argon2 op), so excess concurrent
   /// attempts shed with 429 instead of pinning every core.
   argon2: Arc<Semaphore>,
+  /// Higher-burst per-IP limiter for `POST /mcp` so legitimate rapid agent
+  /// tool bursts pass without false-positive 429s while DoS floods are capped.
+  mcp_limiter: RateLimiter,
+  /// Bounds concurrent in-flight `POST /mcp` JSON-RPC dispatches so slow or
+  /// abusive callers cannot exhaust worker/loopback resources.
+  mcp_concurrency: Arc<Semaphore>,
 }
 
 impl AuthGuard {
@@ -173,9 +180,14 @@ impl AuthGuard {
     let permits = env_parse("AUTH_ARGON2_MAX_CONCURRENCY")
       .unwrap_or_else(default_argon2_permits)
       .max(1);
+    let mcp_burst = env_parse("MCP_RATE_BURST").unwrap_or(60);
+    let mcp_per_min = env_parse::<f64>("MCP_RATE_PER_MIN").unwrap_or(120.0);
+    let mcp_permits = env_parse("MCP_MAX_CONCURRENCY").unwrap_or(32).max(1);
     Arc::new(Self {
       limiter: RateLimiter::new(burst, per_min / 60.0),
       argon2: Arc::new(Semaphore::new(permits)),
+      mcp_limiter: RateLimiter::new(mcp_burst, mcp_per_min / 60.0),
+      mcp_concurrency: Arc::new(Semaphore::new(mcp_permits)),
     })
   }
 }
@@ -249,6 +261,25 @@ pub async fn throttle_argon2(
   }
   let Ok(_permit) = guard.argon2.clone().try_acquire_owned() else {
     return throttled("the server is busy; try again in a moment");
+  };
+  next.run(req).await
+}
+
+/// Route middleware for `POST /mcp`: higher-burst per-IP token bucket plus a
+/// bounded global concurrency semaphore so legitimate agent tool bursts flow
+/// smoothly while DoS floods shed with 429.
+pub async fn throttle_mcp(
+  ConnectInfo(peer): ConnectInfo<SocketAddr>,
+  Extension(guard): Extension<Arc<AuthGuard>>,
+  req: Request,
+  next: Next,
+) -> Response {
+  let ip = client_ip(req.headers(), peer);
+  if !guard.mcp_limiter.allow(ip) {
+    return throttled("too many MCP requests; slow down and try again shortly");
+  }
+  let Ok(_permit) = guard.mcp_concurrency.clone().try_acquire_owned() else {
+    return throttled("too many concurrent MCP requests; try again in a moment");
   };
   next.run(req).await
 }
@@ -398,6 +429,8 @@ mod route_layer_tests {
     Arc::new(AuthGuard {
       limiter: RateLimiter::new(2, 0.0),
       argon2: Arc::new(Semaphore::new(permits)),
+      mcp_limiter: RateLimiter::new(3, 0.0),
+      mcp_concurrency: Arc::new(Semaphore::new(permits)),
     })
   }
 
@@ -463,6 +496,30 @@ mod route_layer_tests {
     let response = app.oneshot(post_req("/x")).await.unwrap();
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
   }
+
+  #[tokio::test]
+  async fn throttle_mcp_allows_burst_and_sheds_flood_or_concurrency() {
+    let g = guard(1);
+    let held = g.mcp_concurrency.clone().try_acquire_owned().unwrap();
+    let app = Router::new()
+      .route(
+        "/mcp",
+        post(ok).route_layer(axum::middleware::from_fn(throttle_mcp)),
+      )
+      .layer(Extension(g.clone()));
+    // Concurrency full -> 429 even though token bucket has budget.
+    let resp = app.clone().oneshot(post_req("/mcp")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    drop(held);
+
+    // Remaining burst (2 tokens left out of 3) succeeds, then 429.
+    for _ in 0..2 {
+      let resp = app.clone().oneshot(post_req("/mcp")).await.unwrap();
+      assert_eq!(resp.status(), StatusCode::OK);
+    }
+    let resp = app.oneshot(post_req("/mcp")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+  }
 }
 
 /// [`throttle_ip`] attached as a `route_layer` on one method router — the
@@ -483,6 +540,14 @@ where
   route.route_layer(axum::middleware::from_fn(throttle_argon2))
 }
 
+/// [`throttle_mcp`] attached as a `route_layer` on one method router.
+pub fn mcp_throttled<S>(route: axum::routing::MethodRouter<S>) -> axum::routing::MethodRouter<S>
+where
+  S: Clone + Send + Sync + 'static,
+{
+  route.route_layer(axum::middleware::from_fn(throttle_mcp))
+}
+
 /// Route-layer tests in `routes::mod` build a guard through here: a 2-token
 /// burst that never refills and `permits` Argon2 slots, so "throttled" and
 /// "gated" each show up deterministically on the third rapid call from one
@@ -492,6 +557,20 @@ pub fn test_guard(permits: usize) -> Arc<AuthGuard> {
   Arc::new(AuthGuard {
     limiter: RateLimiter::new(2, 0.0),
     argon2: Arc::new(Semaphore::new(permits)),
+    mcp_limiter: RateLimiter::new(60, 0.0),
+    mcp_concurrency: Arc::new(Semaphore::new(32)),
+  })
+}
+
+/// High-budget guard for end-to-end Router integration tests that exercise
+/// multi-step flows (login + MFA + refresh + unlock) from one loopback peer.
+#[cfg(test)]
+pub fn permissive_test_guard() -> Arc<AuthGuard> {
+  Arc::new(AuthGuard {
+    limiter: RateLimiter::new(1000, 100.0),
+    argon2: Arc::new(Semaphore::new(16)),
+    mcp_limiter: RateLimiter::new(1000, 100.0),
+    mcp_concurrency: Arc::new(Semaphore::new(64)),
   })
 }
 

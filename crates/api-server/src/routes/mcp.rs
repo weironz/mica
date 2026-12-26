@@ -51,7 +51,7 @@ impl McpLoopbackBase {
 pub fn router() -> Router<AppState> {
   Router::new().route(
     "/mcp",
-    post(handle_mcp_post)
+    crate::rate_limit::mcp_throttled(post(handle_mcp_post))
       .fallback(method_not_allowed)
       .layer(DefaultBodyLimit::max(MAX_MCP_BODY_BYTES)),
   )

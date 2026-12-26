@@ -16,9 +16,21 @@ use rmcp::{
   transport::stdio,
 };
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use uuid::Uuid;
+
+static SHARED_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+  reqwest::Client::builder()
+    .connect_timeout(CONNECT_TIMEOUT)
+    .timeout(request_timeout())
+    .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+    .tcp_nodelay(true)
+    .build()
+    .expect("building the MCP HTTP client (TLS backend init)")
+});
+
+static SHARED_TOOL_ROUTER: LazyLock<ToolRouter<MicaMcp>> = LazyLock::new(MicaMcp::full_tool_router);
 
 /// Outbound-call bounds (#45): a bare `reqwest::Client::new()` waits forever,
 /// so one wedged connection would have parked the MCP tool call (and the agent
@@ -114,13 +126,7 @@ impl MicaMcp {
     allow_local_files: bool,
   ) -> Self {
     Self {
-      http: reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(request_timeout())
-        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
-        .tcp_nodelay(true)
-        .build()
-        .expect("building the MCP HTTP client (TLS backend init)"),
+      http: SHARED_HTTP_CLIENT.clone(),
       base,
       public_base,
       pat,
@@ -134,7 +140,7 @@ impl MicaMcp {
         cache::DEFAULT_MAX_ETAG_ENTRIES,
       ))),
       supports_v2_find_replace: Arc::new(Mutex::new(None)),
-      tool_router: Self::full_tool_router(),
+      tool_router: SHARED_TOOL_ROUTER.clone(),
     }
   }
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use mica_infra::{AiConfig, AppConfig, Environment, Mailer, S3Config};
 use serde::Serialize;
 use sqlx::PgPool;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 mod body_arena;
@@ -34,6 +34,9 @@ pub struct AppState {
   /// AI provider config, mutable at runtime via the settings endpoint. `None`
   /// (until configured) makes the AI endpoints return 503.
   pub ai: Arc<RwLock<Option<AiConfig>>>,
+  /// Serializes admin AI settings mutations across DB reads/writes without
+  /// holding `ai.write()` across `.await` points (so readers stay unblocked).
+  pub ai_write_lock: Arc<Mutex<()>>,
   /// Server-side workspace import jobs (the client uploads a ZIP once and
   /// polls progress here).
   pub import_jobs: Arc<RwLock<HashMap<Uuid, ImportJob>>>,
@@ -201,6 +204,7 @@ impl AppState {
       views_hub: DocumentHub::new(),
       storage: S3Config::from_env().map(Arc::new),
       ai: Arc::new(RwLock::new(AiConfig::from_env())),
+      ai_write_lock: Arc::new(Mutex::new(())),
       import_jobs: Arc::new(RwLock::new(HashMap::new())),
       mailer,
       body_index,

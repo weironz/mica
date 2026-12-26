@@ -529,28 +529,24 @@ pub async fn start_import(
   }
 
   let job_id = Uuid::new_v4();
-  state.import_jobs.write().await.insert(
-    job_id,
-    ImportJob {
-      status: ImportJobStatus::Running,
-      total: 0,
-      done: 0,
-      workspace_id: params.workspace_id,
-      error: None,
-      skipped: Vec::new(),
-      skipped_total: 0,
-      image_failures: Vec::new(),
-      image_failures_total: 0,
-      cancel_requested: false,
-    },
-  );
-
-  {
-    let jobs = state.import_jobs.read().await;
-    if let Some(job) = jobs.get(&job_id) {
-      mica_app_core::import_store::create(&state.db, job_id, user_id, job).await;
-    }
-  }
+  let initial_job = ImportJob {
+    status: ImportJobStatus::Running,
+    total: 0,
+    done: 0,
+    workspace_id: params.workspace_id,
+    error: None,
+    skipped: Vec::new(),
+    skipped_total: 0,
+    image_failures: Vec::new(),
+    image_failures_total: 0,
+    cancel_requested: false,
+  };
+  state
+    .import_jobs
+    .write()
+    .await
+    .insert(job_id, initial_job.clone());
+  mica_app_core::import_store::create(&state.db, job_id, user_id, &initial_job).await;
 
   tokio::spawn(async move {
     let result = run_import(&state, user_id, job_id, params, body).await;
@@ -585,6 +581,10 @@ pub async fn start_import(
     // lag, but the final state is recorded exactly once, here.
     if let Some(job) = finished {
       mica_app_core::import_store::update(&state.db, job_id, &job).await;
+      // Terminal state is now persisted in `import_jobs`; drop the in-memory
+      // entry so completed/failed jobs don't accumulate forever (`import_job`
+      // falls back cleanly to `import_store::get`).
+      state.import_jobs.write().await.remove(&job_id);
       super::import_notifications::notify(&state, user_id, job_id).await;
     }
   });
@@ -652,11 +652,18 @@ pub async fn cancel_import_job(
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_not_someone_elses_job(&state, job_id, user_id).await?;
   let mut jobs = state.import_jobs.write().await;
-  let job = jobs.get_mut(&job_id).ok_or(ApiError::NotFound)?;
-  if matches!(job.status, ImportJobStatus::Running) {
-    job.cancel_requested = true;
+  if let Some(job) = jobs.get_mut(&job_id) {
+    if matches!(job.status, ImportJobStatus::Running) {
+      job.cancel_requested = true;
+    }
+    return Ok(Json(job.clone()));
   }
-  Ok(Json(job.clone()))
+  drop(jobs);
+  // Idempotent on already-finished jobs evicted from the in-memory map.
+  mica_app_core::import_store::get(&state.db, job_id, user_id)
+    .await
+    .map(Json)
+    .ok_or(ApiError::NotFound)
 }
 
 /// `GET /api/import/jobs/{job_id}`
@@ -1233,7 +1240,7 @@ async fn prefetch_external_images(
         Err(error) => {
           let reason = error.to_string();
           breaker.record(&url, &reason);
-          tracing::warn!(%url, error = %reason, "import: external image re-host failed; keeping link");
+          tracing::warn!(url = %strip_url_query(&url), error = %reason, "import: external image re-host failed; keeping link");
           unfetched.insert(url, (reason, true));
         }
       }
@@ -1302,11 +1309,17 @@ async fn rehost_external_image(
     }
     Err(error) => {
       let reason = error.to_string();
-      tracing::warn!(%url, error = %reason, "import: external image re-host failed; keeping link");
+      tracing::warn!(url = %strip_url_query(url), error = %reason, "import: external image re-host failed; keeping link");
       unfetched.insert(url.to_string(), (reason, true));
       None
     }
   }
+}
+
+/// Strip query parameters and fragments from an external URL before logging so
+/// presigned credentials / tokens in image URLs never leak into server logs.
+fn strip_url_query(url: &str) -> &str {
+  url.split(['?', '#']).next().unwrap_or(url)
 }
 
 async fn create_workspace(state: &AppState, user_id: Uuid, name: &str) -> ApiResult<Uuid> {

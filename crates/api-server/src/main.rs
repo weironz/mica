@@ -489,10 +489,25 @@ mod cors_layer_extension_origin_tests {
   use super::cors_layer;
 
   fn prod_config_no_allowlist() -> AppConfig {
-    let mut cfg = AppConfig::from_env().expect("default AppConfig");
-    cfg.environment = Environment::Production;
-    cfg.cors_allowed_origins.clear();
-    cfg
+    AppConfig {
+      environment: Environment::Production,
+      http_addr: "127.0.0.1:8080".parse().unwrap(),
+      database_url: "postgres://127.0.0.1:1/mica".to_string(),
+      database_max_connections: 1,
+      jwt_secret: "cors-test-secret".to_string(),
+      ws_min_protocol: 1,
+      access_token_ttl_seconds: 60,
+      refresh_token_ttl_seconds: 60,
+      cors_allowed_origins: Vec::new(),
+      seed_test_user: None,
+      registration_enabled: false,
+      workspace_quota_bytes: 0,
+      owner_quota_bytes: 0,
+      search_index_mlock: false,
+      sync_tuning: Default::default(),
+      app_base_url: "https://mica.example.com".to_string(),
+      mcp_http_enabled: true,
+    }
   }
 
   /// Browser extensions (Chrome / Edge / Firefox) holding host permission for a

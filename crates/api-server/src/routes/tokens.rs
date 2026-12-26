@@ -20,8 +20,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::routes::auth::{
-  OAT_PREFIX, PAT_PREFIX, SESSION_COOKIE, Scope, bearer_token, cookie_value,
-  ensure_pat_mint_allowed_in_tx, mint_secret, sha256_hex, user_and_iat_from_token,
+  PAT_PREFIX, Scope, ensure_pat_mint_allowed_in_tx, mint_secret, session_jwt_and_iat, sha256_hex,
   user_id_from_headers,
 };
 
@@ -58,16 +57,7 @@ pub async fn create_token(
   headers: HeaderMap,
   Json(req): Json<CreateTokenRequest>,
 ) -> ApiResult<Json<CreatedToken>> {
-  let token = bearer_token(&headers)
-    .or_else(|| cookie_value(&headers, SESSION_COOKIE))
-    .ok_or(ApiError::Unauthorized)?;
-  if token.starts_with(PAT_PREFIX) || token.starts_with(OAT_PREFIX) {
-    // 403, not 401: the credential resolves fine — minting is simply not
-    // something a PAT or OAuth token may do, and re-authenticating with the
-    // same token changes nothing.
-    return Err(ApiError::Forbidden);
-  }
-  let (user_id, iat) = user_and_iat_from_token(&state, &token)?;
+  let (user_id, iat) = session_jwt_and_iat(&state, &headers)?;
   let name = super::names::normalize_name(&req.name, "name")?;
 
   let scopes: Vec<String> = if req.scopes.is_empty() {
@@ -232,13 +222,7 @@ pub async fn update_token(
   Path(id): Path<Uuid>,
   Json(req): Json<UpdateTokenRequest>,
 ) -> ApiResult<Json<TokenInfo>> {
-  let token = bearer_token(&headers)
-    .or_else(|| cookie_value(&headers, SESSION_COOKIE))
-    .ok_or(ApiError::Unauthorized)?;
-  if token.starts_with(PAT_PREFIX) || token.starts_with(OAT_PREFIX) {
-    return Err(ApiError::Forbidden);
-  }
-  let (user_id, iat) = user_and_iat_from_token(&state, &token)?;
+  let (user_id, iat) = session_jwt_and_iat(&state, &headers)?;
 
   if req.clear_workspace_ids && req.workspace_ids.is_some() {
     return Err(ApiError::BadRequest(

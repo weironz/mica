@@ -193,8 +193,11 @@ pub async fn update_settings(
   // in is not enough. See `admin_id_from_headers`.
   let admin_id = admin_id_from_headers(&state, &headers).await?;
 
-  let mut guard = state.ai.write().await;
-  let current = guard.clone();
+  // Serialize admin mutations with a dedicated lock so DB reads/writes never
+  // hold `state.ai.write()` across `.await` points (keeping concurrent readers
+  // on `/ai/complete`, `/ws/ai`, and `/ai/settings` unblocked).
+  let _write_guard = state.ai_write_lock.lock().await;
+  let current = state.ai.read().await.clone();
 
   // Which vendor this write is about. Absent means "the one in use" — an older
   // client that only ever knew about a single config.
@@ -267,8 +270,11 @@ pub async fn update_settings(
   config.save(&state.db, Some(admin_id)).await?;
   let mut response = settings_response(Some(&config));
   response.can_edit = true;
+  {
+    *state.ai.write().await = Some(config);
+  }
+  drop(_write_guard);
   response.configured_providers = configured_providers(&state).await;
-  *guard = Some(config);
   Ok(Json(response))
 }
 
@@ -305,15 +311,19 @@ pub async fn delete_provider(
   axum::extract::Path(provider_id): axum::extract::Path<String>,
 ) -> ApiResult<Json<AiSettingsResponse>> {
   admin_id_from_headers(&state, &headers).await?;
+  let _write_guard = state.ai_write_lock.lock().await;
   if !AiConfig::delete(&state.db, &provider_id).await? {
     return Err(ApiError::NotFound);
   }
   // Re-read rather than mutate in place: the row that is active now is whatever
   // the database says, and after deleting the active one that is nobody.
-  let mut guard = state.ai.write().await;
-  *guard = AiConfig::load(&state.db).await;
-  let mut response = settings_response(guard.as_ref());
+  let active = AiConfig::load(&state.db).await;
+  let mut response = settings_response(active.as_ref());
   response.can_edit = true;
+  {
+    *state.ai.write().await = active;
+  }
+  drop(_write_guard);
   response.configured_providers = configured_providers(&state).await;
   Ok(Json(response))
 }

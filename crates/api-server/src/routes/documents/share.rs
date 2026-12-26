@@ -23,7 +23,9 @@ use uuid::Uuid;
 
 use super::export::inline_blob_hrefs;
 use super::*;
-use crate::routes::auth::{cookie_value, hash_password, user_id_from_headers, verify_password};
+use crate::routes::auth::{
+  constant_time_eq, cookie_value, hash_password, user_id_from_headers, verify_password,
+};
 use crate::routes::mcp_oauth::url_form_pairs;
 use crate::routes::password_reset::escape_html;
 
@@ -155,13 +157,7 @@ fn has_valid_share_unlock_cookie(
     return false;
   };
   let expected = share_unlock_cookie_value(&state.config.jwt_secret, share_id, password_hash);
-  val.len() == expected.len()
-    && val
-      .as_bytes()
-      .iter()
-      .zip(expected.as_bytes())
-      .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-      == 0
+  constant_time_eq(val.as_bytes(), expected.as_bytes())
 }
 
 fn expired_share_response(want_md: bool) -> Response {

@@ -21,6 +21,8 @@ use std::time::Duration;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Total bound for an ordinary outbound call: connect through full body.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Total bound for large object-storage transfers (ZIP/tree export blobs).
+const STORAGE_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
 /// Default for the AI calls, total (non-streaming) or per-read idle
 /// (streaming); `MICA_AI_HTTP_TIMEOUT_SECS` overrides it from the environment
 /// for providers whose generations legitimately run long.
@@ -42,6 +44,15 @@ static OUTBOUND: LazyLock<reqwest::Client> = LazyLock::new(|| {
     .timeout(DEFAULT_TIMEOUT)
     .build()
     .expect("building the shared outbound HTTP client")
+});
+
+static STORAGE_STREAM: LazyLock<reqwest::Client> = LazyLock::new(|| {
+  reqwest::Client::builder()
+    .user_agent(concat!("mica-server/", env!("CARGO_PKG_VERSION")))
+    .connect_timeout(CONNECT_TIMEOUT)
+    .timeout(STORAGE_STREAM_TIMEOUT)
+    .build()
+    .expect("building the shared storage stream HTTP client")
 });
 
 static AI: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -68,6 +79,13 @@ static AI_STREAM: LazyLock<reqwest::Client> = LazyLock::new(|| {
 /// `reqwest::Client` is an Arc bump, so handing back a clone costs nothing.
 pub(crate) fn outbound_client() -> reqwest::Client {
   OUTBOUND.clone()
+}
+
+/// The shared client for large object-storage blob downloads (10 s connect,
+/// 120 s total), shared across ZIP/tree exports instead of building a fresh
+/// client per export request.
+pub(crate) fn storage_stream_client() -> reqwest::Client {
+  STORAGE_STREAM.clone()
 }
 
 /// The shared client for NON-streaming AI calls; total-bound, see above.

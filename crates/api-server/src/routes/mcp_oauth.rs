@@ -32,9 +32,10 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::routes::auth::{
-  OAT_PREFIX, ORT_PREFIX, SESSION_COOKIE, Scope, cookie_value, ensure_pat_mint_allowed_in_tx,
-  mint_secret, sha256_hex, user_and_iat_from_token,
+  OAT_PREFIX, ORT_PREFIX, SESSION_COOKIE, Scope, constant_time_eq, cookie_value,
+  ensure_pat_mint_allowed_in_tx, mint_secret, sha256_hex, user_and_iat_from_token,
 };
+use crate::routes::password_reset::escape_html;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -121,16 +122,6 @@ pub(crate) fn pkce_s256_challenge(code_verifier: &str) -> String {
   base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
 }
 
-fn constant_time_eq(a: &str, b: &str) -> bool {
-  a.len() == b.len()
-    && a
-      .as_bytes()
-      .iter()
-      .zip(b.as_bytes())
-      .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-      == 0
-}
-
 /// Verify PKCE S256 verifier against stored challenge (RFC 7636 length 43..=128).
 pub(crate) fn verify_pkce_s256(code_verifier: &str, expected_challenge: &str) -> bool {
   let len = code_verifier.len();
@@ -144,7 +135,7 @@ pub(crate) fn verify_pkce_s256(code_verifier: &str, expected_challenge: &str) ->
     return false;
   }
   let actual = pkce_s256_challenge(code_verifier);
-  constant_time_eq(&actual, expected_challenge)
+  constant_time_eq(actual.as_bytes(), expected_challenge.as_bytes())
 }
 
 fn parse_requested_scopes(raw: Option<&str>) -> Vec<String> {
@@ -175,21 +166,6 @@ fn csrf_token_for(secret: &str, user_id: Uuid, client_id: &str, challenge: &str)
   mac.update(b":");
   mac.update(challenge.as_bytes());
   base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
-}
-
-fn html_escape(input: &str) -> String {
-  let mut out = String::with_capacity(input.len());
-  for ch in input.chars() {
-    match ch {
-      '&' => out.push_str("&amp;"),
-      '<' => out.push_str("&lt;"),
-      '>' => out.push_str("&gt;"),
-      '"' => out.push_str("&quot;"),
-      '\'' => out.push_str("&#39;"),
-      _ => out.push(ch),
-    }
-  }
-  out
 }
 
 fn safe_html(status: StatusCode, html: String) -> Response {
@@ -253,7 +229,7 @@ async fn authorize_get(
       format!(
         "<!doctype html><meta charset=utf-8><title>授权请求无效 · Mica</title>\
          <p style='font-family:sans-serif;padding:32px'>授权请求参数无效：{}</p>",
-        html_escape(&msg)
+        escape_html(&msg)
       ),
     );
   }
@@ -328,7 +304,7 @@ async fn authorize_get(
     ws_html.push_str(&format!(
       "<label style='display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px'>\
        <input type='checkbox' name='workspace_id' value='{ws_id}' /><span>{}{}</span></label>",
-      html_escape(ws_name),
+      escape_html(ws_name),
       badge
     ));
   }
@@ -357,15 +333,15 @@ async fn authorize_get(
          <button type='submit' name='decision' value='deny' style='height:38px;padding:0 16px;border:1px solid #d5d2ca;border-radius:8px;background:#fff;color:#333;cursor:pointer'>拒绝</button>\
        </div>\
      </form></main></body></html>",
-    html_escape(client_label),
-    html_escape(&scope_str),
-    html_escape(&csrf),
-    html_escape(&q.client_id),
-    html_escape(client_label),
-    html_escape(&q.redirect_uri),
-    html_escape(&q.code_challenge),
-    html_escape(&scope_str),
-    html_escape(q.state.as_deref().unwrap_or("")),
+    escape_html(client_label),
+    escape_html(&scope_str),
+    escape_html(&csrf),
+    escape_html(&q.client_id),
+    escape_html(client_label),
+    escape_html(&q.redirect_uri),
+    escape_html(&q.code_challenge),
+    escape_html(&scope_str),
+    escape_html(q.state.as_deref().unwrap_or("")),
     ws_html,
   );
   safe_html(StatusCode::OK, html)
@@ -424,7 +400,7 @@ async fn authorize_post(
   );
   if !fields
     .get("csrf")
-    .is_some_and(|got| constant_time_eq(got, &expected_csrf))
+    .is_some_and(|got| constant_time_eq(got.as_bytes(), expected_csrf.as_bytes()))
   {
     return (StatusCode::FORBIDDEN, "invalid CSRF token").into_response();
   }
@@ -952,8 +928,8 @@ mod tests {
 
   #[test]
   fn constant_time_eq_handles_equal_mismatch_and_lengths() {
-    assert!(constant_time_eq("abc123", "abc123"));
-    assert!(!constant_time_eq("abc123", "abc124"));
-    assert!(!constant_time_eq("abc123", "abc12"));
+    assert!(constant_time_eq(b"abc123", b"abc123"));
+    assert!(!constant_time_eq(b"abc123", b"abc124"));
+    assert!(!constant_time_eq(b"abc123", b"abc12"));
   }
 }

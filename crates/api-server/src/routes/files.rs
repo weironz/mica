@@ -1133,6 +1133,125 @@ pub async fn list_files(
   let limit = query.limit.unwrap_or(200).clamp(1, 500);
   let offset = query.offset.unwrap_or(0).max(0);
 
+  if query.only_unreferenced {
+    let enc_mode: Option<String> =
+      sqlx::query_scalar("SELECT encryption_mode FROM workspaces WHERE id = $1")
+        .bind(workspace_id)
+        .fetch_optional(&state.db)
+        .await?;
+    let is_e2ee = enc_mode.as_deref() == Some("e2ee_v1");
+
+    // Push the unreferenced filter into SQL so pagination (`LIMIT`/`OFFSET`)
+    // and `total_files`/`total_bytes` match the exact `reference_count == 0`
+    // semantics of `lookup_file_references` instead of trimming in memory
+    // after `LIMIT`.
+    let (total_files, total_bytes): (i64, i64) = if is_e2ee {
+      sqlx::query_as(
+        r#"
+          SELECT count(*)::bigint, coalesce(sum(f.byte_size), 0)::bigint
+          FROM files f
+          WHERE f.workspace_id = $1
+            AND NOT EXISTS (
+              SELECT 1
+              FROM e2ee_document_file_refs r
+              WHERE r.workspace_id = f.workspace_id
+                AND r.file_id = f.id
+            )
+        "#,
+      )
+      .bind(workspace_id)
+      .fetch_one(&state.db)
+      .await?
+    } else {
+      sqlx::query_as(
+        r#"
+          SELECT count(*)::bigint, coalesce(sum(f.byte_size), 0)::bigint
+          FROM files f
+          WHERE f.workspace_id = $1
+            AND NOT EXISTS (
+              SELECT 1
+              FROM views v
+              JOIN document_yrs_base b ON b.document_id = v.object_id
+              WHERE v.workspace_id = f.workspace_id
+                AND v.object_type = 'document'
+                AND b.file_ids IS NOT NULL
+                AND b.file_ids @> ARRAY[f.id::text]
+            )
+        "#,
+      )
+      .bind(workspace_id)
+      .fetch_one(&state.db)
+      .await?
+    };
+
+    let rows = if is_e2ee {
+      sqlx::query_as::<_, FileSummaryRow>(
+        r#"
+          SELECT f.id, f.original_name, f.mime_type, f.byte_size, f.is_encrypted, f.created_at
+          FROM files f
+          WHERE f.workspace_id = $1
+            AND NOT EXISTS (
+              SELECT 1
+              FROM e2ee_document_file_refs r
+              WHERE r.workspace_id = f.workspace_id
+                AND r.file_id = f.id
+            )
+          ORDER BY f.created_at DESC
+          LIMIT $2 OFFSET $3
+        "#,
+      )
+      .bind(workspace_id)
+      .bind(limit)
+      .bind(offset)
+      .fetch_all(&state.db)
+      .await?
+    } else {
+      sqlx::query_as::<_, FileSummaryRow>(
+        r#"
+          SELECT f.id, f.original_name, f.mime_type, f.byte_size, f.is_encrypted, f.created_at
+          FROM files f
+          WHERE f.workspace_id = $1
+            AND NOT EXISTS (
+              SELECT 1
+              FROM views v
+              JOIN document_yrs_base b ON b.document_id = v.object_id
+              WHERE v.workspace_id = f.workspace_id
+                AND v.object_type = 'document'
+                AND b.file_ids IS NOT NULL
+                AND b.file_ids @> ARRAY[f.id::text]
+            )
+          ORDER BY f.created_at DESC
+          LIMIT $2 OFFSET $3
+        "#,
+      )
+      .bind(workspace_id)
+      .bind(limit)
+      .bind(offset)
+      .fetch_all(&state.db)
+      .await?
+    };
+
+    let files: Vec<WorkspaceFileListItem> = rows
+      .into_iter()
+      .map(|row| WorkspaceFileListItem {
+        id: row.id,
+        original_name: row.original_name,
+        mime_type: row.mime_type,
+        byte_size: row.byte_size,
+        is_encrypted: row.is_encrypted,
+        created_at: row.created_at,
+        reference_count: 0,
+        referenced_by: Vec::new(),
+      })
+      .collect();
+
+    return Ok(Json(WorkspaceFileListResponse {
+      files,
+      total_files,
+      total_bytes,
+    }));
+  }
+
   let (total_files, total_bytes): (i64, i64) = sqlx::query_as(
     "SELECT count(*)::bigint, coalesce(sum(byte_size), 0)::bigint FROM files WHERE workspace_id = $1",
   )
@@ -1158,7 +1277,7 @@ pub async fn list_files(
   let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
   let mut refs_map = lookup_file_references(&state.db, workspace_id, &ids).await?;
 
-  let mut files: Vec<WorkspaceFileListItem> = rows
+  let files: Vec<WorkspaceFileListItem> = rows
     .into_iter()
     .map(|row| {
       let referenced_by = refs_map.remove(&row.id).unwrap_or_default();
@@ -1175,10 +1294,6 @@ pub async fn list_files(
       }
     })
     .collect();
-
-  if query.only_unreferenced {
-    files.retain(|f| f.reference_count == 0);
-  }
 
   Ok(Json(WorkspaceFileListResponse {
     files,

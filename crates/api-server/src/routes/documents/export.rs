@@ -961,11 +961,7 @@ async fn stream_tree_pages(
   prefix: &str,
 ) -> ApiResult<()> {
   use mica_interchange::{ImageAsset, TreeExport};
-  let client = reqwest::Client::builder()
-    .connect_timeout(std::time::Duration::from_secs(10))
-    .timeout(std::time::Duration::from_secs(120))
-    .build()
-    .map_err(|e| ApiError::Internal(e.to_string()))?;
+  let client = crate::http_client::storage_stream_client();
 
   let mut wrote_any = false;
   if let Some(manifest) = export.manifest(|object_id| inventory.has_payload.contains(object_id)) {
@@ -1220,11 +1216,7 @@ pub(super) async fn fetch_export_images(
   };
   let by_id: std::collections::HashMap<String, &store::FileRecord> =
     records.iter().map(|r| (r.id.to_string(), r)).collect();
-  let client = reqwest::Client::builder()
-    .connect_timeout(std::time::Duration::from_secs(10))
-    .timeout(std::time::Duration::from_secs(120))
-    .build()
-    .map_err(|e| ApiError::Internal(e.to_string()))?;
+  let client = crate::http_client::storage_stream_client();
   for file_id in &file_ids {
     let Some(record) = by_id.get(file_id) else {
       return Err(ApiError::Unavailable(format!(
@@ -1432,47 +1424,53 @@ async fn workspace_markdown(
   let mut ordered: Vec<(&View, usize)> = Vec::new();
   collect_view_order(&by_parent, None, 0, &mut ordered);
 
-  let mut out = String::new();
-  for (view, depth) in ordered {
-    if view.object_type != "document" {
-      continue;
-    }
-    let level = (base_level + depth).min(6);
-    let payload = store::current_payload(db, view.object_id).await?;
-    // The DOCUMENT's own title wins over the `views.name` column — the rule every
-    // other outlet uses (`docs/features/page-title-plan.md` §4.1). P1 converted the
-    // single-page and ZIP exports and missed this one: it was not in the plan's
-    // list of outlets, and a v0.13.30 smoke test through MCP
-    // (`mica_export_workspace` calls this) is what turned it up.
-    //
-    // No user-visible difference TODAY — since P2 the column is a projection
-    // written in the same transaction, so the two always agree. The point is to
-    // read the authority rather than its shadow: if the projection ever starts
-    // disagreeing, that should surface as a bug in the projection instead of
-    // quietly becoming the answer here.
-    let title = payload
-      .as_ref()
-      .and_then(document_title)
-      .unwrap_or(view.name.as_str());
-    out.push_str(&"#".repeat(level));
-    out.push(' ');
-    out.push_str(title);
-    out.push_str("\n\n");
+  let docs: Vec<(&View, usize)> = ordered
+    .into_iter()
+    .filter(|(view, _)| view.object_type == "document")
+    .collect();
 
-    if let Some(payload) = payload {
-      let assets = blob_asset_map(&payload.blocks, workspace_id);
-      // Propagate a page's export failure instead of swallowing it (the old
-      // `if let Ok(..)` with no else). This export is a backup/migration; a page
-      // that silently reduces to its heading with the body gone is a backup that
-      // LOOKS complete and isn't — the incident B shape. Matches the single-doc
-      // export path (`export_markdown`) which already `?`s this. (P1-3.)
-      let markdown = export_markdown_with_assets(&payload, &assets).map_err(|error| {
-        ApiError::BadRequest(format!("export failed for page {}: {error}", view.name))
-      })?;
-      let body = markdown.trim();
-      if !body.is_empty() {
-        out.push_str(body);
-        out.push_str("\n\n");
+  const EXPORT_PAYLOAD_CHUNK: usize = 50;
+  let mut out = String::new();
+  for chunk in docs.chunks(EXPORT_PAYLOAD_CHUNK) {
+    let chunk_ids: Vec<Uuid> = chunk.iter().map(|(view, _)| view.object_id).collect();
+    let payloads = store::current_payloads(db, &chunk_ids).await?;
+    for &(view, depth) in chunk {
+      let level = (base_level + depth).min(6);
+      let payload = payloads.get(&view.object_id);
+      // The DOCUMENT's own title wins over the `views.name` column — the rule every
+      // other outlet uses (`docs/features/page-title-plan.md` §4.1). P1 converted the
+      // single-page and ZIP exports and missed this one: it was not in the plan's
+      // list of outlets, and a v0.13.30 smoke test through MCP
+      // (`mica_export_workspace` calls this) is what turned it up.
+      //
+      // No user-visible difference TODAY — since P2 the column is a projection
+      // written in the same transaction, so the two always agree. The point is to
+      // read the authority rather than its shadow: if the projection ever starts
+      // disagreeing, that should surface as a bug in the projection instead of
+      // quietly becoming the answer here.
+      let title = payload
+        .and_then(document_title)
+        .unwrap_or(view.name.as_str());
+      out.push_str(&"#".repeat(level));
+      out.push(' ');
+      out.push_str(title);
+      out.push_str("\n\n");
+
+      if let Some(payload) = payload {
+        let assets = blob_asset_map(&payload.blocks, workspace_id);
+        // Propagate a page's export failure instead of swallowing it (the old
+        // `if let Ok(..)` with no else). This export is a backup/migration; a page
+        // that silently reduces to its heading with the body gone is a backup that
+        // LOOKS complete and isn't — the incident B shape. Matches the single-doc
+        // export path (`export_markdown`) which already `?`s this. (P1-3.)
+        let markdown = export_markdown_with_assets(payload, &assets).map_err(|error| {
+          ApiError::BadRequest(format!("export failed for page {}: {error}", view.name))
+        })?;
+        let body = markdown.trim();
+        if !body.is_empty() {
+          out.push_str(body);
+          out.push_str("\n\n");
+        }
       }
     }
   }

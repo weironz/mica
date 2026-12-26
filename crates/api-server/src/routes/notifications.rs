@@ -297,27 +297,19 @@ pub async fn notify_comment_events(
   let mut notified: HashSet<Uuid> = HashSet::new();
   notified.insert(actor_id);
 
+  let mut recipient_ids: Vec<Uuid> = Vec::new();
+  let mut kinds: Vec<&'static str> = Vec::new();
+  let mut titles: Vec<String> = Vec::new();
+  let mention_title = format!("在「{doc_title}」中提到了你");
+  let reply_title = format!("回复了「{doc_title}」中的评论");
+
   for recipient_id in mentioned {
     if !notified.insert(recipient_id) {
       continue;
     }
-    let _ = sqlx::query(
-      r#"
-        INSERT INTO workspace_notifications (
-          workspace_id, recipient_user_id, actor_user_id, kind, doc_id, comment_id, title, body
-        )
-        VALUES ($1, $2, $3, 'mention', $4, $5, $6, $7)
-      "#,
-    )
-    .bind(workspace_id)
-    .bind(recipient_id)
-    .bind(actor_id)
-    .bind(doc_id)
-    .bind(comment_id)
-    .bind(format!("在「{doc_title}」中提到了你"))
-    .bind(&snippet)
-    .execute(db)
-    .await;
+    recipient_ids.push(recipient_id);
+    kinds.push("mention");
+    titles.push(mention_title.clone());
   }
 
   let valid_members: HashSet<Uuid> = members.iter().map(|m| m.user_id).collect();
@@ -325,21 +317,30 @@ pub async fn notify_comment_events(
     if !valid_members.contains(&participant_id) || !notified.insert(participant_id) {
       continue;
     }
+    recipient_ids.push(participant_id);
+    kinds.push("comment_reply");
+    titles.push(reply_title.clone());
+  }
+
+  if !recipient_ids.is_empty() {
     let _ = sqlx::query(
       r#"
         INSERT INTO workspace_notifications (
           workspace_id, recipient_user_id, actor_user_id, kind, doc_id, comment_id, title, body
         )
-        VALUES ($1, $2, $3, 'comment_reply', $4, $5, $6, $7)
+        SELECT $1, u.recipient_user_id, $2, u.kind, $3, $4, u.title, $5
+        FROM UNNEST($6::uuid[], $7::text[], $8::text[])
+          AS u(recipient_user_id, kind, title)
       "#,
     )
     .bind(workspace_id)
-    .bind(participant_id)
     .bind(actor_id)
     .bind(doc_id)
     .bind(comment_id)
-    .bind(format!("回复了「{doc_title}」中的评论"))
     .bind(&snippet)
+    .bind(&recipient_ids)
+    .bind(&kinds)
+    .bind(&titles)
     .execute(db)
     .await;
   }

@@ -920,6 +920,28 @@ mod parent_guard_pg {
     );
   }
 
+  /// Wait deterministically until some backend is blocked in Postgres by
+  /// `blocker_pid` (instead of guessing with a fixed sleep).
+  async fn wait_for_lock_waiter(db: &sqlx::PgPool, blocker_pid: i32) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+      loop {
+        let waiting: bool = sqlx::query_scalar(
+          "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
+        )
+        .bind(blocker_pid)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        if waiting {
+          break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+      }
+    })
+    .await
+    .expect("timed out waiting for concurrent query to block on transaction lock");
+  }
+
   /// The window the trigger itself could leave open: a trash of the folder
   /// that has written the row but not yet committed. A plain read inside the
   /// trigger sees the old, live row and lets the child in; `FOR SHARE` makes
@@ -931,6 +953,10 @@ mod parent_guard_pg {
     let folder = seed_view(&db, ws, user, "folder").await;
 
     let mut trash = db.begin().await.unwrap();
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+      .fetch_one(&mut *trash)
+      .await
+      .unwrap();
     sqlx::query("UPDATE views SET is_deleted = true WHERE id = $1")
       .bind(folder)
       .execute(&mut *trash)
@@ -938,7 +964,7 @@ mod parent_guard_pg {
       .unwrap();
     let db2 = db.clone();
     let insert = tokio::spawn(async move { insert_child(&db2, ws, user, folder).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    wait_for_lock_waiter(&db, blocker).await;
     assert!(
       !insert.is_finished(),
       "the insert must wait on the trash, not read past it"
@@ -1429,7 +1455,7 @@ mod parent_guard_pg {
   /// SQL, one statement per table), then times the legacy `content_text
   /// ILIKE` statement against the BodyIndex path, and cleans up after itself.
   #[tokio::test]
-  #[ignore]
+  #[ignore = "manual scale benchmark (~10k CJK docs); run with --ignored --nocapture"]
   async fn bench_search_scale() {
     let Some(db) = pool().await else { return };
     const WORKSPACES: i32 = 30;
@@ -2665,12 +2691,16 @@ mod parent_guard_pg {
       .collect();
 
     let mut tx = db.begin().await.unwrap();
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+      .fetch_one(&mut *tx)
+      .await
+      .unwrap();
     remove_moved_source(&mut tx, ws, &[folder], &copied)
       .await
       .unwrap();
     let db2 = db.clone();
     let late = tokio::spawn(async move { insert_child(&db2, ws, user, folder).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    wait_for_lock_waiter(&db, blocker).await;
     assert!(
       !late.is_finished(),
       "the insert must wait for the move to commit"

@@ -95,6 +95,9 @@ pub struct BodyIndex {
   /// replace a newer body. Readers of the already-loaded index remain free.
   refresh_lock: Mutex<()>,
   inner: RwLock<Inner>,
+  /// Safety overlap subtracted from `db_now` when advancing the incremental
+  /// cursor. Defaults to `REFRESH_LAP_SECONDS`; configurable for fast tests.
+  refresh_lap: chrono::Duration,
 }
 
 /// Unlocked: what tests and anything not given the operator's choice get.
@@ -109,12 +112,24 @@ impl BodyIndex {
   /// on by default). Refusal by the OS is logged once and the index carries
   /// on unlocked — see [`LockState`].
   pub fn new(lock_in_memory: bool) -> Self {
+    Self::with_refresh_lap(
+      lock_in_memory,
+      std::time::Duration::from_millis((REFRESH_LAP_SECONDS * 1000.0) as u64),
+    )
+  }
+
+  /// Build an index with a custom cursor overlap window (used by integration
+  /// tests to verify cursor behavior without sleeping 6 seconds).
+  pub fn with_refresh_lap(lock_in_memory: bool, refresh_lap: std::time::Duration) -> Self {
+    let lap = chrono::Duration::from_std(refresh_lap)
+      .unwrap_or_else(|_| chrono::Duration::milliseconds((REFRESH_LAP_SECONDS * 1000.0) as i64));
     Self {
       refresh_lock: Mutex::new(()),
       inner: RwLock::new(Inner {
         arena: Arena::new(lock_in_memory),
         seen: None,
       }),
+      refresh_lap: lap,
     }
   }
 
@@ -178,8 +193,7 @@ impl BodyIndex {
     let Some((rows, db_now)) = fetch(since).await? else {
       return Ok(());
     };
-    let lap = chrono::Duration::milliseconds((REFRESH_LAP_SECONDS * 1000.0) as i64);
-    let next_seen = db_now - lap;
+    let next_seen = db_now - self.refresh_lap;
     let mut inner = self.inner.write().await;
     // Never regress: a cursor that moved backwards would re-open old windows.
     if inner.seen.is_none_or(|s| next_seen > s) {
