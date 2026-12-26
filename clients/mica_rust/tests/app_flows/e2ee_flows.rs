@@ -262,9 +262,36 @@ fn e2ee_mcef_image_block_pipeline_stores_only_ciphertext_in_cas_and_purges_on_lo
 
       let br_run = bridge.clone();
       let ctx_run = img_ctx.clone();
-      let e2_run = e2ee.clone();
+      let ctx_eff = img_ctx.clone();
+      let e2_eff = e2ee.clone();
       let png_run = png_payload.clone();
+      let png_eff = png_payload.clone();
       let ctx_check = img_ctx.clone();
+      let awaiting_restore = signal(false);
+      let br_eff = bridge.clone();
+      effect(move || {
+        let _ = ctx_eff.decrypted_e2ee_rev.get();
+        if !awaiting_restore.get() {
+          return;
+        }
+        let Some(img_blk) = (0..br_eff.block_len())
+          .filter_map(|i| br_eff.block_at(i))
+          .find(|b| b.kind == "image")
+        else {
+          return;
+        };
+        let restored = mica_rust::image_blocks::resolve_image_block(&img_blk, &ctx_eff);
+        if restored.display_uri.is_empty() {
+          return;
+        }
+        let (_mime, plain) = mica_rust::clipboard_platform::decode_data_uri(&restored.display_uri)
+          .expect("restored data URI decodes cleanly");
+        assert_eq!(plain, png_eff);
+        awaiting_restore.set(false);
+        // Locking the workspace must immediately purge in-memory decrypted images.
+        e2_eff.lock_workspace("local", ws_id);
+        status.set("mcef-ok".to_string());
+      });
       view()
         .size_full()
         .child(
@@ -300,28 +327,20 @@ fn e2ee_mcef_image_block_pipeline_stores_only_ciphertext_in_cas_and_purges_on_lo
               assert_eq!(&cas_bytes[..4], b"MCEF");
               assert_ne!(&cas_bytes[..4], b"\x89PNG");
 
-              // Drop memory cache -> decrypt synchronously from CAS MCEF ciphertext.
+              // Drop memory cache -> decrypt asynchronously off UI thread from CAS MCEF ciphertext.
               ctx_run.clear_decrypted_e2ee_cache();
               assert!(
                 mica_rust::image_blocks::resolve_image_block(&img_blk, &ctx_run)
                   .display_uri
                   .is_empty()
               );
+              awaiting_restore.set(true);
               mica_rust::image_blocks::ensure_e2ee_image_decrypted(
                 ctx_run.clone(),
                 ws_id,
                 fid.clone(),
                 meta,
               );
-              let restored = mica_rust::image_blocks::resolve_image_block(&img_blk, &ctx_run);
-              let (_mime, plain) =
-                mica_rust::clipboard_platform::decode_data_uri(&restored.display_uri)
-                  .expect("restored data URI decodes cleanly");
-              assert_eq!(plain, png_run);
-
-              // Locking the workspace must immediately purge in-memory decrypted images.
-              e2_run.lock_workspace("local", ws_id);
-              status.set("mcef-ok".to_string());
             })
             .child(text(move || status.get())),
         )

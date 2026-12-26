@@ -37,11 +37,11 @@ use nsh_core::{
 use serde_json::Value;
 use uuid::Uuid;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::clipboard_platform::probe_local_image_dimensions;
 use crate::{
   block_views::{BlockRenderEnv, LightboxContent},
-  clipboard_platform::{
-    decode_data_uri, encode_base64, mime_for_image, probe_local_image_dimensions,
-  },
+  clipboard_platform::{decode_data_uri, encode_base64, mime_for_image},
   cloud_sync::{canonicalize_cloud_url, with_auto_refresh},
   editor_bridge::MicaDocumentBridge,
   floating_menu::{menu_at_pointer, menu_rows},
@@ -975,7 +975,20 @@ pub fn ensure_e2ee_image_decrypted(
 
   let ctx_task = ctx.clone();
   let fid_task = file_id.clone();
+  let unlock_rev_before = ctx
+    .e2ee_state
+    .as_ref()
+    .map(|e2| e2.unlock_rev.get_untracked());
   ctx.spawn(async move {
+    let is_still_same_unlocked_session = |c: &ImageContext| {
+      c.active_workspace_id.get_untracked() == ws_id
+        && c.is_active_workspace_e2ee()
+        && c
+          .e2ee_state
+          .as_ref()
+          .map(|e2| e2.unlock_rev.get_untracked())
+          == unlock_rev_before
+    };
     // Fast path: Desktop CAS holds the raw MCEF ciphertext locally -> read & decrypt off UI thread.
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -1002,9 +1015,7 @@ pub fn ensure_e2ee_image_decrypted(
       })
       .await;
       if let Some(data_uri) = local_uri {
-        if ctx_task.active_workspace_id.get_untracked() == ws_id
-          && ctx_task.is_active_workspace_e2ee()
-        {
+        if is_still_same_unlocked_session(&ctx_task) {
           ctx_task
             .decrypted_e2ee_images
             .borrow_mut()
@@ -1055,8 +1066,7 @@ pub fn ensure_e2ee_image_decrypted(
       })
       .await;
       if let Some(data_uri) = data_uri
-        && ctx_task.active_workspace_id.get_untracked() == ws_id
-        && ctx_task.is_active_workspace_e2ee()
+        && is_still_same_unlocked_session(&ctx_task)
       {
         ctx_task
           .decrypted_e2ee_images
