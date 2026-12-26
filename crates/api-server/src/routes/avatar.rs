@@ -306,7 +306,7 @@ async fn discard_object(state: &AppState, user_id: Uuid, previous: Option<&str>)
     .send()
     .await
   {
-    tracing::warn!(%previous, %error, "avatar: could not delete the replaced object");
+    tracing::warn!(%previous, error = %error.without_url(), "avatar: could not delete the replaced object");
   }
   let _ = tx.commit().await;
 }

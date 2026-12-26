@@ -143,11 +143,30 @@ impl BoardDoc {
   }
 
   pub fn apply_update(&self, bytes: &[u8]) -> Result<(), BoardCrdtError> {
-    let update = Update::decode_v1(bytes).map_err(|e| BoardCrdtError::Decode(e.to_string()))?;
-    let mut txn = self.doc.transact_mut();
-    txn
-      .apply_update(update)
-      .map_err(|e| BoardCrdtError::Apply(e.to_string()))
+    let run = || {
+      let update = Update::decode_v1(bytes).map_err(|e| BoardCrdtError::Decode(e.to_string()))?;
+      let mut txn = self.doc.transact_mut();
+      txn
+        .apply_update(update)
+        .map_err(|e| BoardCrdtError::Apply(e.to_string()))
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|payload| {
+        let msg = payload
+          .downcast_ref::<&str>()
+          .copied()
+          .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+          .unwrap_or("yrs internal panic");
+        Err(BoardCrdtError::Apply(format!(
+          "yrs panicked while applying board update: {msg}"
+        )))
+      })
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      run()
+    }
   }
 
   pub fn to_snapshot(&self) -> BoardSnapshot {

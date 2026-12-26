@@ -17,7 +17,7 @@ impl InsertionTarget {
     slash_token: Option<&str>,
   ) -> Option<Self> {
     if block.is_unit_block()
-      || crate::interaction::is_atomic_selection_kind(&block.kind)
+      || crate::interaction::is_atomic_selection_kind(block.effective_kind())
       || matches!(
         selection,
         DocSelection::TableCell { .. } | DocSelection::BlockAtom { .. }
@@ -98,6 +98,26 @@ mod tests {
         .resolve(0, &b),
       Some(DocSelection::caret(0, 4))
     );
+  }
+
+  #[test]
+  fn structured_widget_code_blocks_are_rejected_regardless_of_case() {
+    for lang in ["mica-db", "DATABASE", "MERMAID", "board", "MICA-BOARD"] {
+      let mut block = EditorBlock::new("w1", "code_block", "{\"view\":\"table\"}");
+      block.data = serde_json::json!({ "language": lang });
+      assert!(
+        block.is_unit_block(),
+        "{lang} widget block should be treated as unit block"
+      );
+      assert!(
+        InsertionTarget::capture(block.clone(), &DocSelection::caret(0, 0), None).is_none(),
+        "InsertionTarget must refuse {lang} widget block"
+      );
+      assert!(
+        TextTarget::capture(&[block], &DocSelection::caret(0, 0)).is_none(),
+        "TextTarget must refuse {lang} widget block"
+      );
+    }
   }
 }
 

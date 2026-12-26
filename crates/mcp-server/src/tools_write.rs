@@ -945,9 +945,25 @@ impl MicaMcp {
       )));
     }
 
-    let (bytes, served) = match self.get_bytes(download_url, MAX_INLINE_IMAGE_BYTES).await {
-      Ok(pair) => pair,
-      Err(error) => return Ok(tool_error(error)),
+    let (bytes, served) = if self.allow_local_files {
+      match self.get_bytes(download_url, MAX_INLINE_IMAGE_BYTES).await {
+        Ok(pair) => pair,
+        Err(error) => return Ok(tool_error(error)),
+      }
+    } else {
+      // Embedded HTTP `/mcp` runs inside `api-server`; fetch through the
+      // loopback `/content` endpoint so the API reads via `S3_INTERNAL_ENDPOINT`
+      // instead of hairpinning through the browser-facing `download_url`.
+      match self
+        .get_api_bytes(
+          &format!("/api/workspaces/{workspace_id}/files/{file_id}/content"),
+          MAX_INLINE_IMAGE_BYTES,
+        )
+        .await
+      {
+        Ok(pair) => pair,
+        Err(error) => return Ok(tool_error(error)),
+      }
     };
     let mime = if declared.starts_with("image/") {
       declared.to_string()

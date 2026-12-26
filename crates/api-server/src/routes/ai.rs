@@ -450,15 +450,16 @@ async fn generate_openai(config: &AiConfig, system: &str, prompt: &str) -> ApiRe
 }
 
 async fn send(request: reqwest::RequestBuilder) -> ApiResult<serde_json::Value> {
-  let response = request
-    .send()
-    .await
-    .map_err(|error| ApiError::Unavailable(format!("AI request failed: {error}")))?;
+  let response = request.send().await.map_err(|error| {
+    let sanitized = error.without_url();
+    tracing::warn!(error = %sanitized, "AI request transport failed");
+    ApiError::Unavailable(format!("AI request failed: {sanitized}"))
+  })?;
   let status = response.status();
   let payload: serde_json::Value = response
     .json()
     .await
-    .map_err(|error| ApiError::Internal(format!("invalid AI response: {error}")))?;
+    .map_err(|error| ApiError::Internal(format!("invalid AI response: {}", error.without_url())))?;
 
   if !status.is_success() {
     let message = payload

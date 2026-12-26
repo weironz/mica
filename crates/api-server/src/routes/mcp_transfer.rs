@@ -314,6 +314,7 @@ pub async fn complete_upload_ticket(
     row.oauth_token_id,
   )
   .await?;
+  ensure_workspace_editor(&state.db, row.workspace_id, row.user_id).await?;
   crate::routes::workspaces::ensure_plaintext_workspace(&state.db, row.workspace_id).await?;
 
   if body.len() as i64 != row.byte_size {

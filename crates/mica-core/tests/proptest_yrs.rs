@@ -43,7 +43,7 @@ proptest! {
     fn from_update_never_panics_on_arbitrary_bytes(
         bytes in proptest::collection::vec(any::<u8>(), 0..4096),
     ) {
-        let _ = MicaDoc::from_update(&bytes);
+        let _ = MicaDoc::from_update_unguarded(&bytes);
     }
 
     /// Bytes that are ALMOST a real update — a valid encoding with one byte
@@ -59,7 +59,7 @@ proptest! {
         let mut bad = sample_state();
         let i = idx.index(bad.len());
         bad[i] ^= xor;
-        let _ = MicaDoc::from_update(&bad);
+        let _ = MicaDoc::from_update_unguarded(&bad);
     }
 
     /// The remotely-reachable path in `push_update`: apply an untrusted update
@@ -71,7 +71,7 @@ proptest! {
         bytes in proptest::collection::vec(any::<u8>(), 0..4096),
     ) {
         let mut doc = MicaDoc::from_update(&sample_state()).expect("sample decodes");
-        let _ = doc.apply_update(&bytes);
+        let _ = doc.apply_update_unguarded(&bytes);
     }
 
     /// Same path, near-miss input. Feeding a document a mutated copy of its own
@@ -86,7 +86,7 @@ proptest! {
         let i = idx.index(bad.len());
         bad[i] ^= xor;
         let mut doc = MicaDoc::from_update(&sample_state()).expect("sample decodes");
-        let _ = doc.apply_update(&bad);
+        let _ = doc.apply_update_unguarded(&bad);
     }
 }
 

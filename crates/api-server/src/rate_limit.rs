@@ -106,7 +106,7 @@ impl RateLimiter {
   /// `now` is injected so tests can advance time; production calls [`allow`].
   fn allow_at(&self, ip: IpAddr, now: Instant) -> bool {
     let ip = bucket_key(ip);
-    let mut buckets = self.buckets.lock().unwrap();
+    let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
     // Opportunistic cleanup so a spray of unique IPs can't grow the map
     // without bound: drop buckets that have idled back to full.
     if buckets.len() > 8192 {
@@ -505,5 +505,27 @@ impl AuthGuard {
       .clone()
       .try_acquire_owned()
       .expect("test_semaphore has permits left")
+  }
+}
+
+#[cfg(test)]
+mod poison_tests {
+  use super::*;
+  use std::net::{IpAddr, Ipv4Addr};
+
+  #[test]
+  fn rate_limiter_recovers_after_poisoned_mutex() {
+    let limiter = Arc::new(RateLimiter::new(2, 0.0));
+    let poison_ref = limiter.clone();
+    let _ = std::thread::spawn(move || {
+      let _guard = poison_ref.buckets.lock().unwrap();
+      panic!("simulated panic while holding limiter lock");
+    })
+    .join();
+    assert!(limiter.buckets.is_poisoned());
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    assert!(limiter.allow(ip));
+    assert!(limiter.allow(ip));
+    assert!(!limiter.allow(ip));
   }
 }

@@ -86,21 +86,32 @@ impl EditorBlock {
     self.kind == "code_block"
   }
 
+  /// Canonical UI/interaction block kind: resolves structured diagram/widget
+  /// code blocks (`mermaid`, `mica-board`/`board`, `mica-db`/`database`,
+  /// case-insensitively) to `"mermaid"`, `"board"`, or `"database"`; all other
+  /// blocks return their raw `kind`. Single source of truth shared by L2 & L3.
+  pub fn effective_kind(&self) -> &str {
+    if self.kind == "code_block"
+      && let Some(lang) = self.data_map().get("language").and_then(Value::as_str)
+    {
+      if lang.eq_ignore_ascii_case("mermaid") {
+        return "mermaid";
+      }
+      if lang.eq_ignore_ascii_case("mica-board") || lang.eq_ignore_ascii_case("board") {
+        return "board";
+      }
+      if lang.eq_ignore_ascii_case("mica-db") || lang.eq_ignore_ascii_case("database") {
+        return "database";
+      }
+    }
+    self.kind.as_str()
+  }
+
   /// Embedded widget/diagram code blocks (`mermaid`, `mica-board`, `board`,
   /// `mica-db`, `database`) that store structured DSL/JSON and must never be
   /// converted into plain code blocks or prose by block-type actions.
   pub fn is_special_code_block(&self) -> bool {
-    if self.kind != "code_block" {
-      return false;
-    }
-    let Some(lang) = self.data_map().get("language").and_then(Value::as_str) else {
-      return false;
-    };
-    lang.eq_ignore_ascii_case("mermaid")
-      || lang.eq_ignore_ascii_case("mica-board")
-      || lang.eq_ignore_ascii_case("board")
-      || lang.eq_ignore_ascii_case("mica-db")
-      || lang.eq_ignore_ascii_case("database")
+    self.kind == "code_block" && self.effective_kind() != "code_block"
   }
 
   /// Plain editable code block (excludes Mermaid / whiteboard / database widgets).
@@ -126,15 +137,14 @@ impl EditorBlock {
   }
 
   /// Edits as ONE unit even when the kind is textual (e.g. mermaid / mica-board
-  /// diagram code block in preview mode).
+  /// / mica-db widget code block in preview mode).
   pub fn is_unit_block(&self) -> bool {
     if self.is_atomic() {
       return true;
     }
-    if self.kind == "code_block" {
-      let lang = self.data_map().get("language").and_then(Value::as_str);
+    if self.is_special_code_block() {
       let view = self.data_map().get("view").and_then(Value::as_str);
-      return matches!(lang, Some("mermaid" | "mica-board")) && view != Some("code");
+      return view != Some("code");
     }
     false
   }

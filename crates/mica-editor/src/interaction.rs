@@ -18,7 +18,7 @@ use crate::utf16::{utf16_len, utf16_slice};
 pub fn is_atomic_selection_kind(kind: &str) -> bool {
   matches!(
     kind,
-    "board" | "mermaid" | "math" | "math_block" | "image" | "table" | "divider"
+    "board" | "mermaid" | "database" | "math" | "math_block" | "image" | "table" | "divider"
   )
 }
 
@@ -28,7 +28,7 @@ pub fn is_atomic_selection_kind(kind: &str) -> bool {
 /// of these kinds expose a compact clickable gap so the user can insert a prose
 /// paragraph between them (`#203`, `#217`).
 pub fn needs_inter_block_insert_gap(kind: &str) -> bool {
-  is_atomic_selection_kind(kind) || matches!(kind, "code_block" | "database")
+  is_atomic_selection_kind(kind) || kind == "code_block"
 }
 
 // ── Touch Word Selection & Multi-Tap Counter (CAP-16-06) ─────────────────────
@@ -350,6 +350,7 @@ mod tests {
     assert!(!is_atomic_selection_kind("paragraph"));
     assert!(is_atomic_selection_kind("table"));
     assert!(is_atomic_selection_kind("board"));
+    assert!(is_atomic_selection_kind("database"));
     assert!(needs_inter_block_insert_gap("code_block"));
     assert!(needs_inter_block_insert_gap("table"));
     assert!(needs_inter_block_insert_gap("database"));

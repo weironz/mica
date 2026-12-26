@@ -2255,27 +2255,7 @@ fn compute_outline_with_ids(blocks: &[EditorBlock]) -> (Vec<OutlineItem>, HashSe
 }
 
 fn count_block_words(b: &EditorBlock) -> mica_core::WordCount {
-  let mut total = mica_core::WordCount::default();
-  let raw = b.text.trim();
-  if !raw.is_empty() {
-    total = total.saturating_add(mica_core::word_count::count_text(raw));
-  }
-  if b.kind == "table"
-    && let Some(rows) = b.data.get("rows").and_then(Value::as_array)
-  {
-    for row in rows {
-      if let Some(cells) = row.as_array() {
-        for cell in cells {
-          if let Some(s) = cell.as_str()
-            && !s.is_empty()
-          {
-            total = total.saturating_add(mica_core::word_count::count_text(s));
-          }
-        }
-      }
-    }
-  }
-  total
+  mica_core::word_count::count_block_parts(&b.kind, &b.text, &b.data)
 }
 
 fn compute_block_word_counts(
@@ -2345,26 +2325,11 @@ fn canonical_block_kind(kind: &str) -> &str {
   }
 }
 
-/// Canonical block kind helper (`code_block` with `language == "mermaid"` / `"mica-board"`
-/// resolves to `"mermaid"` / `"board"`).
+/// Canonical block kind helper (`code_block` with `language == "mermaid"` /
+/// `"mica-board"` / `"mica-db"` resolves to `"mermaid"` / `"board"` / `"database"`).
+/// Delegates to the L2 single source of truth (`EditorBlock::effective_kind`).
 pub fn effective_block_kind(block: &EditorBlock) -> &str {
-  if block.kind == "code_block" {
-    let lang = block
-      .data
-      .get("language")
-      .and_then(Value::as_str)
-      .unwrap_or_default();
-    if lang.eq_ignore_ascii_case("mermaid") {
-      return "mermaid";
-    }
-    if lang.eq_ignore_ascii_case("mica-board") || lang.eq_ignore_ascii_case("board") {
-      return "board";
-    }
-    if lang.eq_ignore_ascii_case("mica-db") || lang.eq_ignore_ascii_case("database") {
-      return "database";
-    }
-  }
-  block.kind.as_str()
+  block.effective_kind()
 }
 
 /// Extract normalized UTF-16 marks from an `EditorBlock`.

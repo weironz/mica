@@ -392,7 +392,7 @@ pub(crate) async fn delete_objects<'a>(
         tracing::warn!(%workspace_id, object_key = %key, status = %resp.status(), "workspace delete: object delete rejected, pending GC retry")
       }
       Err(error) => {
-        tracing::warn!(%workspace_id, object_key = %key, %error, "workspace delete: object delete failed, pending GC retry")
+        tracing::warn!(%workspace_id, object_key = %key, error = %error.without_url(), "workspace delete: object delete failed, pending GC retry")
       }
     }
   }

@@ -747,15 +747,18 @@ pub(crate) async fn fetch_and_store_image_url(
   }
 
   // Upload via a self-issued presigned PUT (storage signs; we do the PUT).
+  // Use the shared outbound client (not the 8-second IP-pinned external fetch
+  // client) so uploading to internal S3 isn't tied to the external host's timeout
+  // or DNS override.
   let upload = storage.presign_put_server(&object_key);
-  let put = client
+  let put = crate::http_client::outbound_client()
     .put(&upload.url)
     .header(
       reqwest::header::CONTENT_TYPE,
       mica_infra::stored_content_type(&mime),
     )
     .header("x-amz-checksum-sha256", sha256_checksum_base64(&hash)?)
-    .body(bytes.to_vec())
+    .body(bytes)
     .send()
     .await
     .map_err(|e| ApiError::Internal(format!("storage upload failed: {}", e.without_url())))?;
@@ -849,13 +852,90 @@ fn encrypted_blob_upstream_url(storage: &mica_infra::S3Config, object_key: &str)
   storage.presign_get_server(object_key)
 }
 
+async fn stream_s3_object(
+  storage: &mica_infra::S3Config,
+  object_key: &str,
+  content_type: &str,
+  cache_control: &'static str,
+  label: &'static str,
+) -> ApiResult<Response> {
+  let upstream = crate::http_client::outbound_client()
+    .get(encrypted_blob_upstream_url(storage, object_key))
+    .send()
+    .await
+    .map_err(|e| ApiError::Internal(format!("{label} fetch failed: {}", e.without_url())))?;
+  if upstream.status() == reqwest::StatusCode::NOT_FOUND {
+    return Err(ApiError::NotFound);
+  }
+  if !upstream.status().is_success() {
+    return Err(ApiError::Internal(format!(
+      "{label} storage returned {}",
+      upstream.status()
+    )));
+  }
+  let content_length = upstream.content_length();
+  let mut resp = Response::new(axum::body::Body::from_stream(upstream.bytes_stream()));
+  if let Ok(ct) = axum::http::HeaderValue::from_str(content_type) {
+    resp
+      .headers_mut()
+      .insert(axum::http::header::CONTENT_TYPE, ct);
+  }
+  if let Some(len) = content_length
+    && let Ok(val) = axum::http::HeaderValue::from_str(&len.to_string())
+  {
+    resp
+      .headers_mut()
+      .insert(axum::http::header::CONTENT_LENGTH, val);
+  }
+  resp.headers_mut().insert(
+    axum::http::header::CACHE_CONTROL,
+    axum::http::HeaderValue::from_static(cache_control),
+  );
+  Ok(resp)
+}
+
+/// `GET /api/workspaces/{workspace_id}/files/{file_id}/content`
+///
+/// Authenticated streaming download for plaintext workspace files via the
+/// server's internal S3 endpoint (`presign_get_server`), used by embedded
+/// server-side callers (such as HTTP `/mcp` `mica_read_image`) that must not
+/// hairpin through browser-facing `download_url`.
+pub async fn content(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path((workspace_id, file_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Response> {
+  let user_id = user_id_from_headers(&state, &headers).await?;
+  ensure_workspace_member(&state.db, workspace_id, user_id).await?;
+  let storage = storage(&state)?;
+
+  let file = store::fetch_file(&state.db, workspace_id, file_id)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+  if file.is_encrypted {
+    return Err(ApiError::BadRequest(
+      "encrypted files must be fetched via /encrypted-blob".into(),
+    ));
+  }
+
+  let ct = mica_infra::stored_content_type(&file.mime_type);
+  stream_s3_object(
+    &storage,
+    &file.object_key,
+    &ct,
+    "private, max-age=3600",
+    "file content",
+  )
+  .await
+}
+
 /// `GET /api/workspaces/{workspace_id}/files/{file_id}/encrypted-blob`
 ///
-/// Authenticated ciphertext-only download for `MCEF` encrypted attachments in
-/// `e2ee_v1` workspaces. Serves raw `application/octet-stream` bytes on the
-/// API's own origin so Desktop and Web (`HttpOnly` cookie, zero CORS issues)
-/// can fetch and decrypt locally in memory while keeping unauthenticated
-/// `/files/{file_id}/blob` strictly forbidden.
+/// Authenticated ciphertext-only streaming download for `MCEF` encrypted
+/// attachments in `e2ee_v1` workspaces. Serves raw `application/octet-stream`
+/// bytes on the API's own origin so Desktop and Web (`HttpOnly` cookie, zero
+/// CORS issues) can fetch and decrypt locally in memory while keeping
+/// unauthenticated `/files/{file_id}/blob` strictly forbidden.
 pub async fn encrypted_blob(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -874,35 +954,14 @@ pub async fn encrypted_blob(
     ));
   }
 
-  let upstream = crate::http_client::outbound_client()
-    .get(encrypted_blob_upstream_url(&storage, &file.object_key))
-    .send()
-    .await
-    .map_err(|e| ApiError::Internal(format!("encrypted blob fetch failed: {}", e.without_url())))?;
-  if upstream.status() == reqwest::StatusCode::NOT_FOUND {
-    return Err(ApiError::NotFound);
-  }
-  if !upstream.status().is_success() {
-    return Err(ApiError::Internal(format!(
-      "encrypted blob storage returned {}",
-      upstream.status()
-    )));
-  }
-  let bytes = upstream
-    .bytes()
-    .await
-    .map_err(|e| ApiError::Internal(format!("encrypted blob read failed: {e}")))?;
-
-  let mut resp = Response::new(axum::body::Body::from(bytes));
-  resp.headers_mut().insert(
-    axum::http::header::CONTENT_TYPE,
-    axum::http::HeaderValue::from_static("application/octet-stream"),
-  );
-  resp.headers_mut().insert(
-    axum::http::header::CACHE_CONTROL,
-    axum::http::HeaderValue::from_static("private, max-age=31536000, immutable"),
-  );
-  Ok(resp)
+  stream_s3_object(
+    &storage,
+    &file.object_key,
+    "application/octet-stream",
+    "private, max-age=31536000, immutable",
+    "encrypted blob",
+  )
+  .await
 }
 
 #[derive(Debug, Deserialize)]

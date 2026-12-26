@@ -233,7 +233,10 @@ pub fn api_router() -> Router<AppState> {
     )
     .route("/auth/totp", get(totp::status))
     .route("/auth/totp/setup", post(totp::setup))
-    .route("/auth/totp/verify", post(totp::verify_enable))
+    .route(
+      "/auth/totp/verify",
+      crate::rate_limit::ip_throttled(post(totp::verify_enable)),
+    )
     .route("/auth/sessions", get(sessions::list_sessions))
     .route(
       "/auth/sessions/{family_id}",
@@ -654,6 +657,10 @@ pub fn api_router() -> Router<AppState> {
       post(mcp_transfer::create_download_ticket),
     )
     // The blob capability link GETs live in `public_api_router` above.
+    .route(
+      "/workspaces/{workspace_id}/files/{file_id}/content",
+      get(files::content),
+    )
     .route(
       "/workspaces/{workspace_id}/files/{file_id}/encrypted-blob",
       get(files::encrypted_blob),

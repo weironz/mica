@@ -395,6 +395,10 @@ pub async fn status(
 }
 
 /// `POST /api/auth/totp/setup` — start TOTP enrollment (session JWT only).
+///
+/// Refuses to overwrite an already-enabled TOTP configuration (`409 Conflict`):
+/// re-enrollment requires disabling the existing 2FA via `DELETE /api/auth/totp`
+/// (which verifies the current password and a live TOTP/recovery code).
 pub async fn setup(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -407,6 +411,17 @@ pub async fn setup(
       .await?
       .ok_or(ApiError::Unauthorized)?;
 
+  let already_enabled: Option<bool> =
+    sqlx::query_scalar("SELECT enabled_at IS NOT NULL FROM user_totp WHERE user_id = $1")
+      .bind(user_id)
+      .fetch_optional(&state.db)
+      .await?;
+  if already_enabled == Some(true) {
+    return Err(ApiError::Conflict(
+      "TOTP is already enabled; disable it with your password and current code first".to_string(),
+    ));
+  }
+
   let mut secret_bytes = [0u8; 20];
   OsRng.fill_bytes(&mut secret_bytes);
   let secret_b32 = base32_encode(&secret_bytes);
@@ -417,7 +432,7 @@ pub async fn setup(
     .collect();
   let sealed = seal_secret(&state.config.jwt_secret, user_id, &secret_b32);
 
-  sqlx::query(
+  let res = sqlx::query(
     r#"
       INSERT INTO user_totp (user_id, secret_enc, recovery_code_hashes, enabled_at, updated_at)
       VALUES ($1, $2, $3, NULL, now())
@@ -426,6 +441,7 @@ pub async fn setup(
           recovery_code_hashes = excluded.recovery_code_hashes,
           enabled_at = NULL,
           updated_at = now()
+      WHERE user_totp.enabled_at IS NULL
     "#,
   )
   .bind(user_id)
@@ -433,6 +449,11 @@ pub async fn setup(
   .bind(&recovery_hashes)
   .execute(&state.db)
   .await?;
+  if res.rows_affected() == 0 {
+    return Err(ApiError::Conflict(
+      "TOTP is already enabled; disable it with your password and current code first".to_string(),
+    ));
+  }
 
   let otpauth_uri = format!(
     "otpauth://totp/Mica:{email}?secret={secret_b32}&issuer=Mica&algorithm=SHA1&digits=6&period=30"

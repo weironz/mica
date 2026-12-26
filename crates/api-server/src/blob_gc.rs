@@ -451,7 +451,7 @@ pub async fn sweep_workspace(
         continue;
       }
       Err(error) => {
-        tracing::warn!(%workspace_id, %object_key, %error, "blob gc: delete failed, keeping row");
+        tracing::warn!(%workspace_id, %object_key, error = %error.without_url(), "blob gc: delete failed, keeping row");
         crate::metrics::METRICS.blob_gc_failed();
         continue;
       }
@@ -605,7 +605,9 @@ async fn sweep_pending_key(
     .head(storage.presign_head_object(object_key))
     .send()
     .await
-    .map_err(|error| mica_infra::ApiError::Internal(format!("orphan HEAD failed: {error}")))?;
+    .map_err(|error| {
+      mica_infra::ApiError::Internal(format!("orphan HEAD failed: {}", error.without_url()))
+    })?;
   if head.status().as_u16() == 404 {
     if !dry_run {
       sqlx::query("DELETE FROM pending_file_uploads WHERE object_key = $1")
@@ -656,7 +658,9 @@ async fn sweep_pending_key(
     .delete(storage.presign_delete(object_key))
     .send()
     .await
-    .map_err(|error| mica_infra::ApiError::Internal(format!("orphan DELETE failed: {error}")))?;
+    .map_err(|error| {
+      mica_infra::ApiError::Internal(format!("orphan DELETE failed: {}", error.without_url()))
+    })?;
   if !deleted.status().is_success() && deleted.status().as_u16() != 404 {
     return Err(mica_infra::ApiError::Internal(format!(
       "orphan DELETE returned {}",

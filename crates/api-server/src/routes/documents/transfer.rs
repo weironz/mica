@@ -974,7 +974,7 @@ async fn transfer_roots(
           mica_infra::stored_content_type(&src_file.mime_type),
         )
         .header("x-amz-checksum-sha256", checksum)
-        .body(bytes.to_vec())
+        .body(bytes)
         .send()
         .await
         .map_err(|e| ApiError::Internal(format!("blob upload failed: {}", e.without_url())))?;

@@ -433,12 +433,34 @@ impl MicaMcp {
     url: &str,
     max_bytes: usize,
   ) -> Result<(Vec<u8>, Option<String>), McpError> {
-    let resp = self
-      .http
-      .get(url)
-      .send()
+    self.read_bytes_from(self.http.get(url), max_bytes).await
+  }
+
+  /// Fetch raw bytes from an authenticated Mica API path (such as
+  /// `/api/workspaces/{ws}/files/{id}/content`), sending the caller's bearer
+  /// token over `self.base` so embedded HTTP `/mcp` never hairpins to a
+  /// browser-facing S3 `download_url`.
+  async fn get_api_bytes(
+    &self,
+    path: &str,
+    max_bytes: usize,
+  ) -> Result<(Vec<u8>, Option<String>), McpError> {
+    self
+      .read_bytes_from(
+        self.http.get(self.url(path)).bearer_auth(&self.pat),
+        max_bytes,
+      )
       .await
-      .map_err(|e| McpError::internal_error(format!("Mica blob fetch failed: {e}"), None))?;
+  }
+
+  async fn read_bytes_from(
+    &self,
+    req: reqwest::RequestBuilder,
+    max_bytes: usize,
+  ) -> Result<(Vec<u8>, Option<String>), McpError> {
+    let resp = req.send().await.map_err(|e| {
+      McpError::internal_error(format!("Mica blob fetch failed: {}", e.without_url()), None)
+    })?;
     let status = resp.status();
     if !status.is_success() {
       return Err(McpError::internal_error(
@@ -461,11 +483,9 @@ impl MicaMcp {
       .map(|v| v.split(';').next().unwrap_or(v).trim().to_string());
     let mut bytes = Vec::new();
     let mut resp = resp;
-    while let Some(chunk) = resp
-      .chunk()
-      .await
-      .map_err(|e| McpError::internal_error(format!("Mica blob read failed: {e}"), None))?
-    {
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
+      McpError::internal_error(format!("Mica blob read failed: {}", e.without_url()), None)
+    })? {
       bytes.extend_from_slice(&chunk);
       if bytes.len() > max_bytes {
         return Err(McpError::internal_error(
@@ -1772,6 +1792,81 @@ mod wire_tests {
       vec![
         format!("DELETE /api/workspaces/{WS}/documents/{DOC}/share"),
         format!("GET /api/workspaces/{WS}/views?parent_view_id={VIEW}&depth=1"),
+      ]
+    );
+  }
+
+  /// Embedded HTTP `/mcp` (`allow_local_files = false`) runs inside `api-server`
+  /// and must fetch images through the loopback `/files/{id}/content` route
+  /// rather than the browser-facing `download_url`.
+  #[tokio::test]
+  async fn http_mcp_read_image_uses_internal_content_endpoint() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_srv = seen.clone();
+    tokio::spawn(async move {
+      loop {
+        let Ok((mut s, _)) = listener.accept().await else {
+          break;
+        };
+        let seen_srv = seen_srv.clone();
+        tokio::spawn(async move {
+          let mut buf = [0u8; 4096];
+          let n = s.read(&mut buf).await.unwrap_or(0);
+          let head = String::from_utf8_lossy(&buf[..n]);
+          let req_line = head.lines().next().unwrap_or("");
+          let parts: Vec<&str> = req_line.split_whitespace().collect();
+          let path = parts.get(1).copied().unwrap_or("");
+          seen_srv.lock().unwrap().push(path.to_string());
+          if path.ends_with("/content") {
+            // 1x1 valid PNG bytes
+            let png: &[u8] = &[
+              0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+              b'D', b'R',
+            ];
+            let header = format!(
+              "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+              png.len()
+            );
+            let _ = s.write_all(header.as_bytes()).await;
+            let _ = s.write_all(png).await;
+          } else {
+            let body = serde_json::json!({
+              "file": { "mime_type": "image/png", "byte_size": 16 },
+              "download_url": "http://127.0.0.1:1/unreachable-browser-endpoint.png"
+            })
+            .to_string();
+            let resp = format!(
+              "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+              body.len(),
+              body
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+          }
+        });
+      }
+    });
+
+    let base = format!("http://{addr}");
+    let mut mcp = Session::start(MicaMcp::new_http(base.clone(), base, "pat".into(), false)).await;
+    let reply = mcp
+      .call(
+        "mica_read_image",
+        json!({ "workspace_id": WS, "file_id": DOC }),
+      )
+      .await;
+    assert!(
+      !refused(&reply),
+      "HTTP MCP mica_read_image should fetch via /content, got: {reply}"
+    );
+    let paths = seen.lock().unwrap().clone();
+    assert_eq!(
+      paths,
+      vec![
+        format!("/api/workspaces/{WS}/files/{DOC}"),
+        format!("/api/workspaces/{WS}/files/{DOC}/content"),
       ]
     );
   }

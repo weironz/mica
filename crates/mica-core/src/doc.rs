@@ -267,9 +267,11 @@ impl MicaDoc {
     Ok(self.doc.transact().encode_state_as_update_v1(&sv))
   }
 
-  /// Merge a peer's v1-encoded update into this doc (CRDT merge — commutative,
-  /// idempotent, order-independent). No-op-safe on already-seen updates.
-  pub fn apply_update(&mut self, bytes: &[u8]) -> Result<(), DocError> {
+  /// Raw unguarded update merge (used by `proptest_yrs` to probe upstream
+  /// `y-crdt#415` without masking panics). Production code must use
+  /// [`Self::apply_update`].
+  #[doc(hidden)]
+  pub fn apply_update_unguarded(&mut self, bytes: &[u8]) -> Result<(), DocError> {
     let update = Update::decode_v1(bytes).map_err(|e| DocError::Decode(e.to_string()))?;
     let mut txn = self.doc.transact_mut();
     txn
@@ -278,14 +280,30 @@ impl MicaDoc {
     Ok(())
   }
 
+  /// Merge a peer's v1-encoded update into this doc (CRDT merge — commutative,
+  /// idempotent, order-independent). No-op-safe on already-seen updates.
+  ///
+  /// On native targets, unwinding panics from upstream `yrs` on malformed bytes
+  /// (`y-crdt#415`) are contained and converted into [`DocError::Apply`] so
+  /// callers (E2EE sync, editor remote apply, local cache restore, server sync)
+  /// cannot unwind and crash the process.
+  pub fn apply_update(&mut self, bytes: &[u8]) -> Result<(), DocError> {
+    guard_yrs_op(|| self.apply_update_unguarded(bytes))
+  }
+
   /// Rebuild a document from an encoded v1 update.
   pub fn from_update(bytes: &[u8]) -> Result<Self, DocError> {
     Self::from_update_with_client_id(bytes, None)
   }
 
-  /// Like [`Self::from_update`] but with a fixed yrs client id (see
-  /// [`Self::from_blocks_with_client_id`]).
-  pub fn from_update_with_client_id(
+  /// Raw unguarded decode/rebuild (used by `proptest_yrs` to probe upstream
+  /// `y-crdt#415`). Production code must use [`Self::from_update`].
+  #[doc(hidden)]
+  pub fn from_update_unguarded(bytes: &[u8]) -> Result<Self, DocError> {
+    Self::from_update_with_client_id_unguarded(bytes, None)
+  }
+
+  fn from_update_with_client_id_unguarded(
     bytes: &[u8],
     client_id: Option<u64>,
   ) -> Result<Self, DocError> {
@@ -302,6 +320,36 @@ impl MicaDoc {
       history: None,
       changes: None,
     })
+  }
+
+  /// Like [`Self::from_update`] but with a fixed yrs client id (see
+  /// [`Self::from_blocks_with_client_id`]). Contains upstream `yrs` panics on
+  /// native targets into [`DocError::Apply`].
+  pub fn from_update_with_client_id(
+    bytes: &[u8],
+    client_id: Option<u64>,
+  ) -> Result<Self, DocError> {
+    guard_yrs_op(|| Self::from_update_with_client_id_unguarded(bytes, client_id))
+  }
+}
+
+fn guard_yrs_op<T>(f: impl FnOnce() -> Result<T, DocError>) -> Result<T, DocError> {
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+      let msg = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("yrs internal panic");
+      Err(DocError::Apply(format!(
+        "yrs panicked while applying update: {msg}"
+      )))
+    })
+  }
+  #[cfg(target_arch = "wasm32")]
+  {
+    f()
   }
 }
 

@@ -74,34 +74,47 @@ pub fn count_text(text: &str) -> WordCount {
   WordCount { words, chars }
 }
 
+/// Count words and non-whitespace characters in a single block given its
+/// `(kind, text, data)` fields. Single source of truth shared by `count_blocks`
+/// and the L3 editor status bar.
+///
+/// For `table` blocks whose cells live in `data.rows`, decodes both legacy
+/// plain-string cells and rich-text object cells (`{"text": "...", "marks": [...]}`)
+/// via `mica_md::decode_cell`.
+pub fn count_block_parts(kind: &str, text: &str, data: &serde_json::Value) -> WordCount {
+  let mut total = WordCount::default();
+  let trimmed = text.trim_end_matches('\n');
+  if !trimmed.is_empty() {
+    total = total.saturating_add(count_text(trimmed));
+  }
+  if kind == "table"
+    && let Some(rows) = data.get("rows").and_then(|v| v.as_array())
+  {
+    for row in rows {
+      if let Some(cells) = row.as_array() {
+        for cell in cells {
+          let decoded = mica_md::decode_cell(cell);
+          if !decoded.text.is_empty() {
+            total = total.saturating_add(count_text(&decoded.text));
+          }
+        }
+      }
+    }
+  }
+  total
+}
+
 /// Count words and non-whitespace characters across flattened document blocks.
 ///
 /// Mirrors how `content_text` is projected from blocks: each block's `text`
 /// field (excluding trailing newline artifacts) is counted independently so
 /// adjacent blocks never merge two Latin words together. For table blocks whose
-/// cell text lives in `data.rows`, each cell string is also counted.
+/// cell text lives in `data.rows`, both plain-string and rich-text object cells
+/// are counted.
 pub fn count_blocks(blocks: &[Block]) -> WordCount {
   let mut total = WordCount::default();
   for block in blocks {
-    let trimmed = block.text.trim_end_matches('\n');
-    if !trimmed.is_empty() {
-      total = total.saturating_add(count_text(trimmed));
-    }
-    if block.kind == "table"
-      && let Some(rows) = block.data.get("rows").and_then(|v| v.as_array())
-    {
-      for row in rows {
-        if let Some(cells) = row.as_array() {
-          for cell in cells {
-            if let Some(s) = cell.as_str()
-              && !s.is_empty()
-            {
-              total = total.saturating_add(count_text(s));
-            }
-          }
-        }
-      }
-    }
+    total = total.saturating_add(count_block_parts(&block.kind, &block.text, &block.data));
   }
   total
 }
@@ -189,5 +202,31 @@ mod tests {
     // Hello(1) + World(1) + 姓(1)+名(1)+Role(1)+张(1)+三(1)+Admin(1) = 8 words
     assert_eq!(wc.words, 8);
     assert_eq!(wc.chars, 5 + 5 + 2 + 4 + 2 + 5);
+  }
+
+  #[test]
+  fn table_word_count_includes_rich_text_object_cells() {
+    let blocks = vec![Block {
+      id: "t-rich".into(),
+      kind: "table".into(),
+      text: String::new(),
+      data: json!({
+        "rows": [
+          [
+            {"text": "重点指标", "marks": [{"type": "bold", "start": 0, "end": 4}]},
+            {"text": "nvme4", "marks": [{"type": "code", "start": 0, "end": 5}]}
+          ],
+          [
+            "plain",
+            {"text": "See docs", "marks": [{"type": "link", "start": 4, "end": 8, "href": "https://example.com"}]}
+          ]
+        ]
+      }),
+      children: vec![],
+    }];
+    let wc = count_blocks(&blocks);
+    // 重(1) 点(2) 指(3) 标(4) + nvme4(5) + plain(6) + See(7) + docs(8)
+    assert_eq!(wc.words, 8);
+    assert_eq!(wc.chars, 4 + 5 + 5 + 7);
   }
 }

@@ -157,12 +157,17 @@ fn extract_mxfile_from_svg(svg: &str) -> Result<String, DrawioError> {
 
 fn extract_mxfile_from_png(bytes: &[u8]) -> Result<String, DrawioError> {
   let mut pos = 8usize;
-  while pos + 12 <= bytes.len() {
+  while pos.checked_add(12).is_some_and(|end| end <= bytes.len()) {
     let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
     let kind = &bytes[pos + 4..pos + 8];
     let data_start = pos + 8;
-    let data_end = data_start.saturating_add(len);
-    if data_end + 4 > bytes.len() {
+    let Some(data_end) = data_start.checked_add(len) else {
+      break;
+    };
+    let Some(next_pos) = data_end.checked_add(4) else {
+      break;
+    };
+    if next_pos > bytes.len() {
       break;
     }
     let data = &bytes[data_start..data_end];
@@ -185,7 +190,7 @@ fn extract_mxfile_from_png(bytes: &[u8]) -> Result<String, DrawioError> {
       let decoded = percent_decode_str(&raw).decode_utf8_lossy().into_owned();
       return Ok(decoded);
     }
-    pos = data_end + 4;
+    pos = next_pos;
   }
   Err(DrawioError::NotDrawio)
 }
@@ -658,4 +663,24 @@ fn strip_html(raw: &str) -> String {
     .replace("&#39;", "'")
     .trim()
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn malformed_png_huge_chunk_length_never_panics() {
+    // 8-byte PNG signature + chunk length 0xFFFF_FFFC + "tEXt" + 4-byte CRC.
+    // On 32-bit wasm32, `data_start.saturating_add(len) + 4` previously wrapped
+    // around past the bounds check and panicked on slice indexing.
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    bytes.extend_from_slice(&0xFFFF_FFFCu32.to_be_bytes());
+    bytes.extend_from_slice(b"tEXt");
+    bytes.extend_from_slice(&[0u8; 4]);
+    assert!(matches!(
+      extract_mxfile_from_png(&bytes),
+      Err(DrawioError::NotDrawio)
+    ));
+  }
 }

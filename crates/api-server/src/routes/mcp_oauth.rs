@@ -32,8 +32,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::routes::auth::{
-  OAT_PREFIX, ORT_PREFIX, SESSION_COOKIE, Scope, cookie_value, mint_secret, sha256_hex,
-  user_id_from_token,
+  OAT_PREFIX, ORT_PREFIX, SESSION_COOKIE, Scope, cookie_value, ensure_pat_mint_allowed_in_tx,
+  mint_secret, sha256_hex, user_and_iat_from_token,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -121,6 +121,16 @@ pub(crate) fn pkce_s256_challenge(code_verifier: &str) -> String {
   base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
 }
 
+fn constant_time_eq(a: &str, b: &str) -> bool {
+  a.len() == b.len()
+    && a
+      .as_bytes()
+      .iter()
+      .zip(b.as_bytes())
+      .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+      == 0
+}
+
 /// Verify PKCE S256 verifier against stored challenge (RFC 7636 length 43..=128).
 pub(crate) fn verify_pkce_s256(code_verifier: &str, expected_challenge: &str) -> bool {
   let len = code_verifier.len();
@@ -134,13 +144,7 @@ pub(crate) fn verify_pkce_s256(code_verifier: &str, expected_challenge: &str) ->
     return false;
   }
   let actual = pkce_s256_challenge(code_verifier);
-  actual.len() == expected_challenge.len()
-    && actual
-      .as_bytes()
-      .iter()
-      .zip(expected_challenge.as_bytes())
-      .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-      == 0
+  constant_time_eq(&actual, expected_challenge)
 }
 
 fn parse_requested_scopes(raw: Option<&str>) -> Vec<String> {
@@ -254,10 +258,27 @@ async fn authorize_get(
     );
   }
 
-  let session_user =
-    cookie_value(&headers, SESSION_COOKIE).and_then(|tok| user_id_from_token(&state, &tok).ok());
+  let session_user = cookie_value(&headers, SESSION_COOKIE)
+    .and_then(|tok| user_and_iat_from_token(&state, &tok).ok());
 
-  let Some(user_id) = session_user else {
+  let user_id = match session_user {
+    Some((uid, iat)) => {
+      let valid = match state.db.begin().await {
+        Ok(mut tx) => {
+          let ok = ensure_pat_mint_allowed_in_tx(&mut tx, uid, iat)
+            .await
+            .is_ok();
+          let _ = tx.rollback().await;
+          ok
+        }
+        Err(_) => false,
+      };
+      if valid { Some(uid) } else { None }
+    }
+    None => None,
+  };
+
+  let Some(user_id) = user_id else {
     return safe_html(
       StatusCode::OK,
       "<!doctype html><html lang='zh-CN'><meta charset=utf-8><title>登录以授权 MCP · Mica</title>\
@@ -358,8 +379,8 @@ async fn authorize_post(
   if !state.config.mcp_http_enabled {
     return (StatusCode::NOT_FOUND, "Remote MCP is disabled").into_response();
   }
-  let Some(user_id) =
-    cookie_value(&headers, SESSION_COOKIE).and_then(|tok| user_id_from_token(&state, &tok).ok())
+  let Some((user_id, iat)) = cookie_value(&headers, SESSION_COOKIE)
+    .and_then(|tok| user_and_iat_from_token(&state, &tok).ok())
   else {
     return (StatusCode::UNAUTHORIZED, "session required").into_response();
   };
@@ -401,7 +422,10 @@ async fn authorize_post(
     &q.client_id,
     &q.code_challenge,
   );
-  if fields.get("csrf").map(String::as_str) != Some(expected_csrf.as_str()) {
+  if !fields
+    .get("csrf")
+    .is_some_and(|got| constant_time_eq(got, &expected_csrf))
+  {
     return (StatusCode::FORBIDDEN, "invalid CSRF token").into_response();
   }
 
@@ -416,18 +440,35 @@ async fn authorize_post(
     return Redirect::to(redirect.as_str()).into_response();
   }
 
+  // Lock the user row & verify credential_epoch + deleted_at inside the same
+  // transaction as the authorization code INSERT (same guarantee as PAT minting
+  // in `tokens::create_token`): a stale JWT from before a password change or
+  // account deletion can never mint durable 30-day OAuth tokens.
+  let Ok(mut tx) = state.db.begin().await else {
+    return (
+      StatusCode::INTERNAL_SERVER_ERROR,
+      "failed to start authorization transaction",
+    )
+      .into_response();
+  };
+  let Ok(locked_user_id) = ensure_pat_mint_allowed_in_tx(&mut tx, user_id, iat).await else {
+    let _ = tx.rollback().await;
+    return (StatusCode::UNAUTHORIZED, "session expired or revoked").into_response();
+  };
+
   let ws_opt = if workspace_ids.is_empty() {
     None
   } else {
     let count: i64 = sqlx::query_scalar(
       "SELECT count(*) FROM workspace_members WHERE user_id = $1 AND workspace_id = ANY($2)",
     )
-    .bind(user_id)
+    .bind(locked_user_id)
     .bind(&workspace_ids)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await
     .unwrap_or(0);
     if count as usize != workspace_ids.len() {
+      let _ = tx.rollback().await;
       return (StatusCode::FORBIDDEN, "invalid workspace selection").into_response();
     }
     Some(workspace_ids)
@@ -458,13 +499,14 @@ async fn authorize_post(
   .bind(&client_name)
   .bind(q.redirect_uri.trim())
   .bind(q.code_challenge.trim())
-  .bind(user_id)
+  .bind(locked_user_id)
   .bind(&scopes)
   .bind(&ws_opt)
   .bind(expires_at)
-  .execute(&state.db)
+  .execute(&mut *tx)
   .await
   .is_err()
+    || tx.commit().await.is_err()
   {
     return (StatusCode::INTERNAL_SERVER_ERROR, "failed to store authorization code").into_response();
   }
@@ -606,11 +648,16 @@ async fn handle_auth_code_grant(state: &AppState, req: TokenRequestBody) -> Resp
 
   let row = match sqlx::query_as::<_, OAuthCodeRow>(
     r#"
-      UPDATE mcp_oauth_codes
+      UPDATE mcp_oauth_codes c
       SET used_at = now()
-      WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
-      RETURNING client_id, client_name, redirect_uri, code_challenge,
-                user_id, scopes, workspace_ids, expires_at
+      FROM users u
+      WHERE c.code_hash = $1
+        AND c.used_at IS NULL
+        AND c.expires_at > now()
+        AND u.id = c.user_id
+        AND u.deleted_at IS NULL
+      RETURNING c.client_id, c.client_name, c.redirect_uri, c.code_challenge,
+                c.user_id, c.scopes, c.workspace_ids, c.expires_at
     "#,
   )
   .bind(&code_hash)
@@ -637,11 +684,7 @@ async fn handle_auth_code_grant(state: &AppState, req: TokenRequestBody) -> Resp
   if row.expires_at <= Utc::now() {
     return oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "code expired");
   }
-  if req
-    .client_id
-    .as_deref()
-    .is_some_and(|cid| cid != row.client_id)
-  {
+  if req.client_id.as_deref() != Some(row.client_id.as_str()) {
     return oauth_error(
       StatusCode::BAD_REQUEST,
       "invalid_grant",
@@ -905,5 +948,12 @@ mod tests {
     );
     assert_eq!(pairs[0], ("grant_type".into(), "authorization_code".into()));
     assert_eq!(pairs[1], ("client_name".into(), "Mica Web 客户端".into()));
+  }
+
+  #[test]
+  fn constant_time_eq_handles_equal_mismatch_and_lengths() {
+    assert!(constant_time_eq("abc123", "abc123"));
+    assert!(!constant_time_eq("abc123", "abc124"));
+    assert!(!constant_time_eq("abc123", "abc12"));
   }
 }

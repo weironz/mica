@@ -37,7 +37,10 @@ pub async fn ensure_bucket(storage: &S3Config) {
     // not be up yet while this container is. Say so and move on rather than
     // creating anything.
     Err(err) => {
-      warn!("could not probe the object-store bucket ({err}); assuming it exists");
+      warn!(
+        "could not probe the object-store bucket ({}); assuming it exists",
+        err.without_url()
+      );
       return;
     }
   };
@@ -62,7 +65,10 @@ pub async fn ensure_bucket(storage: &S3Config) {
   let response = match request.send().await {
     Ok(response) => response,
     Err(err) => {
-      error!("object-store bucket is missing and creating it failed: {err}");
+      error!(
+        "object-store bucket is missing and creating it failed: {}",
+        err.without_url()
+      );
       return;
     }
   };
