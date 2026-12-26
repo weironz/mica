@@ -13,7 +13,7 @@
 ## 能力与交互规格
 
 ### 视觉与懒挂载性能
-- **`CAP-06-01` 原版无框暖灰卡片与默认不换行常显横向滚动条**：静息态无外框、无常驻厚重顶栏；背景使用暖灰 `#F7F6F3`（暗色 `#202020`），圆角 `6px`，内边距 `px=14 py=12`，等宽字体 `14px/22px`，默认关闭自动换行（`wrap=false`）和行号（`lineNumbers=false`）；未开启自动换行时，无论桌面端还是窄屏移动端，超长代码行一律保持单行不软折断，且只要内容横向溢出，即使鼠标未悬停在代码块上，底部也自动常显带清晰轨道与比例滑块的横向滚动条（`code-block-horizontal-scrollbar`，`ScrollbarMode::Always`，与末行代码之间保持清晰间距），一眼可知右侧仍有截断内容；未溢出或开启自动换行时自动收起为 `0px`，用户可在 `⋯ → 自动换行` 中按需开启。
+- **`CAP-06-01` 原版无框暖灰卡片与默认不换行常显横向滚动条**：静息态无外框、无常驻厚重顶栏；背景使用暖灰 `#F7F6F3`（暗色 `#202020`），圆角 `6px`，常规内边距 `px=14 pt=12 pb=12`，等宽字体默认 `14.5px/22px`（基准 `base_px=16.0`，按 `mica_theme::editor_code_typography` 随编辑器字号与缩放联动：`size=(base_px-1.5).clamp(12.5,24.0)`、`line_h=(size*1.55).round()`），默认关闭自动换行（`wrap=false`）和行号（`lineNumbers=false`）；未开启自动换行时，无论桌面端还是窄屏移动端，超长代码行一律保持单行不软折断，且只要内容横向溢出，即使鼠标未悬停在代码块上，底部也自动常显独立 `10px` 高带清晰轨道与比例滑块的横向滚动条（`code-block-horizontal-scrollbar`，`ScrollbarMode::Always`，顶部 `6px` 间距与末行代码分隔，并将卡片下内边距由 `12px` 收敛为 `CODE_CARD_PAD_BOTTOM_OVERFLOW = 6px`），一眼可知右侧仍有截断内容；未溢出或开启自动换行时滚动条卸载收起为 `0px` 且卡片恢复 `12px` 下内边距，用户可在 `⋯ → 自动换行` 中按需开启。
 - **`CAP-06-02` 紧凑高度零底部死行**：单行代码块仅占 1 行高度（`min_rows(1)`，`scroll_beyond_last_line = None`），绝不出现多余的空白底部死行。
 - **`CAP-06-03` 大文档懒挂载**：非聚焦代码块以轻量等宽文本预览渲染，保障 141KB+ 含数十个代码块的文档毫秒级滚动；用户点击代码块或通过 `` ``` `` 输入规则创建时，即时挂载完整代码编辑器并自动聚焦。
 
@@ -49,7 +49,7 @@
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
 | `CAP-06-01` 无框暖灰卡片、默认不换行横向滚动与配置 | P1 | 全端 | ✅ | `block_code.rs` + `app_flows::block_boundaries::mobile_code_block_does_not_wrap_long_lines_by_default` |
-| `CAP-06-02` `min_rows(1)` 零底部死行 | P1 | 全端 | ✅ | `block_views.rs::render_code_block_view` |
+| `CAP-06-02` `min_rows(1)` 零底部死行 | P1 | 全端 | ✅ | `block_code.rs::render_code_block_view` |
 | `CAP-06-03` 懒挂载编辑态与 `` ``` `` 自动聚焦 | P0 | 全端 | ✅ | `app_flows::regression_typing_backtick_caret_focus_and_code_block_backspace` |
 | `CAP-06-04` / `05` 悬停工具条与顶层防遮挡语言选择 | P0 | 桌面/Web | ✅ | `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` |
 | `CAP-06-06` / `07` 换行/行号/标题/AI/删除/长代码块本地折叠 | P1 | 桌面/Web | ✅ | `app_flows::regression_capability_gaps_closed`（换行/行号/AI/删除 + `code-menu-title` 底部内联标题编辑并持久化 `code-block-caption`） + `budget_tests::per_block_typing_does_not_bump_structure_rev_budget` |
