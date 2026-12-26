@@ -524,37 +524,7 @@ pub fn compute_live_column_drag(
   next
 }
 
-fn table_menu_item(
-  tid: &str,
-  label: &str,
-  danger: bool,
-  dark_mode: Signal<bool>,
-  on_click: impl Fn() + 'static,
-) -> impl IntoElement {
-  let label_owned = label.to_owned();
-  button()
-    .test_id(tid)
-    .w_full()
-    .h(px(28.0))
-    .px_2()
-    .rounded(px(5.0))
-    .flex_row()
-    .items_center()
-    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-    .on_press(on_click)
-    .child(text(label_owned).text_size(px(12.5)).text_color(move || {
-      let p = palette(dark_mode.get());
-      if danger { p.danger } else { p.text_primary }
-    }))
-}
-
-fn menu_divider(dark_mode: Signal<bool>) -> impl IntoElement {
-  view()
-    .w_full()
-    .h(px(1.0))
-    .my_1()
-    .bg(move || palette(dark_mode.get()).border_subtle)
-}
+use crate::floating_menu::{menu_divider, menu_item as table_menu_item};
 
 fn grip_dots_svg(color: &str) -> impl IntoElement {
   nsh_core::element::svg(nsh_core::element::ImageSrc::svg_markup(&format!(
@@ -1367,28 +1337,10 @@ pub(crate) fn render_table_block_view(
   let col_refs_ov = col_handle_refs.clone();
   let row_refs_ov = row_handle_refs.clone();
   let taps = env.touch_tap_tracker.clone();
-  let br_prev_gap = bridge.clone();
-  let preceded_by_non_prose = computed(move || {
-    br_prev_gap.structure_rev_signal().get();
-    let idx = at.index();
-    idx > 0
-      && br_prev_gap.with_blocks(|blocks| {
-        blocks.get(idx - 1).is_some_and(|prev| {
-          br_prev_gap.block_rev_signal(&prev.id).get();
-          crate::atomic_blocks::block_needs_inter_block_gap(prev)
-        })
-      })
-  });
-  let br_next_gap = bridge.clone();
-  let followed_by_non_prose = computed(move || {
-    br_next_gap.structure_rev_signal().get();
-    br_next_gap.with_blocks(|blocks| {
-      blocks.get(at.index() + 1).is_some_and(|next| {
-        br_next_gap.block_rev_signal(&next.id).get();
-        crate::atomic_blocks::block_needs_inter_block_gap(next)
-      })
-    })
-  });
+  let preceded_by_non_prose =
+    crate::atomic_blocks::adjacent_non_prose_signal(bridge.clone(), at, -1);
+  let followed_by_non_prose =
+    crate::atomic_blocks::adjacent_non_prose_signal(bridge.clone(), at, 1);
 
   view()
     .test_id("node-view-table")
@@ -2330,7 +2282,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
                     .bg(p.selection_bg),
                 );
               }
-            } else if table_caret_blink.get() {
+            } else {
               let (cx, cy, ch) = caret_rect.get();
               let caret_h = (ch - 3.0).clamp(14.0, 20.0);
               let caret_y = cy + ((ch - caret_h) * 0.5).max(0.0);
@@ -2343,7 +2295,13 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
                   .w(px(1.5))
                   .h(px(caret_h))
                   .rounded(px(1.0))
-                  .bg(p.accent),
+                  .bg(move || {
+                    if table_caret_blink.get() {
+                      palette(dark_mode.get()).accent
+                    } else {
+                      crate::block_views::TRANSPARENT_RGBA
+                    }
+                  }),
               );
             }
             layer

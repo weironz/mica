@@ -424,24 +424,40 @@ pub(crate) fn handle_clipboard_paste(
     for u in &p.uris {
       if let Some((uri, alt)) = crate::clipboard_platform::image_uri_from_pasted_file_uri(u) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = crate::clipboard_platform::file_uri_to_local_path(&uri)
-          && let Ok(bytes) = std::fs::read(&path)
-          && !bytes.is_empty()
-        {
+        if let Some(path) = crate::clipboard_platform::file_uri_to_local_path(&uri) {
+          let br_task = bridge.clone();
+          let ctx_task = image_ctx.clone();
+          let ws_id = image_ctx.active_workspace_id.get_untracked();
+          let doc_id = image_ctx.active_doc.get_untracked();
           let name = path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("image.png")
             .to_string();
-          let mime = crate::clipboard_platform::mime_for_image(&bytes, &name).to_string();
-          crate::image_blocks::insert_image_from_bytes(
-            bridge.clone(),
-            image_ctx.clone(),
-            bytes,
-            name,
-            mime,
-            alt,
-          );
+          image_ctx.spawn(async move {
+            let loaded = mica_client::net::run_blocking(move || {
+              let bytes = std::fs::read(&path).ok()?;
+              if bytes.is_empty() {
+                return None;
+              }
+              let mime = crate::clipboard_platform::mime_for_image(&bytes, &name).to_string();
+              Some((bytes, name, mime))
+            })
+            .await;
+            if ctx_task.active_workspace_id.get_untracked() != ws_id
+              || ctx_task.active_doc.get_untracked() != doc_id
+              || br_task.reading_mode().get_untracked()
+            {
+              return;
+            }
+            if let Some((bytes, name, mime)) = loaded {
+              crate::image_blocks::insert_image_from_bytes(
+                br_task, ctx_task, bytes, name, mime, alt,
+              );
+            } else {
+              br_task.insert_custom_block("image", &alt, Some(&uri));
+            }
+          });
           inserted_any = true;
           continue;
         }

@@ -381,7 +381,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   let (init_live, init_trashed) = collect_all_views(&tree_model);
   let tree = Rc::new(RefCell::new(tree_model));
 
-  let (initial_ws_name, initial_ws_entries) = if allow_local {
+  let (initial_ws_name, initial_ws_entries, startup_ws_notice) = if allow_local {
     let saved_local_ws = vault.list_workspaces(&initial_origin);
     let ws_name = saved_local_ws
       .iter()
@@ -398,10 +398,12 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         can_write_documents: true,
       })
       .collect();
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    let mut startup_notice: Option<String> = None;
     if !entries.iter().any(|w| w.id == ws_id) {
       #[cfg(not(target_arch = "wasm32"))]
       if let Err(error) = vault.ensure_local_workspace_for_views(ws_id, &ws_name) {
-        eprintln!("保存本地工作区 {ws_id} 失败：{error}");
+        startup_notice = Some(format!("保存本地工作区失败：{error}"));
       }
       entries.insert(
         0,
@@ -414,9 +416,9 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         },
       );
     }
-    (ws_name, entries)
+    (ws_name, entries, startup_notice)
   } else {
-    (String::new(), Vec::new())
+    (String::new(), Vec::new(), None)
   };
   let workspaces = signal(initial_ws_entries);
   let active_workspace_id = signal(ws_id);
@@ -500,6 +502,9 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   let viewport_width = signal(1280.0_f32);
   let tooltip_host = tooltip::install_tooltip_host(viewport_width);
   let toast_host = toast::install_toast_host();
+  if let Some(notice) = startup_ws_notice {
+    toast_host.show(notice);
+  }
   let is_narrow = computed(move || viewport_width.get() < responsive_shell::NARROW_BREAKPOINT);
   let narrow_tabs_open = signal(false);
   {
@@ -760,6 +765,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   let doc_fetch_gen = signal(0u64);
   let doc_save_gen = signal(0u64);
   let doc_dirty_gen = signal(0u64);
+  let docs_saved_gen = signal(0u64);
   let split_pane = split_view::SplitPaneState::new(&vault);
   let popout_windows = popout_windows::PopoutWindowsState::new();
   let template_lib = templates::TemplateLibraryState::new(&vault);
@@ -1014,6 +1020,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
           let orig = active_origin.get_untracked();
           let ws_id = active_workspace_id.get_untracked();
           docs_s.borrow_mut().insert(doc_id, md.clone());
+          docs_saved_gen.set(docs_saved_gen.get_untracked().wrapping_add(1));
           if let Ok(mut map) = seqs_s.lock() {
             let entry = map.entry((orig.clone(), doc_id)).or_insert(0);
             *entry = entry.wrapping_add(1);
@@ -1135,6 +1142,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
               .is_none_or(|cur| cur == write_seq);
             if still_latest {
               docs_a.borrow_mut().insert(doc_id, md.clone());
+              docs_saved_gen.set(docs_saved_gen.get_untracked().wrapping_add(1));
               cloud_a(orig, ws_id, doc_id, md);
             }
           });
@@ -1630,6 +1638,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     active_doc,
     active_title,
     doc_dirty_gen,
+    docs_saved_gen,
     open_doc_internal: open_doc_internal.clone(),
   });
   provide_context(embedded_db::EmbeddedDbContext {
@@ -1637,7 +1646,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     cloud_session: cloud_session.clone(),
     tree_rev,
     active_doc,
-    doc_dirty_gen,
+    docs_saved_gen,
     active_folder_id,
     on_open_doc: on_select_doc.clone(),
     on_set_doc_property: split_handlers.on_set_doc_property.clone(),
@@ -2455,7 +2464,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       e2ee_state.clone(),
     );
     effect(move || {
-      let _ = (tree_rev.get(), doc_dirty_gen.get(), e2_tg.unlock_rev.get());
+      if active_mode.get() != MODE_TAG {
+        return;
+      }
+      let _ = (tree_rev.get(), docs_saved_gen.get(), e2_tg.unlock_rev.get());
       let (orig, ws_id) = (active_origin.get(), active_workspace_id.get());
       let (live, _) = collect_all_views(&tree_tg.borrow());
       global_tag_index.set(tags::build_global_tag_index(
@@ -3060,9 +3072,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     block_count: bridge.block_count_signal(),
     snapshot_count,
     snapshots: snapshots_sig,
-    tree: tree.clone(),
-    docs: docs_store.clone(),
-    tree_rev,
+    backlinks: backlinks_sig,
     on_jump_pos: {
       let br = bridge.clone();
       Rc::new(move |pos: usize| {

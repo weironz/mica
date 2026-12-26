@@ -3,7 +3,7 @@
 //! - Mermaid diagram preview (`mermaid`) with host-theme SVG rendering
 //! - RaTeX math block (`math`) with click-to-edit LaTeX
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use mica_editor::EditorBlock;
 use nsh_base::{button, input};
@@ -48,7 +48,10 @@ pub(crate) fn render_board_block_view(
     .and_then(Value::as_f64)
     .filter(|&v| v > 0.0)
     .map(|v| v as f32);
-  let natural_aspect = crate::board_view::board_natural_aspect(&source);
+  let preview_session = Rc::new(RefCell::new(
+    crate::board_view::parse_board_preview_session(&source),
+  ));
+  let natural_aspect = crate::board_view::board_natural_aspect_session(&preview_session.borrow());
 
   let hovered = signal(false);
   let container_w = signal(720.0_f32);
@@ -114,7 +117,6 @@ pub(crate) fn render_board_block_view(
     commit_size,
   );
 
-  let preview_src = source;
   view()
     .test_id("node-view-board")
     .w_full()
@@ -162,7 +164,11 @@ pub(crate) fn render_board_block_view(
             .child(
               canvas(move || {
                 let sz = (effective_width.get(), effective_height.get());
-                crate::board_view::paint_board_preview(&preview_src, dark_mode.get(), sz)
+                crate::board_view::paint_board_preview_session(
+                  &mut preview_session.borrow_mut(),
+                  dark_mode.get(),
+                  sz,
+                )
               })
               .w_full()
               .h_full(),

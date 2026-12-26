@@ -40,7 +40,7 @@ pub struct EmbeddedDbContext {
   pub(crate) cloud_session: crate::cloud_sync::CloudSessionHandles,
   pub tree_rev: Signal<u64>,
   pub active_doc: Signal<Option<Uuid>>,
-  pub doc_dirty_gen: Signal<u64>,
+  pub docs_saved_gen: Signal<u64>,
   pub active_folder_id: Signal<Uuid>,
   pub on_open_doc: Rc<dyn Fn(Uuid, String)>,
   pub on_set_doc_property: Rc<dyn Fn(Uuid, String, PropertyValue)>,
@@ -519,7 +519,7 @@ pub(crate) fn render_embedded_db_block_view(
     let _ = bridge.structure_rev_signal().get();
     if let Some(ref c) = db_ctx {
       let _ = c.tree_rev.get();
-      let _ = c.doc_dirty_gen.get();
+      let _ = c.docs_saved_gen.get();
       let _ = c.cloud_session.page_copies.rev.get();
     }
     let dark = dark_mode.get();

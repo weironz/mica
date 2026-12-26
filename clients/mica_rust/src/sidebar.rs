@@ -285,6 +285,7 @@ struct DragState {
 struct TreeRowContext {
   tree: Rc<RefCell<PageTreeModel>>,
   tree_rev: Signal<u64>,
+  visible_rows: Memo<Rc<Vec<TreeRow>>>,
   active_doc: Signal<Option<Uuid>>,
   focused_nav_id: Signal<Option<Uuid>>,
   root_focused: Signal<bool>,
@@ -536,9 +537,18 @@ pub fn sidebar_view(
     });
   }
 
+  let visible_rows: Memo<Rc<Vec<TreeRow>>> = {
+    let tree_vr = tree.clone();
+    computed(move || {
+      tree_rev.get();
+      Rc::new(tree_vr.borrow().visible_rows())
+    })
+  };
+
   let tree_ctx = Rc::new(TreeRowContext {
     tree: tree.clone(),
     tree_rev,
+    visible_rows,
     active_doc,
     focused_nav_id,
     root_focused,
@@ -1397,9 +1407,8 @@ fn pages_section_header(
 // ── Virtualized Page Tree + Root Drop Zone ────────────────────────────────────
 
 fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
-  let tree_count = ctx.tree.clone();
-  let tree_keys = ctx.tree.clone();
-  let tree_rev = ctx.tree_rev;
+  let visible_rows_count = ctx.visible_rows;
+  let visible_rows_keys = ctx.visible_rows;
   let row_ctx = ctx.clone();
   let root_ctx = ctx.clone();
   let root_click_ctx = ctx.clone();
@@ -1448,18 +1457,13 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
         .child(drag_slot_overlay(ctx.drag_fx, ctx.tree_scroll_y, dark_mode))
         .child(
           list(
-            move || {
-              tree_rev.get();
-              tree_count.borrow().visible_rows().len()
-            },
+            move || visible_rows_count.get().len(),
             move |at: Position| render_tree_row(row_ctx.clone(), at),
           )
           .keys(move || {
-            tree_rev.get();
-            tree_keys
-              .borrow()
-              .visible_rows()
-              .into_iter()
+            visible_rows_keys
+              .get()
+              .iter()
               .map(|r| r.view_id.to_string())
               .collect::<Vec<_>>()
           })

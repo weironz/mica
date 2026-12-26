@@ -748,6 +748,35 @@ pub fn copy_image_bytes_to_clipboard(bytes: &[u8], mime: &str) -> bool {
   }
 }
 
+/// Async variant of [`copy_image_bytes_to_clipboard`] that offloads PNG
+/// decode/re-encode and base64 encoding off the UI thread on Desktop.
+pub async fn copy_image_bytes_to_clipboard_async(bytes: Vec<u8>, mime: String) -> bool {
+  if bytes.is_empty() {
+    return false;
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    let uri = mica_client::net::run_blocking(move || {
+      let png = ensure_png_bytes(&bytes).unwrap_or(bytes);
+      let resolved_mime = if png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+      } else {
+        mime.as_str()
+      };
+      format!("data:{resolved_mime};base64,{}", encode_base64(&png))
+    })
+    .await;
+    nsh_core::element::set_clipboard_image(uri);
+    true
+  }
+
+  #[cfg(target_arch = "wasm32")]
+  {
+    copy_image_bytes_to_clipboard(&bytes, &mime)
+  }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn ensure_png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
   if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {

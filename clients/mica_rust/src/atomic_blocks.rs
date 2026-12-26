@@ -8,6 +8,8 @@
 //! atomic block kind is one arm here plus its view module — never another branch
 //! in `editor_view.rs` / `block_views.rs`.
 
+use std::rc::Rc;
+
 use nsh_base::button;
 use nsh_core::{element::Position, geometry::px, prelude::*};
 
@@ -22,6 +24,28 @@ use crate::{
 /// when directly adjacent to another non-prose block (`#203`, `#217`).
 pub(crate) fn block_needs_inter_block_gap(block: &EditorBlock) -> bool {
   mica_editor::needs_inter_block_insert_gap(effective_block_kind(block))
+}
+
+/// Reactive check for whether the block at `at.index() + offset` (typically `-1`
+/// or `+1`) is a non-prose block needing an inter-block insertion gap.
+/// Subscribes only to `block_kind_rev_signal` (not neighbor `block_rev_signal`),
+/// so typing inside an adjacent block never triggers re-evaluation.
+pub(crate) fn adjacent_non_prose_signal(
+  bridge: Rc<MicaDocumentBridge>,
+  at: Position,
+  offset: isize,
+) -> Memo<bool> {
+  computed(move || {
+    bridge.block_kind_rev_signal().get();
+    let Some(neighbor_idx) = at.index().checked_add_signed(offset) else {
+      return false;
+    };
+    bridge.with_blocks(|blocks| {
+      blocks
+        .get(neighbor_idx)
+        .is_some_and(block_needs_inter_block_gap)
+    })
+  })
 }
 
 /// Render `block` with its registered atomic renderer; kinds that are not
@@ -64,10 +88,9 @@ pub(crate) fn render_atomic_block(
     if reading.get() {
       return None;
     }
-    gap_bridge.structure_rev_signal().get();
+    gap_bridge.block_kind_rev_signal().get();
     gap_bridge.with_blocks(|blocks| {
       blocks.get(at.index() + 1).and_then(|next| {
-        gap_bridge.block_rev_signal(&next.id).get();
         if block_needs_inter_block_gap(next) {
           Some(is_code_kind && effective_block_kind(next) == "code_block")
         } else {

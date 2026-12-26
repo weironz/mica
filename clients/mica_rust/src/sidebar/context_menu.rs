@@ -483,33 +483,9 @@ pub(super) fn menu_item_row(
   danger: bool,
   on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-  let label_str = label.into();
-  button()
-    .test_id(tid)
-    .accessibility_label(label_str.clone())
-    .w_full()
-    .h(px(TREE_ROW_HEIGHT))
-    .px_3()
-    .flex_row()
-    .items_center()
-    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-    .on_press(on_press)
-    .child(
-      text(label_str)
-        .text_size(px(13.0))
-        .text_color(move || {
-          let p = palette(dark_mode.get());
-          if danger { p.danger } else { p.text_primary }
-        })
-        .truncate(),
-    )
+  crate::floating_menu::menu_item(tid, label, danger, dark_mode, on_press)
 }
 
 pub(super) fn menu_divider(dark_mode: Signal<bool>) -> impl IntoElement {
-  view().w_full().py_1().child(
-    view()
-      .w_full()
-      .h(px(1.0))
-      .bg(move || palette(dark_mode.get()).border_subtle),
-  )
+  crate::floating_menu::menu_divider(dark_mode)
 }

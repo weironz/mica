@@ -26,8 +26,7 @@ pub(super) fn tree_row_bg(
 }
 
 pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl IntoElement {
-  let tree_read = ctx.tree.clone();
-  let tree_rev = ctx.tree_rev;
+  let visible_rows = ctx.visible_rows;
   let active_doc = ctx.active_doc;
   let focused_nav_id = ctx.focused_nav_id;
   let root_focused = ctx.root_focused;
@@ -41,18 +40,13 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
   let row_idx = at.index();
   let row_hovered = signal(false);
 
-  let row_test_id = ctx
-    .tree
-    .borrow()
-    .visible_rows()
+  let row_test_id = visible_rows
+    .get_untracked()
     .get(row_idx)
     .map(|r| format!("tree-row-{}", r.view_id))
     .unwrap_or_else(|| format!("tree-row-idx-{row_idx}"));
 
-  let row_info = computed(move || {
-    tree_rev.get();
-    tree_read.borrow().visible_rows().get(at.index()).cloned()
-  });
+  let row_info = computed(move || visible_rows.get().get(at.index()).cloned());
   let row_view_id = computed(move || row_info.get().map(|r| r.view_id));
   let is_active = computed(move || {
     if root_focused.get() {

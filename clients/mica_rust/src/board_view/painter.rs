@@ -37,16 +37,18 @@ pub(super) fn visible_content_bounds(session: &BoardSession) -> Option<(f64, f64
   }
 }
 
-/// Natural height/width aspect ratio of an embedded board's content (including snug margins),
-/// used to size inline board cards cleanly without clipping or excessive empty whitespace.
-pub fn board_natural_aspect(json_src: &str) -> f32 {
-  let payload = if json_src.trim().is_empty() {
-    mica_board::starter_board_json("mindmap")
+/// Parse an embedded board JSON payload (falling back to starter mindmap when empty).
+pub fn parse_board_preview_session(json_src: &str) -> BoardSession {
+  if json_src.trim().is_empty() {
+    BoardSession::from_json(&mica_board::starter_board_json("mindmap"))
   } else {
-    json_src.to_string()
-  };
-  let session = BoardSession::from_json(&payload);
-  let Some((min_x, min_y, max_x, max_y)) = visible_content_bounds(&session) else {
+    BoardSession::from_json(json_src)
+  }
+}
+
+/// Natural height/width aspect ratio of an already-parsed [`BoardSession`].
+pub fn board_natural_aspect_session(session: &BoardSession) -> f32 {
+  let Some((min_x, min_y, max_x, max_y)) = visible_content_bounds(session) else {
     return 0.52;
   };
   let cw = (max_x - min_x).max(160.0) + 48.0;
@@ -54,18 +56,22 @@ pub fn board_natural_aspect(json_src: &str) -> f32 {
   ((ch / cw) as f32).clamp(0.36, 0.85)
 }
 
-/// Paint a read-only embedded board preview snugly fitted to `viewport` (`(w, h)`)
-/// using the exact same native 2D canvas painter as the full whiteboard editor
-/// (tight 20px margins instead of fullscreen-toolbar margins, crisp text, icons, and dot grid).
-pub fn paint_board_preview(json_src: &str, dark: bool, viewport: (f32, f32)) -> Painter {
-  let payload = if json_src.trim().is_empty() {
-    mica_board::starter_board_json("mindmap")
-  } else {
-    json_src.to_string()
-  };
-  let mut session = BoardSession::from_json(&payload);
+/// Natural height/width aspect ratio of an embedded board's content (including snug margins),
+/// used to size inline board cards cleanly without clipping or excessive empty whitespace.
+pub fn board_natural_aspect(json_src: &str) -> f32 {
+  let session = parse_board_preview_session(json_src);
+  board_natural_aspect_session(&session)
+}
+
+/// Paint a read-only embedded board preview from an already-parsed [`BoardSession`]
+/// snugly fitted to `viewport` (`(w, h)`), avoiding JSON re-parsing on every resize frame.
+pub fn paint_board_preview_session(
+  session: &mut BoardSession,
+  dark: bool,
+  viewport: (f32, f32),
+) -> Painter {
   let (vw, vh) = (viewport.0.max(200.0) as f64, viewport.1.max(140.0) as f64);
-  if let Some((min_x, min_y, max_x, max_y)) = visible_content_bounds(&session) {
+  if let Some((min_x, min_y, max_x, max_y)) = visible_content_bounds(session) {
     let content_w = (max_x - min_x).max(120.0);
     let content_h = (max_y - min_y).max(80.0);
     let pad = 20.0_f64;
@@ -81,7 +87,15 @@ pub fn paint_board_preview(json_src: &str, dark: bool, viewport: (f32, f32)) -> 
   } else {
     session.set_viewport(1.0, [vw * 0.15, vh * 0.15]);
   }
-  paint_board(&session, dark, (vw as f32, vh as f32))
+  paint_board(session, dark, (vw as f32, vh as f32))
+}
+
+/// Paint a read-only embedded board preview snugly fitted to `viewport` (`(w, h)`)
+/// using the exact same native 2D canvas painter as the full whiteboard editor
+/// (tight 20px margins instead of fullscreen-toolbar margins, crisp text, icons, and dot grid).
+pub fn paint_board_preview(json_src: &str, dark: bool, viewport: (f32, f32)) -> Painter {
+  let mut session = parse_board_preview_session(json_src);
+  paint_board_preview_session(&mut session, dark, viewport)
 }
 
 pub(super) fn paint_board(s: &BoardSession, dark: bool, viewport: (f32, f32)) -> Painter {

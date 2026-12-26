@@ -40,8 +40,7 @@ use uuid::Uuid;
 use crate::{
   block_views::{BlockRenderEnv, LightboxContent},
   clipboard_platform::{
-    copy_image_bytes_to_clipboard, decode_data_uri, encode_base64, mime_for_image,
-    probe_local_image_dimensions,
+    decode_data_uri, encode_base64, mime_for_image, probe_local_image_dimensions,
   },
   cloud_sync::{canonicalize_cloud_url, with_auto_refresh},
   editor_bridge::MicaDocumentBridge,
@@ -836,18 +835,15 @@ fn maybe_auto_upload_local_image(
   if ws_id.is_nil() {
     return;
   }
-  let local_bytes_opt = if let Some(fid) = resolved.file_id.as_deref()
+  let local_source = if let Some(fid) = resolved.file_id.as_deref()
     && Uuid::parse_str(fid).is_err()
   {
-    cas_read_blob(fid)
-  } else if let Some(path) =
-    crate::clipboard_platform::file_uri_to_local_path(&resolved.display_uri)
-  {
-    std::fs::read(&path).ok()
+    Some((Some(fid.to_string()), None))
   } else {
-    None
+    crate::clipboard_platform::file_uri_to_local_path(&resolved.display_uri)
+      .map(|path| (None, Some(path)))
   };
-  let Some(raw_bytes) = local_bytes_opt.filter(|b| !b.is_empty()) else {
+  let Some((cas_fid, local_path)) = local_source else {
     return;
   };
 
@@ -856,10 +852,34 @@ fn maybe_auto_upload_local_image(
     return;
   }
 
-  let (upload_bytes, mime, clean_name) =
-    prepare_cloud_upload_payload(raw_bytes, &resolved.file_name);
+  let file_name = resolved.file_name.clone();
   let ctx_task = ctx.clone();
   ctx.spawn(async move {
+    let prepared = mica_client::net::run_blocking(move || {
+      let raw_bytes = if let Some(fid) = cas_fid {
+        cas_read_blob(&fid)
+      } else if let Some(path) = local_path {
+        std::fs::read(&path).ok()
+      } else {
+        None
+      }?;
+      if raw_bytes.is_empty() {
+        return None;
+      }
+      Some(prepare_cloud_upload_payload(raw_bytes, &file_name))
+    })
+    .await;
+    let Some((upload_bytes, mime, clean_name)) = prepared else {
+      ctx_task.auto_uploaded_blocks.borrow_mut().remove(&key);
+      return;
+    };
+    if !ctx_task.is_cloud_signed_in.get_untracked()
+      || ctx_task.active_workspace_id.get_untracked() != ws_id
+      || ctx_task.active_doc.get_untracked() != Some(doc_id)
+    {
+      ctx_task.auto_uploaded_blocks.borrow_mut().remove(&key);
+      return;
+    }
     let conn_rc = ctx_task.cloud_connector.clone();
     let mut conn = conn_rc.borrow().clone();
     let res = with_auto_refresh(&mut conn, |c| {
@@ -871,7 +891,9 @@ fn maybe_auto_upload_local_image(
     .await;
     match res {
       Ok((uploaded, _)) => {
-        cas_put_blob_as(&uploaded.file_id, &upload_bytes);
+        let fid_cas = uploaded.file_id.clone();
+        let _ =
+          mica_client::net::run_blocking(move || cas_put_blob_as(&fid_cas, &upload_bytes)).await;
         if ctx_task.is_cloud_signed_in.get_untracked()
           && ctx_task.active_workspace_id.get_untracked() == ws_id
           && ctx_task.active_doc.get_untracked() == Some(doc_id)
@@ -951,35 +973,62 @@ pub fn ensure_e2ee_image_decrypted(
     return;
   }
 
-  // Fast path: Desktop CAS holds the raw MCEF ciphertext locally -> decrypt synchronously.
-  if let Some(mcef_bytes) = cas_read_blob(&file_id)
-    && !mcef_bytes.is_empty()
-    && let Ok(plain) =
-      crate::e2ee_views::decrypt_image_from_e2ee_block(ws_id, fid_uuid, &mcef_bytes, &meta)
-  {
-    let mime = if meta.mime.starts_with("image/") {
-      meta.mime.as_str()
-    } else {
-      mime_for_image(&plain, &meta.name)
-    };
-    let data_uri = format!("data:{mime};base64,{}", encode_base64(&plain));
-    ctx
-      .decrypted_e2ee_images
-      .borrow_mut()
-      .insert(file_id.clone(), data_uri);
-    ctx.decrypted_e2ee_inflight.borrow_mut().remove(&file_id);
-    ctx.decrypted_e2ee_rev.update(|n| *n = n.wrapping_add(1));
-    return;
-  }
-
-  // Cloud path: fetch authenticated MCEF ciphertext via `/files/{fid}/encrypted-blob`.
-  if !ctx.is_cloud_signed_in.get_untracked() {
-    ctx.decrypted_e2ee_inflight.borrow_mut().remove(&file_id);
-    return;
-  }
   let ctx_task = ctx.clone();
   let fid_task = file_id.clone();
   ctx.spawn(async move {
+    // Fast path: Desktop CAS holds the raw MCEF ciphertext locally -> read & decrypt off UI thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let fid_local = fid_task.clone();
+      let meta_local = meta.clone();
+      let local_uri = mica_client::net::run_blocking(move || {
+        let mcef_bytes = cas_read_blob(&fid_local)?;
+        if mcef_bytes.is_empty() {
+          return None;
+        }
+        let plain = crate::e2ee_views::decrypt_image_from_e2ee_block(
+          ws_id,
+          fid_uuid,
+          &mcef_bytes,
+          &meta_local,
+        )
+        .ok()?;
+        let mime = if meta_local.mime.starts_with("image/") {
+          meta_local.mime.as_str()
+        } else {
+          mime_for_image(&plain, &meta_local.name)
+        };
+        Some(format!("data:{mime};base64,{}", encode_base64(&plain)))
+      })
+      .await;
+      if let Some(data_uri) = local_uri {
+        if ctx_task.active_workspace_id.get_untracked() == ws_id
+          && ctx_task.is_active_workspace_e2ee()
+        {
+          ctx_task
+            .decrypted_e2ee_images
+            .borrow_mut()
+            .insert(fid_task.clone(), data_uri);
+          ctx_task
+            .decrypted_e2ee_rev
+            .update(|n| *n = n.wrapping_add(1));
+        }
+        ctx_task
+          .decrypted_e2ee_inflight
+          .borrow_mut()
+          .remove(&fid_task);
+        return;
+      }
+    }
+
+    // Cloud path: fetch authenticated MCEF ciphertext via `/files/{fid}/encrypted-blob`.
+    if !ctx_task.is_cloud_signed_in.get_untracked() {
+      ctx_task
+        .decrypted_e2ee_inflight
+        .borrow_mut()
+        .remove(&fid_task);
+      return;
+    }
     let conn_rc = ctx_task.cloud_connector.clone();
     let mut conn = conn_rc.borrow().clone();
     let res = with_auto_refresh(&mut conn, |c| async move {
@@ -989,18 +1038,26 @@ pub fn ensure_e2ee_image_decrypted(
     if let Ok((mcef_bytes, _)) = res
       && !mcef_bytes.is_empty()
     {
-      // Mirror ONLY ciphertext in Desktop CAS (never plaintext!).
-      cas_put_blob_as(&fid_task, &mcef_bytes);
-      if let Ok(plain) =
-        crate::e2ee_views::decrypt_image_from_e2ee_block(ws_id, fid_uuid, &mcef_bytes, &meta)
-        && ctx_task.active_workspace_id.get_untracked() == ws_id
-      {
-        let mime = if meta.mime.starts_with("image/") {
-          meta.mime.as_str()
+      let fid_bg = fid_task.clone();
+      let meta_bg = meta.clone();
+      let data_uri = mica_client::net::run_blocking(move || {
+        // Mirror ONLY ciphertext in Desktop CAS (never plaintext!).
+        cas_put_blob_as(&fid_bg, &mcef_bytes);
+        let plain =
+          crate::e2ee_views::decrypt_image_from_e2ee_block(ws_id, fid_uuid, &mcef_bytes, &meta_bg)
+            .ok()?;
+        let mime = if meta_bg.mime.starts_with("image/") {
+          meta_bg.mime.as_str()
         } else {
-          mime_for_image(&plain, &meta.name)
+          mime_for_image(&plain, &meta_bg.name)
         };
-        let data_uri = format!("data:{mime};base64,{}", encode_base64(&plain));
+        Some(format!("data:{mime};base64,{}", encode_base64(&plain)))
+      })
+      .await;
+      if let Some(data_uri) = data_uri
+        && ctx_task.active_workspace_id.get_untracked() == ws_id
+        && ctx_task.is_active_workspace_e2ee()
+      {
         ctx_task
           .decrypted_e2ee_images
           .borrow_mut()
@@ -1400,12 +1457,22 @@ pub async fn load_resolved_image_bytes(
     return Err("加密图片尚未在内存中完成解密，请稍后重试".to_string());
   }
 
-  if let Some(fid) = resolved.file_id.as_deref()
-    && let Some(bytes) = cas_read_blob(fid)
-    && !bytes.is_empty()
-  {
-    let mime = mime_for_image(&bytes, &resolved.file_name).to_string();
-    return Ok((bytes, mime));
+  #[cfg(not(target_arch = "wasm32"))]
+  if let Some(fid) = resolved.file_id.as_deref() {
+    let fid_owned = fid.to_owned();
+    let fname_owned = resolved.file_name.clone();
+    if let Some((bytes, mime)) = mica_client::net::run_blocking(move || {
+      let bytes = cas_read_blob(&fid_owned)?;
+      if bytes.is_empty() {
+        return None;
+      }
+      let mime = mime_for_image(&bytes, &fname_owned).to_string();
+      Some((bytes, mime))
+    })
+    .await
+    {
+      return Ok((bytes, mime));
+    }
   }
 
   let uri = resolved.display_uri.trim();
@@ -1419,12 +1486,19 @@ pub async fn load_resolved_image_bytes(
 
   #[cfg(not(target_arch = "wasm32"))]
   if let Some(path) = crate::clipboard_platform::file_uri_to_local_path(uri) {
-    match std::fs::read(&path) {
-      Ok(bytes) if !bytes.is_empty() => {
-        let mime = mime_for_image(&bytes, &resolved.file_name).to_string();
-        return Ok((bytes, mime));
+    let fname_owned = resolved.file_name.clone();
+    match mica_client::net::run_blocking(move || {
+      let bytes = std::fs::read(&path).ok()?;
+      if bytes.is_empty() {
+        return None;
       }
-      Ok(_) | Err(_) => {
+      let mime = mime_for_image(&bytes, &fname_owned).to_string();
+      Some((bytes, mime))
+    })
+    .await
+    {
+      Some((bytes, mime)) => return Ok((bytes, mime)),
+      None => {
         // Fall through to `resolved.link_url` when a local CAS mirror disappeared
         // while a permanent cloud URL is still available.
         if !resolved.link_url.as_deref().is_some_and(is_http_url) {
@@ -1444,8 +1518,11 @@ pub async fn load_resolved_image_bytes(
     if bytes.is_empty() {
       return Err("图片内容为空".to_string());
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(fid) = resolved.file_id.as_deref() {
-      cas_put_blob_as(fid, &bytes);
+      let fid_owned = fid.to_owned();
+      let bytes_bg = bytes.clone();
+      let _ = mica_client::net::run_blocking(move || cas_put_blob_as(&fid_owned, &bytes_bg)).await;
     }
     let mime = if ct.starts_with("image/") {
       ct.split(';')
@@ -1504,7 +1581,7 @@ pub fn copy_image_from_user_action(resolved: ResolvedImage, ctx: ImageContext) {
 pub async fn copy_resolved_image_bitmap(resolved: &ResolvedImage, ctx: &ImageContext) -> bool {
   match load_resolved_image_bytes(resolved).await {
     Ok((bytes, mime)) => {
-      let ok = copy_image_bytes_to_clipboard(&bytes, &mime);
+      let ok = crate::clipboard_platform::copy_image_bytes_to_clipboard_async(bytes, mime).await;
       ctx.show_toast(if ok {
         "已复制图片"
       } else {
@@ -1783,14 +1860,7 @@ fn insert_external_image_block(bridge: &MicaDocumentBridge, url: &str) -> Option
 
 /// `true` when the URL path ends in a raster/vector image extension.
 fn looks_like_image_url(url: &str) -> bool {
-  let path = url
-    .split(['?', '#'])
-    .next()
-    .unwrap_or("")
-    .to_ascii_lowercase();
-  [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]
-    .iter()
-    .any(|ext| path.ends_with(ext))
+  crate::editor_bridge::is_bare_image_url(url)
 }
 
 pub(crate) fn find_block_index_by_id(bridge: &MicaDocumentBridge, block_id: &str) -> Option<usize> {
@@ -1907,22 +1977,31 @@ pub fn render_image_block_view(
     .and_then(Value::as_f64)
     .map(|v| (v as f32).clamp(80.0, 960.0));
 
-  // Initial natural size from in-memory cache or local file header probe.
+  // Initial natural size from in-memory cache; uncached local `file://` headers
+  // are probed off the UI thread so virtual scrolling never blocks on disk IO.
   let init_natural: Option<(f32, f32)> = img_ctx
     .natural_sizes
     .borrow()
     .get(&resolved.display_uri)
-    .copied()
-    .or_else(|| {
-      probe_local_image_dimensions(&resolved.display_uri).map(|(w, h)| (w as f32, h as f32))
-    });
-  if let Some(sz) = init_natural {
-    img_ctx
-      .natural_sizes
-      .borrow_mut()
-      .insert(resolved.display_uri.clone(), sz);
-  }
+    .copied();
   let natural_size: Signal<Option<(f32, f32)>> = signal(init_natural);
+  #[cfg(not(target_arch = "wasm32"))]
+  if init_natural.is_none()
+    && crate::clipboard_platform::file_uri_to_local_path(&resolved.display_uri).is_some()
+  {
+    let uri_bg = resolved.display_uri.clone();
+    let natural_cache = img_ctx.natural_sizes.clone();
+    img_ctx.spawn(async move {
+      let uri_key = uri_bg.clone();
+      if let Some((w, h)) =
+        mica_client::net::run_blocking(move || probe_local_image_dimensions(&uri_bg)).await
+      {
+        let sz = (w as f32, h as f32);
+        natural_cache.borrow_mut().insert(uri_key, sz);
+        let _ = natural_size.try_set(Some(sz));
+      }
+    });
+  }
 
   // Resize handle drag state (preview width locally, commit `data.width` on release).
   let resize_preview_w: Signal<Option<f32>> = signal(None);
@@ -3018,26 +3097,11 @@ fn ctx_menu_row(
   dark_mode: Signal<bool>,
   on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-  button()
-    .test_id(tid)
-    .w_full()
-    .px_3()
-    .py(px(6.0))
-    .items_start()
-    .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-    .on_press(on_press)
-    .child(text(label).text_size(px(12.5)).text_color(move || {
-      let p = palette(dark_mode.get());
-      if danger { p.danger } else { p.text_primary }
-    }))
+  crate::floating_menu::menu_item(tid, label, danger, dark_mode, on_press)
 }
 
 fn ctx_menu_divider(dark_mode: Signal<bool>) -> impl IntoElement {
-  view()
-    .w_full()
-    .h(px(1.0))
-    .my_1()
-    .bg(move || palette(dark_mode.get()).border_subtle)
+  crate::floating_menu::menu_divider(dark_mode)
 }
 
 pub fn render_image_caption_modal(

@@ -73,8 +73,15 @@ pub(crate) fn action(
             return Ok(None);
           }
           let docx_style = crate::extension_themes::export_theme_profile().docx_style;
-          let bytes = mica_docx::write_docx_with_style(&title, &blocks, &graphics, &docx_style)
-            .map_err(|e| e.to_string())?;
+          let title_bg = title.clone();
+          let bytes = mica_client::net::run_blocking(move || {
+            mica_docx::write_docx_with_style(&title_bg, &blocks, &graphics, &docx_style)
+              .map_err(|e| e.to_string())
+          })
+          .await?;
+          if !current() {
+            return Ok(None);
+          }
           let name = format!("{}.docx", sanitize_filename(&title, "未命名"));
           save_bytes_with_dialog(&name, "Word 文档", &["docx"], &bytes).await
         }
@@ -156,10 +163,13 @@ async fn load_image(
       let (mime, bytes) = decode_data_uri(uri).ok_or("嵌入图片的数据无效")?;
       (bytes, mime)
     }
-    ImageSource::LocalHash(key) => (
-      cas_read_blob(key).ok_or("未找到已导入的本地图片")?,
-      String::new(),
-    ),
+    ImageSource::LocalHash(key) => {
+      let key_owned = key.to_owned();
+      let bytes = mica_client::net::run_blocking(move || cas_read_blob(&key_owned))
+        .await
+        .ok_or("未找到已导入的本地图片")?;
+      (bytes, String::new())
+    }
     ImageSource::Http(url) => download_url_bytes(url.as_str(), 25)
       .await
       .map_err(|_| "无法下载图片，请检查链接、网络或跨域权限")?,

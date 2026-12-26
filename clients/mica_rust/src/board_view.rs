@@ -1428,16 +1428,18 @@ fn build_import_menu(ctx: &BoardCtx) -> impl IntoElement + use<> {
     .z_index(45)
     .p_1()
     .gap_1()
-    .child(menu_row_btn(
-      dm,
+    .child(crate::floating_menu::menu_item(
       "board-import-drawio",
       "导入 draw.io (.drawio/.xml/.svg/.png) 或 JSON",
+      false,
+      dm,
       move || c_drawio.import_drawio_or_json(),
     ))
-    .child(menu_row_btn(
-      dm,
+    .child(crate::floating_menu::menu_item(
       "board-import-md",
       "从 Markdown 大纲生成思维导图",
+      false,
+      dm,
       move || {
         c_md.close_popups();
         c_md.show_md_import_modal.set(true);
@@ -1455,46 +1457,27 @@ fn build_export_menu(ctx: &BoardCtx) -> impl IntoElement + use<> {
     .z_index(45)
     .p_1()
     .gap_1()
-    .child(menu_row_btn(
-      dm,
+    .child(crate::floating_menu::menu_item(
       "board-export-svg-item",
       "导出高清矢量 SVG",
+      false,
+      dm,
       move || c_svg.export_svg(),
     ))
-    .child(menu_row_btn(
-      dm,
+    .child(crate::floating_menu::menu_item(
       "board-export-md",
       "复制为 Markdown 大纲",
+      false,
+      dm,
       move || c_md.export_markdown_outline(),
     ))
-    .child(menu_row_btn(
-      dm,
+    .child(crate::floating_menu::menu_item(
       "board-export-json",
       "导出 .mica-board.json",
+      false,
+      dm,
       move || c_json.export_json(),
     ))
-}
-
-fn menu_row_btn(
-  dm: Signal<bool>,
-  tid: &'static str,
-  label: &'static str,
-  on_click: impl Fn() + 'static,
-) -> impl IntoElement {
-  button()
-    .test_id(tid)
-    .w_full()
-    .px_3()
-    .py_2()
-    .rounded(px(6.0))
-    .items_start()
-    .hover(move |s| s.bg(bc::chip(dm.get_untracked())))
-    .on_press(on_click)
-    .child(
-      text(label)
-        .text_size(px(12.5))
-        .text_color(move || bc::ink(dm.get())),
-    )
 }
 
 // ============================================================================
@@ -2661,7 +2644,10 @@ fn build_shortcut_hint_pill(dm: Signal<bool>) -> impl IntoElement {
 
 mod painter;
 use painter::*;
-pub use painter::{board_natural_aspect, paint_board_preview};
+pub use painter::{
+  board_natural_aspect, board_natural_aspect_session, paint_board_preview,
+  paint_board_preview_session, parse_board_preview_session,
+};
 
 #[cfg(test)]
 mod tests;

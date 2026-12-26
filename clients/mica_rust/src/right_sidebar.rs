@@ -11,9 +11,8 @@
 //! - `backlinks_below_editor_view`: quiet hairline + `N 个反向链接` list mounted below
 //!   `RichEditor` (hidden when empty).
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::rc::Rc;
 
-use mica_client::PageTreeModel;
 use nsh_base::{HandleEdge, ResizeHandleState, button, input, resize_handle};
 use nsh_core::{
   color::Rgba,
@@ -79,9 +78,7 @@ pub struct RightSidebarProps {
   pub block_count: Signal<usize>,
   pub snapshot_count: Signal<usize>,
   pub snapshots: Signal<Vec<SnapshotEntry>>,
-  pub tree: Rc<RefCell<PageTreeModel>>,
-  pub docs: Rc<RefCell<HashMap<Uuid, String>>>,
-  pub tree_rev: Signal<u64>,
+  pub backlinks: Signal<Vec<BacklinkEntry>>,
   pub on_jump_pos: Rc<dyn Fn(usize)>,
   pub on_open_doc: Rc<dyn Fn(Uuid, String)>,
   pub on_save_snapshot: Rc<dyn Fn()>,
@@ -775,16 +772,8 @@ fn backlinks_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
         .text_color(move || palette(dark_mode.get()).text_faint),
     )
     .child(dynamic(move || {
-      props.tree_rev.get();
-      let cur_id = props.active_doc.get();
-      let cur_title = props.page_title.get();
       let p = palette(dark_mode.get());
-      let hits = crate::app_modals::compute_backlinks_for(
-        &props.tree.borrow(),
-        &props.docs.borrow(),
-        cur_id,
-        &cur_title,
-      );
+      let hits = props.backlinks.get();
 
       let mut box_el = view().w_full().gap_1();
       if hits.is_empty() {

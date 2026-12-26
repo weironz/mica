@@ -4,10 +4,7 @@
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use mica_editor::{
-  DocPosition, DocSelection,
-  utf16::{utf16_len, utf16_slice},
-};
+use mica_editor::{DocPosition, DocSelection, utf16::utf16_len};
 use nsh_base::{ScrollbarMode, button, input, scrollbar};
 use nsh_core::{
   SubmitBehavior,
@@ -511,28 +508,10 @@ pub(crate) fn render_code_block_view(
   let code_font_sel = code_font.clone();
   let code_font_tl = code_font;
 
-  let gap_bridge_prev = bridge.clone();
-  let preceded_by_non_prose = computed(move || {
-    gap_bridge_prev.structure_rev_signal().get();
-    let idx = at.index();
-    idx > 0
-      && gap_bridge_prev.with_blocks(|blocks| {
-        blocks.get(idx - 1).is_some_and(|prev| {
-          gap_bridge_prev.block_rev_signal(&prev.id).get();
-          crate::atomic_blocks::block_needs_inter_block_gap(prev)
-        })
-      })
-  });
-  let gap_bridge = bridge.clone();
-  let followed_by_non_prose = computed(move || {
-    gap_bridge.structure_rev_signal().get();
-    gap_bridge.with_blocks(|blocks| {
-      blocks.get(at.index() + 1).is_some_and(|next| {
-        gap_bridge.block_rev_signal(&next.id).get();
-        crate::atomic_blocks::block_needs_inter_block_gap(next)
-      })
-    })
-  });
+  let preceded_by_non_prose =
+    crate::atomic_blocks::adjacent_non_prose_signal(bridge.clone(), at, -1);
+  let followed_by_non_prose =
+    crate::atomic_blocks::adjacent_non_prose_signal(bridge.clone(), at, 1);
 
   let code_text_box = {
     let layouts_f = layouts.clone();
@@ -2046,39 +2025,210 @@ fn push_code_preedit_span(root: Text, comp: &str, p: &crate::mica_theme::MicaPal
   )
 }
 
-fn push_code_slice_with_preedit(
-  mut root: Text,
-  code: &str,
+/// Single-pass monotonic UTF-16 -> UTF-8 cursor scanner for O(N) syntax-highlight
+/// slicing over `code` without re-scanning from byte 0 on every token.
+struct Utf16CodeScanner<'a> {
+  code: &'a str,
+  byte_cursor: usize,
+  u16_cursor: u32,
+}
+
+impl<'a> Utf16CodeScanner<'a> {
+  fn new(code: &'a str) -> Self {
+    Self {
+      code,
+      byte_cursor: 0,
+      u16_cursor: 0,
+    }
+  }
+
+  /// Advance to `target_u16` (monotonically non-decreasing). When `target_u16`
+  /// lands strictly inside a 2-unit surrogate pair:
+  /// - `round_up == false` stops before the scalar value;
+  /// - `round_up == true` advances past the scalar value.
+  fn advance_to(&mut self, target_u16: u32, round_up: bool) -> usize {
+    if target_u16 <= self.u16_cursor {
+      return self.byte_cursor;
+    }
+    let rest = &self.code[self.byte_cursor..];
+    for (rel_byte, ch) in rest.char_indices() {
+      let next_u16 = self.u16_cursor + ch.len_utf16() as u32;
+      if next_u16 > target_u16 {
+        if round_up {
+          self.u16_cursor = next_u16;
+          self.byte_cursor += rel_byte + ch.len_utf8();
+        } else {
+          self.byte_cursor += rel_byte;
+        }
+        return self.byte_cursor;
+      }
+      self.u16_cursor = next_u16;
+      if self.u16_cursor == target_u16 {
+        self.byte_cursor += rel_byte + ch.len_utf8();
+        return self.byte_cursor;
+      }
+    }
+    self.byte_cursor = self.code.len();
+    self.byte_cursor
+  }
+
+  /// Extract `&code[start_u16..end_u16]` in amortized O(end - start) time,
+  /// matching `utf16_slice` surrogate-pair snapping semantics.
+  fn slice(&mut self, start_u16: u32, end_u16: u32) -> &'a str {
+    if end_u16 <= start_u16 {
+      return "";
+    }
+    let lo = self.advance_to(start_u16, false);
+    let hi = self.advance_to(end_u16, true).max(lo);
+    &self.code[lo..hi]
+  }
+}
+
+fn is_type_keyword(seg: &str) -> bool {
+  matches!(
+    seg,
+    "bool"
+      | "byte"
+      | "char"
+      | "double"
+      | "float"
+      | "int"
+      | "long"
+      | "short"
+      | "signed"
+      | "unsigned"
+      | "void"
+      | "boolean"
+      | "string"
+  )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HighlightSpanKind {
+  Plain,
+  Role(mica_md::highlight::Role),
+  TypeKeyword,
+  Preedit,
+}
+
+fn push_segment_with_preedit<'a>(
+  out: &mut Vec<(&'a str, HighlightSpanKind)>,
+  slice: &'a str,
   seg: (u32, u32),
-  color: Option<nsh_core::Rgba>,
-  preedit: &mut Option<(u32, &str)>,
-  p: &crate::mica_theme::MicaPalette,
-) -> Text {
+  kind: HighlightSpanKind,
+  preedit: &mut Option<(u32, &'a str)>,
+) {
   let (seg_start, seg_end) = seg;
-  let emit = |r: Text, s: u32, e: u32| -> Text {
-    if e <= s {
-      return r;
-    }
-    let slice = utf16_slice(code, s, e);
-    if slice.is_empty() {
-      return r;
-    }
-    match color {
-      Some(c) => r.child(text(slice.to_owned()).text_color(c)),
-      None => plain_code(r, slice, p),
-    }
-  };
   if let Some((poff, comp)) = *preedit
     && poff >= seg_start
     && poff <= seg_end
   {
     *preedit = None;
-    root = emit(root, seg_start, poff);
-    root = push_code_preedit_span(root, comp, p);
-    root = emit(root, poff, seg_end);
-    return root;
+    let rel_u16 = poff - seg_start;
+    let mut local = Utf16CodeScanner::new(slice);
+    let split_at = local.advance_to(rel_u16, true);
+    let (before, after) = slice.split_at(split_at);
+    if !before.is_empty() {
+      out.push((before, kind));
+    }
+    out.push((comp, HighlightSpanKind::Preedit));
+    if !after.is_empty() {
+      out.push((after, kind));
+    }
+    return;
   }
-  emit(root, seg_start, seg_end)
+  if !slice.is_empty() {
+    out.push((slice, kind));
+  }
+}
+
+fn collect_highlighted_code_spans<'a>(
+  code: &'a str,
+  lang: &str,
+  preedit: Option<(u32, &'a str)>,
+) -> Vec<(&'a str, HighlightSpanKind)> {
+  let total_u16 = utf16_len(code);
+  let mut pending_preedit = preedit
+    .filter(|(_, s)| !s.is_empty())
+    .map(|(off, s)| (off.min(total_u16), s));
+  let mut out = Vec::new();
+  if code.is_empty() {
+    if let Some((_, comp)) = pending_preedit {
+      out.push((comp, HighlightSpanKind::Preedit));
+    }
+    return out;
+  }
+  // Skip tokenizing gigantic snippets (>12KB) to keep 60fps virtual scrolling.
+  if code.len() > 12_000 {
+    push_segment_with_preedit(
+      &mut out,
+      code,
+      (0, total_u16),
+      HighlightSpanKind::Plain,
+      &mut pending_preedit,
+    );
+    if let Some((_, comp)) = pending_preedit {
+      out.push((comp, HighlightSpanKind::Preedit));
+    }
+    return out;
+  }
+  let tokens = mica_md::highlight::highlight_code(code, lang);
+  if tokens.is_empty() {
+    push_segment_with_preedit(
+      &mut out,
+      code,
+      (0, total_u16),
+      HighlightSpanKind::Plain,
+      &mut pending_preedit,
+    );
+    if let Some((_, comp)) = pending_preedit {
+      out.push((comp, HighlightSpanKind::Preedit));
+    }
+    return out;
+  }
+  let mut scanner = Utf16CodeScanner::new(code);
+  let mut cursor = 0u32;
+  for tok in tokens {
+    let s = tok.start.max(cursor).min(total_u16);
+    let e = tok.end.min(total_u16);
+    if s > cursor {
+      let gap = scanner.slice(cursor, s);
+      push_segment_with_preedit(
+        &mut out,
+        gap,
+        (cursor, s),
+        HighlightSpanKind::Plain,
+        &mut pending_preedit,
+      );
+    }
+    if e > s {
+      let seg = scanner.slice(s, e);
+      if !seg.is_empty() {
+        let kind = match tok.role {
+          mica_md::highlight::Role::Keyword if is_type_keyword(seg) => {
+            HighlightSpanKind::TypeKeyword
+          }
+          role => HighlightSpanKind::Role(role),
+        };
+        push_segment_with_preedit(&mut out, seg, (s, e), kind, &mut pending_preedit);
+      }
+    }
+    cursor = cursor.max(e);
+  }
+  if cursor < total_u16 {
+    let tail = scanner.slice(cursor, total_u16);
+    push_segment_with_preedit(
+      &mut out,
+      tail,
+      (cursor, total_u16),
+      HighlightSpanKind::Plain,
+      &mut pending_preedit,
+    );
+  }
+  if let Some((_, comp)) = pending_preedit {
+    out.push((comp, HighlightSpanKind::Preedit));
+  }
+  out
 }
 
 fn render_highlighted_code_text(
@@ -2101,69 +2251,16 @@ fn render_highlighted_code_text(
   } else {
     root.min_w(relative(1.0)).whitespace_nowrap()
   };
-  let total_u16 = utf16_len(code);
-  let mut pending_preedit = preedit
-    .filter(|(_, s)| !s.is_empty())
-    .map(|(off, s)| ((*off).min(total_u16), s.as_str()));
-  if code.is_empty() {
-    if let Some((_, comp)) = pending_preedit {
-      root = push_code_preedit_span(root, comp, &p);
-    }
-    return root;
-  }
-  // Skip tokenizing gigantic snippets (>12KB) to keep 60fps virtual scrolling.
-  if code.len() > 12_000 {
-    root = push_code_slice_with_preedit(root, code, (0, total_u16), None, &mut pending_preedit, &p);
-    if let Some((_, comp)) = pending_preedit {
-      root = push_code_preedit_span(root, comp, &p);
-    }
-    if code.ends_with('\n') {
-      root = root.child(text("\u{200B}"));
-    }
-    return root;
-  }
-  let tokens = mica_md::highlight::highlight_code(code, lang);
-  if tokens.is_empty() {
-    root = push_code_slice_with_preedit(root, code, (0, total_u16), None, &mut pending_preedit, &p);
-    if let Some((_, comp)) = pending_preedit {
-      root = push_code_preedit_span(root, comp, &p);
-    }
-    if code.ends_with('\n') {
-      root = root.child(text("\u{200B}"));
-    }
-    return root;
-  }
-  let mut cursor = 0u32;
-  for tok in tokens {
-    let s = tok.start.min(total_u16);
-    let e = tok.end.min(total_u16);
-    if s > cursor {
-      root = push_code_slice_with_preedit(root, code, (cursor, s), None, &mut pending_preedit, &p);
-    }
-    if e > s {
-      let seg = utf16_slice(code, s, e);
-      if !seg.is_empty() {
-        let color = match tok.role {
-          mica_md::highlight::Role::Keyword
-            if matches!(
-              seg,
-              "bool"
-                | "byte"
-                | "char"
-                | "double"
-                | "float"
-                | "int"
-                | "long"
-                | "short"
-                | "signed"
-                | "unsigned"
-                | "void"
-                | "boolean"
-                | "string"
-            ) =>
-          {
-            p.code_type.unwrap_or(p.code_keyword)
-          }
+  let preedit_ref = preedit.map(|(off, s)| (*off, s.as_str()));
+  for (seg, kind) in collect_highlighted_code_spans(code, lang, preedit_ref) {
+    root = match kind {
+      HighlightSpanKind::Plain => plain_code(root, seg, &p),
+      HighlightSpanKind::Preedit => push_code_preedit_span(root, seg, &p),
+      HighlightSpanKind::TypeKeyword => {
+        root.child(text(seg.to_owned()).text_color(p.code_type.unwrap_or(p.code_keyword)))
+      }
+      HighlightSpanKind::Role(role) => {
+        let color = match role {
           mica_md::highlight::Role::Keyword => p.code_keyword,
           mica_md::highlight::Role::String => p.code_string,
           mica_md::highlight::Role::Comment => p.code_comment,
@@ -2171,26 +2268,11 @@ fn render_highlighted_code_text(
           mica_md::highlight::Role::Function => p.code_function,
           mica_md::highlight::Role::Key => p.code_key,
         };
-        root =
-          push_code_slice_with_preedit(root, code, (s, e), Some(color), &mut pending_preedit, &p);
+        root.child(text(seg.to_owned()).text_color(color))
       }
-    }
-    cursor = cursor.max(e);
+    };
   }
-  if cursor < total_u16 {
-    root = push_code_slice_with_preedit(
-      root,
-      code,
-      (cursor, total_u16),
-      None,
-      &mut pending_preedit,
-      &p,
-    );
-  }
-  if let Some((_, comp)) = pending_preedit {
-    root = push_code_preedit_span(root, comp, &p);
-  }
-  if code.ends_with('\n') {
+  if !code.is_empty() && code.ends_with('\n') {
     root = root.child(text("\u{200B}"));
   }
   root
@@ -2199,6 +2281,7 @@ fn render_highlighted_code_text(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use mica_editor::utf16::utf16_slice;
 
   #[test]
   fn code_language_lookup_handles_aliases_and_display_labels() {
@@ -2242,5 +2325,76 @@ mod tests {
         "engine language `{engine_lang}` is missing from UI picker CODE_LANGUAGES"
       );
     }
+  }
+
+  #[test]
+  fn single_pass_highlight_scanner_matches_utf16_slice_with_cjk_emoji_types_and_preedit() {
+    let code = "int count = 42; // 注释😀\nreturn \"hello🌍\";\n";
+    let total = utf16_len(code);
+    let tokens = mica_md::highlight::highlight_code(code, "cpp");
+    assert!(!tokens.is_empty());
+
+    // 1. Verify single-pass scanner matches `utf16_slice` for every gap and token.
+    let mut scanner = Utf16CodeScanner::new(code);
+    let mut cursor = 0u32;
+    let mut reconstructed = String::new();
+    for tok in &tokens {
+      let s = tok.start.max(cursor).min(total);
+      let e = tok.end.min(total);
+      if s > cursor {
+        let gap = scanner.slice(cursor, s);
+        assert_eq!(gap, utf16_slice(code, cursor, s));
+        reconstructed.push_str(gap);
+      }
+      if e > s {
+        let seg = scanner.slice(s, e);
+        assert_eq!(seg, utf16_slice(code, s, e));
+        reconstructed.push_str(seg);
+      }
+      cursor = cursor.max(e);
+    }
+    if cursor < total {
+      let tail = scanner.slice(cursor, total);
+      assert_eq!(tail, utf16_slice(code, cursor, total));
+      reconstructed.push_str(tail);
+    }
+    assert_eq!(reconstructed, code);
+
+    // 2. Verify keyword vs type-keyword classification.
+    let spans = collect_highlighted_code_spans(code, "cpp", None);
+    assert!(
+      spans
+        .iter()
+        .any(|&(s, k)| s == "int" && k == HighlightSpanKind::TypeKeyword),
+      "expected `int` to be classified as TypeKeyword: {spans:?}"
+    );
+    assert!(
+      spans
+        .iter()
+        .any(|&(s, k)| s == "return"
+          && k == HighlightSpanKind::Role(mica_md::highlight::Role::Keyword)),
+      "expected `return` to be classified as Keyword: {spans:?}"
+    );
+    let joined: String = spans.iter().map(|(s, _)| *s).collect();
+    assert_eq!(joined, code);
+
+    // 3. Verify IME preedit splits inside a token, inside a plain gap, and at end.
+    let mid_return = utf16_len("int count = 42; // 注释😀\nret");
+    let with_pre = collect_highlighted_code_spans(code, "cpp", Some((mid_return, "中文")));
+    assert_eq!(
+      with_pre
+        .iter()
+        .filter(|(_, k)| *k == HighlightSpanKind::Preedit)
+        .count(),
+      1
+    );
+    let combined: String = with_pre.iter().map(|(s, _)| *s).collect();
+    assert_eq!(
+      combined,
+      "int count = 42; // 注释😀\nret中文urn \"hello🌍\";\n"
+    );
+
+    let at_end = collect_highlighted_code_spans(code, "cpp", Some((total + 10, "尾")));
+    assert_eq!(at_end.last(), Some(&("尾", HighlightSpanKind::Preedit)));
   }
 }

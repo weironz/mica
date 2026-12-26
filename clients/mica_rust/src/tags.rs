@@ -24,27 +24,11 @@ use uuid::Uuid;
 use crate::{e2ee_runtime, e2ee_views::E2eeAppState, mica_theme::palette};
 
 /// Split raw Markdown into `(front_matter_inner, body_slice)`.
-/// Recognizes standard `---\n...\n---` YAML front-matter at byte 0.
+/// Recognizes standard `---\n...\n---` YAML front-matter at byte 0 (with optional UTF-8 BOM).
 pub fn split_front_matter_and_body(md: &str) -> (String, &str) {
   let normalized = md.strip_prefix('\u{feff}').unwrap_or(md);
-  let rest = if let Some(r) = normalized.strip_prefix("---\r\n") {
-    r
-  } else if let Some(r) = normalized.strip_prefix("---\n") {
-    r
-  } else {
-    return (String::new(), normalized);
-  };
-  let mut offset = 0usize;
-  for line in rest.split_inclusive('\n') {
-    let trimmed = line.trim_end_matches(['\r', '\n']);
-    if trimmed == "---" || trimmed == "..." {
-      let fm = rest[..offset].to_string();
-      let body = &rest[offset + line.len()..];
-      return (fm, body);
-    }
-    offset += line.len();
-  }
-  (String::new(), normalized)
+  let (fm, body) = mica_md::compat::split_front_matter(normalized);
+  (fm.unwrap_or_default(), body)
 }
 
 fn is_hex_color_literal(tok: &str) -> bool {

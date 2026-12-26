@@ -67,6 +67,9 @@ pub struct MicaDocumentBridge {
   reading_mode: Signal<bool>,
   /// Cached ordered block IDs for detecting structural diffs without cloning blocks.
   cached_ids: RefCell<Vec<String>>,
+  /// Cached ordered `effective_block_kind(block)` strings aligned with `cached_ids`
+  /// so `block_kind_rev` bumps ONLY when structure or a block's effective kind changes.
+  cached_kinds: RefCell<Vec<String>>,
   /// O(1) `block_id -> index` map rebuilt only when `structure_rev` changes.
   id_to_index: RefCell<HashMap<String, usize>>,
   /// Per-block word counts for O(1) incremental updates on in-block typing.
@@ -103,6 +106,9 @@ pub struct MicaDocumentBridge {
   // ── Reactive UI Signals ──────────────────────────────────────────────────
   /// Bumps ONLY when block count, IDs, or order change (`virtual_list` count/keys).
   structure_rev: Signal<u64>,
+  /// Bumps ONLY on structure changes or when a dirty block's `effective_block_kind`
+  /// actually changes (used by adjacent non-prose gap checks instead of neighbor `block_rev`).
+  block_kind_rev: Signal<u64>,
   /// Current selection / caret (`DocSelection`), paint-only.
   selection_sig: Signal<Option<DocSelection>>,
   selection_title: std::cell::Cell<Option<Signal<String>>>,
@@ -145,6 +151,11 @@ impl MicaDocumentBridge {
   pub(crate) fn with_reading_mode(markdown: &str, reading_mode: Signal<bool>) -> Rc<Self> {
     let session = session_from_markdown(markdown);
     let ids: Vec<String> = session.blocks().iter().map(|b| b.id.clone()).collect();
+    let kinds: Vec<String> = session
+      .blocks()
+      .iter()
+      .map(|b| effective_block_kind(b).to_owned())
+      .collect();
     let id_to_index: HashMap<String, usize> = ids
       .iter()
       .enumerate()
@@ -166,6 +177,7 @@ impl MicaDocumentBridge {
       session: RefCell::new(session),
       reading_mode,
       cached_ids: RefCell::new(ids),
+      cached_kinds: RefCell::new(kinds),
       id_to_index: RefCell::new(id_to_index),
       block_word_counts: RefCell::new(per_block_wc),
       total_word_count: std::cell::Cell::new(total_wc),
@@ -181,6 +193,7 @@ impl MicaDocumentBridge {
       crdt_synced: std::cell::Cell::new(false),
       pre_sync_dirty: std::cell::Cell::new(false),
       structure_rev: signal(0u64),
+      block_kind_rev: signal(0u64),
       selection_sig: signal(sel),
       selection_title: std::cell::Cell::new(None),
       title_selection_start: signal(None),
@@ -304,6 +317,11 @@ impl MicaDocumentBridge {
   /// Signal bumped ONLY on structural block changes (`virtual_list` `count` & `keys`).
   pub fn structure_rev_signal(&self) -> Signal<u64> {
     self.structure_rev
+  }
+
+  /// Signal bumped ONLY on structure changes or when a block's `effective_block_kind` changes.
+  pub fn block_kind_rev_signal(&self) -> Signal<u64> {
+    self.block_kind_rev
   }
 
   /// Signal bumped ONLY on [`replace_session`] (page switches / full reloads).
@@ -588,6 +606,11 @@ impl MicaDocumentBridge {
   fn replace_session(&self, mut next_session: EditorSession, scroll_to_top: bool) {
     self.title_selection_start.set(None);
     let ids: Vec<String> = next_session.blocks().iter().map(|b| b.id.clone()).collect();
+    let kinds: Vec<String> = next_session
+      .blocks()
+      .iter()
+      .map(|b| effective_block_kind(b).to_owned())
+      .collect();
     let fm = read_root_front_matter(next_session.doc(), next_session.root_block_id());
     let sel = next_session.selection().cloned();
     let (per_block_wc, total_wc) = compute_block_word_counts(next_session.blocks());
@@ -609,6 +632,7 @@ impl MicaDocumentBridge {
       }
     }
     *self.cached_ids.borrow_mut() = ids;
+    *self.cached_kinds.borrow_mut() = kinds;
     *self.block_word_counts.borrow_mut() = per_block_wc;
     self.total_word_count.set(total_wc);
     *self.heading_ids.borrow_mut() = next_heading_ids;
@@ -632,6 +656,9 @@ impl MicaDocumentBridge {
     self
       .structure_rev
       .set(self.structure_rev.get_untracked().wrapping_add(1));
+    self
+      .block_kind_rev
+      .set(self.block_kind_rev.get_untracked().wrapping_add(1));
     self
       .session_rev
       .set(self.session_rev.get_untracked().wrapping_add(1));
@@ -778,9 +805,9 @@ impl MicaDocumentBridge {
       s.dispatch(cmd)
     };
 
-    // 1. Check whether top-level block structure (IDs / order / count) changed
-    // without cloning all block IDs on plain in-block edits.
-    let (structure_changed, wc, bc, ol, can_u, can_r, ak, al, am, sel, fm) = {
+    // 1. Check whether top-level block structure (IDs / order / count) or any
+    // block's effective kind changed without cloning all block IDs on plain edits.
+    let (structure_changed, kind_changed, wc, bc, ol, can_u, can_r, ak, al, am, sel, fm) = {
       let s = self.session.borrow();
       let blocks = s.blocks();
       let structure_changed = {
@@ -800,6 +827,38 @@ impl MicaDocumentBridge {
           }
           true
         }
+      };
+      let kind_changed = if structure_changed {
+        let mut kinds = self.cached_kinds.borrow_mut();
+        kinds.clear();
+        kinds.extend(blocks.iter().map(|b| effective_block_kind(b).to_owned()));
+        true
+      } else if patch.content_changed {
+        let idx_map = self.id_to_index.borrow();
+        let mut kinds = self.cached_kinds.borrow_mut();
+        if kinds.len() != blocks.len() {
+          kinds.clear();
+          kinds.extend(blocks.iter().map(|b| effective_block_kind(b).to_owned()));
+          true
+        } else {
+          let mut changed = false;
+          for bp in &patch.dirty_blocks {
+            if let BlockPatch::Upsert { block, .. } = bp
+              && let Some(&idx) = idx_map.get(block.id.as_str())
+              && idx < blocks.len()
+            {
+              let next_kind = effective_block_kind(&blocks[idx]);
+              if kinds[idx] != next_kind {
+                kinds[idx].clear();
+                kinds[idx].push_str(next_kind);
+                changed = true;
+              }
+            }
+          }
+          changed
+        }
+      } else {
+        false
       };
       let wc = if patch.content_changed {
         if structure_changed {
@@ -874,6 +933,7 @@ impl MicaDocumentBridge {
       };
       (
         structure_changed,
+        kind_changed,
         wc,
         bc,
         ol,
@@ -899,6 +959,11 @@ impl MicaDocumentBridge {
       self
         .structure_rev
         .set(self.structure_rev.get_untracked().wrapping_add(1));
+    }
+    if kind_changed {
+      self
+        .block_kind_rev
+        .set(self.block_kind_rev.get_untracked().wrapping_add(1));
     }
 
     // 2. Bump ONLY the per-block signals for dirty blocks (never re-renders siblings!).
@@ -2379,23 +2444,13 @@ fn has_semantic_html_tags(html: &str) -> bool {
   .any(|t| lower.contains(t))
 }
 
-fn is_bare_image_url(line: &str) -> bool {
+pub(crate) fn is_bare_image_url(line: &str) -> bool {
   let trimmed = line.trim();
-  if !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
-    || trimmed.contains(char::is_whitespace)
-  {
+  if trimmed.contains(char::is_whitespace) {
     return false;
   }
-  let without_query = trimmed
-    .split(['?', '#'])
-    .next()
-    .unwrap_or(trimmed)
-    .to_ascii_lowercase();
-  [
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif",
-  ]
-  .iter()
-  .any(|ext| without_query.ends_with(ext))
+  let without_frag = trimmed.split('#').next().unwrap_or(trimmed);
+  mica_editor::looks_like_image_url(without_frag)
 }
 
 fn paste_text_or_markdown(
@@ -3368,6 +3423,50 @@ mod tests {
       let multi = src.copy_selection().expect("multi-block copy");
       assert!(multi.text_flavor().starts_with("## 配置说明"));
       assert!(multi.text_flavor().contains("- [x] 已上线"));
+    });
+  }
+
+  #[test]
+  fn block_kind_rev_bumps_only_on_structure_or_effective_kind_changes() {
+    with_runtime(|| {
+      let bridge = MicaDocumentBridge::from_markdown("hello\n\n```rust\nlet x = 1;\n```");
+      let kind_rev = bridge.block_kind_rev_signal();
+      let r0 = kind_rev.get_untracked();
+
+      // Typing inside prose does NOT bump block_kind_rev.
+      bridge.set_selection(DocSelection::caret(0, 5));
+      bridge.dispatch(EditorCommand::InsertText {
+        text: " world".into(),
+      });
+      assert_eq!(kind_rev.get_untracked(), r0);
+
+      // Typing inside code block does NOT bump block_kind_rev.
+      bridge.set_selection(DocSelection::caret(1, 0));
+      bridge.dispatch(EditorCommand::InsertText {
+        text: "// comment\n".into(),
+      });
+      assert_eq!(kind_rev.get_untracked(), r0);
+
+      // Changing a code block's language to `mermaid` changes effective_block_kind -> bumps!
+      bridge.update_block_data_attr_at(1, "language", Value::String("mermaid".into()));
+      let r1 = kind_rev.get_untracked();
+      assert_eq!(r1, r0 + 1);
+
+      // Changing prose paragraph to heading changes effective_block_kind -> bumps!
+      bridge.set_selection(DocSelection::caret(0, 0));
+      bridge.set_block_type("heading", Some(2));
+      let r2 = kind_rev.get_untracked();
+      assert_eq!(r2, r1 + 1);
+
+      // Inserting a new block (structure change) -> bumps!
+      bridge.dispatch(EditorCommand::InsertEmptyParagraphAfter { block_index: 1 });
+      assert_eq!(kind_rev.get_untracked(), r2 + 1);
+
+      // Shared image URL detection handles fragments & rejects whitespace.
+      assert!(is_bare_image_url("https://example.com/pic.png#section"));
+      assert!(is_bare_image_url("https://example.com/pic.JPG?w=2#frag"));
+      assert!(!is_bare_image_url("https://example.com/pic.png #bad"));
+      assert!(!is_bare_image_url("https://example.com/not-image.html"));
     });
   }
 }

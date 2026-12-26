@@ -384,7 +384,7 @@ pub fn overview_item_menu_overlay(
               }
             },
           ))
-          .child(ov_menu_divider(p))
+          .child(crate::floating_menu::menu_divider(dark_mode))
           .child(ov_menu_item(
             "ov-ctx-rename",
             "重命名",
@@ -419,7 +419,7 @@ pub fn overview_item_menu_overlay(
               }
             },
           ))
-          .child(ov_menu_divider(p))
+          .child(crate::floating_menu::menu_divider(dark_mode))
           .child(ov_menu_item(
             "ov-ctx-export-backup",
             "导出备份 (.zip)",
@@ -476,7 +476,7 @@ pub fn overview_item_menu_overlay(
               }
             },
           ))
-          .child(ov_menu_divider(p))
+          .child(crate::floating_menu::menu_divider(dark_mode))
           .child(ov_menu_item(
             "ov-ctx-delete",
             "删除",
@@ -581,7 +581,7 @@ pub fn overview_item_menu_overlay(
               }
             },
           ))
-          .child(ov_menu_divider(p))
+          .child(crate::floating_menu::menu_divider(dark_mode))
           .child(ov_menu_item(
             "ov-ctx-rename",
             "重命名",
@@ -616,7 +616,7 @@ pub fn overview_item_menu_overlay(
               }
             },
           ))
-          .child(ov_menu_divider(p))
+          .child(crate::floating_menu::menu_divider(dark_mode))
           .child(ov_menu_item(
             "ov-ctx-export-md",
             "导出 Markdown",
@@ -673,7 +673,7 @@ pub fn overview_item_menu_overlay(
               }
             },
           ))
-          .child(ov_menu_divider(p))
+          .child(crate::floating_menu::menu_divider(dark_mode))
           .child(ov_menu_item(
             "ov-ctx-delete",
             "删除",
@@ -706,41 +706,15 @@ pub fn overview_item_menu_overlay(
   })
 }
 
-fn ov_menu_divider(p: MicaPalette) -> impl IntoElement {
-  view().w_full().h(px(1.0)).my(px(3.0)).bg(p.border_subtle)
-}
-
 fn ov_menu_item(
   tid: &'static str,
   label: &'static str,
   danger: bool,
   dark_mode: Signal<bool>,
-  p: MicaPalette,
+  _p: MicaPalette,
   on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-  button()
-    .test_id(tid)
-    .accessibility_label(label)
-    .w_full()
-    .h(px(30.0))
-    .px(px(10.0))
-    .flex_row()
-    .items_center()
-    .rounded(px(7.0))
-    .hover(move |s| {
-      let pal = palette(dark_mode.get_untracked());
-      s.bg(if danger {
-        pal.danger_wash
-      } else {
-        pal.surface_hover
-      })
-    })
-    .on_press(on_press)
-    .child(text(label).text_size(px(13.0)).text_color(if danger {
-      p.danger
-    } else {
-      p.text_primary
-    }))
+  crate::floating_menu::menu_item(tid, label, danger, dark_mode, on_press)
 }
 
 // ============================================================================

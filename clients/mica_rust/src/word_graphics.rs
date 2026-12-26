@@ -103,49 +103,55 @@ mod platform {
     mime: &str,
     size: Option<(u32, u32)>,
   ) -> Result<(Vec<u8>, u32, u32), String> {
-    let image = if mime == "image/svg+xml" {
-      // NSH applies the editor's SVG/CSS compatibility and system-font fallback.
-      let mut raster = match size {
-        Some((w, h)) => nsh_core::svg::rasterize(bytes, w.max(h)),
-        None => nsh_core::svg::rasterize_scaled(bytes, 1.0),
-      }
-      .map_err(|e| format!("SVG 光栅化失败：{e:?}"))?;
-      // NSH pixels are premultiplied; PNG stores straight RGBA.
-      for rgba in raster.pixels.as_chunks_mut::<4>().0 {
-        let a = u32::from(rgba[3]);
-        if a > 0 && a < 255 {
-          for c in &mut rgba[..3] {
-            *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+    let bytes = bytes.to_vec();
+    let is_svg = mime == "image/svg+xml";
+    mica_client::net::run_blocking(move || {
+      let image = if is_svg {
+        // NSH applies the editor's SVG/CSS compatibility and system-font fallback.
+        let mut raster = match size {
+          Some((w, h)) => nsh_core::svg::rasterize(&bytes, w.max(h)),
+          None => nsh_core::svg::rasterize_scaled(&bytes, 1.0),
+        }
+        .map_err(|e| format!("SVG 光栅化失败：{e:?}"))?;
+        // NSH pixels are premultiplied; PNG stores straight RGBA.
+        for rgba in raster.pixels.as_chunks_mut::<4>().0 {
+          let a = u32::from(rgba[3]);
+          if a > 0 && a < 255 {
+            for c in &mut rgba[..3] {
+              *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
           }
         }
-      }
-      DynamicImage::ImageRgba8(
-        RgbaImage::from_raw(raster.width, raster.height, raster.pixels)
-          .ok_or("无效的 RGBA 图像")?,
-      )
-    } else {
-      let mut decoder = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?
-        .into_decoder()
-        .map_err(|e| e.to_string())?;
-      let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-      let mut image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-      // Screenshots already are a Word-native format. Validate the decoder
-      // read all pixels, then keep the original PNG and its color profile.
-      if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        && orientation == image::metadata::Orientation::NoTransforms
-      {
-        return Ok((bytes.to_vec(), image.width(), image.height()));
-      }
-      image.apply_orientation(orientation);
+        DynamicImage::ImageRgba8(
+          RgbaImage::from_raw(raster.width, raster.height, raster.pixels)
+            .ok_or("无效的 RGBA 图像")?,
+        )
+      } else {
+        let mut decoder = ImageReader::new(Cursor::new(&bytes))
+          .with_guessed_format()
+          .map_err(|e| e.to_string())?
+          .into_decoder()
+          .map_err(|e| e.to_string())?;
+        let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+        let mut image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+        // Screenshots already are a Word-native format. Validate the decoder
+        // read all pixels, then keep the original PNG and its color profile.
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+          && orientation == image::metadata::Orientation::NoTransforms
+        {
+          let (w, h) = (image.width(), image.height());
+          return Ok((bytes, w, h));
+        }
+        image.apply_orientation(orientation);
+        image
+      };
+      let mut output = Cursor::new(Vec::new());
       image
-    };
-    let mut output = Cursor::new(Vec::new());
-    image
-      .write_to(&mut output, ImageFormat::Png)
-      .map_err(|e| e.to_string())?;
-    Ok((output.into_inner(), image.width(), image.height()))
+        .write_to(&mut output, ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+      Ok((output.into_inner(), image.width(), image.height()))
+    })
+    .await
   }
 }
 
@@ -155,13 +161,30 @@ mod tests {
   use std::{
     future::Future,
     pin::pin,
-    task::{Context, Poll, Waker},
+    sync::Arc,
+    task::{Context, Poll, Wake, Waker},
+    thread::{self, Thread},
   };
 
+  struct ThreadWaker(Thread);
+  impl Wake for ThreadWaker {
+    fn wake(self: Arc<Self>) {
+      self.0.unpark();
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+      self.0.unpark();
+    }
+  }
+
   fn native_result<T>(future: impl Future<Output = T>) -> T {
-    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
-      Poll::Ready(value) => value,
-      Poll::Pending => panic!("native Word graphics must render without the Web runtime"),
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut fut = pin!(future);
+    loop {
+      match fut.as_mut().poll(&mut cx) {
+        Poll::Ready(value) => return value,
+        Poll::Pending => thread::park(),
+      }
     }
   }
 

@@ -1315,6 +1315,7 @@ pub struct SplitHandlersCtx {
   pub active_doc: Signal<Option<Uuid>>,
   pub active_title: Signal<String>,
   pub doc_dirty_gen: Signal<u64>,
+  pub docs_saved_gen: Signal<u64>,
   pub open_doc_internal: Rc<dyn Fn(Uuid, String, bool, bool)>,
 }
 
@@ -1349,6 +1350,7 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
     active_doc,
     active_title,
     doc_dirty_gen,
+    docs_saved_gen,
     open_doc_internal,
   } = ctx;
 
@@ -1448,6 +1450,7 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       let next_md = edit.after.clone();
       docs.borrow_mut().insert(doc_id, next_md.clone());
       doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
+      docs_saved_gen.set(docs_saved_gen.get_untracked().wrapping_add(1));
       let orig = active_origin.get_untracked();
       let ws_id = active_workspace_id.get_untracked();
       let is_cloud = cloud_sync::is_cloud_origin(&orig);
@@ -1525,6 +1528,7 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
       if let Some(md) = edited {
         docs_store.borrow_mut().insert(doc_id, md.clone());
         doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
+        docs_saved_gen.set(docs_saved_gen.get_untracked().wrapping_add(1));
         state.sync_from_main(doc_id, None, &md);
         popout_windows.sync_doc_content(doc_id, None, &md);
       }
