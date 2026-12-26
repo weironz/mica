@@ -17,9 +17,10 @@ pub fn in_order_ids(order: &[String], to: &[EditorBlock]) -> HashSet<String> {
     .enumerate()
     .map(|(i, b)| (b.id.as_str(), i))
     .collect();
-  let seq: Vec<usize> = order
+  let seq: Vec<(usize, usize)> = order
     .iter()
-    .filter_map(|id| rank.get(id.as_str()).copied())
+    .enumerate()
+    .filter_map(|(order_idx, id)| rank.get(id.as_str()).map(|&r| (order_idx, r)))
     .collect();
   let mut tails: Vec<usize> = Vec::new();
   let mut prev: Vec<Option<usize>> = vec![None; seq.len()];
@@ -28,7 +29,7 @@ pub fn in_order_ids(order: &[String], to: &[EditorBlock]) -> HashSet<String> {
     let mut hi = tails.len();
     while lo < hi {
       let mid = (lo + hi) >> 1;
-      if seq[tails[mid]] < seq[i] {
+      if seq[tails[mid]].1 < seq[i].1 {
         lo = mid + 1;
       } else {
         hi = mid;
@@ -46,7 +47,7 @@ pub fn in_order_ids(order: &[String], to: &[EditorBlock]) -> HashSet<String> {
   let mut keep = HashSet::new();
   let mut cur = tails.last().copied();
   while let Some(i) = cur {
-    keep.insert(order[i].clone());
+    keep.insert(order[seq[i].0].clone());
     cur = prev[i];
   }
   keep
@@ -214,4 +215,34 @@ pub fn compute_move_blocks_target(
     return None;
   }
   Some(result)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn in_order_ids_handles_unfiltered_order_with_missing_ids() {
+    let to = vec![
+      EditorBlock::new("a", "paragraph", "A"),
+      EditorBlock::new("b", "paragraph", "B"),
+      EditorBlock::new("c", "paragraph", "C"),
+    ];
+    let order: Vec<String> = ["gone1", "a", "gone2", "b", "gone3", "c"]
+      .into_iter()
+      .map(String::from)
+      .collect();
+    let keep = in_order_ids(&order, &to);
+    assert_eq!(
+      keep,
+      ["a", "b", "c"].into_iter().map(String::from).collect()
+    );
+
+    let reordered: Vec<String> = ["gone", "c", "a", "b"]
+      .into_iter()
+      .map(String::from)
+      .collect();
+    let keep2 = in_order_ids(&reordered, &to);
+    assert_eq!(keep2, ["a", "b"].into_iter().map(String::from).collect());
+  }
 }

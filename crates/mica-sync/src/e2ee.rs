@@ -158,15 +158,13 @@ pub fn frame_e2ee_compact(
 
 /// Extract every unique `file_id` UUID currently referenced by any block in `doc`.
 pub fn extract_doc_file_ids(doc: &MicaDoc) -> Vec<Uuid> {
-  let mut set = BTreeSet::new();
-  for block in doc.to_blocks() {
-    if let Some(raw) = mica_core::block_file_id(&block.data)
-      && let Ok(id) = Uuid::parse_str(raw)
-    {
-      set.insert(id);
-    }
-  }
-  set.into_iter().collect()
+  doc
+    .referenced_file_ids()
+    .into_iter()
+    .filter_map(|raw| Uuid::parse_str(&raw).ok())
+    .collect::<BTreeSet<_>>()
+    .into_iter()
+    .collect()
 }
 
 fn empty_doc() -> MicaDoc {
@@ -1578,5 +1576,47 @@ mod tests {
     assert!(effects.iter().any(refused));
     assert_eq!(dev.pending_count(), 1);
     assert_eq!(dev.last_rid(), before);
+  }
+
+  #[test]
+  fn extract_doc_file_ids_matches_referenced_file_ids_for_direct_and_blob_urls() {
+    let ws = Uuid::new_v4();
+    let f_direct = Uuid::new_v4();
+    let f_url = Uuid::new_v4();
+    let f_src = Uuid::new_v4();
+    let doc = MicaDoc::from_blocks(
+      "r",
+      &[
+        mica_core::Block::new("r", "page").with_children(vec![
+          "i1".into(),
+          "i2".into(),
+          "i3".into(),
+          "i4".into(),
+          "non_uuid".into(),
+        ]),
+        mica_core::Block::new("i1", "image").with_data(json!({ "file_id": f_direct.to_string() })),
+        mica_core::Block::new("i2", "image").with_data(json!({
+          "url": format!("https://mica.test/api/workspaces/{ws}/files/{f_url}/blob/a.png?v=1")
+        })),
+        mica_core::Block::new("i3", "image").with_data(json!({
+          "src": format!("/api/workspaces/{ws}/files/{f_src}/blob")
+        })),
+        mica_core::Block::new("i4", "image").with_data(json!({ "file_id": f_direct.to_string() })),
+        mica_core::Block::new("non_uuid", "image").with_data(json!({ "file_id": "not-a-uuid" })),
+      ],
+    );
+
+    let extracted = extract_doc_file_ids(&doc);
+    let expected: Vec<Uuid> = {
+      let s = BTreeSet::from([f_direct, f_url, f_src]);
+      let from_ref: BTreeSet<Uuid> = doc
+        .referenced_file_ids()
+        .into_iter()
+        .filter_map(|r| Uuid::parse_str(&r).ok())
+        .collect();
+      assert_eq!(from_ref, s);
+      s.into_iter().collect()
+    };
+    assert_eq!(extracted, expected);
   }
 }

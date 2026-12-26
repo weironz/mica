@@ -30,48 +30,49 @@ pub struct TextDiff {
   pub ins: String,
 }
 
-fn is_low_surrogate(u: u16) -> bool {
-  (0xDC00..=0xDFFF).contains(&u)
-}
-
 /// The one splice that turns `old` into `new`, or `None` when they are equal.
 ///
 /// Deliberately a single common-prefix/common-suffix splice rather than a real
 /// diff: a keystroke IS one splice, and anything fancier would buy nothing for
 /// the case that matters while adding a way to be wrong.
+///
+/// Walks UTF-8 `chars()` / `chars().rev()` accumulating `ch.len_utf16()` with
+/// zero `Vec<u16>` heap allocations: scalar-value boundaries never split a
+/// UTF-16 surrogate pair.
 pub fn utf16_text_diff(old: &str, new: &str) -> Option<TextDiff> {
   if old == new {
     return None;
   }
-  let a: Vec<u16> = old.encode_utf16().collect();
-  let b: Vec<u16> = new.encode_utf16().collect();
 
-  let mut p = 0usize;
-  while p < a.len() && p < b.len() && a[p] == b[p] {
-    p += 1;
-  }
-  // `a[p]` is where they first differ. If that lands on a low surrogate, the
-  // pair started inside the common prefix — back off so the whole character
-  // is on the changed side.
-  if p > 0 && p < a.len() && is_low_surrogate(a[p]) {
-    p -= 1;
+  let mut prefix_bytes = 0usize;
+  let mut prefix_u16 = 0u32;
+  for (ca, cb) in old.chars().zip(new.chars()) {
+    if ca != cb {
+      break;
+    }
+    prefix_bytes += ca.len_utf8();
+    prefix_u16 += ca.len_utf16() as u32;
   }
 
-  let mut s = 0usize;
-  while s < a.len() - p && s < b.len() - p && a[a.len() - 1 - s] == b[b.len() - 1 - s] {
-    s += 1;
-  }
-  // The suffix begins at `a.len() - s`. If that is a low surrogate its high
-  // half is outside the suffix, so shrink the suffix to keep the pair whole.
-  if s > 0 && is_low_surrogate(a[a.len() - s]) {
-    s -= 1;
+  let old_rem = &old[prefix_bytes..];
+  let new_rem = &new[prefix_bytes..];
+
+  let mut suffix_bytes = 0usize;
+  for (ca, cb) in old_rem.chars().rev().zip(new_rem.chars().rev()) {
+    if ca != cb {
+      break;
+    }
+    suffix_bytes += ca.len_utf8();
   }
 
-  let ins = String::from_utf16(&b[p..b.len() - s]).ok()?;
+  let del_slice = &old_rem[..old_rem.len() - suffix_bytes];
+  let ins_slice = &new_rem[..new_rem.len() - suffix_bytes];
+  let del = del_slice.encode_utf16().count() as u32;
+
   Some(TextDiff {
-    at: p as u32,
-    del: (a.len() - p - s) as u32,
-    ins,
+    at: prefix_u16,
+    del,
+    ins: ins_slice.to_string(),
   })
 }
 

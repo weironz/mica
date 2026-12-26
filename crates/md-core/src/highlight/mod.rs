@@ -14,7 +14,7 @@
 //! every other offset the engine hands out.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use serde_json::Value;
 
@@ -344,18 +344,52 @@ fn tokenize(code: &str, lang: &Grammar) -> Vec<CodeToken> {
 // Detection
 // ---------------------------------------------------------------------------
 
-/// A detection pattern (JS source, multiline?) compiled once.
-fn re(src: &'static str, multiline: bool) -> &'static Regex {
-  static CACHE: OnceLock<Mutex<HashMap<(&'static str, bool), &'static Regex>>> = OnceLock::new();
-  let mut cache = CACHE
-    .get_or_init(Default::default)
-    .lock()
-    .unwrap_or_else(|e| e.into_inner());
-  cache.entry((src, multiline)).or_insert_with(|| {
-    let regex =
-      Regex::new(src, multiline).unwrap_or_else(|e| panic!("bad detection pattern {src:?}: {e}"));
-    Box::leak(Box::new(regex))
-  })
+/// Cap language-detection input so pasting 500 KiB logs never stalls regex
+/// heuristics: at most 8 KiB (UTF-8 char-boundary safe) and at most 120 lines.
+const MAX_DETECT_BYTES: usize = 8 * 1024;
+const MAX_DETECT_LINES: usize = 120;
+
+fn detect_sample(code: &str) -> &str {
+  let mut end = code.len().min(MAX_DETECT_BYTES);
+  while end > 0 && !code.is_char_boundary(end) {
+    end -= 1;
+  }
+  let head = &code[..end];
+  let mut newlines = 0usize;
+  for (idx, b) in head.bytes().enumerate() {
+    if b == b'\n' {
+      newlines += 1;
+      if newlines >= MAX_DETECT_LINES {
+        return &head[..idx];
+      }
+    }
+  }
+  head
+}
+
+/// Lock-free per-callsite compiled detection pattern. Each invocation site gets
+/// its own `static OnceLock<Regex>`, eliminating global `Mutex` contention
+/// during concurrent server-side `export_html` calls.
+macro_rules! re {
+  ($src:literal, $multiline:literal) => {{
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+      Regex::new($src, $multiline)
+        .unwrap_or_else(|e| panic!("bad detection pattern {:?}: {e}", $src))
+    })
+  }};
+}
+
+macro_rules! has {
+  ($chars:expr, $p:literal) => {
+    re!($p, false).is_match($chars)
+  };
+}
+
+macro_rules! has_line {
+  ($chars:expr, $p:literal) => {
+    re!($p, true).is_match($chars)
+  };
 }
 
 /// The language whose *structural syntax* the code plainly uses, or `None`
@@ -366,34 +400,38 @@ fn re(src: &'static str, multiline: bool) -> &'static Regex {
 /// *pasted* fence claims about itself, so a false positive silently mislabels
 /// someone's code; `None` is always the safe answer.
 pub fn strong_language_signature(code: &str) -> Option<&'static str> {
-  signature(&code.chars().collect::<Vec<_>>())
+  let sample = detect_sample(code);
+  signature(&sample.chars().collect::<Vec<_>>())
 }
 
 fn signature(code: &[char]) -> Option<&'static str> {
-  let has = |p: &'static str| re(p, true).is_match(code);
   // A shebang says what the file IS.
-  if has(r"^#!.*\b(bash|sh|zsh|ksh)\b") {
+  if has_line!(code, r"^#!.*\b(bash|sh|zsh|ksh)\b") {
     return Some("bash");
   }
-  if has(r"^#!.*\bpython[\d.]*\b") {
+  if has_line!(code, r"^#!.*\bpython[\d.]*\b") {
     return Some("python");
   }
-  if has(r"^#!.*\bnode\b") {
+  if has_line!(code, r"^#!.*\bnode\b") {
     return Some("javascript");
   }
   // `def f(...):` / `class C(...):` / `elif`: a colon-terminated block header.
-  if has(r"^\s*(?:async\s+)?def\s+\w+\s*\([^)]*\)\s*(?:->[^:]+)?:")
-    || has(r"^\s*elif\s+.+:\s*$")
-    || has(r"^\s*class\s+\w+\s*(?:\([\w., ]*\))?\s*:\s*$")
+  if has_line!(
+    code,
+    r"^\s*(?:async\s+)?def\s+\w+\s*\([^)]*\)\s*(?:->[^:]+)?:"
+  ) || has_line!(code, r"^\s*elif\s+.+:\s*$")
+    || has_line!(code, r"^\s*class\s+\w+\s*(?:\([\w., ]*\))?\s*:\s*$")
   {
     return Some("python");
   }
-  if has(r"\bfn\s+\w+\s*(?:<[^>]*>)?\s*\([^)]*\)")
-    && (has(r"\blet\s+mut\b") || has(r"\w+!\s*\(") || has(r"->\s*\w"))
+  if has_line!(code, r"\bfn\s+\w+\s*(?:<[^>]*>)?\s*\([^)]*\)")
+    && (has_line!(code, r"\blet\s+mut\b")
+      || has_line!(code, r"\w+!\s*\(")
+      || has_line!(code, r"->\s*\w"))
   {
     return Some("rust");
   }
-  if has(r"^\s*package\s+\w+\s*$") && has(r"^\s*func\s+\w+\s*\(") {
+  if has_line!(code, r"^\s*package\s+\w+\s*$") && has_line!(code, r"^\s*func\s+\w+\s*\(") {
     return Some("go");
   }
   // Deliberately absent: `#include` (C and C++ share it) and `public class`
@@ -411,9 +449,8 @@ fn detect(c: &str) -> &'static str {
   if c.is_empty() {
     return "plaintext";
   }
+  let c = detect_sample(c);
   let chars: Vec<char> = c.chars().collect();
-  let has = |p: &'static str| re(p, false).is_match(&chars);
-  let has_line = |p: &'static str| re(p, true).is_match(&chars);
 
   if let Some(strong) = signature(&chars) {
     return strong;
@@ -422,74 +459,89 @@ fn detect(c: &str) -> &'static str {
   // Shell, tier A: a session PROMPT or a HERE-DOC is shell-exclusive, so it is
   // checked before the weaker keyword heuristics. Command NAMES are not
   // consulted: keying on them is how highlighters over-claim bash on prose.
-  if has_line(r"[\w.-]+@[\w.-]+:[^\n]*[$#%]")
-    || has_line(r"^\s*\[[^\]]+\]:?\s*[$#%]\s")
-    || has_line(r#"<<-?\s*[\x27"]?\w+\s*$"#)
+  if has_line!(&chars, r"[\w.-]+@[\w.-]+:[^\n]*[$#%]")
+    || has_line!(&chars, r"^\s*\[[^\]]+\]:?\s*[$#%]\s")
+    || has_line!(&chars, r#"<<-?\s*[\x27"]?\w+\s*$"#)
   {
     return "bash";
   }
 
-  if has(r"^\s*<\?xml") || has(r"<\w+[^>]*>.*</\w+>") || has(r"<!DOCTYPE") {
+  if has!(&chars, r"^\s*<\?xml")
+    || has!(&chars, r"<\w+[^>]*>.*</\w+>")
+    || has!(&chars, r"<!DOCTYPE")
+  {
     return "html";
   }
   // CSS before YAML: a rule body's `prop: value;` lines look like YAML keys.
-  if has(r"\{[^{}]*[\w-]+\s*:\s*[^;{}]+;")
-    || has_line(r"^\s*@(?:media|import|keyframes|font-face)\b")
+  if has!(&chars, r"\{[^{}]*[\w-]+\s*:\s*[^;{}]+;")
+    || has_line!(&chars, r"^\s*@(?:media|import|keyframes|font-face)\b")
   {
     return "css";
   }
   // YAML: `key:` at the head of a line IS the language. Two of them, or a
   // document marker. Above Python's weak rules: a compose file's
   // `command: python -c "print(1)"` must not read as Python.
-  if has_line(r"^---\s*$") || re(r"^[ \t]*-?[ \t]*[\w.-]+:(?:[ \t]|$)", true).count(&chars) >= 2 {
+  if has_line!(&chars, r"^---\s*$")
+    || re!(r"^[ \t]*-?[ \t]*[\w.-]+:(?:[ \t]|$)", true).count(&chars) >= 2
+  {
     return "yaml";
   }
-  if has(r"\bfn\s+\w+") && (c.contains("->") || c.contains("let mut") || c.contains("println!")) {
+  if has!(&chars, r"\bfn\s+\w+")
+    && (c.contains("->") || c.contains("let mut") || c.contains("println!"))
+  {
     return "rust";
   }
-  if has(r"\bfunc\s+\w+") || has(r"\bpackage\s+main") || c.contains(":=") {
+  if has!(&chars, r"\bfunc\s+\w+") || has!(&chars, r"\bpackage\s+main") || c.contains(":=") {
     return "go";
   }
-  if has(r"\bdef\s+\w+\s*\(") || has(r"^\s*import\s+\w+\s*$") || c.contains("print(") {
+  if has!(&chars, r"\bdef\s+\w+\s*\(")
+    || has!(&chars, r"^\s*import\s+\w+\s*$")
+    || c.contains("print(")
+  {
     return "python";
   }
-  if c.contains("#include") || has(r"\bstd::") {
+  if c.contains("#include") || has!(&chars, r"\bstd::") {
     return if c.contains("std::") || c.contains("template") {
       "cpp"
     } else {
       "c"
     };
   }
-  if has(r"\b(public|private)\s+(static\s+)?(class|void|int)\b") || c.contains("System.out") {
+  if has!(
+    &chars,
+    r"\b(public|private)\s+(static\s+)?(class|void|int)\b"
+  ) || c.contains("System.out")
+  {
     return "java";
   }
-  if has(r"\b(SELECT|INSERT|UPDATE|DELETE|CREATE)\b") {
+  if has!(&chars, r"\b(SELECT|INSERT|UPDATE|DELETE|CREATE)\b") {
     return "sql";
   }
-  if has(r"\b(const|let|var|function)\b") && (c.contains("=>") || c.contains("){")) {
+  if has!(&chars, r"\b(const|let|var|function)\b") && (c.contains("=>") || c.contains("){")) {
     let typed = c.contains(": ")
       && (c.contains("interface ") || c.contains(": string") || c.contains(": number"));
     return if typed { "typescript" } else { "javascript" };
   }
-  if has(r"\bvoid\s+main\b") || c.contains("Widget build(") {
+  if has!(&chars, r"\bvoid\s+main\b") || c.contains("Widget build(") {
     return "dart";
   }
   // System & application logs (syslog / journalctl / dmesg / ISO8601 structured logs).
   // Checked before the leading-`[` JSON heuristic so `dmesg` (`[Fri Dec 25 ...]` or
   // `[ 12.345678]`) is never misclassified as JSON.
-  let is_log = re(
+  let is_log = re!(
     r"^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\S+\s+[\w.-]+(?:\[\d+\])?:",
-    true,
+    true
   )
   .count(&chars)
     >= 2
-    || has_line(
-      r"^\[(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\s+\d{4})?\]\s+\S",
+    || has_line!(
+      &chars,
+      r"^\[(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\s+\d{4})?\]\s+\S"
     )
-    || re(r"^\[\s*\d+\.\d{3,6}\]\s+\S", true).count(&chars) >= 2
-    || re(
+    || re!(r"^\[\s*\d+\.\d{3,6}\]\s+\S", true).count(&chars) >= 2
+    || re!(
       r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s+(?:\[?(?:INFO|WARN|WARNING|ERROR|ERR|FATAL|DEBUG|TRACE|CRIT|CRITICAL)\]?|\S+\s+\[?(?:INFO|WARN|WARNING|ERROR|ERR|FATAL|DEBUG|TRACE)\]?)",
-      true,
+      true
     )
     .count(&chars)
       >= 2;
@@ -505,45 +557,54 @@ fn detect(c: &str) -> &'static str {
   // Shell, tiers B/C: weaker syntax, checked LAST so real Python/Ruby/Perl/JS
   // (`#` comments, `$` sigils, template literals, backticks) win first. A
   // strong signal stands alone; weak ones need two together.
-  let strong_shell = has(r"\|\s*(?:sudo\s+)?(?:ba|z|k)?sh\b")
-    || has(r"\|\s*(?:grep|awk|sed|xargs|head|tail|sort|uniq|wc|cut|tr|tee|less)\b")
-    || has_line(r"^\s*(?:sudo\s+)?(?:ba|z|k)?sh\s+-[a-z]*c\s")
-    || has_line(
-      r"^\s*(?:sudo\s+)?(?:docker\s+(?:pull|push|run|exec|build|ps|images|logs|stop|rm|rmi|compose|network|volume|inspect)\b|kubectl\s+(?:get|apply|delete|describe|logs|exec|port-forward|config|rollout|scale|top|cordon|drain)\b|systemctl\s+(?:start|stop|restart|reload|status|enable|disable|daemon-reload|is-active)\b|apt(?:-get)?\s+(?:update|upgrade|install|remove|purge|autoremove)\b|yum\s+(?:install|update|remove)\b|dnf\s+(?:install|update|remove)\b|git\s+(?:clone|pull|push|fetch|checkout|switch|commit|merge|rebase|status|diff|log|add|branch|tag|stash|init)\b|helm\s+(?:install|upgrade|uninstall|repo|list|template)\b|pip3?\s+(?:install|uninstall|freeze|list)\b|npm\s+(?:install|i|run|ci|test|build)\b|cargo\s+(?:build|test|run|check|clippy|fmt|add|install)\b|sudo\s+(?:usermod|dpkg|rpm|chmod|chown|mkdir|rm|cp|mv|ln|mount|umount|ip|iptables|ufw|sysctl|journalctl|service|crontab|visudo|tee)\b)",
+  let strong_shell = has!(&chars, r"\|\s*(?:sudo\s+)?(?:ba|z|k)?sh\b")
+    || has!(
+      &chars,
+      r"\|\s*(?:grep|awk|sed|xargs|head|tail|sort|uniq|wc|cut|tr|tee|less)\b"
     )
-    || has(r"2>&1")
-    || has(r">\s*/dev/null")
-    || has(r"&>")
-    || has(r"\$\(\(")
-    || has(r"<<<")
-    || has(r"\$\{[#!]?\w+(?:\[[^\]]*\]|:[-=+?]|##?|%%?|/)")
-    || (has_line(r"^\s*(?:if|elif|for|while|until|case)\b") && has(r"\b(?:fi|done|esac)\b"));
+    || has_line!(&chars, r"^\s*(?:sudo\s+)?(?:ba|z|k)?sh\s+-[a-z]*c\s")
+    || has_line!(
+      &chars,
+      r"^\s*(?:sudo\s+)?(?:docker\s+(?:pull|push|run|exec|build|ps|images|logs|stop|rm|rmi|compose|network|volume|inspect)\b|kubectl\s+(?:get|apply|delete|describe|logs|exec|port-forward|config|rollout|scale|top|cordon|drain)\b|systemctl\s+(?:start|stop|restart|reload|status|enable|disable|daemon-reload|is-active)\b|apt(?:-get)?\s+(?:update|upgrade|install|remove|purge|autoremove)\b|yum\s+(?:install|update|remove)\b|dnf\s+(?:install|update|remove)\b|git\s+(?:clone|pull|push|fetch|checkout|switch|commit|merge|rebase|status|diff|log|add|branch|tag|stash|init)\b|helm\s+(?:install|upgrade|uninstall|repo|list|template)\b|pip3?\s+(?:install|uninstall|freeze|list)\b|npm\s+(?:install|i|run|ci|test|build)\b|cargo\s+(?:build|test|run|check|clippy|fmt|add|install)\b|sudo\s+(?:usermod|dpkg|rpm|chmod|chown|mkdir|rm|cp|mv|ln|mount|umount|ip|iptables|ufw|sysctl|journalctl|service|crontab|visudo|tee)\b)"
+    )
+    || has!(&chars, r"2>&1")
+    || has!(&chars, r">\s*/dev/null")
+    || has!(&chars, r"&>")
+    || has!(&chars, r"\$\(\(")
+    || has!(&chars, r"<<<")
+    || has!(&chars, r"\$\{[#!]?\w+(?:\[[^\]]*\]|:[-=+?]|##?|%%?|/)")
+    || (has_line!(&chars, r"^\s*(?:if|elif|for|while|until|case)\b")
+      && has!(&chars, r"\b(?:fi|done|esac)\b"));
   if strong_shell {
     return "bash";
   }
 
   let mut weak = 0;
   // `$(cmd)` (not `$((`) or a backtick run with no `$` inside (not a template).
-  if has(r"\$\((?!\()") || has(r"`[^`\n$]+`") {
+  if has!(&chars, r"\$\((?!\()") || has!(&chars, r"`[^`\n$]+`") {
     weak += 1;
   }
-  if has(r"\s(?:&&|\|\|)\s") {
+  if has!(&chars, r"\s(?:&&|\|\|)\s") {
     weak += 1;
   }
-  if has_line(r"^\s*(?:export|source|local|readonly)\s+\w") {
+  if has_line!(&chars, r"^\s*(?:export|source|local|readonly)\s+\w") {
     weak += 1;
   }
   // VAR=value with no spaces (Python/Ruby space it); `==` is a comparison.
-  if has_line(r"^\s*[A-Za-z_]\w*=(?!=)\S") {
+  if has_line!(&chars, r"^\s*[A-Za-z_]\w*=(?!=)\S") {
     weak += 1;
   }
-  if has(r"\becho\s+") {
+  if has!(&chars, r"\becho\s+") {
     weak += 1;
   }
   // A gated command list: ONE signal, only next to a shell operator.
-  if (has(r"[|]") || has(r"\s&&\s") || has(r">") || has_line(r"\\\s*$"))
-    && has_line(
-      r"^\s*(?:sudo|apt|apt-get|yum|dnf|systemctl|service|journalctl|docker|kubectl|helm|git|curl|wget|ssh|scp|rsync|chmod|chown|nvidia-smi|dcgmi|pip3?|python3?)\b",
+  if (has!(&chars, r"[|]")
+    || has!(&chars, r"\s&&\s")
+    || has!(&chars, r">")
+    || has_line!(&chars, r"\\\s*$"))
+    && has_line!(
+      &chars,
+      r"^\s*(?:sudo|apt|apt-get|yum|dnf|systemctl|service|journalctl|docker|kubectl|helm|git|curl|wget|ssh|scp|rsync|chmod|chown|nvidia-smi|dcgmi|pip3?|python3?)\b"
     )
   {
     weak += 1;
@@ -658,5 +719,26 @@ Oct 08 06:33:16 b300-25 udisksd[220785]: Error performing housekeeping for drive
 2026-12-26T01:10:00Z INFO api-server started
 2026-12-26T01:10:05Z ERROR db pool timeout";
     assert_eq!(detect_code_language(iso_log), "log");
+  }
+
+  #[test]
+  fn huge_input_is_truncated_safely_at_utf8_and_line_bounds() {
+    // 500 KiB multi-byte UTF-8 text where byte 8192 falls inside a 3-byte char.
+    let mut big_utf8 = "中".repeat(170_000);
+    big_utf8.push_str("\ndef late_python_fn(x):\n  return x\n");
+    assert_eq!(detect_code_language(&big_utf8), "plaintext");
+    assert_eq!(strong_language_signature(&big_utf8), None);
+
+    // 500 KiB log still detects as `log` from the first 8 KiB / 120 lines.
+    let line = "2026-12-26T01:10:00Z INFO worker processed batch ok\n";
+    let huge_log = line.repeat(10_000);
+    assert!(huge_log.len() > 500_000);
+    assert_eq!(detect_code_language(&huge_log), "log");
+
+    // Signature beyond 120 lines is ignored by the sample window.
+    let mut many_lines = "plain line\n".repeat(130);
+    many_lines.push_str("def late_fn(x):\n  return x\n");
+    assert_eq!(strong_language_signature(&many_lines), None);
+    assert_eq!(detect_code_language(&many_lines), "plaintext");
   }
 }

@@ -42,7 +42,7 @@ pub fn block_file_id(data: &serde_json::Value) -> Option<&str> {
 }
 
 /// `…/api/workspaces/{workspace}/files/{file}/blob[/{name}]` -> `{file}`.
-fn blob_url_file_id(url: &str) -> Option<&str> {
+pub(crate) fn blob_url_file_id(url: &str) -> Option<&str> {
   let (_, path) = url.split_once("/api/workspaces/")?;
   let mut parts = path.split(['/', '?', '#']);
   let is_uuid = |s: &&str| s.len() == 36 && s.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit());

@@ -361,8 +361,24 @@ impl EditorSession {
   /// Execute one [`EditorCommand`] against the session and return an [`EditorPatch`].
   pub fn dispatch(&mut self, cmd: EditorCommand) -> EditorPatch {
     let prev_sel = self.selection.clone();
-    let before_hist_sel = HistorySelection::capture(&self.blocks, self.selection.as_ref());
-    let sv_before = self.doc.state_vector();
+    let needs_doc_diff = !matches!(
+      cmd,
+      EditorCommand::SetSelection { .. }
+        | EditorCommand::CopySelection { .. }
+        | EditorCommand::ExportMarkdown { .. }
+        | EditorCommand::FindReplace {
+          op: FindReplaceOp::FindAll { .. },
+        }
+        | EditorCommand::CommitComposition
+        | EditorCommand::FlushHistoryBatch
+        | EditorCommand::ApplyRemoteUpdate { .. }
+    );
+    let before_hist_sel = if needs_doc_diff {
+      HistorySelection::capture(&self.blocks, self.selection.as_ref())
+    } else {
+      HistorySelection::default()
+    };
+    let sv_before = needs_doc_diff.then(|| self.doc.state_vector());
     let mut ctx = DispatchCtx::default();
     if !matches!(
       cmd,
@@ -674,10 +690,13 @@ impl EditorSession {
     }
 
     let crdt_update = if !ctx.is_remote && (content_changed || !ctx.ops.is_empty()) {
-      self
-        .doc
-        .encode_diff(&sv_before)
-        .ok()
+      debug_assert!(
+        sv_before.is_some(),
+        "mutating command must capture state_vector before dispatch"
+      );
+      sv_before
+        .as_deref()
+        .and_then(|sv| self.doc.encode_diff(sv).ok())
         .filter(|bytes| !bytes.is_empty())
     } else {
       None

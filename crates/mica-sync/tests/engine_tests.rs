@@ -386,13 +386,10 @@ fn remote_content_vs_structural_changes_and_json_accessors() {
   assert!(e1.contains(&SyncEffect::RemoteBlocksChanged {
     changed_ids: Some(vec!["p1".into()]),
   }));
-  let changed_json = engine.changed_blocks_json().expect("content-only delta");
-  let changed_blocks: Vec<Value> = serde_json::from_str(&changed_json).unwrap();
+  let changed_blocks = engine.doc().unwrap().blocks_by_id(&["p1".into()]);
   assert_eq!(changed_blocks.len(), 1);
-  assert_eq!(changed_blocks[0]["id"], "p1");
-  assert_eq!(changed_blocks[0]["text"], "alpha!");
-  // Second read without further changes is empty.
-  assert_eq!(engine.changed_blocks_json().as_deref(), Some("[]"));
+  assert_eq!(changed_blocks[0].id, "p1");
+  assert_eq!(changed_blocks[0].text, "alpha!");
 
   // Structural edit (insert block p2) -> changed_ids == None.
   let sv = server_doc.state_vector();
@@ -408,11 +405,10 @@ fn remote_content_vs_structural_changes_and_json_accessors() {
     .to_string(),
   });
   assert!(e2.contains(&SyncEffect::RemoteBlocksChanged { changed_ids: None }));
-  assert_eq!(engine.changed_blocks_json(), None);
   let all: Vec<Value> = serde_json::from_str(&engine.all_blocks_json()).unwrap();
   assert_eq!(all.len(), 3);
-  let by_id: Vec<Value> = serde_json::from_str(&engine.blocks_by_id_json(&["p2".into()])).unwrap();
-  assert_eq!(by_id[0]["text"], "beta");
+  let by_id = engine.doc().unwrap().blocks_by_id(&["p2".into()]);
+  assert_eq!(by_id[0].text, "beta");
 }
 
 #[test]

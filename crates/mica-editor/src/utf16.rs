@@ -90,11 +90,29 @@ pub fn utf16_next_boundary(s: &str, offset: u32) -> u32 {
 
 /// Slice `s` by UTF-16 `[start, end)`, clamping and snapping off surrogate halves.
 pub fn utf16_slice(s: &str, start: u32, end: u32) -> &str {
-  let total = utf16_len(s);
-  let s_u16 = start.min(total);
-  let e_u16 = end.clamp(s_u16, total);
-  let lo = utf16_to_byte(s, s_u16, false);
-  let hi = utf16_to_byte(s, e_u16, true).max(lo);
+  let end = end.max(start);
+  let mut units = 0u32;
+  let mut lo: Option<usize> = None;
+  let mut hi: Option<usize> = None;
+  for (byte_idx, ch) in s.char_indices() {
+    let next = units + ch.len_utf16() as u32;
+    if lo.is_none() && (units == start || next > start) {
+      lo = Some(byte_idx);
+    }
+    if hi.is_none() {
+      if units == end {
+        hi = Some(byte_idx);
+        break;
+      }
+      if next > end {
+        hi = Some(byte_idx + ch.len_utf8());
+        break;
+      }
+    }
+    units = next;
+  }
+  let lo = lo.unwrap_or(s.len());
+  let hi = hi.unwrap_or(s.len()).max(lo);
   &s[lo..hi]
 }
 
@@ -108,15 +126,34 @@ pub fn utf16_split_at(s: &str, at: u32) -> (&str, &str) {
 /// Returns `(new_string, actual_start_u16, actual_end_u16)` where start/end are
 /// snapped off surrogate pairs.
 pub fn utf16_replace_range(s: &str, start: u32, end: u32, replacement: &str) -> (String, u32, u32) {
-  let total = utf16_len(s);
-  let s_u16 = snap_utf16_boundary(s, start.min(total), false);
-  let e_u16 = snap_utf16_boundary(s, end.clamp(s_u16, total), true);
-  let lo = utf16_to_byte(s, s_u16, false);
-  let hi = utf16_to_byte(s, e_u16, true);
-  let mut out = String::with_capacity(lo + replacement.len() + (s.len() - hi));
-  out.push_str(&s[..lo]);
+  let mut units = 0u32;
+  let mut lo: Option<(usize, u32)> = None;
+  let mut hi: Option<(usize, u32)> = None;
+  let mut eff_end = end;
+  for (byte_idx, ch) in s.char_indices() {
+    let next = units + ch.len_utf16() as u32;
+    if lo.is_none() && (units == start || next > start) {
+      lo = Some((byte_idx, units));
+      eff_end = end.max(units);
+    }
+    if lo.is_some() && hi.is_none() {
+      if units == eff_end {
+        hi = Some((byte_idx, units));
+        break;
+      }
+      if next > eff_end {
+        hi = Some((byte_idx + ch.len_utf8(), next));
+        break;
+      }
+    }
+    units = next;
+  }
+  let (lo_byte, s_u16) = lo.unwrap_or((s.len(), units));
+  let (hi_byte, e_u16) = hi.unwrap_or((s.len(), units));
+  let mut out = String::with_capacity(lo_byte + replacement.len() + (s.len() - hi_byte));
+  out.push_str(&s[..lo_byte]);
   out.push_str(replacement);
-  out.push_str(&s[hi..]);
+  out.push_str(&s[hi_byte..]);
   (out, s_u16, e_u16)
 }
 
@@ -126,39 +163,32 @@ pub fn is_low_surrogate(u: u16) -> bool {
 }
 
 /// Length of the longest common prefix of `a` and `b` in UTF-16 code units,
-/// backed off if it would split a surrogate pair.
+/// never splitting a surrogate pair (zero heap allocations).
 pub fn common_prefix_utf16(a: &str, b: &str) -> u32 {
-  let au: Vec<u16> = a.encode_utf16().collect();
-  let bu: Vec<u16> = b.encode_utf16().collect();
-  let n = au.len().min(bu.len());
-  let mut i = 0usize;
-  while i < n && au[i] == bu[i] {
-    i += 1;
+  let mut prefix = 0u32;
+  for (ca, cb) in a.chars().zip(b.chars()) {
+    if ca != cb {
+      break;
+    }
+    prefix += ca.len_utf16() as u32;
   }
-  if i > 0
-    && ((i < au.len() && is_low_surrogate(au[i])) || (i < bu.len() && is_low_surrogate(bu[i])))
-  {
-    i -= 1;
-  }
-  i as u32
+  prefix
 }
 
 /// Length of the longest common suffix of `a` and `b` in UTF-16 code units
 /// starting at or after `prefix` (never overlapping `prefix`, never splitting a
-/// surrogate pair).
+/// surrogate pair, zero heap allocations).
 pub fn common_suffix_utf16(a: &str, b: &str, prefix: u32) -> u32 {
-  let au: Vec<u16> = a.encode_utf16().collect();
-  let bu: Vec<u16> = b.encode_utf16().collect();
-  let p = prefix as usize;
-  let max = au.len().min(bu.len()).saturating_sub(p);
-  let mut i = 0usize;
-  while i < max && au[au.len() - 1 - i] == bu[bu.len() - 1 - i] {
-    i += 1;
+  let a_start = utf16_to_byte(a, prefix, true);
+  let b_start = utf16_to_byte(b, prefix, true);
+  let mut suffix = 0u32;
+  for (ca, cb) in a[a_start..].chars().rev().zip(b[b_start..].chars().rev()) {
+    if ca != cb {
+      break;
+    }
+    suffix += ca.len_utf16() as u32;
   }
-  if i > 0 && (is_low_surrogate(au[au.len() - i]) || is_low_surrogate(bu[bu.len() - i])) {
-    i -= 1;
-  }
-  i as u32
+  suffix
 }
 
 /// Compute the replaced range `(prefix, old_end)` in `old_text` for an edit to
@@ -269,4 +299,41 @@ pub fn utf16_rfind_char_before(s: &str, needle: char, max_u16: u32) -> Option<u3
     units += ch.len_utf16() as u32;
   }
   found
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn single_pass_slice_and_replace_match_surrogate_and_cjk_semantics() {
+    let s = "a😀你b"; // u16 offsets: a[0..1), 😀[1..3), 你[3..4), b[4..5)
+    assert_eq!(utf16_slice(s, 0, 0), "");
+    assert_eq!(utf16_slice(s, 1, 3), "😀");
+    assert_eq!(utf16_slice(s, 2, 2), "😀");
+    assert_eq!(utf16_slice(s, 2, 1), "😀");
+    assert_eq!(utf16_slice(s, 1, 2), "😀");
+    assert_eq!(utf16_slice(s, 2, 3), "😀");
+    assert_eq!(utf16_slice(s, 3, 5), "你b");
+    assert_eq!(utf16_slice(s, 5, 99), "");
+
+    assert_eq!(utf16_replace_range(s, 2, 2, "X"), ("aX你b".into(), 1, 3));
+    assert_eq!(utf16_replace_range(s, 2, 1, "X"), ("aX😀你b".into(), 1, 1));
+    assert_eq!(utf16_replace_range(s, 1, 4, "Z"), ("aZb".into(), 1, 4));
+    assert_eq!(utf16_replace_range(s, 9, 12, "!"), ("a😀你b!".into(), 5, 5));
+  }
+
+  #[test]
+  fn common_prefix_and_suffix_preserve_surrogate_pairs() {
+    // 😀 (D83D DE00) vs 😁 (D83D DE01) share high surrogate: prefix must be 0.
+    assert_eq!(common_prefix_utf16("😀", "😁"), 0);
+    assert_eq!(common_prefix_utf16("a😀x", "a😁x"), 1);
+    assert_eq!(common_prefix_utf16("你好😀a", "你好😀b"), 4);
+
+    // Same low surrogate (U+1F600 vs U+1FA00): suffix must not split pair.
+    assert_eq!(common_suffix_utf16("\u{1F600}", "\u{1FA00}", 0), 0);
+    assert_eq!(common_suffix_utf16("x😀", "y😀", 0), 2);
+    assert_eq!(common_suffix_utf16("😀x", "😀x", 1), 1);
+    assert_eq!(common_suffix_utf16("😀😀", "😀", 2), 0);
+  }
 }

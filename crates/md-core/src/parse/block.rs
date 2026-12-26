@@ -479,9 +479,10 @@ fn assign_ids(
 /// body — an unterminated `---` is then just an ordinary first line, so the
 /// parser will treat it as a thematic break / setext underline as usual.
 pub(crate) fn split_front_matter(markdown: &str) -> (Option<String>, &str) {
+  let stripped_bom = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
   // The opener must own the entire first line (no indentation, no trailing
   // content); `---x` or ` ---` are not front matter.
-  let mut lines = markdown.split('\n');
+  let mut lines = stripped_bom.split('\n');
   let first = lines.next().unwrap_or_default();
   if first.trim_end_matches('\r') != "---" {
     return (None, markdown);
@@ -497,11 +498,11 @@ pub(crate) fn split_front_matter(markdown: &str) -> (Option<String>, &str) {
       // inner = everything between opener and this close fence, minus the
       // trailing '\n' that precedes the fence (none for an empty body).
       let inner_end = cursor.saturating_sub(1).max(inner_start);
-      let inner = &markdown[inner_start..inner_end.min(markdown.len())];
+      let inner = &stripped_bom[inner_start..inner_end.min(stripped_bom.len())];
       // Body starts after the close fence line and its '\n' (if any).
       let after_fence = cursor + line.len();
-      let body = if after_fence < markdown.len() {
-        &markdown[after_fence + 1..]
+      let body = if after_fence < stripped_bom.len() {
+        &stripped_bom[after_fence + 1..]
       } else {
         ""
       };
@@ -1311,4 +1312,28 @@ pub(crate) fn parse_markdown_image(content: &str) -> Option<(String, String, Opt
   }
   let alt: String = chars[2..close].iter().collect();
   Some((alt, href, title))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::split_front_matter;
+
+  #[test]
+  fn split_front_matter_handles_optional_utf8_bom() {
+    let md = "\u{feff}---\ntitle: Hello\ntags: [a]\n---\n\n# Body\n";
+    let (fm, body) = split_front_matter(md);
+    assert_eq!(fm.as_deref(), Some("title: Hello\ntags: [a]"));
+    assert_eq!(body, "\n# Body\n");
+
+    let crlf = "\u{feff}---\r\ntitle: Win\r\n---\r\nBody";
+    let (fm, body) = split_front_matter(crlf);
+    assert_eq!(fm.as_deref(), Some("title: Win\r"));
+    assert_eq!(body, "Body");
+
+    let unclosed = "\u{feff}---\nnot closed";
+    assert_eq!(split_front_matter(unclosed), (None, unclosed));
+
+    let no_fm = "\u{feff}# Heading";
+    assert_eq!(split_front_matter(no_fm), (None, no_fm));
+  }
 }

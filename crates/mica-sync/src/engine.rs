@@ -26,7 +26,7 @@
 //! - **Single-slot `pending_local_diff`**: retains failed local appends and
 //!   retries with exponential backoff (400ms * 2^attempt, up to 5 attempts).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -136,42 +136,6 @@ struct PendingInMemory {
   rejected: bool,
 }
 
-/// Accumulated dirty state for `changed_blocks_json()`.
-#[derive(Debug, Default)]
-enum ChangedAccumulator {
-  #[default]
-  Clean,
-  Ids(BTreeSet<String>),
-  All,
-}
-
-impl ChangedAccumulator {
-  fn record(&mut self, delta: Option<Vec<String>>) {
-    match delta {
-      None => *self = ChangedAccumulator::All,
-      Some(ids) => match self {
-        ChangedAccumulator::All => {}
-        ChangedAccumulator::Clean => {
-          if !ids.is_empty() {
-            *self = ChangedAccumulator::Ids(ids.into_iter().collect());
-          }
-        }
-        ChangedAccumulator::Ids(existing) => {
-          existing.extend(ids);
-        }
-      },
-    }
-  }
-
-  fn take(&mut self) -> Option<Vec<String>> {
-    match std::mem::take(self) {
-      ChangedAccumulator::Clean => Some(Vec::new()),
-      ChangedAccumulator::Ids(set) => Some(set.into_iter().collect()),
-      ChangedAccumulator::All => None,
-    }
-  }
-}
-
 /// Pure Rust Sans-I/O synchronization engine for one cloud document.
 pub struct SyncEngine {
   config: SyncConfig,
@@ -233,9 +197,6 @@ pub struct SyncEngine {
   connection_id: Option<String>,
   presence: BTreeMap<String, PresenceUser>,
   presence_cursor: Option<(String, i64)>,
-
-  // Pending block changes for `changed_blocks_json()`
-  changed_acc: ChangedAccumulator,
 }
 
 impl SyncEngine {
@@ -284,7 +245,6 @@ impl SyncEngine {
       connection_id: None,
       presence: BTreeMap::new(),
       presence_cursor: None,
-      changed_acc: ChangedAccumulator::Clean,
     }
   }
 
@@ -410,28 +370,6 @@ impl SyncEngine {
       return "[]".to_string();
     };
     serde_json::to_string(&doc.to_blocks()).unwrap_or_else(|_| "[]".to_string())
-  }
-
-  /// Serialize the named blocks as JSON (`"[]"` before ready).
-  pub fn blocks_by_id_json(&self, ids: &[String]) -> String {
-    let Some(doc) = self.doc.as_ref() else {
-      return "[]".to_string();
-    };
-    serde_json::to_string(&doc.blocks_by_id(ids)).unwrap_or_else(|_| "[]".to_string())
-  }
-
-  /// Drain changed block ids since the previous read and return their JSON
-  /// array, or `None` when a structural change requires [`Self::all_blocks_json`].
-  pub fn changed_blocks_json(&mut self) -> Option<String> {
-    let doc = self.doc.as_mut()?;
-    let live_delta = doc.take_changed_block_ids();
-    self.changed_acc.record(live_delta);
-    let ids = self.changed_acc.take()?;
-    if ids.is_empty() {
-      return Some("[]".to_string());
-    }
-    let blocks = self.doc.as_ref()?.blocks_by_id(&ids);
-    Some(serde_json::to_string(&blocks).unwrap_or_else(|_| "[]".to_string()))
   }
 
   // ── Internal event handlers ──────────────────────────────────────────────
@@ -1498,7 +1436,6 @@ impl SyncEngine {
 
   fn emit_remote_blocks_changed(&mut self, effects: &mut Vec<SyncEffect>) {
     let changed_ids = self.doc.as_mut().and_then(MicaDoc::take_changed_block_ids);
-    self.changed_acc.record(changed_ids.clone());
     effects.push(SyncEffect::RemoteBlocksChanged { changed_ids });
   }
 

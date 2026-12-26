@@ -15,12 +15,22 @@
 //! JS engine reports. The backtrack stack lives on the heap: a long line under
 //! `[^\n]*` costs memory, never call depth.
 
+/// Deterministic VM step budget per match/search attempt (prevents
+/// catastrophic backtracking DoS on pathological inputs while still allowing
+/// linear scans over long lines via `MAX_VM_STEPS.max(text.len() * 4)`).
+const MAX_VM_STEPS: usize = 100_000;
+/// Maximum number of backtrack pops allowed per match/search attempt.
+const MAX_BACKTRACKS: usize = 100_000;
+
 /// A compiled pattern.
 pub(crate) struct Regex {
   prog: Vec<Inst>,
   multiline: bool,
   /// Starts with `^` outside multiline mode: only position 0 can match.
   at_start: bool,
+  /// Starts with `^` in multiline mode: only position 0 or immediately after
+  /// a JS line terminator can match.
+  at_line_start: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -382,6 +392,7 @@ fn emit(node: &Node, prog: &mut Vec<Inst>, multiline: bool) -> Result<(), String
         prog: sub,
         multiline,
         at_start: false,
+        at_line_start: false,
       };
       prog.push(Inst::Look(Box::new(sub), *positive));
     }
@@ -455,6 +466,16 @@ fn emit(node: &Node, prog: &mut Vec<Inst>, multiline: bool) -> Result<(), String
   Ok(())
 }
 
+fn starts_with_bol(node: &Node) -> bool {
+  match node {
+    Node::Bol => true,
+    Node::Concat(items) => items.first().is_some_and(starts_with_bol),
+    Node::Alt(branches) => !branches.is_empty() && branches.iter().all(starts_with_bol),
+    Node::Repeat { node, min, .. } => *min >= 1 && starts_with_bol(node),
+    _ => false,
+  }
+}
+
 impl Regex {
   /// Compile a JS regex source (no flags but multiline).
   pub(crate) fn new(src: &str, multiline: bool) -> Result<Self, String> {
@@ -470,22 +491,52 @@ impl Regex {
     let mut prog = Vec::new();
     emit(&node, &mut prog, multiline)?;
     prog.push(Inst::Match);
-    let at_start = !multiline && chars.first() == Some(&'^') && !src.contains('|');
+    let bol_anchored = starts_with_bol(&node);
+    let at_start = !multiline && bol_anchored;
+    let at_line_start = multiline && bol_anchored;
     Ok(Regex {
       prog,
       multiline,
       at_start,
+      at_line_start,
     })
   }
 
   /// End of the first-priority match starting exactly at `pos`, if any.
+  /// Returns `None` if the pattern does not match or the deterministic VM
+  /// step/backtrack budget is exhausted.
   pub(crate) fn match_at(&self, text: &[char], pos: usize) -> Option<usize> {
+    let max_steps = MAX_VM_STEPS.max(text.len().saturating_mul(4));
+    let mut steps = 0usize;
+    let mut backtracks = 0usize;
+    self.match_at_budget(text, pos, &mut steps, &mut backtracks, max_steps)
+  }
+
+  fn match_at_budget(
+    &self,
+    text: &[char],
+    pos: usize,
+    steps: &mut usize,
+    backtracks: &mut usize,
+    max_steps: usize,
+  ) -> Option<usize> {
     if self.at_start && pos != 0 {
+      return None;
+    }
+    if self.at_line_start && pos != 0 && !is_line_terminator(text[pos - 1]) {
       return None;
     }
     let mut stack: Vec<(usize, usize)> = vec![(0, pos)];
     'thread: while let Some((mut pc, mut at)) = stack.pop() {
+      if *backtracks >= MAX_BACKTRACKS {
+        return None;
+      }
+      *backtracks += 1;
       loop {
+        if *steps >= max_steps {
+          return None;
+        }
+        *steps += 1;
         match &self.prog[pc] {
           Inst::Match => return Some(at),
           Inst::Char(c) => {
@@ -522,7 +573,13 @@ impl Regex {
             }
           }
           Inst::Look(sub, positive) => {
-            if sub.match_at(text, at).is_some() != *positive {
+            let matched = sub
+              .match_at_budget(text, at, steps, backtracks, max_steps)
+              .is_some();
+            if *steps >= max_steps || *backtracks >= MAX_BACKTRACKS {
+              return None;
+            }
+            if matched != *positive {
               continue 'thread;
             }
           }
@@ -549,8 +606,41 @@ impl Regex {
 
   /// The first match at or after `from`, as (start, end).
   fn find_from(&self, text: &[char], from: usize) -> Option<(usize, usize)> {
-    let last = if self.at_start { 0 } else { text.len() };
-    (from..=last).find_map(|s| self.match_at(text, s).map(|e| (s, e)))
+    let max_steps = MAX_VM_STEPS.max(text.len().saturating_mul(4));
+    let mut steps = 0usize;
+    let mut backtracks = 0usize;
+    if self.at_start {
+      return (from == 0)
+        .then(|| {
+          self
+            .match_at_budget(text, 0, &mut steps, &mut backtracks, max_steps)
+            .map(|e| (0, e))
+        })
+        .flatten();
+    }
+    if self.at_line_start {
+      for s in from..=text.len() {
+        if s != 0 && !is_line_terminator(text[s - 1]) {
+          continue;
+        }
+        if let Some(e) = self.match_at_budget(text, s, &mut steps, &mut backtracks, max_steps) {
+          return Some((s, e));
+        }
+        if steps >= max_steps || backtracks >= MAX_BACKTRACKS {
+          return None;
+        }
+      }
+      return None;
+    }
+    for s in from..=text.len() {
+      if let Some(e) = self.match_at_budget(text, s, &mut steps, &mut backtracks, max_steps) {
+        return Some((s, e));
+      }
+      if steps >= max_steps || backtracks >= MAX_BACKTRACKS {
+        return None;
+      }
+    }
+    None
   }
 
   /// Number of non-overlapping matches (JS `allMatches(...).length`).
@@ -608,5 +698,34 @@ mod tests {
       Regex::new(r"[^\n]*", false).unwrap().match_at(&line, 0),
       Some(200_000)
     );
+  }
+
+  #[test]
+  fn backtracking_step_budget_terminates_catastrophic_pattern() {
+    let evil = Regex::new(r"(a+)+b", false).unwrap();
+    let input: Vec<char> = format!("{}X", "a".repeat(35)).chars().collect();
+    assert_eq!(evil.match_at(&input, 0), None);
+    assert!(!evil.is_match(&input));
+  }
+
+  #[test]
+  fn multiline_bol_matches_only_line_starts() {
+    let re = Regex::new(r"^(?:foo|bar):\s*\d+", true).unwrap();
+    assert!(re.at_line_start);
+    let text: Vec<char> = "hello foo: 1\nbar: 2\r\n  foo: 3\nfoo: 4\n"
+      .chars()
+      .collect();
+    assert_eq!(re.count(&text), 2);
+    // Mid-line position must not match even when called directly.
+    assert_eq!(re.match_at(&text, 6), None);
+    // Top-level alternation where one branch lacks `^` must NOT set `at_line_start`.
+    let mixed = Regex::new(r"^foo|bar", true).unwrap();
+    assert!(!mixed.at_line_start);
+    let mid: Vec<char> = "xxx bar".chars().collect();
+    assert!(mixed.is_match(&mid));
+    // Trailing empty line after `\n` still matches `^$`.
+    let empty_line = Regex::new(r"^$", true).unwrap();
+    let trailing: Vec<char> = "abc\n".chars().collect();
+    assert!(empty_line.is_match(&trailing));
   }
 }

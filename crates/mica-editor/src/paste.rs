@@ -12,7 +12,7 @@ use crate::marks::{EditorMark, clip_marks, marks_to_json};
 use crate::model::{BlockSpec, ClipboardPayload, EditorBlock};
 use crate::selection::{DocSelection, NormalizedSelection};
 use crate::table::TableModel;
-use crate::utf16::{utf16_len, utf16_slice};
+use crate::utf16::utf16_slice;
 
 /// Normalize `\r\n` and `\r` to `\n` so the document model stays `\n`-only.
 pub fn normalize_line_endings(s: &str) -> String {
@@ -265,7 +265,7 @@ pub fn looks_like_image_url(text: &str) -> bool {
   if !looks_like_url(text) {
     return false;
   }
-  let path = text.split('?').next().unwrap_or(text);
+  let path = text.split(['?', '#']).next().unwrap_or(text);
   let lower = path.to_ascii_lowercase();
   [
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif",
@@ -713,11 +713,6 @@ pub fn document_md_blocks(blocks: &[EditorBlock]) -> Vec<mica_md::Block> {
   blocks.iter().map(EditorBlock::to_md_block).collect()
 }
 
-/// Helper: check UTF-16 length of a string slice when calculating paste merges.
-pub fn text_u16_len(s: &str) -> u32 {
-  utf16_len(s)
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -793,5 +788,14 @@ mod tests {
         .and_then(Value::as_str),
       Some("plain")
     );
+  }
+
+  #[test]
+  fn looks_like_image_url_strips_query_and_fragment() {
+    assert!(looks_like_image_url("https://x.com/a.png#top"));
+    assert!(looks_like_image_url("https://x.com/a.png?v=1#top"));
+    assert!(looks_like_image_url("https://x.com/a.WEBP#section"));
+    assert!(!looks_like_image_url("https://x.com/page#a.png"));
+    assert!(!looks_like_image_url("https://x.com/page?next=a.png"));
   }
 }

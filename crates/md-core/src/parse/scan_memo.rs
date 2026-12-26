@@ -74,6 +74,11 @@ pub(crate) struct ScanMemo {
   /// `$`-math content starts known to fail: a failed scan proves every start
   /// in (its own start, `math_dead_through`] fails. See module docs.
   pub(crate) math_dead_through: usize,
+  /// `==...==` highlight content starts known to fail (mirrors
+  /// `math_dead_through`): a failed scan proves every later start up to
+  /// `highlight_dead_through` (the first skipped code span's opening backtick,
+  /// or `usize::MAX` if no code span was skipped) fails identically.
+  pub(crate) highlight_dead_through: usize,
   /// Lazily built [`next_math_closer_table`]; an empty suffix there means no
   /// scan can ever succeed, however code spans fall.
   pub(crate) math_valid_closer: Option<Vec<u32>>,
@@ -119,5 +124,39 @@ impl ScanMemo {
       *entry = (*entry).min(start + n);
     }
     close
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::time::Instant;
+
+  #[test]
+  fn unclosed_highlight_scales_linearly_and_preserves_valid_highlights() {
+    let hostile = "==a ".repeat(5_000);
+    let started = Instant::now();
+    let parsed = crate::parse_inline(&hostile);
+    let elapsed = started.elapsed();
+    assert_eq!(parsed.text, hostile.trim_end());
+    assert!(parsed.marks.is_empty());
+    assert!(
+      elapsed.as_secs_f64() < 1.0,
+      "5,000 unclosed `==a ` should parse linearly, took {elapsed:?}"
+    );
+
+    // Valid highlights and code-span-containing highlights still work.
+    let valid = crate::parse_inline("before ==mark== and ==a `==` b== after");
+    assert_eq!(valid.text, "before mark and a == b after");
+    assert_eq!(
+      valid.marks.iter().filter(|m| m.kind == "highlight").count(),
+      2
+    );
+
+    // Unclosed openers with a code span containing `==` stay literal and keep
+    // the code span intact (exercises `skip_open` frontier).
+    let mixed = crate::parse_inline("==unclosed `==` ==still_unclosed");
+    assert_eq!(mixed.text, "==unclosed == ==still_unclosed");
+    assert!(mixed.marks.iter().any(|m| m.kind == "code"));
+    assert!(!mixed.marks.iter().any(|m| m.kind == "highlight"));
   }
 }

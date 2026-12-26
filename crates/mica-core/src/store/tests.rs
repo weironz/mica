@@ -1348,7 +1348,7 @@ fn v3_bare_pk_store_rebuilds_to_composite_without_data_loss() {
 /// Opens it through the full migration chain and asserts the terminal shape
 /// (v4 composite PK) plus that existing local rows are still listed.
 #[test]
-#[ignore]
+#[ignore = "manual pre-release smoke test requiring MICA_REAL_STORE=<path-to-store.db-copy>"]
 fn upgrade_real_store_smoke() {
   let p = match std::env::var("MICA_REAL_STORE") {
     Ok(p) if !p.is_empty() => p,

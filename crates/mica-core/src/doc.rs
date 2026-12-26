@@ -179,6 +179,46 @@ impl MicaDoc {
     out
   }
 
+  /// Collect every unique file id referenced by any block in this document
+  /// (`props.file_id`, or a `/api/workspaces/.../files/{id}/blob` `props.url` /
+  /// `props.src`) in a single read transaction, skipping `TextRef`, inline
+  /// marks, children, and DFS traversal.
+  pub fn referenced_file_ids(&self) -> Vec<String> {
+    let blocks_map = self.doc.get_or_insert_map(BLOCKS);
+    let txn = self.doc.transact();
+    let mut ids = std::collections::BTreeSet::new();
+    for (_key, val) in blocks_map.iter(&txn) {
+      let Ok(bm) = val.cast::<MapRef>() else {
+        continue;
+      };
+      let found = match bm.get(&txn, "props") {
+        Some(Out::YMap(props)) => {
+          let prop_str = |k: &str| match props.get(&txn, k) {
+            Some(Out::Any(Any::String(s))) => Some(s),
+            _ => None,
+          };
+          prop_str("file_id")
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+              prop_str("url").and_then(|u| crate::block::blob_url_file_id(&u).map(str::to_string))
+            })
+            .or_else(|| {
+              prop_str("src").and_then(|u| crate::block::blob_url_file_id(&u).map(str::to_string))
+            })
+        }
+        Some(Out::Any(Any::String(s))) => serde_json::from_str::<Value>(&s)
+          .ok()
+          .and_then(|v| crate::block::block_file_id(&v).map(str::to_string)),
+        _ => None,
+      };
+      if let Some(id) = found {
+        ids.insert(id);
+      }
+    }
+    ids.into_iter().collect()
+  }
+
   fn read_block<T: ReadTxn>(&self, txn: &T, blocks_map: &MapRef, id: &str) -> Option<Block> {
     let bm: MapRef = blocks_map.get(txn, id)?.cast().ok()?;
 
@@ -187,14 +227,13 @@ impl MicaDoc {
       _ => String::new(),
     };
 
-    let (text, runs) = match bm.get(txn, "text") {
+    let (text, block_marks) = match bm.get(txn, "text") {
       Some(out) => match out.cast::<TextRef>() {
-        Ok(t) => (t.get_string(txn), text_runs(txn, &t)),
+        Ok(t) => read_text_and_marks(txn, &t),
         Err(_) => (String::new(), Vec::new()),
       },
       None => (String::new(), Vec::new()),
     };
-    let block_marks: Vec<Mark> = marks::marks_from_runs(&runs);
 
     let data = merge_marks(read_props(txn, &bm), &block_marks);
 
@@ -358,6 +397,47 @@ fn read_root<T: ReadTxn>(meta: &MapRef, txn: &T) -> String {
     Some(Out::Any(Any::String(s))) => s.to_string(),
     _ => String::new(),
   }
+}
+
+/// Read a `TextRef`'s plain text and inline marks in a single `diff` pass.
+/// Skips UTF-16 run measurement and [`marks::marks_from_runs`] when no chunk
+/// carries formatting attributes (the common case for plain paragraphs/code).
+fn read_text_and_marks<T: ReadTxn>(txn: &T, text: &TextRef) -> (String, Vec<Mark>) {
+  let diffs = text.diff(txn, |_| ());
+  if diffs.is_empty() {
+    return (String::new(), Vec::new());
+  }
+  let has_attrs = diffs
+    .iter()
+    .any(|d| d.attributes.as_ref().is_some_and(|a| !a.is_empty()));
+  if !has_attrs {
+    let mut out = String::new();
+    for d in diffs {
+      match &d.insert {
+        Out::Any(Any::String(s)) => out.push_str(s),
+        other => out.push_str(&other.to_string()),
+      }
+    }
+    return (out, Vec::new());
+  }
+  let mut out = String::new();
+  let mut runs = Vec::with_capacity(diffs.len());
+  for d in diffs {
+    let len = match &d.insert {
+      Out::Any(Any::String(s)) => {
+        out.push_str(s);
+        s.encode_utf16().count() as u32
+      }
+      other => {
+        let s = other.to_string();
+        out.push_str(&s);
+        s.encode_utf16().count() as u32
+      }
+    };
+    runs.push((len, d.attributes.map(|b| *b)));
+  }
+  let block_marks = marks::marks_from_runs(&runs);
+  (out, block_marks)
 }
 
 /// Read a `Text` as `(utf16_len, attrs)` runs in order, for [`marks::marks_from_runs`].
@@ -1048,17 +1128,33 @@ impl MicaDoc {
     text: Option<&str>,
     data: Option<&Value>,
   ) {
-    if let Some(k) = kind {
-      self.update_block_kind(id, k);
+    if kind.is_none() && text.is_none() && data.is_none() {
+      return;
+    }
+    let blocks_map = self.doc.get_or_insert_map(BLOCKS);
+    let mut txn = self.editor_transaction();
+    let Some(bm) = get_block_map(&txn, &blocks_map, id) else {
+      return;
+    };
+    if let Some(k) = kind
+      && bm.get(&txn, "ty").and_then(out_string).as_deref() != Some(k)
+    {
+      bm.insert(&mut txn, "ty", k.to_string());
     }
     if let Some(t) = text {
       let block_marks = data.map(marks::marks_from_data).unwrap_or_default();
-      self.set_block_text(id, t, &block_marks);
-    } else if let Some(d) = data {
-      self.set_block_marks(id, &marks::marks_from_data(d));
+      set_text_and_marks(&mut txn, &bm, t, &block_marks);
+    } else if let Some(d) = data
+      && let Some(t) = get_text(&txn, &bm)
+      && t.len(&txn) > 0
+    {
+      let block_marks = marks::marks_from_data(d);
+      for (start, l, attrs) in marks::marks_diff_format_ops(&text_runs(&txn, &t), &block_marks) {
+        t.format(&mut txn, start, l, attrs);
+      }
     }
     if let Some(d) = data {
-      self.set_block_data(id, d);
+      set_props(&mut txn, &bm, d);
     }
   }
 
@@ -1345,4 +1441,62 @@ fn narrow_prop_write_migrates_legacy_json_props() {
     "and survive encode/reload"
   );
   assert_eq!(data["custom"], serde_json::json!("keep"));
+}
+
+#[cfg(test)]
+#[test]
+fn referenced_file_ids_matches_to_blocks_for_direct_and_url_refs() {
+  let ws = "0f9d3c1e-6a52-4b7e-9f10-2d3c4b5a6978";
+  let f_direct = "11111111-1111-4111-8111-111111111111";
+  let f_url = "22222222-2222-4222-8222-222222222222";
+  let f_src = "33333333-3333-4333-8333-333333333333";
+  let f_legacy = "44444444-4444-4444-8444-444444444444";
+
+  let doc = MicaDoc::from_blocks(
+    "r",
+    &[
+      Block::new("r", "page").with_children(vec![
+        "img1".into(),
+        "img2".into(),
+        "img3".into(),
+        "img_dup".into(),
+        "ext".into(),
+        "leg".into(),
+      ]),
+      Block::new("img1", "image").with_data(serde_json::json!({ "file_id": f_direct })),
+      Block::new("img2", "image").with_data(serde_json::json!({
+        "url": format!("https://mica.test/api/workspaces/{ws}/files/{f_url}/blob/pic.png?v=1")
+      })),
+      Block::new("img3", "image").with_data(serde_json::json!({
+        "src": format!("/api/workspaces/{ws}/files/{f_src}/blob")
+      })),
+      Block::new("img_dup", "image").with_data(serde_json::json!({ "file_id": f_direct })),
+      Block::new("ext", "image").with_data(serde_json::json!({ "url": "https://x.test/a.png" })),
+      Block::new("leg", "image"),
+    ],
+  );
+  // Simulate pre-M4.7 legacy JSON-string `props` on `leg`.
+  {
+    let blocks_map = doc.doc.get_or_insert_map(BLOCKS);
+    let mut txn = doc.doc.transact_mut();
+    let bm = get_block_map(&txn, &blocks_map, "leg").unwrap();
+    bm.insert(
+      &mut txn,
+      "props",
+      serde_json::json!({ "file_id": f_legacy }).to_string(),
+    );
+  }
+
+  let via_fast = doc.referenced_file_ids();
+  let mut via_blocks: Vec<String> = doc
+    .to_blocks()
+    .iter()
+    .filter_map(|b| crate::block::block_file_id(&b.data).map(str::to_string))
+    .collect::<std::collections::BTreeSet<_>>()
+    .into_iter()
+    .collect();
+  via_blocks.sort();
+
+  assert_eq!(via_fast, via_blocks);
+  assert_eq!(via_fast, vec![f_direct, f_url, f_src, f_legacy]);
 }

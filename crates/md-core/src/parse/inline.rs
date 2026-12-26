@@ -1533,13 +1533,20 @@ pub(crate) fn parse_inline_memo(
       while i + n < chars.len() && chars[i + n] == '=' {
         n += 1;
       }
-      if n == 2 && chars.get(i + 2).is_some_and(|c| !c.is_whitespace()) {
+      if n == 2
+        && chars.get(i + 2).is_some_and(|c| !c.is_whitespace())
+        && scans.highlight_dead_through < i + 2
+      {
         let mut j = i + 2;
         let mut close = None;
+        let mut skip_open: Option<usize> = None;
         while j < chars.len() {
           if chars[j] == '`'
             && let Some(after) = scans.code_span_close(&chars, j)
           {
+            if skip_open.is_none() {
+              skip_open = Some(j);
+            }
             j = after;
             continue;
           }
@@ -1575,6 +1582,9 @@ pub(crate) fn parse_inline_memo(
           i = end + 2;
           continue;
         }
+        scans.highlight_dead_through = scans
+          .highlight_dead_through
+          .max(skip_open.unwrap_or(usize::MAX));
       }
       for _ in 0..n {
         out.push('=');
