@@ -24,12 +24,19 @@ BACKTICK_RE = re.compile(r"`([^`]+)`")
 FILE_EXTS = (".mjs", ".sh", ".ps1", ".py", ".rs", ".json", ".toml")
 
 
-def index_repo() -> tuple[set[str], set[str], set[str], dict[str, list[pathlib.Path]]]:
-    """Index all Rust symbols (fn/mod/type) and filenames in the repository."""
+def index_repo() -> tuple[
+    set[str],
+    set[str],
+    set[str],
+    dict[str, list[pathlib.Path]],
+    dict[pathlib.Path, tuple[set[str], set[str], set[str]]],
+]:
+    """Index all Rust symbols (global and per-file fn/mod/type) and filenames."""
     fns: set[str] = set()
     mods: set[str] = set()
     types: set[str] = set()
     files_by_name: dict[str, list[pathlib.Path]] = {}
+    file_symbols: dict[pathlib.Path, tuple[set[str], set[str], set[str]]] = {}
 
     skip_dirs = {
         ".git",
@@ -48,16 +55,20 @@ def index_repo() -> tuple[set[str], set[str], set[str], dict[str, list[pathlib.P
             continue
         files_by_name.setdefault(path.name, []).append(path)
         if path.suffix == ".rs":
-            mods.add(path.stem)
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            fns.update(FN_RE.findall(text))
-            mods.update(MOD_RE.findall(text))
-            types.update(STRUCT_ENUM_RE.findall(text))
+            f_fns = set(FN_RE.findall(text))
+            f_mods = set(MOD_RE.findall(text))
+            f_mods.add(path.stem)
+            f_types = set(STRUCT_ENUM_RE.findall(text))
+            file_symbols[path] = (f_fns, f_mods, f_types)
+            fns.update(f_fns)
+            mods.update(f_mods)
+            types.update(f_types)
 
-    return fns, mods, types, files_by_name
+    return fns, mods, types, files_by_name, file_symbols
 
 
 def match_wildcard(pattern: str, pool: set[str]) -> bool:
@@ -66,19 +77,46 @@ def match_wildcard(pattern: str, pool: set[str]) -> bool:
     return any(compiled.match(item) for item in pool)
 
 
+def resolve_file_paths(
+    token: str, files_by_name: dict[str, list[pathlib.Path]]
+) -> list[pathlib.Path]:
+    cleaned = token.strip().strip("./")
+    if "*" in cleaned:
+        return [p for p in ROOT.glob(cleaned) if p.is_file()]
+    direct = ROOT / cleaned
+    if direct.is_file():
+        return [direct]
+    # Bare filename or partial relative path (e.g. `windows_app_icon.rs`, `right_sidebar.rs`).
+    base = pathlib.Path(cleaned).name
+    candidates = files_by_name.get(base, [])
+    if not candidates:
+        return []
+    norm = cleaned.replace("\\", "/")
+    return [
+        p
+        for p in candidates
+        if str(p.relative_to(ROOT)).replace("\\", "/").endswith(norm)
+    ]
+
+
 def resolve_file_ref(token: str, files_by_name: dict[str, list[pathlib.Path]]) -> bool:
     cleaned = token.strip().strip("./")
     if "*" in cleaned:
         return any(p.is_file() for p in ROOT.glob(cleaned))
     if (ROOT / cleaned).exists():
         return True
-    # Bare filename or partial relative path (e.g. `windows_app_icon.rs`, `right_sidebar.rs`).
-    base = pathlib.Path(cleaned).name
-    candidates = files_by_name.get(base, [])
-    if not candidates:
-        return False
-    norm = cleaned.replace("\\", "/")
-    return any(str(p.relative_to(ROOT)).replace("\\", "/").endswith(norm) for p in candidates)
+    return bool(resolve_file_paths(token, files_by_name))
+
+
+def scoped_rs_files(rs_path: pathlib.Path) -> list[pathlib.Path]:
+    """Return `rs_path` plus any Rust 2018+ directory submodule files under `file/*.rs`."""
+    files = [rs_path]
+    sub_dir = rs_path.parent if rs_path.name == "mod.rs" else rs_path.with_suffix("")
+    if sub_dir.is_dir():
+        for sub in sub_dir.rglob("*.rs"):
+            if sub != rs_path and sub.is_file():
+                files.append(sub)
+    return files
 
 
 def expand_brace_tokens(token: str) -> list[str]:
@@ -96,6 +134,7 @@ def check_symbol_ref(
     mods: set[str],
     types: set[str],
     files_by_name: dict[str, list[pathlib.Path]],
+    file_symbols: dict[pathlib.Path, tuple[set[str], set[str], set[str]]],
 ) -> tuple[bool, str]:
     """Validate a backtick-quoted verification entry."""
     # Ignore CLI flags, test scenario numbers (`[12]`, `[10/10]`), URL paths (`/s/{token}`),
@@ -112,6 +151,49 @@ def check_symbol_ref(
     if "::" in cleaned:
         parts = [p for p in cleaned.split("::") if p]
         first, last = parts[0], parts[-1]
+        if first.endswith(".rs"):
+            matched_roots = resolve_file_paths(first, files_by_name)
+            if not matched_roots:
+                return False, f"missing file `{first}`"
+            scope_paths: list[pathlib.Path] = []
+            for root_file in matched_roots:
+                scope_paths.extend(scoped_rs_files(root_file))
+            s_fns: set[str] = set()
+            s_mods: set[str] = set()
+            s_types: set[str] = set()
+            for sp in scope_paths:
+                f_fns, f_mods, f_types = file_symbols.get(sp, (set(), set(), set()))
+                s_fns.update(f_fns)
+                s_mods.update(f_mods)
+                s_types.update(f_types)
+
+            if "*" in last:
+                if (
+                    match_wildcard(last, s_fns)
+                    or match_wildcard(last, s_mods)
+                    or match_wildcard(last, s_types)
+                ):
+                    return True, "symbol"
+                return False, f"no Rust symbol matching wildcard `{last}` in `{first}`"
+            if last == "tests":
+                if "tests" in s_mods:
+                    return True, "symbol"
+                return False, f"missing `tests` module in `{first}`"
+            if last in s_fns or last in s_mods or last in s_types:
+                return True, "symbol"
+            if len(parts) >= 2 and parts[-2] in s_types:
+                for sp in scope_paths:
+                    if re.search(
+                        rf"\b{re.escape(last)}\b",
+                        sp.read_text(encoding="utf-8", errors="ignore"),
+                    ):
+                        return True, "symbol"
+            if "-" in last:
+                for sp in scope_paths:
+                    if last in sp.read_text(encoding="utf-8", errors="ignore"):
+                        return True, "symbol"
+            return False, f"Rust symbol `{last}` not defined in `{first}`"
+
         if any(first.endswith(ext) for ext in FILE_EXTS):
             if not resolve_file_ref(first, files_by_name):
                 return False, f"missing file `{first}`"
@@ -134,17 +216,12 @@ def check_symbol_ref(
         if last in fns or last in mods or last in types:
             return True, "symbol"
         if len(parts) >= 2 and parts[-2] in types:
-            # Verify enum variant/associated item actually appears in the file/codebase.
             if any(first.endswith(ext) for ext in FILE_EXTS):
-                base = pathlib.Path(first).name
-                for p in files_by_name.get(base, []):
+                for p in resolve_file_paths(first, files_by_name):
                     if re.search(rf"\b{re.escape(last)}\b", p.read_text(encoding="utf-8", errors="ignore")):
                         return True, "symbol"
-        # Allow hyphenated test-id references like `editor_overlays.rs::page-menu-copy-md`
-        # if the file itself exists and contains the literal string.
         if "-" in last and any(first.endswith(ext) for ext in FILE_EXTS):
-            base = pathlib.Path(first).name
-            for p in files_by_name.get(base, []):
+            for p in resolve_file_paths(first, files_by_name):
                 if last in p.read_text(encoding="utf-8", errors="ignore"):
                     return True, "symbol"
         return False, f"missing Rust test/symbol `{cleaned}`"
@@ -163,7 +240,7 @@ def main() -> int:
         print(f"ERROR capabilities-matrix: {CAPS_DIR} not found", file=sys.stderr)
         return 1
 
-    fns, mods, types, files_by_name = index_repo()
+    fns, mods, types, files_by_name, file_symbols = index_repo()
     cap_files = sorted(CAPS_DIR.glob("[0-9][0-9]-*.md"))
     if not cap_files:
         print("ERROR capabilities-matrix: no capability specs found", file=sys.stderr)
@@ -201,7 +278,9 @@ def main() -> int:
             verify_cell = cells[4]
             for raw_token in BACKTICK_RE.findall(verify_cell):
                 for token in expand_brace_tokens(raw_token):
-                    ok, kind = check_symbol_ref(token, fns, mods, types, files_by_name)
+                    ok, kind = check_symbol_ref(
+                        token, fns, mods, types, files_by_name, file_symbols
+                    )
                     if not ok:
                         errors.append(f"{rel}:{lineno}: {cells[0]} -> {kind}")
                     elif kind == "file":

@@ -41,6 +41,7 @@
  *   node web_e2e.mjs --base http://127.0.0.1:8090 --email demo@mica.dev --password password123
  */
 import assert from 'node:assert/strict';
+import { expect } from '@playwright/test';
 import { verifyBackgroundEdits } from './background_edits.mjs';
 import { launchBrowser } from './browser.mjs';
 import { verifyCloudPageTrash } from './cloud_page_trash.mjs';
@@ -225,6 +226,41 @@ async function signInOnPage(page, base, email, password) {
   await waitForSyncBadge(page, 25000);
 }
 
+async function createNewPage(page) {
+  const [resp] = await Promise.all([
+    page
+      .waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          /\/api\/workspaces\/[^/]+\/documents$/.test(new URL(r.url()).pathname),
+        { timeout: 15000 },
+      )
+      .catch(() => null),
+    page.locator('[data-testid="new-page-btn"]').click(),
+  ]);
+  await waitForSyncBadge(page, 15000);
+  return resp;
+}
+
+async function waitForIdbOutbox(page, timeout = 10000) {
+  await expect
+    .poll(
+      async () => {
+        const idb = await readIdbDocs(page);
+        return idb.entries.some((e) => {
+          try {
+            const parsed = JSON.parse(e.value);
+            return Array.isArray(parsed.outbox) && parsed.outbox.length > 0;
+          } catch {
+            return false;
+          }
+        });
+      },
+      { timeout },
+    )
+    .toBe(true);
+}
+
 async function focusEditorAndType(page, text) {
   const row0 = page.locator('[data-testid="block-row-0"]');
   if (await row0.isVisible().catch(() => false)) {
@@ -234,7 +270,7 @@ async function focusEditorAndType(page, text) {
     await appendZone.waitFor({ state: 'visible', timeout: 15000 });
     await appendZone.click();
   }
-  await page.waitForTimeout(250);
+  await page.locator('[data-testid="block-row-0"]').waitFor({ state: 'visible', timeout: 10000 });
   await page.keyboard.type(text, { delay: 15 });
 }
 
@@ -303,9 +339,9 @@ async function legacyFlutterWebMigration(browser, opts) {
     await signInOnPage(page, opts.base, opts.email, opts.password);
     const marker = ` LEGACY-FLUTTER-${Date.now()}`;
     await ctx.setOffline(true);
-    await page.waitForTimeout(400);
+    await page.waitForFunction(() => navigator.onLine === false, { timeout: 5000 });
     await focusEditorAndType(page, marker);
-    await page.waitForTimeout(1200);
+    await waitForIdbOutbox(page, 10000);
     const planted = await plantLegacyFlutterOutbox(page);
     assert(planted, 'expected an unsynced outbox to plant into mica-localfirst');
     // Leave while still offline: the edit now exists only in the legacy DB.
@@ -316,8 +352,9 @@ async function legacyFlutterWebMigration(browser, opts) {
     await page2.goto(`${opts.base}/`, { waitUntil: 'domcontentloaded' });
     await waitForSyncBadge(page2, 25000);
     await renderedText(page2, marker.trim()).waitFor({ state: 'visible', timeout: 15000 });
-    await page2.waitForTimeout(1500);
-    assert.equal(await legacyRecordExists(page2, planted.legacyKey), false, 'legacy record must be deleted after migration');
+    await expect
+      .poll(() => legacyRecordExists(page2, planted.legacyKey), { timeout: 15000 })
+      .toBe(false);
 
     // The server has it: a fresh profile (no IndexedDB) sees the edit.
     const ctxB = await browser.newContext({ viewport: { width: 1280, height: 820 } });
@@ -380,33 +417,28 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
   try {
     const page = await deskCtx.newPage();
     await signInOnPage(page, opts.base, opts.email, opts.password);
-    await page.locator('[data-testid="new-page-btn"]').click();
-    await waitForSyncBadge(page, 15000);
-    await page.waitForTimeout(300);
+    await createNewPage(page);
 
     const titleHost = page.locator('[data-testid="page-title-input"]');
     if (await titleHost.isVisible().catch(() => false)) {
       await fillTestInput(page, 'page-title-input', pageTag);
       await page.keyboard.press('Enter');
-      await page.waitForTimeout(250);
+      await page.locator('[data-testid="block-row-0"]').waitFor({ state: 'visible', timeout: 10000 });
     }
     await focusEditorAndType(page, headText);
+    await renderedText(page, headText).waitFor({ state: 'visible', timeout: 10000 });
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(200);
     await page.locator('[data-testid="ed-code-block"]').click();
-    await page.waitForTimeout(250);
+    const codeLoc = page.locator('[data-testid="code-block-editor"]').first();
+    await codeLoc.waitFor({ state: 'visible', timeout: 10000 });
     await page.keyboard.type(codeText, { delay: 12 });
-    await page.waitForTimeout(250);
+    await expect(codeLoc).toContainText('code_val', { timeout: 10000 });
     await page.locator('[data-testid="editor-bottom-append-zone"]').click();
-    await page.waitForTimeout(250);
     await page.keyboard.type(tailText, { delay: 12 });
-    await page.waitForTimeout(1000);
 
     const headLoc = page.getByText(headText, { exact: false }).first();
-    const codeLoc = page.locator('[data-testid="code-block-editor"]').first();
     const tailLoc = page.getByText('OmegaDragTail', { exact: false }).first();
     await headLoc.waitFor({ state: 'visible', timeout: 10000 });
-    await codeLoc.waitFor({ state: 'visible', timeout: 10000 });
     await tailLoc.waitFor({ state: 'visible', timeout: 10000 });
 
     const hb = await headLoc.boundingBox();
@@ -422,15 +454,22 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     await page.mouse.move(cb.x + cb.width * 0.5, cb.y + cb.height * 0.5, { steps: 6 });
     await page.mouse.move(tb.x + tb.width + 60, tb.y + tb.height * 0.5, { steps: 8 });
     await page.mouse.up();
-    await page.waitForTimeout(250);
 
     await page.keyboard.press('Control+C');
-    await page.waitForTimeout(250);
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
-    assert(
-      copied.includes('AlphaDragStart') && copied.includes('let code_val = 42;') && copied.includes('OmegaDragTail'),
-      `cross-code-block drag selection must capture full head + code + tail without stalling; got: ${JSON.stringify(copied)}`,
-    );
+    let copied = '';
+    await expect
+      .poll(
+        async () => {
+          copied = await page.evaluate(() => navigator.clipboard.readText());
+          return (
+            copied.includes('AlphaDragStart') &&
+            copied.includes('let code_val = 42;') &&
+            copied.includes('OmegaDragTail')
+          );
+        },
+        { timeout: 8000 },
+      )
+      .toBe(true);
     console.log('    Desktop cross-code-block drag copied full head + code + tail!');
     const headers = await loginApiHeaders(opts.base, opts.email, opts.password);
     await verifyPageTitleDrag(page, opts.base, headers);
@@ -455,19 +494,25 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
       const toggleBtn = page.locator('[data-testid="toggle-sidebar-btn"]');
       if (await toggleBtn.isVisible().catch(() => false)) {
         await toggleBtn.click();
-        await page.waitForTimeout(300);
       }
-      await page.getByText(pageTag, { exact: false }).first().click();
+      const pageEntry = page.getByText(pageTag, { exact: false }).first();
+      await pageEntry.waitFor({ state: 'visible', timeout: 10000 });
+      await pageEntry.click();
       await waitForSyncBadge(page, 15000);
     }
     await tailOnPage.waitFor({ state: 'visible', timeout: 15000 });
     // The page is drawn from Markdown first; the synced document then replaces
     // its rows, so the paragraph can be between two elements right now.
     let box = null;
-    for (let i = 0; i < 40 && !box; i += 1) {
-      await page.waitForTimeout(50);
-      box = await tailOnPage.boundingBox();
-    }
+    await expect
+      .poll(
+        async () => {
+          box = await tailOnPage.boundingBox();
+          return Boolean(box);
+        },
+        { timeout: 10000 },
+      )
+      .toBe(true);
     assert(box, 'expected visible CJK paragraph on mobile viewport');
 
     const cdp = await mobCtx.newCDPSession(page);
@@ -483,15 +528,20 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     const eb = await endHandle.boundingBox();
     assert(eb, 'expected bounding box for touch-handle-end');
     await touchDrag(cdp, eb.x + eb.width * 0.5, eb.y + eb.height * 0.5, eb.x + eb.width * 0.5 + 90, eb.y + eb.height * 0.5, 8);
-    await page.waitForTimeout(250);
 
-    await page.locator('[data-testid="touch-sel-copy"]').tap();
-    await page.waitForTimeout(250);
-    const mobileCopied = await page.evaluate(() => navigator.clipboard.readText());
-    assert(
-      mobileCopied.length >= 4 && /[中文触摸选区测试段落OmegaDragTail]/.test(mobileCopied),
-      `mobile touch selection + handle drag must expand beyond initial 2-char word; got: ${JSON.stringify(mobileCopied)}`,
-    );
+    const copyBtn = page.locator('[data-testid="touch-sel-copy"]');
+    await copyBtn.waitFor({ state: 'visible', timeout: 8000 });
+    await copyBtn.tap();
+    let mobileCopied = '';
+    await expect
+      .poll(
+        async () => {
+          mobileCopied = await page.evaluate(() => navigator.clipboard.readText());
+          return mobileCopied.length >= 4 && /[中文触摸选区测试段落OmegaDragTail]/.test(mobileCopied);
+        },
+        { timeout: 8000 },
+      )
+      .toBe(true);
     console.log(`    Mobile touch long-press + handle drag copied: ${JSON.stringify(mobileCopied)}`);
     await mobileEditorGestures(page, cdp, touchDrag);
   } finally {
@@ -507,13 +557,12 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
   try {
     const page = await shareCtx.newPage();
     await signInOnPage(page, opts.base, opts.email, opts.password);
-    await page.locator('[data-testid="new-page-btn"]').click();
-    await waitForSyncBadge(page, 15000);
-    await page.waitForTimeout(300);
+    await createNewPage(page);
 
     const shareMarker = `SHARE-PUBLIC-${Date.now()}`;
     await focusEditorAndType(page, shareMarker);
-    await page.waitForTimeout(1000);
+    await renderedText(page, shareMarker).waitFor({ state: 'visible', timeout: 10000 });
+    await waitForSyncBadge(page, 15000);
 
     await page.locator('[data-testid="ed-share-btn"]').click();
     const toggle = page.locator('[data-testid="share-public-toggle"]');
@@ -524,20 +573,28 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     await urlLoc.waitFor({ state: 'visible', timeout: 10000 });
     await page.locator('[data-testid="share-copy-btn"]').click();
     let shareUrl = '';
-    for (let i = 0; i < 15; i += 1) {
-      await page.waitForTimeout(150);
-      shareUrl = ((await page.evaluate(() => navigator.clipboard.readText())) || '').trim();
-      if (shareUrl.includes('/s/') && !shareUrl.includes('…')) break;
-    }
-    assert(
-      shareUrl.includes('/s/') && !shareUrl.includes('…'),
-      `expected full /s/{token} share url from copy button, got: ${shareUrl}`,
-    );
+    await expect
+      .poll(
+        async () => {
+          shareUrl = ((await page.evaluate(() => navigator.clipboard.readText())) || '').trim();
+          return shareUrl.includes('/s/') && !shareUrl.includes('…');
+        },
+        { timeout: 8000 },
+      )
+      .toBe(true);
 
-    const pubResp = await fetch(shareUrl);
-    assert.equal(pubResp.status, 200, `expected unauthenticated GET ${shareUrl} -> 200`);
-    const pubHtml = await pubResp.text();
-    assert(pubHtml.includes(shareMarker), 'public share HTML must include document marker');
+    let pubHtml = '';
+    await expect
+      .poll(
+        async () => {
+          const pubResp = await fetch(shareUrl);
+          if (pubResp.status !== 200) return false;
+          pubHtml = await pubResp.text();
+          return pubHtml.includes(shareMarker);
+        },
+        { timeout: 15000 },
+      )
+      .toBe(true);
 
     // Disable public share -> link returns 404.
     await toggle.click();
@@ -562,7 +619,6 @@ async function crossCodeBlockAndMobileTouchSelection(browser, opts) {
     await page.keyboard.type('ItemTwo', { delay: 10 });
     await page.keyboard.press('Control+A');
     await page.keyboard.press('Tab');
-    await page.waitForTimeout(250);
     await renderedText(page, 'ItemOne').waitFor({ state: 'visible', timeout: 5000 });
     // Keep fixture setup and the cloud read-back in their own authenticated API session.
     // The browser exercises its usual HttpOnly cookie session for every user action.
@@ -707,7 +763,10 @@ async function main() {
     await fillTestInput(pageA, 'world-auth-password', opts.password);
     await pageA.locator('[data-testid="world-auth-submit"]').click();
     await waitForSyncBadge(pageA, 25000);
-    await pageA.waitForTimeout(800);
+    await pageA.locator('#mica-splash').waitFor({ state: 'detached', timeout: 10000 });
+    await expect
+      .poll(async () => (await readIdbDocs(pageA)).entries.length, { timeout: 15000 })
+      .toBeGreaterThanOrEqual(1);
 
     const wasmReqs = requests.filter((r) => r.url.includes('mica_rust_bg.wasm'));
     assert.equal(wasmReqs.length, 1, `expected mica_rust_bg.wasm fetched ONCE, got ${wasmReqs.length}`);
@@ -749,20 +808,39 @@ async function main() {
     // ── 3. Create new page, edit & verify reload persistence via HttpOnly cookie ─
     console.log('==> [3/10] Create page, edit, reload persistence (HttpOnly cookie)...');
     const tag = `E2E-${Date.now()}`;
-    await pageA.locator('[data-testid="new-page-btn"]').click();
-    await waitForSyncBadge(pageA, 15000);
-    await pageA.waitForTimeout(400);
+    await createNewPage(pageA);
 
     const titleHost = pageA.locator('[data-testid="page-title-input"]');
     if (await titleHost.isVisible().catch(() => false)) {
-      await fillTestInput(pageA, 'page-title-input', tag);
-      await pageA.keyboard.press('Enter');
-      await pageA.waitForTimeout(300);
+      await Promise.all([
+        pageA
+          .waitForResponse(
+            (r) =>
+              r.request().method() === 'PATCH' &&
+              /\/api\/workspaces\/[^/]+\/views\//.test(new URL(r.url()).pathname),
+            { timeout: 10000 },
+          )
+          .catch(() => null),
+        (async () => {
+          await fillTestInput(pageA, 'page-title-input', tag);
+          await pageA.keyboard.press('Enter');
+        })(),
+      ]);
+      await pageA.locator('[data-testid="block-row-0"]').waitFor({ state: 'visible', timeout: 10000 });
     }
     const markerA = `${tag}-BODY-A`;
     await focusEditorAndType(pageA, markerA);
-    await pageA.waitForTimeout(1500);
     await renderedText(pageA, markerA).waitFor({ state: 'visible', timeout: 10000 });
+    await waitForSyncBadge(pageA, 15000);
+    await expect
+      .poll(
+        async () => {
+          const idb = await readIdbDocs(pageA);
+          return idb.entries.some((e) => e.value.includes(markerA) || (JSON.parse(e.value)?.outbox?.length ?? 0) === 0);
+        },
+        { timeout: 10000 },
+      )
+      .toBe(true);
 
     await pageA.reload({ waitUntil: 'domcontentloaded' });
     await waitForSyncBadge(pageA, 25000);
@@ -801,11 +879,11 @@ async function main() {
     console.log('==> [5/10] Offline edit -> IndexedDB outbox -> reload recovery (P0-2)...');
     const offlineMarker = ` OFFLINE-IDB-${Date.now()}`;
     await contextA.setOffline(true);
-    await pageA.waitForTimeout(400);
+    await pageA.waitForFunction(() => navigator.onLine === false, { timeout: 5000 });
     await renderedText(pageA, markerA).click();
     await pageA.keyboard.press('End');
     await pageA.keyboard.type(offlineMarker, { delay: 15 });
-    await pageA.waitForTimeout(1000);
+    await waitForIdbOutbox(pageA, 10000);
 
     const idbOffline = await readIdbDocs(pageA);
     const hasOutbox = idbOffline.entries.some((e) => {
@@ -831,13 +909,16 @@ async function main() {
 
     // ── 6. Lazy mica_preview/math load & clean logout (204 -> Sign-In gate) ──
     console.log('==> [6/10] Lazy mica_preview/math fetch + logout (204 -> Sign-In gate)...');
-    await pageA.locator('[data-testid="new-page-btn"]').click();
-    await waitForSyncBadge(pageA, 15000);
-    await pageA.waitForTimeout(300);
+    await createNewPage(pageA);
     await focusEditorAndType(pageA, '/math');
-    await pageA.waitForTimeout(300);
-    await pageA.keyboard.press('Enter');
-    await pageA.waitForTimeout(2000);
+    await pageA.locator('[data-testid="slash-math"]').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+    await Promise.all([
+      pageA.waitForResponse(
+        (r) => r.url().includes('/mica_preview/math_bg.wasm') && r.status() === 200,
+        { timeout: 15000 },
+      ),
+      pageA.keyboard.press('Enter'),
+    ]);
 
     const mathPreviewReqs = responses.filter(
       (r) => r.url.includes('/mica_preview/math_bg.wasm') && r.status === 200,

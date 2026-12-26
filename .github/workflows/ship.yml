@@ -54,6 +54,7 @@ jobs:
       source_sha: ${{ needs.prepare.outputs.sha }}
       scope: full
       build_windows_installer: true
+      build_release_cli: true
 
   android:
     needs: prepare
@@ -102,8 +103,8 @@ jobs:
     secrets: inherit
 
   release:
-    needs: [prepare, ci, promote, images]
-    if: ${{ !cancelled() && needs.ci.result == 'success' && needs.images.result == 'success' && (needs.promote.result == 'success' || (inputs.dry_run && needs.promote.result == 'skipped')) }}
+    needs: [prepare, ci, promote, android]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && (needs.android.result == 'success' || !inputs.build_android) && (needs.promote.result == 'success' || (inputs.dry_run && needs.promote.result == 'skipped')) }}
     permissions:
       contents: write
     uses: ./.github/workflows/release.yml
@@ -116,12 +117,13 @@ jobs:
       web_bundle_artifact: ${{ needs.ci.outputs.web_bundle_artifact }}
       server_bins_artifact: ${{ needs.ci.outputs.server_bins_artifact }}
       windows_installer_artifact: ${{ needs.ci.outputs.windows_installer_artifact }}
+      cli_artifact_prefix: ${{ needs.ci.outputs.cli_artifact_prefix }}
       android_artifact: ${{ inputs.build_android && format('android-apk-{0}', needs.prepare.outputs.sha) || '' }}
     secrets: inherit
 
   deploy:
-    needs: [prepare, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.release.result == 'success' }}
+    needs: [prepare, images, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.images.result == 'success' && needs.release.result == 'success' }}
     uses: ./.github/workflows/deploy.yml
     with:
       version: ${{ needs.prepare.outputs.version }}

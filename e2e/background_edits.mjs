@@ -64,7 +64,7 @@ export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage
     // The same page in both panes: the main editor must stay in sync.
     await row(side.name).click();
     await expect(page.getByTestId('block-text-3')).toHaveText('From a colleague');
-    await page.waitForTimeout(500);
+    await expect(page.getByTestId('ed-sync-status-synced')).toBeVisible({ timeout: 15000 });
     await todos.nth(1).click();
     await expect.poll(markdown).toBe('Intro\n\n- [x] ship\n- [x] rest\n\nFrom a colleague');
     await colleague('And another');
@@ -95,7 +95,8 @@ export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage
     const answered = page.waitForResponse(response => response.url() === url);
     release();
     await answered;
-    await page.waitForTimeout(1500);
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await expect(rows).toHaveCount(3);
     await expect(title).toHaveValue(name);
 

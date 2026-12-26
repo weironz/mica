@@ -10,6 +10,43 @@ if [[ "${1:-}" == "--wbg-version" ]]; then
   exit 0
 fi
 
+if [[ "${1:-}" == "--server-bins-key" ]]; then
+  python3 - <<'PY'
+import hashlib
+from pathlib import Path
+import tomllib
+
+h = hashlib.sha256()
+h.update(b"TOOLCHAIN:\n")
+h.update(Path("rust-toolchain.toml").read_bytes())
+h.update(b"\n")
+
+# Hash all external crate pins + workspace dependency edges while stripping
+# workspace package version strings so version bumps on Ship keep the cache hot.
+root_lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+entries = []
+for pkg in root_lock.get("package", []):
+    name = pkg.get("name", "")
+    if "source" in pkg:
+        entries.append((
+            name,
+            pkg.get("version", ""),
+            pkg.get("source", ""),
+            pkg.get("checksum", ""),
+            tuple(sorted(pkg.get("dependencies", []))),
+        ))
+    else:
+        deps = tuple(sorted(d.split(" ", 1)[0] for d in pkg.get("dependencies", [])))
+        entries.append((name, "workspace", "", "", deps))
+entries.sort()
+for entry in entries:
+    h.update(repr(entry).encode("utf-8"))
+    h.update(b"\n")
+print(h.hexdigest()[:32])
+PY
+  exit 0
+fi
+
 python3 - <<'PY'
 import hashlib
 import os

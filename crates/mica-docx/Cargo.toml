@@ -13,5 +13,5 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-roxmltree = "0.21"
+roxmltree.workspace = true
 mica-interchange = { path = "../interchange" }

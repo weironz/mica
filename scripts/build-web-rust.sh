@@ -204,17 +204,25 @@ sw_src = open(sw_path, "r", encoding="utf-8").read()
 sw_src = sw_src.replace("__WASM_HASH__", wh).replace("__PREVIEW_HASH__", ph)
 open(sw_path, "w", encoding="utf-8", newline="\n").write(sw_src)
 PY
-chmod -R a+rX "$out"
-
-# W5: Measure Brotli-11 transfer size of the initial startup payload and enforce budget.
+# W5: Precompress JS/WASM assets with Brotli-11 once (reused directly by
+# deploy/Dockerfile.web) and enforce the initial startup payload budget.
 if ! command -v brotli >/dev/null 2>&1; then
   echo "FAIL: brotli CLI not found on PATH; required for W5 Brotli-11 size gate" >&2
   exit 1
 fi
+find "$out" -type f \( -name '*.js' -o -name '*.wasm' \) -size +1k -print0 \
+  | while IFS= read -r -d '' asset; do
+      brotli --best --force --keep "$asset"
+    done
+for f in "$out/mica_rust_bg.wasm" "$out/mica_rust.js" "$out/nsh.js"; do
+  [[ -s "$f.br" ]] || brotli --best --force --keep "$f"
+done
+chmod -R a+rX "$out"
+
 wasm_raw=$(wc -c < "$out/mica_rust_bg.wasm")
-wasm_br=$(brotli --best --stdout "$out/mica_rust_bg.wasm" | wc -c)
-glue_br=$(brotli --best --stdout "$out/mica_rust.js" | wc -c)
-nsh_br=$(brotli --best --stdout "$out/nsh.js" | wc -c)
+wasm_br=$(wc -c < "$out/mica_rust_bg.wasm.br")
+glue_br=$(wc -c < "$out/mica_rust.js.br")
+nsh_br=$(wc -c < "$out/nsh.js.br")
 total_br=$((wasm_br + glue_br + nsh_br))
 
 echo "==> deploy/web staged (pure-Rust Web client + lazy mica_preview)"

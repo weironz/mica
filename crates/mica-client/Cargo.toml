@@ -17,7 +17,7 @@ sqlite = ["mica-core/store", "mica-sync/sqlite"]
 [dependencies]
 chrono.workspace = true
 mica-api-types = { path = "../api-types" }
-base64 = "0.22"
+base64.workspace = true
 mica-board = { path = "../mica-board", features = ["crdt"] }
 mica-core = { path = "../mica-core" }
 mica-crypto = { path = "../mica-crypto" }
@@ -36,9 +36,9 @@ ed25519-dalek = { version = "3", default-features = false }
 mica-core = { path = "../mica-core", features = ["store"] }
 mica-sync = { path = "../mica-sync", features = ["sqlite"] }
 dirs-next = "2"
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite.workspace = true
 rustls = { version = "0.23", default-features = false }
-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 ureq = { version = "3", features = ["json"] }
 webpki-roots = "1"
 
@@ -48,8 +48,8 @@ wasmi = { version = "=2.0.5", default-features = false, features = ["std", "vali
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
-uuid = { version = "1.11", features = ["serde", "v4", "js"] }
-wasm-bindgen = "=0.2.129"
+uuid = { workspace = true, features = ["js"] }
+wasm-bindgen.workspace = true
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
   "AbortController",

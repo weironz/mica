@@ -21,4 +21,4 @@ mica-board = { path = "../mica-board" }
 [dev-dependencies]
 # Property fuzz: the ZIP import pipeline must never panic on malformed bytes
 # (tests/proptest_zip.rs).
-proptest = "1"
+proptest.workspace = true

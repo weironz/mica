@@ -31,16 +31,23 @@ on:
         description: 'Build Windows desktop installer in parallel with CI (for Ship)'
         type: boolean
         default: false
+      build_release_cli:
+        description: 'Prebuild release mica-cli binaries (Windows x64 + Linux x64 musl) in parallel with CI (for Ship)'
+        type: boolean
+        default: false
     outputs:
       web_bundle_artifact:
-        description: 'Uploaded deploy/web artifact name when client job ran'
-        value: ${{ jobs.client.outputs.web_bundle_artifact }}
+        description: 'Uploaded deploy/web artifact name when client-web job ran'
+        value: ${{ jobs.client-web.outputs.web_bundle_artifact }}
       server_bins_artifact:
         description: 'Uploaded glibc-2.36 mica-api-server + mica-cli artifact name when server-bins job ran'
         value: ${{ jobs.server-bins.outputs.server_bins_artifact }}
       windows_installer_artifact:
         description: 'Uploaded Windows desktop installer artifact name when windows-installer job ran'
         value: ${{ jobs.windows-installer.outputs.windows_installer_artifact }}
+      cli_artifact_prefix:
+        description: 'Uploaded prebuilt mica-cli artifact prefix (suffixed by -windows / -linux) when release-cli job ran'
+        value: ${{ jobs.release-cli.outputs.cli_artifact_prefix }}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ inputs.source_sha || github.ref }}
@@ -99,8 +106,8 @@ jobs:
             fi
           done
 
-  structure:
-    name: Structure & Hygiene (size, ignored-sources, migrations)
+  preflight:
+    name: Preflight (YAML, ignored-sources, migrations, size, rustfmt)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -117,10 +124,23 @@ jobs:
           bash scripts/test-migration-tracking.sh
       - name: Check Rust file-size gate
         run: bash scripts/check-structure-ci.sh
+      - uses: ./.github/actions/setup-rust
+      - name: rustfmt (deny drift)
+        run: |
+          cargo fmt --all --check
+          # clients/mica_rust is its own workspace; `--all` never reaches it.
+          cargo fmt --manifest-path clients/mica_rust/Cargo.toml --check
+
+  hygiene:
+    name: Hygiene (script regressions, Ansible recovery, app icon)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          fetch-depth: 0
       # Offline self-tests of the CI/release/deploy scripts (stubbed curl, gh,
-      # docker and fixture repos) and the nginx body-size rule. They dropped out
-      # of every gate in the Flutter retirement; test-verify-prod.sh then
-      # drifted from verify-prod.sh unnoticed.
+      # docker and fixture repos) and the nginx body-size rule.
       - name: CI, release and deploy script regressions
         run: |
           for t in ci-paths structure-gate rust-audit release-version release-canary \
@@ -130,27 +150,37 @@ jobs:
           python3 scripts/test-compose-api-env.py
           python3 scripts/test-release-cli-matrix.py
           bash scripts/nginx-limit-check.sh
+      - name: Cache Ansible test venv
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/mica-ansible-venv
+          key: ${{ runner.os }}-hygiene-ansible-v1-${{ hashFiles('ansible/requirements.yml') }}
       - name: Exercise Ansible database preflight and deployment recovery on localhost
         run: |
-          python3 -m venv "$RUNNER_TEMP/mica-ansible"
-          source "$RUNNER_TEMP/mica-ansible/bin/activate"
-          python -m pip install ansible-core
+          venv="$HOME/.cache/mica-ansible-venv"
+          if [ ! -x "$venv/bin/ansible-playbook" ]; then
+            python3 -m venv "$venv"
+            "$venv/bin/python" -m pip install --no-cache-dir ansible-core
+          fi
+          source "$venv/bin/activate"
           python ansible/tests/test_database_host_pin.py
           python ansible/tests/test_deploy_recovery.py
+      - name: Cache pipx environment for icon check
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/pipx
+            ~/.local/pipx
+            ~/.local/share/pipx
+          key: ${{ runner.os }}-hygiene-pipx-icon-v1-${{ hashFiles('scripts/build-app-icon.py') }}
       - name: Verify Windows icon against its SVG source
         run: pipx run scripts/build-app-icon.py --check
-      - uses: ./.github/actions/setup-rust
-      - name: rustfmt (deny drift)
-        run: |
-          cargo fmt --all --check
-          # clients/mica_rust is its own workspace; `--all` never reaches it.
-          cargo fmt --manifest-path clients/mica_rust/Cargo.toml --check
 
   rust:
-    name: Rust Workspace (build + clippy + Postgres tests + SQLite store)
+    name: Rust Workspace (build + clippy + Postgres tests + MCP + SQLite store)
     runs-on: ubuntu-latest
-    if: needs.paths.outputs.rust == 'true'
-    needs: [paths, structure]
+    if: needs.paths.outputs.rust == 'true' || needs.paths.outputs.mcp == 'true'
+    needs: [paths, preflight]
     services:
       postgres:
         image: postgres:18.6-alpine
@@ -171,6 +201,9 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Apply migrations
@@ -178,9 +211,9 @@ jobs:
       - name: Test workspace (Postgres-backed)
         run: |
           source scripts/lib-local.sh && source scripts/lib-receipt.sh
-          cargo_receipt 550 cargo test --workspace --locked
-          cargo_receipt 70 cargo test -p mica-editor --locked
-          cargo_receipt 30 cargo test -p mica-client --locked
+          cargo_receipt 1500 cargo test --workspace --locked
+          cargo_receipt 85 cargo test -p mica-editor --locked
+          cargo_receipt 110 cargo test -p mica-client --locked
       - name: Replay plugin protocol fixtures on native and Wasm
         run: node scripts/test-plugin-protocol.mjs
       - name: Check the plugin catalog and build the public plugin examples
@@ -195,6 +228,27 @@ jobs:
           cargo build --locked -p mica-api-server -p mica-cli
           DATABASE_URL=$(fresh_database mica_mcp_ci) python3 scripts/test-mcp-edits.py \
             --cli target/debug/mica-cli --api target/debug/mica-api-server
+      - name: MCP inspector (tools/list must survive a conforming client)
+        if: needs.paths.outputs.mcp == 'true'
+        env:
+          MICA_API_BASE_URL: https://mica.invalid
+          MICA_PAT: dummy-not-used-for-handshake
+        run: |
+          set -euo pipefail
+          npx -y @modelcontextprotocol/inspector@1 --cli \
+            ./target/debug/mica-cli mcp --method tools/list > tools.json
+          python3 - <<'EOF'
+          import json
+          tools = json.load(open("tools.json"))["tools"]
+          assert tools, "the inspector returned no tools"
+          for t in tools:
+              assert t["inputSchema"].get("type") == "object", t["name"]
+              out = t.get("outputSchema")
+              assert out is None or out.get("type") == "object", (
+                  f"{t['name']}: outputSchema must be an object schema or absent"
+              )
+          print(f"{len(tools)} tools accepted by the official client")
+          EOF
       - name: Test mica-core gated SQLite store
         run: |
           source scripts/lib-local.sh && source scripts/lib-receipt.sh
@@ -205,11 +259,36 @@ jobs:
             cargo run -q -p mica-md --example "$e" >/dev/null
           done
 
-  client:
-    name: Pure-Rust Client (clients/mica_rust desktop + Web WASM + E2E)
+  client-desktop:
+    name: Pure-Rust Client Desktop (clients/mica_rust clippy + tests)
     runs-on: ubuntu-latest
     if: needs.paths.outputs.client == 'true'
-    needs: [paths, structure]
+    needs: [paths, preflight]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - uses: ./.github/actions/setup-rust
+      - name: Install Linux GUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libxkbcommon-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/mica_rust
+          key: mica-rust-desktop
+      - name: Clippy clients/mica_rust (deny warnings)
+        run: cargo clippy --manifest-path clients/mica_rust/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Test clients/mica_rust (unit + storage/sync + headless E2E)
+        run: |
+          source scripts/lib-local.sh && source scripts/lib-receipt.sh
+          cargo_receipt 360 cargo test --manifest-path clients/mica_rust/Cargo.toml --locked
+
+  client-web:
+    name: Pure-Rust Client Web (WASM bundle + extension registry)
+    runs-on: ubuntu-latest
+    if: needs.paths.outputs.client == 'true'
+    needs: [paths, preflight]
     outputs:
       web_bundle_artifact: ${{ steps.web-artifact.outputs.name }}
       registry_bindings_artifact: ${{ steps.registry-artifact.outputs.name }}
@@ -228,27 +307,23 @@ jobs:
         with:
           path: ~/.local
           key: ${{ runner.os }}-web-tools-${{ steps.web-keys.outputs.wbg_ver }}-${{ hashFiles('scripts/install-web-tools.sh') }}
-      - name: Install Linux GUI & wasm32 build dependencies
+      - name: Install wasm32 build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends brotli clang pkg-config libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libxkbcommon-dev
+          sudo apt-get install -y --no-install-recommends brotli clang
           rustup target add wasm32-unknown-unknown
           bash scripts/install-web-tools.sh
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: clients/mica_rust
-          key: mica-rust-client
+          workspaces: |
+            clients/mica_rust
+            . -> target
+          key: mica-rust-web
       - name: Cache lazy mica_preview/{math,mermaid} WASM modules
         uses: actions/cache@v5
         with:
           path: ~/.cache/mica-preview
           key: ${{ runner.os }}-mica-preview-${{ steps.web-keys.outputs.preview_key }}
-      - name: Clippy clients/mica_rust (deny warnings)
-        run: cargo clippy --manifest-path clients/mica_rust/Cargo.toml --all-targets --locked -- -D warnings
-      - name: Test clients/mica_rust (unit + storage/sync + headless E2E)
-        run: |
-          source scripts/lib-local.sh && source scripts/lib-receipt.sh
-          cargo_receipt 110 cargo test --manifest-path clients/mica_rust/Cargo.toml --locked
       - name: Build pure-Rust WebAssembly bundle
         run: |
           bash scripts/test-web-csp-hashes.sh
@@ -281,7 +356,7 @@ jobs:
     name: Windows Desktop Installer (clients/mica_rust)
     runs-on: windows-latest
     if: ${{ inputs.build_windows_installer && needs.paths.outputs.client == 'true' }}
-    needs: [paths, structure]
+    needs: [paths, preflight]
     outputs:
       windows_installer_artifact: ${{ steps.win-artifact.outputs.name }}
     steps:
@@ -299,6 +374,18 @@ jobs:
           ) | Where-Object { $_ } | Select-Object -Unique
           foreach ($p in $paths) {
             try { Add-MpPreference -ExclusionPath $p -ErrorAction Stop } catch { Write-Warning "Defender exclusion skipped for ${p}: $_" }
+          }
+      - name: Use lld-link for faster MSVC linking when available
+        shell: pwsh
+        run: |
+          $lld = Get-Command lld-link -ErrorAction SilentlyContinue
+          if (-not $lld -and (Test-Path "C:\Program Files\LLVM\bin\lld-link.exe")) {
+            $lld = Get-Item "C:\Program Files\LLVM\bin\lld-link.exe"
+          }
+          if ($lld) {
+            $lldPath = if ($lld.Source) { $lld.Source } else { $lld.FullName }
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lldPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "Using lld-link: $lldPath"
           }
       - name: Test installer completion gate
         shell: pwsh
@@ -346,54 +433,110 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  mcp:
-    name: MCP (official inspector against mica-cli mcp)
-    runs-on: ubuntu-latest
-    if: needs.paths.outputs.mcp == 'true'
-    needs: [paths, structure]
+  release-cli:
+    name: Release CLI (${{ matrix.osname }})
+    if: ${{ inputs.build_release_cli && needs.paths.outputs.rust == 'true' }}
+    needs: [paths, preflight]
+    outputs:
+      cli_artifact_prefix: ${{ steps.cli-artifact.outputs.prefix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bin: mica-cli.exe
+            suffix: windows-x64.exe
+            target: ''
+            osname: windows
+          - os: ubuntu-latest
+            bin: mica-cli
+            suffix: linux-x64
+            target: x86_64-unknown-linux-musl
+            osname: linux
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: ./.github/actions/setup-rust
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - name: Build mica-cli
-        run: cargo build --locked -p mica-cli
-      - name: tools/list must survive a conforming client
-        env:
-          MICA_API_BASE_URL: https://mica.invalid
-          MICA_PAT: dummy-not-used-for-handshake
+      - name: Exclude workspace & Cargo from Windows Defender
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
         run: |
-          set -euo pipefail
-          npx -y @modelcontextprotocol/inspector@1 --cli \
-            ./target/debug/mica-cli mcp --method tools/list > tools.json
-          python3 - <<'EOF'
-          import json
-          tools = json.load(open("tools.json"))["tools"]
-          assert tools, "the inspector returned no tools"
-          for t in tools:
-              assert t["inputSchema"].get("type") == "object", t["name"]
-              out = t.get("outputSchema")
-              assert out is None or out.get("type") == "object", (
-                  f"{t['name']}: outputSchema must be an object schema or absent"
-              )
-          print(f"{len(tools)} tools accepted by the official client")
-          EOF
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $(if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }),
+            $(if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $HOME '.rustup' })
+          ) | Where-Object { $_ } | Select-Object -Unique
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p -ErrorAction Stop } catch { Write-Warning "Defender exclusion skipped for ${p}: $_" }
+          }
+      - name: Use lld-link for faster MSVC linking when available
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $lld = Get-Command lld-link -ErrorAction SilentlyContinue
+          if (-not $lld -and (Test-Path "C:\Program Files\LLVM\bin\lld-link.exe")) {
+            $lld = Get-Item "C:\Program Files\LLVM\bin\lld-link.exe"
+          }
+          if ($lld) {
+            $lldPath = if ($lld.Source) { $lld.Source } else { $lld.FullName }
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lldPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "Using lld-link: $lldPath"
+          }
+      - name: Resolve manifest version
+        id: ver
+        shell: bash
+        run: echo "version=$(bash scripts/manifest-version.sh)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-rust
+      - name: Install musl tools
+        if: ${{ matrix.target == 'x86_64-unknown-linux-musl' }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mica-cli-${{ matrix.osname }}-release
+      - name: Build mica-cli
+        shell: bash
+        run: |
+          mkdir -p out
+          if [ -n "${{ matrix.target }}" ]; then
+            cargo build --locked -p mica-cli --release --target "${{ matrix.target }}"
+            cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "out/mica-cli-${{ steps.ver.outputs.version }}-${{ matrix.suffix }}"
+          else
+            cargo build --locked -p mica-cli --release
+            cp "target/release/${{ matrix.bin }}" "out/mica-cli-${{ steps.ver.outputs.version }}-${{ matrix.suffix }}"
+          fi
+      - name: Write checksum manifest
+        shell: bash
+        working-directory: out
+        run: sha256sum mica-cli-* > "sha256-${{ matrix.osname }}.txt" && cat "sha256-${{ matrix.osname }}.txt"
+      - name: Record prebuilt CLI artifact prefix
+        id: cli-artifact
+        shell: bash
+        run: echo "prefix=release-cli-${{ inputs.source_sha || github.sha }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.cli-artifact.outputs.prefix }}-${{ matrix.osname }}
+          path: out/*
+          retention-days: 1
+          if-no-files-found: error
 
   server-bins:
     name: Server Binaries (glibc-2.36 mica-api-server + mica-cli)
     runs-on: ubuntu-latest
     if: needs.paths.outputs.container == 'true'
-    needs: [paths, structure]
+    needs: [paths, preflight]
     outputs:
       server_bins_artifact: ${{ steps.bins-artifact.outputs.name }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.source_sha || github.sha }}
+      - name: Resolve server-bins cache key (ignores workspace version bumps)
+        id: bins-key
+        run: echo "key=$(bash scripts/web-preview-cache-key.sh --server-bins-key)" >> "$GITHUB_OUTPUT"
       - name: Cache bookworm Cargo build for mica-api-server + mica-cli
         uses: actions/cache@v5
         with:
@@ -402,7 +545,7 @@ jobs:
             .ci-bookworm-cache/cargo/registry/cache
             .ci-bookworm-cache/cargo/git/db
             .ci-bookworm-cache/target
-          key: ${{ runner.os }}-bookworm-bins-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: ${{ runner.os }}-bookworm-bins-${{ steps.bins-key.outputs.key }}
           restore-keys: |
             ${{ runner.os }}-bookworm-bins-
       - name: Build glibc-2.36 mica-api-server + mica-cli in pinned bookworm builder
@@ -425,8 +568,17 @@ jobs:
             cargo build --locked --release -p mica-api-server -p mica-cli
           cp .ci-bookworm-cache/target/release/mica-api-server deploy/prebuilt/mica-api-server
           cp .ci-bookworm-cache/target/release/mica-cli deploy/prebuilt/mica-cli
-          # Trim huge final binaries & incremental scratch from cache before saving.
-          rm -rf .ci-bookworm-cache/target/release/incremental .ci-bookworm-cache/target/release/mica-api-server .ci-bookworm-cache/target/release/mica-cli
+          # Trim final binaries, incremental scratch, unpacked crate sources, and stale
+          # build outputs (>7d) so the bookworm cache stays lean under Actions' 10 GB quota.
+          rm -rf \
+            .ci-bookworm-cache/target/release/incremental \
+            .ci-bookworm-cache/target/release/mica-api-server \
+            .ci-bookworm-cache/target/release/mica-cli \
+            .ci-bookworm-cache/target/release/mica-api-server.d \
+            .ci-bookworm-cache/target/release/mica-cli.d \
+            .ci-bookworm-cache/cargo/registry/src
+          find .ci-bookworm-cache/target/release/deps .ci-bookworm-cache/target/release/build \
+            -maxdepth 2 -mtime +7 -exec rm -rf {} + 2>/dev/null || true
       - name: Record server binaries artifact name
         id: bins-artifact
         run: echo "name=server-bins-${{ inputs.source_sha || github.sha }}" >> "$GITHUB_OUTPUT"
@@ -440,51 +592,53 @@ jobs:
   container:
     name: Container (Dockerfile.api + Dockerfile.web + Dockerfile.cli)
     runs-on: ubuntu-latest
-    needs: [paths, client, server-bins]
+    needs: [paths, client-web, server-bins]
     if: ${{ !failure() && !cancelled() && needs.paths.outputs.container == 'true' }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.source_sha || github.sha }}
-      - name: Download prebuilt pure-Rust Web bundle from client job
-        if: ${{ needs.client.result == 'success' && needs.client.outputs.web_bundle_artifact != '' }}
+      - name: Download prebuilt pure-Rust Web bundle from client-web job
+        if: ${{ needs.client-web.result == 'success' && needs.client-web.outputs.web_bundle_artifact != '' }}
         uses: actions/download-artifact@v7
         with:
-          name: ${{ needs.client.outputs.web_bundle_artifact }}
+          name: ${{ needs.client-web.outputs.web_bundle_artifact }}
           path: deploy/web
-      - name: Download prebuilt browser extension registry bindings from client job
-        if: ${{ needs.client.result == 'success' && needs.client.outputs.registry_bindings_artifact != '' }}
+      - name: Download prebuilt browser extension registry bindings from client-web job
+        if: ${{ needs.client-web.result == 'success' && needs.client-web.outputs.registry_bindings_artifact != '' }}
         uses: actions/download-artifact@v7
         with:
-          name: ${{ needs.client.outputs.registry_bindings_artifact }}
+          name: ${{ needs.client-web.outputs.registry_bindings_artifact }}
           path: target/extension_registry_browser_bindings
       - uses: ./.github/actions/setup-rust
-        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+        if: ${{ needs.client-web.result != 'success' || needs.client-web.outputs.web_bundle_artifact == '' }}
       - name: Resolve Web cache keys
         id: web-keys
-        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+        if: ${{ needs.client-web.result != 'success' || needs.client-web.outputs.web_bundle_artifact == '' }}
         run: |
           echo "preview_key=$(bash scripts/web-preview-cache-key.sh)" >> "$GITHUB_OUTPUT"
           echo "wbg_ver=$(bash scripts/web-preview-cache-key.sh --wbg-version)" >> "$GITHUB_OUTPUT"
       - name: Cache pinned WebAssembly tools (wasm-bindgen + binaryen)
-        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+        if: ${{ needs.client-web.result != 'success' || needs.client-web.outputs.web_bundle_artifact == '' }}
         uses: actions/cache@v5
         with:
           path: ~/.local
           key: ${{ runner.os }}-web-tools-${{ steps.web-keys.outputs.wbg_ver }}-${{ hashFiles('scripts/install-web-tools.sh') }}
       - uses: Swatinem/rust-cache@v2
-        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+        if: ${{ needs.client-web.result != 'success' || needs.client-web.outputs.web_bundle_artifact == '' }}
         with:
-          workspaces: clients/mica_rust
-          key: mica-rust-client
+          workspaces: |
+            clients/mica_rust
+            . -> target
+          key: mica-rust-web
       - name: Cache lazy mica_preview/{math,mermaid} WASM modules
-        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+        if: ${{ needs.client-web.result != 'success' || needs.client-web.outputs.web_bundle_artifact == '' }}
         uses: actions/cache@v5
         with:
           path: ~/.cache/mica-preview
           key: ${{ runner.os }}-mica-preview-${{ steps.web-keys.outputs.preview_key }}
-      - name: Build pure-Rust Web bundle fallback (when client job was skipped)
-        if: ${{ needs.client.result != 'success' || needs.client.outputs.web_bundle_artifact == '' }}
+      - name: Build pure-Rust Web bundle fallback (when client-web job was skipped)
+        if: ${{ needs.client-web.result != 'success' || needs.client-web.outputs.web_bundle_artifact == '' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends brotli clang

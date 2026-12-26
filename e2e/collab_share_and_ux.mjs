@@ -395,8 +395,8 @@ async function verifyMentionNotificationsAndActivity(browser, opts, aliceHeaders
       const wsBtn = page.getByTestId('workspace-switcher-btn');
       if (await wsBtn.isVisible().catch(() => false)) {
         await wsBtn.click();
-        await page.waitForTimeout(300);
         const pop = page.locator('[data-testid="workspace-switcher-popover"]');
+        await pop.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
         const wsItem = pop.getByText('E2E Workspace', { exact: false }).first();
         if (await wsItem.isVisible().catch(() => false)) {
           await wsItem.click();
@@ -431,9 +431,18 @@ async function verifyMentionNotificationsAndActivity(browser, opts, aliceHeaders
  */
 async function verifyReadingModeAndTitleBodySymmetry(page) {
   console.log('==> [16] Reading mode (header toggle + Ctrl+Alt+R) & Title Enter split / Line-1 Backspace merge...');
-  await page.getByTestId('new-page-btn').click();
+  await Promise.all([
+    page
+      .waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          /\/api\/workspaces\/[^/]+\/documents$/.test(new URL(r.url()).pathname),
+        { timeout: 15000 },
+      )
+      .catch(() => null),
+    page.getByTestId('new-page-btn').click(),
+  ]);
   await waitForSyncBadge(page, 15000);
-  await page.waitForTimeout(300);
 
   // Header button enters Reading Mode; Ctrl+Alt+R toggles off and back on; pill exits.
   await page.getByTestId('ed-reading-mode-btn').click();
@@ -456,16 +465,14 @@ async function verifyReadingModeAndTitleBodySymmetry(page) {
     await page.keyboard.press('ArrowLeft');
   }
   await page.keyboard.press('Enter');
-  await page.waitForTimeout(300);
 
-  await expect.poll(async () => (await readInputValue(page, 'page-title-input')).trim()).toBe('Alpha');
+  await expect.poll(async () => (await readInputValue(page, 'page-title-input')).trim(), { timeout: 8000 }).toBe('Alpha');
   await expect(page.getByTestId('block-text-0')).toContainText('Beta', { timeout: 8000 });
 
   // Line-1 start Backspace merge: caret at offset 0 of line 1 -> Backspace -> title="AlphaBeta".
   await page.getByTestId('block-text-0').click();
   await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
-  await page.waitForTimeout(300);
   await expect
     .poll(async () => (await readInputValue(page, 'page-title-input')).trim(), { timeout: 8000 })
     .toBe('AlphaBeta');
@@ -534,8 +541,9 @@ async function verifyEmbeddedDatabaseBlock(page, opts, headers) {
   // Open the folder in sidebar, visit the target task page once so its cloud
   // markdown hydrates into the browser store, then open the milestone page.
   await page.getByText(folderName, { exact: true }).first().click();
-  await page.waitForTimeout(300);
-  await page.getByText(taskTitle, { exact: true }).first().click();
+  const taskLink = page.getByText(taskTitle, { exact: true }).first();
+  await expect(taskLink).toBeVisible({ timeout: 10000 });
+  await taskLink.click();
   await waitForSyncBadge(page, 15000);
   await page.getByText(milestoneTitle, { exact: true }).first().click();
   await waitForSyncBadge(page, 15000);
@@ -594,16 +602,36 @@ async function verifyStreamingAiAndOfflineConvergence(browser, opts, headers, si
 
       const stamp = Date.now();
       const pageTitle = `AI-OFFLINE-${stamp}`;
-      await page.getByTestId('new-page-btn').click();
+      await Promise.all([
+        page
+          .waitForResponse(
+            (r) =>
+              r.request().method() === 'POST' &&
+              /\/api\/workspaces\/[^/]+\/documents$/.test(new URL(r.url()).pathname),
+            { timeout: 15000 },
+          )
+          .catch(() => null),
+        page.getByTestId('new-page-btn').click(),
+      ]);
       await waitForSyncBadge(page, 15000);
-      await page.waitForTimeout(450);
-      await fillTestInput(page, 'page-title-input', pageTitle);
-      await page.keyboard.press('Enter');
-      await page.waitForTimeout(300);
+      await Promise.all([
+        page
+          .waitForResponse(
+            (r) =>
+              r.request().method() === 'PATCH' &&
+              /\/api\/workspaces\/[^/]+\/views\//.test(new URL(r.url()).pathname),
+            { timeout: 10000 },
+          )
+          .catch(() => null),
+        (async () => {
+          await fillTestInput(page, 'page-title-input', pageTitle);
+          await page.keyboard.press('Enter');
+        })(),
+      ]);
+      await expect(page.getByTestId('block-row-0')).toBeVisible({ timeout: 10000 });
 
       // Trigger `/ai` slash command -> opens Inline AI dialog -> streams SSE over `/ws/ai`.
       await page.getByTestId('block-row-0').click();
-      await page.waitForTimeout(250);
       await page.keyboard.type('/ai', { delay: 20 });
       await expect(page.getByTestId('slash-ai')).toBeVisible({ timeout: 8000 });
       await page.getByTestId('slash-ai').click();
@@ -623,7 +651,6 @@ async function verifyStreamingAiAndOfflineConvergence(browser, opts, headers, si
 
       // Focus the inserted block and verify atomic undo (`Ctrl+Z`) reverts the AI insertion cleanly.
       await page.locator('.nsh-run', { hasText: 'MOCK-AI-STREAM-OK' }).first().click();
-      await page.waitForTimeout(150);
       await page.keyboard.press('Control+z');
       await expect(page.locator('.nsh-run', { hasText: 'MOCK-AI-STREAM-OK' })).toHaveCount(0, {
         timeout: 8000,
@@ -639,22 +666,26 @@ async function verifyStreamingAiAndOfflineConvergence(browser, opts, headers, si
 
       const offlineMarker = `CAP0905-SERVER-CONVERGE-${stamp}`;
       await ctx.setOffline(true);
-      await page.waitForTimeout(300);
+      await page.waitForFunction(() => navigator.onLine === false, { timeout: 5000 });
       await page.getByTestId('block-row-0').click();
-      await page.waitForTimeout(250);
       await page.keyboard.type(offlineMarker, { delay: 15 });
-      await page.waitForTimeout(1000);
 
-      const idb = await readIdbDocs(page);
-      const hasOutbox = idb.entries.some((e) => {
-        try {
-          const parsed = JSON.parse(e.value);
-          return Array.isArray(parsed.outbox) && parsed.outbox.length > 0;
-        } catch {
-          return false;
-        }
-      });
-      assert(hasOutbox, 'CAP-09-05 expected non-empty IDB outbox while offline');
+      await expect
+        .poll(
+          async () => {
+            const idb = await readIdbDocs(page);
+            return idb.entries.some((e) => {
+              try {
+                const parsed = JSON.parse(e.value);
+                return Array.isArray(parsed.outbox) && parsed.outbox.length > 0;
+              } catch {
+                return false;
+              }
+            });
+          },
+          { timeout: 10000 },
+        )
+        .toBe(true);
 
       await page.close();
       await ctx.setOffline(false);

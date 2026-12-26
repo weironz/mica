@@ -17,4 +17,4 @@ thiserror.workspace = true
 [dev-dependencies]
 # Property fuzz: import_markdown must never panic on untrusted input
 # (tests/proptest_parse.rs).
-proptest = "1"
+proptest.workspace = true

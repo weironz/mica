@@ -83,6 +83,16 @@ export async function verifyE2eeKeyContinuity(browser, opts, headers, signInOnPa
   try {
     // Write a page under the first key.
     const alice = await freshBrowser();
+    const aliceFrames = [];
+    alice.on('websocket', (socket) => {
+      const record = ({ payload }) => {
+        try {
+          const parsed = JSON.parse(String(payload));
+          if (parsed && parsed.type) aliceFrames.push(parsed.type);
+        } catch {}
+      };
+      socket.on('framereceived', record);
+    });
     await alice.getByTestId('workspace-switcher-btn').click();
     await alice.getByTestId('ws-create-trigger').click();
     await fill(alice, 'ws-create-input', wsName);
@@ -97,14 +107,31 @@ export async function verifyE2eeKeyContinuity(browser, opts, headers, signInOnPa
     ]);
     wsId = (await created.json()).workspace.id;
     await expect(alice.getByTestId('e2ee-create-modal')).toHaveCount(0, { timeout: 15000 });
-    await alice.keyboard.press('Control+N');
-    await fill(alice, 'page-title-input', title);
-    await alice.waitForTimeout(700);
+    await Promise.all([
+      alice.waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          new URL(r.url()).pathname === `/api/workspaces/${wsId}/documents`,
+        { timeout: 15000 },
+      ),
+      alice.keyboard.press('Control+N'),
+    ]);
+    await Promise.all([
+      alice.waitForResponse(
+        (r) =>
+          r.request().method() === 'PATCH' &&
+          new URL(r.url()).pathname.startsWith(`/api/workspaces/${wsId}/views/`),
+        { timeout: 15000 },
+      ),
+      fill(alice, 'page-title-input', title),
+    ]);
     const row = alice.getByTestId('block-row-0');
     await (await row.isVisible().catch(() => false) ? row : alice.getByTestId('editor-bottom-append-zone')).click();
     await alice.keyboard.type(body, { delay: 15 });
     await expect(alice.getByTestId('ed-sync-status-synced')).toBeVisible({ timeout: 20000 });
-    await alice.waitForTimeout(1500);
+    await expect
+      .poll(() => aliceFrames.includes('e2ee.ack'), { timeout: 15000 })
+      .toBe(true);
 
     // 1. Rotate twice, then start over with the newest recovery code only.
     let code = firstCode;
@@ -190,7 +217,7 @@ export async function verifyE2eeKeyContinuity(browser, opts, headers, signInOnPa
     await openSettings(restored);
     await press(restored, 'e2ee-settings-lock-btn');
     await expect(restored.getByTestId('e2ee-locked-pane')).toBeVisible({ timeout: 10000 });
-    await restored.waitForTimeout(3000);
+    await restored.waitForLoadState('networkidle').catch(() => {});
     await expect(restored.getByTestId('e2ee-locked-pane')).toBeVisible();
   } finally {
     for (const ctx of contexts) await ctx.close();

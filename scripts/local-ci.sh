@@ -55,9 +55,9 @@ if [ "$part" = all ] || [ "$part" = rust ]; then
   note "rust: migrations"
   cargo run -q -p mica-infra --example apply_migrations
   note "rust: tests"
-  cargo_receipt 550 cargo test --workspace
-  cargo_receipt 70 cargo test -p mica-editor
-  cargo_receipt 30 cargo test -p mica-client
+  cargo_receipt 1500 cargo test --workspace
+  cargo_receipt 85 cargo test -p mica-editor
+  cargo_receipt 110 cargo test -p mica-client
   note "plugin protocol: native and Wasm fixture replay"
   node scripts/test-plugin-protocol.mjs
   note "plugin catalog and public plugin examples"
@@ -80,7 +80,7 @@ if [ "$part" = all ] || [ "$part" = client ]; then
   note "client: clients/mica_rust clippy (-D warnings)"
   cargo clippy --manifest-path clients/mica_rust/Cargo.toml --all-targets -- -D warnings
   note "client: clients/mica_rust unit + storage/sync + headless E2E tests"
-  cargo_receipt 110 cargo test --manifest-path clients/mica_rust/Cargo.toml
+  cargo_receipt 360 cargo test --manifest-path clients/mica_rust/Cargo.toml
   note "client: clients/mica_rust native binary build"
   cargo build --manifest-path clients/mica_rust/Cargo.toml --bin mica-rust
 fi

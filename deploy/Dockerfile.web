@@ -4,11 +4,16 @@
 FROM nginx:1.31.10-alpine
 COPY --chmod=0644 deploy/nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=0755 deploy/web /usr/share/nginx/html
-# Precompress JS/WASM assets with Brotli so nginx serves `.br` directly.
-RUN apk add --no-cache brotli \
-  && find /usr/share/nginx/html -type f \( -name '*.js' -o -name '*.wasm' \) -size +1k \
-       -exec brotli --best --keep {} + \
-  && apk del brotli \
+# Precompress any JS/WASM assets missing `.br` so nginx serves `.br` directly
+# (skip installing/running brotli when scripts/build-web-rust.sh already emitted `.br`).
+RUN need_br=$(find /usr/share/nginx/html -type f \( -name '*.js' -o -name '*.wasm' \) -size +1k \
+      -exec sh -c 'for f; do [ -s "$f.br" ] || { echo 1; exit 0; }; done' _ {} +) \
+  && if [ -n "$need_br" ]; then \
+       apk add --no-cache brotli \
+       && find /usr/share/nginx/html -type f \( -name '*.js' -o -name '*.wasm' \) -size +1k \
+            -exec sh -c 'for f; do [ -s "$f.br" ] || brotli --best --keep "$f"; done' _ {} + \
+       && apk del brotli; \
+     fi \
   && test -s /usr/share/nginx/html/mica_rust_bg.wasm.br \
   && test -s /usr/share/nginx/html/mica_rust.js.br \
   && test -s /usr/share/nginx/html/nsh.js.br \

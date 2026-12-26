@@ -15,7 +15,7 @@ name = "mica-ws-load"
 path = "src/bin/ws_load.rs"
 
 [dependencies]
-base64 = "0.22"
+base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 mica-api-types = { path = "../crates/api-types" }
@@ -27,5 +27,5 @@ mica-md = { path = "../crates/md-core" }
 reqwest.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-tokio-tungstenite = "0.29"
+tokio-tungstenite.workspace = true
 uuid.workspace = true

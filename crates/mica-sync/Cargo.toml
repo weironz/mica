@@ -11,14 +11,14 @@ default = []
 sqlite = ["mica-core/store"]
 
 [dependencies]
-base64 = "0.22"
+base64.workspace = true
 mica-core = { path = "../mica-core" }
 mica-crypto = { path = "../mica-crypto" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
-yrs = { version = "0.28.0", features = ["sync"] }
+yrs.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { workspace = true, features = ["js"] }

@@ -20,7 +20,7 @@ async-trait.workspace = true
 axum.workspace = true
 # yrs sync updates are binary; the WS protocol is JSON text, so they ride as
 # base64 (P2-M4). Standard wire-encoding glue.
-base64 = "0.22"
+base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 # HMAC-SHA1 for the Aliyun DirectMail RPC request signature (crates/api-server
@@ -55,7 +55,7 @@ uuid.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 # Test-only: the WS client half for the incoming-message cap test (ws.rs) —
 # same version axum's `ws` feature already builds, so it adds no new code.
-tokio-tungstenite = "0.29"
+tokio-tungstenite.workspace = true
 # Test-only: `ServiceExt::oneshot` drives the assembled routers in the
 # route-layering tests (routes/mod.rs and rate_limit.rs's route tests).
 tower = { version = "0.5", features = ["util"] }

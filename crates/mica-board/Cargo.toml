@@ -18,7 +18,7 @@ mica-inflate = { path = "../inflate" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-base64 = "0.22"
+base64.workspace = true
 percent-encoding = "2.3"
-roxmltree = "0.20"
-yrs = { version = "0.28.0", features = ["sync"], optional = true }
+roxmltree.workspace = true
+yrs = { workspace = true, optional = true }

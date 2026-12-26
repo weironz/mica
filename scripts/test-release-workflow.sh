@@ -37,21 +37,36 @@ def job(name: str, workflow: str) -> str:
     assert match, f'missing {name} job'
     return match.group(0)
 
-# 0b. CI gates heavy jobs behind `structure` (which runs workflow YAML lint + rustfmt fail-fast).
-ci_structure = job('structure', ci_text)
-assert 'cargo fmt --all --check' in ci_structure
-assert 'test-release-workflow.sh' in ci_structure
-for gated_job in ('rust', 'client', 'windows-installer', 'mcp', 'server-bins'):
+# 0b. CI gates heavy jobs behind fast `preflight` (workflow YAML lint + rustfmt fail-fast)
+#     and runs script/Ansible/icon checks in parallel `hygiene`.
+ci_preflight = job('preflight', ci_text)
+assert 'cargo fmt --all --check' in ci_preflight
+assert 'test-release-workflow.sh' in ci_preflight
+ci_hygiene = job('hygiene', ci_text)
+assert 'ansible-core' in ci_hygiene
+assert 'build-app-icon.py --check' in ci_hygiene
+for gated_job in ('rust', 'client-desktop', 'client-web', 'windows-installer', 'release-cli', 'server-bins'):
     jtxt = job(gated_job, ci_text)
-    assert re.search(r'^    needs: \[paths, structure\]$', jtxt, re.M), f'ci::{gated_job} must depend on [paths, structure]'
-ci_client = job('client', ci_text)
-assert 'web-preview-cache-key.sh' in ci_client
-assert 'MICA_PREVIEW_CACHE_DIR=' in ci_client
+    assert re.search(r'^    needs: \[paths, preflight\]$', jtxt, re.M), f'ci::{gated_job} must depend on [paths, preflight]'
+assert not re.search(r'^  mcp:\n', ci_text, re.M), 'ci::mcp should be merged into ci::rust'
+ci_rust = job('rust', ci_text)
+assert '@modelcontextprotocol/inspector' in ci_rust
+ci_client_web = job('client-web', ci_text)
+assert 'web-preview-cache-key.sh' in ci_client_web
+assert 'MICA_PREVIEW_CACHE_DIR=' in ci_client_web
+assert '. -> target' in ci_client_web
+ci_container = job('container', ci_text)
+assert re.search(r'^    needs: \[paths, client-web, server-bins\]$', ci_container, re.M), 'ci::container must depend on client-web'
 ci_win = job('windows-installer', ci_text)
 assert "inputs.build_windows_installer && needs.paths.outputs.client == 'true'" in ci_win
 assert 'Add-MpPreference -ExclusionPath' in ci_win
 assert 'shared-key: mica-rust-win-release' in ci_win
-print('PASS: ci gates heavy jobs behind structure preflight and caches preview/Windows builds')
+ci_rel_cli = job('release-cli', ci_text)
+assert "inputs.build_release_cli && needs.paths.outputs.rust == 'true'" in ci_rel_cli
+assert 'Add-MpPreference -ExclusionPath' in ci_rel_cli
+ci_bins = job('server-bins', ci_text)
+assert 'web-preview-cache-key.sh --server-bins-key' in ci_bins
+print('PASS: ci gates heavy jobs behind preflight, splits client-desktop/client-web, merges mcp into rust, and prebuilds release-cli')
 
 # 1. Release dry-run calls release.yml with publish=false.
 dry_build = job('build', dryrun_text)
@@ -65,7 +80,10 @@ assert 'inputs.windows_installer_artifact' in rel_win
 assert 'Add-MpPreference -ExclusionPath' in rel_win
 assert 'shared-key: mica-rust-win-release' in rel_win
 rel_cli = job('cli', release_text)
+assert 'inputs.cli_artifact_prefix' in rel_cli
 assert 'Add-MpPreference -ExclusionPath' in rel_cli
+rel_deb = job('linux-deb', release_text)
+assert 'Swatinem/rust-cache@v2' in rel_deb
 rel_img = job('images', release_text)
 assert 'uses: ./.github/workflows/release-images.yml' in rel_img
 assert '!inputs.skip_images' in rel_img
@@ -92,20 +110,24 @@ print('PASS: deploy guards /releases/latest under both require_latest and expect
 # 4. CI and selected Android acceptance gate promotion. A public release gates production.
 ship_ci = job('ci', ship_text)
 assert 'build_windows_installer: true' in ship_ci
+assert 'build_release_cli: true' in ship_ci
 ship_img = job('images', ship_text)
 assert 'uses: ./.github/workflows/release-images.yml' in ship_img
 assert 'needs: [prepare, ci, promote, android]' in ship_img
 assert 'needs.android.result' in job('promote', ship_text)
 assert 'uses: ./.github/workflows/android-apk.yml' in job('android', ship_text)
 ship_rel = job('release', ship_text)
-assert 'needs: [prepare, ci, promote, images]' in ship_rel
+assert 'needs: [prepare, ci, promote, android]' in ship_rel
 assert 'skip_images: true' in ship_rel
 assert 'web_bundle_artifact: ${{ needs.ci.outputs.web_bundle_artifact }}' in ship_rel
 assert 'server_bins_artifact: ${{ needs.ci.outputs.server_bins_artifact }}' in ship_rel
 assert 'windows_installer_artifact: ${{ needs.ci.outputs.windows_installer_artifact }}' in ship_rel
+assert 'cli_artifact_prefix: ${{ needs.ci.outputs.cli_artifact_prefix }}' in ship_rel
 ship_dep = job('deploy', ship_text)
 assert 'uses: ./.github/workflows/deploy.yml' in ship_dep
-assert 'needs: [prepare, release]' in ship_dep
+assert 'needs: [prepare, images, release]' in ship_dep
+assert "needs.images.result == 'success'" in ship_dep
+assert "needs.release.result == 'success'" in ship_dep
 assert 'require_latest: true' in ship_dep
 ship_can = job('canary', ship_text)
 assert 'uses: ./.github/workflows/release-canary.yml' in ship_can
@@ -129,4 +151,8 @@ k2=$(bash scripts/web-preview-cache-key.sh)
 [[ "$k1" =~ ^[0-9a-f]{32}$ ]] || { echo "FAIL: unexpected preview key format: $k1" >&2; exit 1; }
 wbg=$(bash scripts/web-preview-cache-key.sh --wbg-version)
 [[ "$wbg" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "FAIL: unexpected wbg version: $wbg" >&2; exit 1; }
-echo "PASS: web-preview-cache-key.sh deterministic (preview=$k1, wbg=$wbg)"
+sb1=$(bash scripts/web-preview-cache-key.sh --server-bins-key)
+sb2=$(bash scripts/web-preview-cache-key.sh --server-bins-key)
+[[ "$sb1" == "$sb2" ]] || { echo "FAIL: --server-bins-key is non-deterministic ($sb1 vs $sb2)" >&2; exit 1; }
+[[ "$sb1" =~ ^[0-9a-f]{32}$ ]] || { echo "FAIL: unexpected server-bins key format: $sb1" >&2; exit 1; }
+echo "PASS: web-preview-cache-key.sh deterministic (preview=$k1, wbg=$wbg, server-bins=$sb1)"

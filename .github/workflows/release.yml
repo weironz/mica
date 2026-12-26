@@ -59,6 +59,10 @@ on:
         description: 'Prebuilt Windows desktop installer artifact name uploaded by CI for the same SHA'
         type: string
         default: ''
+      cli_artifact_prefix:
+        description: 'Prebuilt mica-cli artifact prefix uploaded by CI for the same SHA (expects <prefix>-windows and <prefix>-linux)'
+        type: string
+        default: ''
       android_artifact:
         description: 'Signed, emulator-tested APK from Ship for this exact candidate'
         type: string
@@ -160,6 +164,19 @@ jobs:
         if: ${{ inputs.windows_installer_artifact == '' }}
         shell: pwsh
         run: ./scripts/test-installer-wait.ps1
+      - name: Use lld-link for faster MSVC linking when available
+        if: ${{ inputs.windows_installer_artifact == '' }}
+        shell: pwsh
+        run: |
+          $lld = Get-Command lld-link -ErrorAction SilentlyContinue
+          if (-not $lld -and (Test-Path "C:\Program Files\LLVM\bin\lld-link.exe")) {
+            $lld = Get-Item "C:\Program Files\LLVM\bin\lld-link.exe"
+          }
+          if ($lld) {
+            $lldPath = if ($lld.Source) { $lld.Source } else { $lld.FullName }
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lldPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "Using lld-link: $lldPath"
+          }
       - uses: ./.github/actions/setup-rust
         if: ${{ inputs.windows_installer_artifact == '' }}
       - uses: Swatinem/rust-cache@v2
@@ -243,13 +260,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.draft.outputs.cli-matrix) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ (inputs.cli_artifact_prefix != '' && matrix.osname != 'macos') && 'ubuntu-latest' || matrix.os }}
     steps:
+      - name: Download prebuilt mica-cli from CI
+        if: ${{ inputs.cli_artifact_prefix != '' && matrix.osname != 'macos' }}
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.cli_artifact_prefix }}-${{ matrix.osname }}
+          path: out
+      - name: Verify prebuilt mica-cli checksum
+        if: ${{ inputs.cli_artifact_prefix != '' && matrix.osname != 'macos' }}
+        shell: bash
+        working-directory: out
+        env:
+          APP_VERSION: ${{ needs.draft.outputs.version }}
+          CLI_SUFFIX: ${{ matrix.suffix }}
+          CLI_OSNAME: ${{ matrix.osname }}
+        run: |
+          set -euo pipefail
+          bin="mica-cli-${APP_VERSION}-${CLI_SUFFIX}"
+          manifest="sha256-${CLI_OSNAME}.txt"
+          test -s "$bin" || { echo "::error::Missing prebuilt CLI binary $bin"; exit 1; }
+          test -s "$manifest" || { echo "::error::Missing checksum manifest $manifest"; exit 1; }
+          esc_bin=$(printf '%s' "$bin" | sed 's/[.[\\*^$()+?{|]/\\&/g')
+          grep -Eq "^[0-9a-fA-F]{64} [ *]${esc_bin}$" "$manifest" \
+            || { echo "::error::$manifest does not match $bin"; cat "$manifest"; exit 1; }
+          sha256sum -c "$manifest"
       - uses: actions/checkout@v6
+        if: ${{ inputs.cli_artifact_prefix == '' || matrix.osname == 'macos' }}
         with:
           ref: ${{ needs.draft.outputs.sha }}
       - name: Exclude workspace & Cargo from Windows Defender
-        if: ${{ runner.os == 'Windows' }}
+        if: ${{ (inputs.cli_artifact_prefix == '' || matrix.osname == 'macos') && runner.os == 'Windows' }}
         shell: pwsh
         run: |
           $paths = @(
@@ -261,14 +303,32 @@ jobs:
           foreach ($p in $paths) {
             try { Add-MpPreference -ExclusionPath $p -ErrorAction Stop } catch { Write-Warning "Defender exclusion skipped for ${p}: $_" }
           }
+      - name: Use lld-link for faster MSVC linking when available
+        if: ${{ (inputs.cli_artifact_prefix == '' || matrix.osname == 'macos') && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $lld = Get-Command lld-link -ErrorAction SilentlyContinue
+          if (-not $lld -and (Test-Path "C:\Program Files\LLVM\bin\lld-link.exe")) {
+            $lld = Get-Item "C:\Program Files\LLVM\bin\lld-link.exe"
+          }
+          if ($lld) {
+            $lldPath = if ($lld.Source) { $lld.Source } else { $lld.FullName }
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lldPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "Using lld-link: $lldPath"
+          }
       - uses: ./.github/actions/setup-rust
+        if: ${{ inputs.cli_artifact_prefix == '' || matrix.osname == 'macos' }}
       - name: Install musl tools
-        if: ${{ matrix.target == 'x86_64-unknown-linux-musl' }}
+        if: ${{ (inputs.cli_artifact_prefix == '' || matrix.osname == 'macos') && matrix.target == 'x86_64-unknown-linux-musl' }}
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
           rustup target add x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
+        if: ${{ inputs.cli_artifact_prefix == '' || matrix.osname == 'macos' }}
+        with:
+          shared-key: mica-cli-${{ matrix.osname }}-release
       - name: Build mica-cli
+        if: ${{ inputs.cli_artifact_prefix == '' || matrix.osname == 'macos' }}
         shell: bash
         run: |
           if [ -n "${{ matrix.target }}" ]; then
@@ -281,6 +341,7 @@ jobs:
             cp "target/release/${{ matrix.bin }}" "out/mica-cli-${{ needs.draft.outputs.version }}-${{ matrix.suffix }}"
           fi
       - name: Write checksum manifest
+        if: ${{ inputs.cli_artifact_prefix == '' || matrix.osname == 'macos' }}
         shell: bash
         working-directory: out
         run: sha256sum mica-cli-* > "sha256-${{ matrix.osname }}.txt"
@@ -320,6 +381,10 @@ jobs:
         with:
           ref: ${{ needs.draft.outputs.sha }}
       - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/mica_rust
+          shared-key: mica-rust-linux-deb
       - name: Build pure-Rust Linux .deb
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libxkbcommon-dev dpkg-dev

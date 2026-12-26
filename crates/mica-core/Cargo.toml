@@ -11,7 +11,7 @@ rust-version.workspace = true
 [lib]
 
 [dependencies]
-yrs = { version = "0.28.0", features = ["sync"] }
+yrs = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -20,7 +20,7 @@ thiserror = { workspace = true }
 # dependency. `uuid` mints the persisted device id.
 # SQLx's optional driver is pinned to the upstream compatibility fix so both
 # workspaces can resolve the patched SQLite bundle. See root Cargo.toml.
-rusqlite = { version = "0.41", features = ["bundled"], optional = true }
+rusqlite = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 # The markdown authority — owns the `Block` DTO itself (mica-core re-exports
 # it), so the yrs document model and the markdown/REST model cannot drift.
@@ -29,10 +29,10 @@ mica-md = { path = "../md-core" }
 
 [dev-dependencies]
 # Decode the base64 yjs state captured from the browser (web→yjs interop test).
-base64 = "0.22"
+base64.workspace = true
 # Property fuzz for the yrs binary-update surface (tests/proptest_yrs.rs) —
 # the third of the three untrusted-input faces, alongside markdown + interchange.
-proptest = "1"
+proptest.workspace = true
 
 [features]
 # Local SQLite store + on-device identity (P2-M2). Enabled for the native

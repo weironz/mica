@@ -162,8 +162,15 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
       'expected MCE1 encrypted_meta on created e2ee_v1 document view',
     );
     // Rename the encrypted page title and confirm encrypted update hits server.
-    await fillNshInput(page, 'page-title-input', secretPageTitle);
-    await page.waitForTimeout(700);
+    await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.request().method() === 'PATCH' &&
+          new URL(r.url()).pathname.startsWith(`/api/workspaces/${encWs.id}/views/`),
+        { timeout: 15000 },
+      ),
+      fillNshInput(page, 'page-title-input', secretPageTitle),
+    ]);
 
     // 2c. The body syncs over the encrypted socket: the server acknowledges the
     //     push, and the text never appears in a frame.
@@ -174,7 +181,7 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     } else {
       await page.getByTestId('editor-bottom-append-zone').click();
     }
-    await page.waitForTimeout(250);
+    await expect(page.getByTestId('block-row-0')).toBeVisible({ timeout: 10000 });
     await page.keyboard.type(secretBody, { delay: 15 });
     await expect
       .poll(() => socketFrames.some((f) => f.type === 'e2ee.ack'), { timeout: 15000 })
@@ -326,7 +333,8 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     };
     page.on('request', onReq);
     await page.getByTestId('ai-qa-submit-btn').click();
-    await page.waitForTimeout(300);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await expect(page.getByTestId('ai-qa-e2ee-blocked-banner')).toBeVisible();
     page.off('request', onReq);
     assert.equal(aiRequests.length, 0, `e2ee_v1 must never send /api/ai requests: ${JSON.stringify(aiRequests)}`);
     await expect(page.getByTestId('ai-qa-turn-0')).toHaveCount(0);
