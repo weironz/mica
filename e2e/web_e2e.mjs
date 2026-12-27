@@ -808,7 +808,12 @@ async function main() {
     // ── 3. Create new page, edit & verify reload persistence via HttpOnly cookie ─
     console.log('==> [3/10] Create page, edit, reload persistence (HttpOnly cookie)...');
     const tag = `E2E-${Date.now()}`;
-    await createNewPage(pageA);
+    const createdResp = await createNewPage(pageA);
+    const createdUrl = createdResp ? new URL(createdResp.url()).pathname : '';
+    const wsMatch = createdUrl.match(/^\/api\/workspaces\/([^/]+)\/documents$/);
+    const createdJson = createdResp ? await createdResp.json().catch(() => null) : null;
+    const createdWsId = wsMatch ? wsMatch[1] : null;
+    const createdDocId = createdJson?.id ?? createdJson?.document_id ?? createdJson?.document?.id ?? null;
 
     const titleHost = pageA.locator('[data-testid="page-title-input"]');
     if (await titleHost.isVisible().catch(() => false)) {
@@ -831,16 +836,33 @@ async function main() {
     const markerA = `${tag}-BODY-A`;
     await focusEditorAndType(pageA, markerA);
     await renderedText(pageA, markerA).waitFor({ state: 'visible', timeout: 10000 });
-    await waitForSyncBadge(pageA, 15000);
     await expect
       .poll(
         async () => {
+          if (createdWsId && createdDocId) {
+            const r = await pageA.request
+              .get(`${opts.base}/api/workspaces/${createdWsId}/documents/${createdDocId}/markdown`)
+              .catch(() => null);
+            if (r && r.ok()) {
+              const md = await r.text();
+              if (md.includes(markerA)) return true;
+            }
+          }
           const idb = await readIdbDocs(pageA);
-          return idb.entries.some((e) => e.value.includes(markerA) || (JSON.parse(e.value)?.outbox?.length ?? 0) === 0);
+          return idb.entries.some((e) => {
+            if (createdDocId && !e.key.includes(createdDocId)) return false;
+            try {
+              const parsed = JSON.parse(e.value);
+              return e.value.includes(markerA) && (parsed?.outbox?.length ?? 0) === 0;
+            } catch {
+              return false;
+            }
+          });
         },
-        { timeout: 10000 },
+        { timeout: 15000 },
       )
       .toBe(true);
+    await waitForSyncBadge(pageA, 15000);
 
     await pageA.reload({ waitUntil: 'domcontentloaded' });
     await waitForSyncBadge(pageA, 25000);

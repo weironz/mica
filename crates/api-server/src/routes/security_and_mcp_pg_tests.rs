@@ -668,7 +668,7 @@ async fn mcp_transfer_pg_upload_demotion_download_and_e2ee_refusal() {
 
   let file_id = Uuid::new_v4();
   sqlx::query(
-    "INSERT INTO files(id, workspace_id, uploader_id, object_key, original_name, mime_type, byte_size, is_encrypted) \
+    "INSERT INTO files(id, workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size, is_encrypted) \
      VALUES($1, $2, $3, $4, 'diagram.png', 'image/png', 128, false)",
   )
   .bind(file_id)
@@ -1144,7 +1144,7 @@ async fn files_pg_only_unreferenced_sql_pagination_is_accurate() {
   .enumerate()
   {
     sqlx::query(
-      "INSERT INTO files(id, workspace_id, uploader_id, object_key, original_name, mime_type, byte_size, is_encrypted, created_at) \
+      "INSERT INTO files(id, workspace_id, uploaded_by, object_key, original_name, mime_type, byte_size, is_encrypted, created_at) \
        VALUES($1, $2, $3, $4, $5, 'image/png', $6, false, $7)",
     )
     .bind(fid)
