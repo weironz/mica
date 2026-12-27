@@ -670,18 +670,35 @@ async function verifyStreamingAiAndOfflineConvergence(browser, opts, headers, si
       await page.getByTestId('block-row-0').click();
       await page.keyboard.type(offlineMarker, { delay: 15 });
 
+      let prevOutbox = '';
+      let stableSince = 0;
       await expect
         .poll(
           async () => {
             const idb = await readIdbDocs(page);
-            return idb.entries.some((e) => {
+            const parts = [];
+            for (const e of idb.entries) {
               try {
                 const parsed = JSON.parse(e.value);
-                return Array.isArray(parsed.outbox) && parsed.outbox.length > 0;
+                if (Array.isArray(parsed.outbox) && parsed.outbox.length > 0) {
+                  parts.push(`${e.key}:${e.value.length}`);
+                }
               } catch {
-                return false;
+                // ignore non-JSON entries
               }
-            });
+            }
+            const cur = parts.sort().join('|');
+            if (!cur) {
+              prevOutbox = '';
+              stableSince = 0;
+              return false;
+            }
+            if (cur !== prevOutbox) {
+              prevOutbox = cur;
+              stableSince = Date.now();
+              return false;
+            }
+            return Date.now() - stableSince >= 600;
           },
           { timeout: 10000 },
         )
