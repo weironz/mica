@@ -836,28 +836,20 @@ async function main() {
     const markerA = `${tag}-BODY-A`;
     await focusEditorAndType(pageA, markerA);
     await renderedText(pageA, markerA).waitFor({ state: 'visible', timeout: 10000 });
+    assert(createdWsId && createdDocId, `expected created doc id from POST documents, got ws=${createdWsId} doc=${createdDocId}`);
     await expect
       .poll(
         async () => {
-          if (createdWsId && createdDocId) {
-            const r = await pageA.request
-              .get(`${opts.base}/api/workspaces/${createdWsId}/documents/${createdDocId}/markdown`)
-              .catch(() => null);
-            if (r && r.ok()) {
-              const md = await r.text();
-              if (md.includes(markerA)) return true;
-            }
-          }
-          const idb = await readIdbDocs(pageA);
-          return idb.entries.some((e) => {
-            if (createdDocId && !e.key.includes(createdDocId)) return false;
-            try {
-              const parsed = JSON.parse(e.value);
-              return e.value.includes(markerA) && (parsed?.outbox?.length ?? 0) === 0;
-            } catch {
-              return false;
-            }
-          });
+          const md = await pageA.evaluate(
+            async ({ wsId, docId }) => {
+              const r = await fetch(`/api/workspaces/${wsId}/documents/${docId}/markdown`, {
+                credentials: 'same-origin',
+              }).catch(() => null);
+              return r && r.ok ? await r.text() : '';
+            },
+            { wsId: createdWsId, docId: createdDocId },
+          );
+          return md.includes(markerA);
         },
         { timeout: 15000 },
       )
