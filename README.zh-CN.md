@@ -64,6 +64,7 @@ Mica 是一个 Markdown 工作区。笔记以 Markdown 存储——存在你自�
 - **导入** —— Markdown 文件、文件夹、ZIP,以及 **Notion 导出包**(自动去掉 ID 后缀、
   移除重复的 H1 标题、展开嵌套的 `Part-N.zip`)。
 - **导出** —— Markdown、HTML、PDF,以及单页 / 文件夹 / 单个工作区 / 全部工作区的 ZIP。
+- **Web Clipper 网页剪藏** —— 面向 Chrome / Edge / Firefox 的 MV3 浏览器扩展，复用同仓 Rust `md-wasm` 引擎；支持正文/选区/多段荧光笔高亮/书签剪藏，内置微信公众号（含无 Referer 防盗链原图转存）、知乎、CSDN、掘金、飞书等站点专配，以及网页一键授权与桌面端 `127.0.0.1` 本地离线直连。
 - **无损往返** —— 导出再导入,树结构、名称、资源和链接原样还原。
 - **MCP 服务** —— 让 Claude 或任意 MCP 客户端读取、搜索、创建和编辑页面。
 - **可选 AI** —— `/` 命令和全局输入框,走 Anthropic Messages API。没配 key 时整个功能隐藏。
@@ -90,6 +91,11 @@ Mica 是一个 Markdown 工作区。笔记以 Markdown 存储——存在你自�
 它走同一套 API,并承载 MCP 服务(`mica-cli mcp`)。见 [docs/dev/cli.md](docs/dev/cli.md)。
 
 **Web** —— 自托管纯 Rust WebAssembly 客户端（支持 Chrome / Firefox / Safari），见下。
+
+**Web Clipper（浏览器剪藏扩展）** —— 可直接从
+[Chrome 应用商店](https://chromewebstore.google.com/detail/mica-web-clipper/ojgpjkmalhbfadiddkgieopbobmjmnme)
+一键安装（同时兼容 Edge 等 Chromium 浏览器）；Edge / Firefox 打包与本地源码构建见
+[Web-Clipper/README.md](Web-Clipper/README.md)。
 
 ## 🏗 自托管
 
@@ -174,6 +180,7 @@ crates/
   md-wasm            md-core 的 wasm-bindgen 绑定，供 packages/mica-md-js 使用
 packages/
   mica-md-js         wasm Markdown 引擎的 npm 包装（对外 SDK）
+Web-Clipper/         MV3 浏览器剪藏扩展（Chrome / Edge / Firefox），复用 md-wasm
 docs/                架构与设计文档
 migrations/          Postgres schema，API 启动时自动应用
 ```

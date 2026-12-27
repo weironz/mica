@@ -2,6 +2,7 @@
 
 面向 **Chrome、Microsoft Edge、Firefox**（Manifest V3）的 Mica 官方网页剪藏扩展。
 
+- **一键安装**：[Chrome Web Store（已上架）](https://chromewebstore.google.com/detail/mica-web-clipper/ojgpjkmalhbfadiddkgieopbobmjmnme)（Chrome 及 Edge 等 Chromium 内核浏览器均可直接安装）
 - **架构方案**：薄 TypeScript 壳 + 复用同仓 Rust Markdown 引擎（`crates/md-core` → `crates/md-wasm`），保证剪藏结果与 Mica 编辑器、CommonMark/GFM Round-Trip 契约完全同源。
 - **中文高频站点专项适配**：内置微信公众号（`mp.weixin.qq.com`）、知乎、CSDN、稀土掘金、飞书文档适配器 + `defuddle` 通用兜底；自动还原懒加载图片、剥离代码块行号与推荐噪点、还原数学公式，并通过 Mica 服务端空 Referer 安全转存微信防盗链原图。
 - **多段荧光笔划线高亮（Highlighter）**：按需注入 Shadow DOM 浮动胶囊，零 `<all_urls>` 权限支持网页多段划线摘录并一键汇总剪藏为引用块列表。

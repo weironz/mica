@@ -66,6 +66,7 @@ unambiguous.
 
 - **Import** — Markdown files, folders, ZIP archives, and Notion exports (IDs stripped, duplicated H1 titles removed, nested `Part-N.zip` expanded).
 - **Export** — Markdown, HTML, PDF, and ZIP archives of a page, a folder, a workspace, or every workspace at once.
+- **Web Clipper** — MV3 browser extension for Chrome, Edge, and Firefox powered by the same Rust `md-wasm` Markdown engine: clips articles, selections, multi-passage highlights, and bookmarks with dedicated adapters (WeChat Official Accounts with anti-hotlink image rehosting, Zhihu, CSDN, Juejin, Feishu), one-click web auth (`/clipper/authorize`), and an optional desktop `127.0.0.1` local offline bridge.
 - **Lossless round-trip** — exporting and re-importing restores the tree, the names, the assets and the links.
 - **MCP server** — let Claude or any MCP client read, search, create and edit pages.
 - **Optional AI** — an `/` command and a global composer, backed by the Anthropic Messages API. Hidden entirely when no key is configured.
@@ -100,6 +101,12 @@ release. It drives the same API and hosts the MCP server (`mica-cli mcp`). See
 [docs/dev/cli.md](docs/dev/cli.md).
 
 **Web** — self-hosted pure-Rust WebAssembly client (Chrome, Firefox, Safari), see below.
+
+**Web Clipper (Chrome / Edge / Firefox)** — install directly from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/mica-web-clipper/ojgpjkmalhbfadiddkgieopbobmjmnme)
+(also works on Chromium-based browsers including Microsoft Edge). See
+[Web-Clipper/README.md](Web-Clipper/README.md) for Edge/Firefox packages and
+building from source.
 
 ## 🏗 Self-hosting
 
@@ -209,6 +216,7 @@ crates/
   md-wasm            wasm-bindgen binding of md-core for packages/mica-md-js
 packages/
   mica-md-js         npm wrapper around the wasm Markdown engine (SDK)
+Web-Clipper/         MV3 browser extension (Chrome / Edge / Firefox) reusing md-wasm
 docs/                architecture & design documents (start at docs/architecture/architecture.md)
 migrations/          Postgres schema, applied automatically at API startup
 ```
