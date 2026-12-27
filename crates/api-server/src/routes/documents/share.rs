@@ -214,11 +214,14 @@ fn password_gate_response(lookup_key: &str, bad_password: bool, want_md: bool) -
      </form></main></body></html>",
     escape_html(lookup_key),
   );
+  // Password form must allow POST back to `'self'` (SAFE_HTML_CSP sets `form-action 'none'`).
+  const SHARE_PASSWORD_FORM_CSP: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'";
   (
     StatusCode::UNAUTHORIZED,
     [
       (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-      (header::CONTENT_SECURITY_POLICY, SAFE_HTML_CSP),
+      (header::CONTENT_SECURITY_POLICY, SHARE_PASSWORD_FORM_CSP),
       (header::CACHE_CONTROL, "no-store"),
     ],
     html,

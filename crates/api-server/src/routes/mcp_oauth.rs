@@ -6,7 +6,7 @@
 //! - `GET /.well-known/oauth-authorization-server` (RFC 8414)
 //! - `POST /oauth/register` (RFC 7591 stateless Dynamic Client Registration for public PKCE clients)
 //! - `GET /oauth/authorize` & `POST /oauth/authorize` (cookie-authenticated consent page,
-//!   zero inline JS under `SAFE_HTML_CSP`, optional workspace restriction)
+//!   zero inline JS under strict CSP, optional workspace restriction)
 //! - `POST /oauth/login` (inline login for embedded OAuth WebViews, redirects back to `/oauth/authorize`)
 //! - `POST /oauth/token` (`authorization_code` + `refresh_token`, supports `none`, `client_secret_post`, `client_secret_basic`)
 //! - `POST /oauth/revoke` (RFC 7009)
@@ -28,7 +28,6 @@ use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use mica_app_core::AppState;
 use mica_infra::ApiResult;
-use mica_markdown::SAFE_HTML_CSP;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -314,14 +313,37 @@ fn csrf_token_for(secret: &str, user_id: Uuid, client_id: &str, challenge: &str)
   base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
-fn safe_html(status: StatusCode, html: String) -> Response {
+const OAUTH_STATIC_CSP: &str =
+  "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+const OAUTH_LOGIN_CSP: &str =
+  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'";
+
+fn oauth_consent_csp(redirect: &reqwest::Url) -> String {
+  let origin = redirect.origin().ascii_serialization();
+  format!(
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' {origin}; base-uri 'none'"
+  )
+}
+
+fn safe_html(status: StatusCode, csp: &str, html: String) -> Response {
+  let csp_val = axum::http::HeaderValue::from_str(csp)
+    .unwrap_or_else(|_| axum::http::HeaderValue::from_static(OAUTH_STATIC_CSP));
   (
     status,
     [
-      (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-      (header::CONTENT_SECURITY_POLICY, SAFE_HTML_CSP),
-      (header::CACHE_CONTROL, "no-store"),
-      (header::X_FRAME_OPTIONS, "DENY"),
+      (
+        header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("text/html; charset=utf-8"),
+      ),
+      (header::CONTENT_SECURITY_POLICY, csp_val),
+      (
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+      ),
+      (
+        header::X_FRAME_OPTIONS,
+        axum::http::HeaderValue::from_static("DENY"),
+      ),
     ],
     html,
   )
@@ -369,16 +391,20 @@ async fn authorize_get(
   if !state.config.mcp_http_enabled {
     return (StatusCode::NOT_FOUND, "Remote MCP is disabled").into_response();
   }
-  if let Err(msg) = validate_authorize_params(&q) {
-    return safe_html(
-      StatusCode::BAD_REQUEST,
-      format!(
-        "<!doctype html><meta charset=utf-8><title>授权请求无效 · Mica</title>\
-         <p style='font-family:sans-serif;padding:32px'>授权请求参数无效：{}</p>",
-        escape_html(&msg)
-      ),
-    );
-  }
+  let redirect_url = match validate_authorize_params(&q) {
+    Ok(url) => url,
+    Err(msg) => {
+      return safe_html(
+        StatusCode::BAD_REQUEST,
+        OAUTH_STATIC_CSP,
+        format!(
+          "<!doctype html><meta charset=utf-8><title>授权请求无效 · Mica</title>\
+           <p style='font-family:sans-serif;padding:32px'>授权请求参数无效：{}</p>",
+          escape_html(&msg)
+        ),
+      );
+    }
+  };
 
   let session_user = cookie_value(&headers, SESSION_COOKIE)
     .and_then(|tok| user_and_iat_from_token(&state, &tok).ok());
@@ -480,7 +506,8 @@ async fn authorize_get(
     escape_html(q.state.as_deref().unwrap_or("")),
     ws_html,
   );
-  safe_html(StatusCode::OK, html)
+  let csp = oauth_consent_csp(&redirect_url);
+  safe_html(StatusCode::OK, &csp, html)
 }
 
 fn render_oauth_login_page(
@@ -555,7 +582,7 @@ fn render_oauth_login_page(
     escape_html(email),
     totp_html,
   );
-  safe_html(status, html)
+  safe_html(status, OAUTH_LOGIN_CSP, html)
 }
 
 fn build_authorize_return_url(q: &AuthorizeQuery) -> String {
@@ -620,6 +647,7 @@ async fn authorize_login_post(
   if let Err(msg) = validate_authorize_params(&q) {
     return safe_html(
       StatusCode::BAD_REQUEST,
+      OAUTH_STATIC_CSP,
       format!(
         "<!doctype html><meta charset=utf-8><title>授权请求无效 · Mica</title>\
          <p style='font-family:sans-serif;padding:32px'>授权请求参数无效：{}</p>",
@@ -1364,6 +1392,28 @@ mod tests {
     };
     let resp = render_oauth_login_page(StatusCode::OK, &q, "a@b.com", Some("err"), true);
     assert_eq!(resp.status(), StatusCode::OK);
+    let csp = resp
+      .headers()
+      .get(header::CONTENT_SECURITY_POLICY)
+      .unwrap()
+      .to_str()
+      .unwrap();
+    assert!(
+      csp.contains("form-action 'self'"),
+      "login CSP must allow form POST to self: {csp}"
+    );
+    assert!(
+      !csp.contains("script-src"),
+      "login CSP must forbid scripts: {csp}"
+    );
+
+    let consent_csp = oauth_consent_csp(&validate_authorize_params(&q).unwrap());
+    assert!(
+      consent_csp.contains("form-action 'self' https://gemini.google.com"),
+      "consent CSP must allow Chromium form redirect to validated redirect_uri origin: {consent_csp}"
+    );
+    assert!(!consent_csp.contains("script-src"));
+
     let body = axum::body::to_bytes(resp.into_body(), 1024 * 64)
       .await
       .unwrap();
