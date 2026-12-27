@@ -147,8 +147,8 @@
 | [dev-environment.md](dev/dev-environment.md) | 开发环境与辅助工具 |
 | [api.md](dev/api.md) | HTTP API |
 | [cli.md](dev/cli.md) | mica-cli |
-| [mcp-server.md](dev/mcp-server.md) | MCP 服务设计 |
-| [mcp-connect.md](dev/mcp-connect.md) | 接入 Claude Code / Claude Desktop |
+| [mcp-server.md](dev/mcp-server.md) | MCP 服务架构与设计说明（stdio + 内置 HTTP `/mcp` + OAuth 2.1） |
+| [mcp-connect.md](dev/mcp-connect.md) | AI Agent 快速接入指南（远程 HTTP `/mcp` / Antigravity / Claude / Codex / 本机 stdio） |
 
 ## performance — 性能分析
 

@@ -1,130 +1,91 @@
-# mica-mcp-server — design notes
+# mica-mcp-server — 架构与设计说明
 
-Why the MCP server is shaped the way it is. **To set it up, read
-[mcp-connect.md](mcp-connect.md)** — that is the authoritative guide and the one
-kept current; this file is the rationale behind it.
+这份文档记录 Mica MCP 服务的架构取舍、安全边界与性能机制。**日常接入与客户端配置请直接阅读 [mcp-connect.md](mcp-connect.md)**。
 
-An [MCP](https://modelcontextprotocol.io) server that exposes Mica as tools an AI
-(Claude Desktop, Claude Code, or any MCP client) can call — list, read, create,
-and write documents over the Mica REST API.
+`crates/mcp-server` 是一个薄代理库，将 Mica REST API 封装为 **46 个**标准 [MCP](https://modelcontextprotocol.io) 工具。它自身不直连数据库或对象存储，所有读写、权限与树规则仍由服务端 API 统一判定；它也不承担备份职责（见文末 [外部备份](#外部备份)）。
 
-It is a **thin proxy**: it holds a Mica personal access token (PAT) and talks to
-the Mica API over HTTPS. It has no database or storage access of its own, and it
-does **not** do backups — see [External backup](#backup) below.
+## 1. 双传输架构：本机 stdio + 服务端内置 Streamable HTTP
 
-## Design
+同一套 `MicaMcp` 工具路由同时支撑两种运行形态，工具集合、schema 与 `instructions` 100% 一致：
 
-- **One capability surface.** Everything goes through the Mica REST API. The MCP
-  server adds nothing but tool schemas + safety gates.
-- **Markdown in, markdown out.** Writes take Markdown; the *server* derives the
-  block/CRDT ops (`import_markdown` → `apply_document_operations`). The AI never
-  constructs raw block ops — this is far more token-efficient and less error-prone
-  (the same choice Notion's and Obsidian's MCP servers make).
-- **Get outline, then patch.** `mica_get_outline` returns headings + block ids with type/preview labels so
-  a write can target a spot (`insert_at`, `find_replace`) instead of rewriting the
-  whole page.
-- **Warm read cache, coherent by construction.** A full Markdown read is cached
-  per document id. Any potentially-mutating request that was **sent** drops that
-  document's entry whatever its outcome: a write can commit and then lose its
-  response, and serving the pre-write text forever is worse than a refetch.
-  Writes are never auto-retried (a retry could apply twice). A response body
-  that fails to read is a tool error and is never cached; a genuinely empty body
-  is a complete success and may be.
-- **Section windows are fence-aware.** `mica_read_document(section=…)` scans the
-  Markdown with a fence state machine (backtick/tilde, longer fences, blockquote
-  prefixes), so a `#` inside a code block is content — not a section boundary,
-  and not a section that can be selected.
+1. **本机 stdio（`mica-cli mcp`）**
+   - `crates/mcp-server` 作为库静态编入 `mica-cli`，每个平台只发布一个二进制（无独立 `mica-mcp` 可执行文件）。
+   - `allow_local_files = true`：允许 `mica_add_image(file_path=…)` 读取调用者本机磁盘图片并去重上传。
+   - 通过 CLI 配置链解析地址与令牌（`MICA_API_BASE_URL` / `MICA_SERVER`、`MICA_PAT` 或 `mica-cli auth login`），`--read-only` / `MICA_MCP_READ_ONLY=1` 在调用时拒绝全部写工具。
+2. **服务端同域内置 Streamable HTTP（`POST /mcp`）**
+   - 挂载在 `api-server` 主端口（[crates/api-server/src/routes/mcp.rs](../../crates/api-server/src/routes/mcp.rs) + [crates/mcp-server/src/http_rpc.rs](../../crates/mcp-server/src/http_rpc.rs)），无需额外 sidecar，也不启用 `rmcp` 的 HTTP transport 依赖树。
+   - **无状态单请求分发**：每次 `POST /mcp`（请求体上限 `2 MiB`）通过一对 `64 KiB` 内存 `tokio::io::duplex` 喂给 `rmcp` 会话并由 RAII `AbortOnDrop` 守卫包裹（客户端断连即刻取消后台任务）；非 `POST` 方法返回 `405 Method Not Allowed`。
+   - **进程级共享资源**：`SHARED_HTTP_CLIENT`（`LazyLock<reqwest::Client>`，10s 建连、120s 总超时、25s 空闲池回收、`tcp_nodelay`、幂等 GET 传输层重试）与 `SHARED_TOOL_ROUTER`（`LazyLock<ToolRouter<MicaMcp>>`）全局初始化一次并廉价 `.clone()` 复用，避免每次请求重建 TLS 后端与路由表。
+   - **回环调用与公开域名分离**：`MicaMcp::new_http(internal_base, public_base, …)` 将内部 REST 调回 `127.0.0.1:<port>`，同时用 `MICA_APP_BASE_URL` 生成用户可见的 `/s/{token}` 分享链接与预签名票据 URL。
+   - **纵深防护**：
+     - 由环境变量 `MICA_MCP_HTTP_ENABLED` 显式开关（关闭时返回 `404`）；
+     - 校验浏览器 `Origin` 防 DNS rebinding（无 `Origin` 的非浏览器 MCP 客户端放行）；
+     - 仅接受 `Authorization: Bearer mica_pat_…`（PAT）或 `mica_oat_…`（MCP OAuth 访问令牌），**拒绝浏览器会话 Cookie**；
+     - 强制 `allow_local_files = false`，杜绝远程调用读取服务器本地文件；
+     - 独立每 IP 高突发令牌桶限流 + 有界并发信号量（`rate_limit::mcp_throttled`）。
 
-## Configure
+### 远程认证与文件传输扩展
 
-`mica-cli mcp` — the MCP server is a library folded into the CLI, so CI ships one
-binary per platform rather than two. There is no separate `mica-mcp` executable
-(there was, briefly; it was never published, which is exactly why it merged).
+- **按工作区限权 PAT（迁移 `0050`）**：`api_tokens.workspace_ids UUID[]` 白名单由 `auth::scope_guard` 与列表/搜索/路径解析/跨工作区移动统一强制执行；`PATCH /api/auth/tokens/{id}` 支持不轮换密钥原地编辑名称、读写权限与工作区白名单。
+- **轻量 MCP OAuth 2.1（迁移 `0051`，[mcp_oauth.rs](../../crates/api-server/src/routes/mcp_oauth.rs)）**：
+  - `GET /.well-known/oauth-protected-resource`（RFC 9728）与 `GET /.well-known/oauth-authorization-server`（RFC 8414）；
+  - 公共客户端 `PKCE S256`（`token_endpoint_auth_methods_supported: ["none"]`），授权页 `/oauth/authorize` 在严格 CSP 零内联脚本下运行，允许用户逐项勾选工作区与读写权限；
+  - `refresh_token` 30 天滑动轮换 + `POST /oauth/revoke`（RFC 7009）；回调地址仅放行 `https://` 或 loopback `http://`。
+- **单文件预签名上传/下载票据（迁移 `0051`，[mcp_transfer.rs](../../crates/api-server/src/routes/mcp_transfer.rs)）**：
+  - `mica_create_upload_url` → `PUT /api/public/mcp-uploads/{token}`（15 分钟一次性、绑定精确字节数与 MIME、内容哈希去重）；
+  - `mica_create_download_url` → `GET /api/public/mcp-downloads/{token}`（15 分钟票据，下载时实时复核源 PAT/OAuth 是否被吊销及工作区权限是否变更）；
+  - 严禁用于 `e2ee_v1` 端到端加密工作区（零知识硬拦截）。
 
-It resolves the server URL and PAT through the CLI's usual chain — `--server` /
-`MICA_SERVER`, `MICA_PAT`, or a saved `mica-cli auth login` — and still honours
-the historical `MICA_API_BASE_URL` / `MICA_PAT` so existing MCP configs keep
-working. `MICA_MCP_READ_ONLY=1` registers the write tools but refuses them at
-call time.
+## 2. 核心设计取舍
 
-Full setup, client config, tool list and troubleshooting: **[mcp-connect.md](mcp-connect.md)**.
+- **单一能力面**：全部能力经由 Mica REST API，MCP 层只负责工具 schema、性能缓存、参数校验与安全门控。
+- **Markdown 进、Markdown 出**：写侧提交 Markdown，由服务端推导块/CRDT 操作（`import_markdown` → `apply_document_operations`），避免模型拼装脆弱的底层块 JSON。
+- **按需定位 + 局部改写**：
+  - `mica_resolve_path` 一步解析 `workspace/folder/page`；
+  - `mica_get_outline` / `mica_read_document(include_seq=true)` 提供标题结构、块 ID 与 `seq`；
+  - `mica_update_document` 支持 `append` / `insert_at` / `replace_section` / `delete_section` / `replace_block` / `find_replace` / `delete` / `set_properties` / `replace_all`，并与 `mica_apply_edits`、`mica_set_properties` 一同支持 `dry_run: true`。
+- **强一致热缓存（stdio 长驻会话）**：
+  - 按 `document_id` 缓存完整 Markdown（有界 LRU），并维护重列表接口（如 `GET /views`）的 `If-None-Match` / `304` 条件请求缓存与单次探测的 `find_replace` v2 能力缓存；
+  - 任何**已发出**的可能变更请求无论成功与否都立即失效对应缓存（写请求绝不自动重试，防止重复写入）；读取响应体失败作为工具错误且不缓存。
+- **代码围栏感知的分段读取**：`mica_read_document(section=…)` 用围栏状态机扫描 Markdown（反引号/波浪线、超长围栏、引用前缀），代码块内的 `#` 不会被误判为标题边界。
 
-## Tools
+## 3. 工具清单（46 个）
 
-39 tools (2026-10-31; pinned by `the_manifest_is_exactly_these_39_tools` in
-`src/tools_tests.rs` — that test, not this list, is the authority). The server's
-`get_info` instructions teach the workflow; each tool's description is what a
-model actually reads.
+权威清单由 [crates/mcp-server/src/tools_tests.rs](../../crates/mcp-server/src/tools_tests.rs) 中的 `the_manifest_is_exactly_these_44_tools`（及 `read_only_hints_flag_exactly_the_read_tools`、`destructive_hints_flag_exactly_the_content_discarding_tools`）在 `cargo test` 期间锁定（历史测试名沿用 `44`，实际断言集合为全部 46 个工具）。模型真正阅读的是 `get_info` 下发的 `instructions` 与各工具描述。
 
-| Group (module) | Tools |
+| 模块 | 工具 |
 | --- | --- |
-| Read (`tools_read.rs`, all `readOnlyHint`) | `mica_list_workspaces`, `mica_list_pages`, `mica_search` (titles, folders **and body text**), `mica_read_document` (line window or section), `mica_read_documents` (many at once, `mode="outline"` for a cheap survey), `mica_get_outline` |
-| Write (`tools_write.rs`) | `mica_create_document`, `mica_create_workspace`, `mica_update_document` (`append` / `insert_at` / `find_replace` / `delete` / `replace_all`), `mica_apply_edits` (many edits, one call), `mica_add_image`, `mica_read_image` |
-| Organize (`tools_organize.rs`) | `mica_move_document`, `mica_transfer_view`, `mica_clone_document`, `mica_reorder`, `mica_rename`, `mica_create_folder`, `mica_list_trash`, `mica_restore_view`, `mica_list_versions`, `mica_create_version`, `mica_restore_version` |
-| Bin and bulk (`tools_trash.rs`) | `mica_trash_view`, `mica_trash_views`, `mica_restore_views`, `mica_move_views`, `mica_empty_trash`, `mica_purge_view`, `mica_purge_views` |
-| Admin (`tools_admin.rs`) | `mica_delete_workspace`, `mica_share`, `mica_unshare`, `mica_export_workspace` |
-| Collaboration (`tools_collab.rs`) | `mica_list_comments`, `mica_delete_comment`, `mica_list_members`, `mica_remove_member`, `mica_delete_file` |
+| Read（`tools_read.rs`，9 个，均标 `readOnlyHint`） | `mica_list_workspaces`、`mica_list_pages`、`mica_search`（跨工作区标题/文件夹/正文）、`mica_resolve_path`、`mica_read_document`（行窗口/章节/`include_seq`）、`mica_read_documents`（批量正文或 `mode="outline"`）、`mica_get_outline`、`mica_get_backlinks`、`mica_get_graph` |
+| Write & Transfer（`tools_write.rs`，10 个） | `mica_create_document`（支持 `path`/`create_parents`/`on_conflict`）、`mica_create_documents`（批量建页）、`mica_create_workspace`、`mica_update_document`、`mica_apply_edits`（单事务原子批量编辑）、`mica_set_properties`、`mica_add_image`、`mica_read_image`、`mica_create_upload_url`、`mica_create_download_url` |
+| Organize（`tools_organize.rs`，11 个） | `mica_move_document`、`mica_transfer_view`、`mica_clone_document`、`mica_reorder`、`mica_rename`、`mica_create_folder`、`mica_list_trash`、`mica_restore_view`、`mica_list_versions`、`mica_create_version`、`mica_restore_version` |
+| Bin & Bulk（`tools_trash.rs`，7 个） | `mica_trash_view`、`mica_trash_views`、`mica_restore_views`、`mica_move_views`、`mica_empty_trash`、`mica_purge_view`、`mica_purge_views` |
+| Admin（`tools_admin.rs`，4 个） | `mica_delete_workspace`、`mica_share`、`mica_unshare`、`mica_export_workspace` |
+| Collaboration（`tools_collab.rs`，5 个） | `mica_list_comments`、`mica_delete_comment`、`mica_list_members`、`mica_remove_member`、`mica_delete_file` |
 
-Every tool that can discard content carries `destructiveHint` (pinned by
-`destructive_hints_flag_exactly_the_content_discarding_tools`), and every
-permanent removal requires `confirm: true`.
+所有可能丢弃内容的工具均带 `destructiveHint`，所有永久删除均强制 `confirm: true`。
 
-### 删除这条链(每一档都要 `confirm: true`)
+### 删除与破坏性操作链（均须 `confirm: true`）
 
-~~「Permanent purge is **not** exposed」~~ —— 这句在这里挂了很久,而 `mica_purge_view`
-和 `mica_empty_trash` 早就存在了。**否定式声明只会静默变假**:代码删个函数会编译报错,
-文档说「没有」而实际有了,什么都不会响。
-
-| 想做什么 | 工具 | 可恢复? |
+| 想做什么 | 工具 | 可恢复？ |
 | --- | --- | --- |
 | 删一个 / 一批页面 | `mica_trash_view` / `mica_trash_views` | ✅ 进回收站 |
-| 撤销 | `mica_restore_view` / `mica_restore_views` | — |
+| 恢复 | `mica_restore_view` / `mica_restore_views` | — |
 | 永久删一个 | `mica_purge_view` | ❌ |
 | **永久删一批** | **`mica_purge_views`** | ❌ |
 | 清空回收站 | `mica_empty_trash` | ❌ |
-| **删掉整个工作区** | **`mica_delete_workspace`** | ❌ **没有工作区回收站** |
+| **删掉整个工作区** | **`mica_delete_workspace`** | ❌ **无工作区回收站** |
+| 删评论 / 移成员 / 删文件 | `mica_delete_comment` / `mica_remove_member` / `mica_delete_file` | ❌（成员可重邀） |
 
-协作面(2026-10-30 起,同样都要 `confirm: true`,都**没有回收站**):
+两条重要安全边界：
+- **`mica_purge_views` 只作用于已在回收站里的条目**，仍在活跃目录中的原样返回在 `skipped` 中，防止一次批量调用误抹从未进入回收站的文档。
+- **`mica_delete_workspace` 必须同时提供 `confirm: true` 与精确匹配的 `expect_name`**，防止写错 UUID 误毁整个工作区。
+- **`mica_delete_file`**：服务端默认拒绝删除仍被引用的文件（返回 `409 Conflict`），无人引用的孤儿文件会由 `blob_gc` 自动回收，因此文档提示模型优先从页面移除链接而非直接删文件。
 
-| 想做什么 | 工具 | 可恢复? |
-| --- | --- | --- |
-| 看评论 / 删一个评论串 | `mica_list_comments` / `mica_delete_comment` | ❌ |
-| 看成员 / 移除一个成员 | `mica_list_members` / `mica_remove_member` | 重新邀请 |
-| 立即删一个上传文件 | `mica_delete_file` | ❌ |
+### 局部编辑与事务语义
 
-- 删评论:自己发起的串随时可删;删别人的需要工作区写权限(服务端 `comments::delete` 判定)。
-- 移除成员:需要成员管理权限,工作区 owner 不能被移除(服务端 403)。
-- 删文件:**引用它的页面会立刻显示坏图**;没有页面引用的文件本来就会被 `blob_gc` 周期回收,
-  所以通常该做的是把链接从页面里删掉,而不是删文件。描述里写明了这一点,让模型少用它。
+- `find_replace` 在单块或单表格单元格的可见文本上执行，利用 UTF-16 范围调整保留未修改的内联标记；`replace` 默认解析内联 Markdown，`replacement_format: "plain_text"` 选择字面替换；代码块与块级公式保持字面；`unique` 在 API 写锁内校验。
+- `mica_apply_edits` 在服务端**单事务内原子提交**全部操作（全部生效或全部回滚），并返回每步操作涉及的块 ID、最新 `seq` 与 `last_block_id`。
 
-两条值得单独记住的边界:
+## 4. 外部备份
 
-- **`mica_purge_views` 只作用于已经在回收站里的条目**,没进回收站的原样返回在 `skipped`
-  里。这是和单个 `mica_purge_view` **有意的不同** —— 后者不做这道过滤,能把一个活着的
-  页面直接永久删掉。把那个行为批量化,等于让一次调用能抹掉几百个从没被删过的页面,
-  中间没有任何可恢复的一步:那是**新增了一种能力**,不是把旧能力做快。
-- **`mica_delete_workspace` 要 `confirm: true` 外加 `expect_name`** 与工作区当前名字
-  完全一致,对不上就拒绝且不动任何东西。这不是仪式:它是这里唯一会摧毁「从未被删过的
-  内容」的工具,而一个手里攥着三十个工作区 UUID 的 agent,写错一位就没有回收站可捞。
-  id 用眼睛核不了,名字才是用户真正说出口的那个东西。
-
-Note the two id kinds: reads/writes use a page's **`document_id`** (its
-`object_id`, from `mica_list_pages`); move/trash use its **`view_id`**.
-
-### 局部编辑语义
-
-`find_replace` 搜索块及表格单元格的可见文本,不跨块或跨单元格。带格式的块使用
-UTF-16 范围调整来保留未修改的标记,不通过整页导出再导入重建内容。`find` 原样无
-命中时,允许解析单块 Markdown 后再匹配;`replace` 默认解析内联 Markdown,
-`replacement_format: "plain_text"` 显式选择字面替换。代码块、块级公式保持字面。
-`unique` 在 API 写锁内检查,与实际写入共享同一个匹配面。
-
-批量编辑会逐项回报实际操作的块 ID;部分失败将已完成项、最新序号和失败位置
-一起作为工具错误返回。接入方式、完整参数与旧 API 兼容边界见
-[mcp-connect.md](mcp-connect.md#find_replace-的边界)。
-
-## External backup
-
-Backups are deliberately **not** a Mica feature, and the MCP server does not do
-them either — it is a thin proxy with no storage of its own. Export and point a
-real backup tool at the result: see **[backup.md](../ops/backup.md)**.
+备份刻意不是 Mica 或 MCP 的内置功能——`mica-mcp-server` 只是无存储薄代理。生产与个人数据备份请配合导出工具与外部备份方案，详见 **[backup.md](../ops/backup.md)**。
