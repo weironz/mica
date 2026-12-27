@@ -239,7 +239,27 @@ async function createNewPage(page) {
     page.locator('[data-testid="new-page-btn"]').click(),
   ]);
   await waitForSyncBadge(page, 15000);
-  return resp;
+  let wsId = null;
+  let docId = null;
+  if (resp && resp.ok()) {
+    const wsMatch = new URL(resp.url()).pathname.match(/^\/api\/workspaces\/([^/]+)\/documents$/);
+    wsId = wsMatch ? wsMatch[1] : null;
+    const cloned = await resp.json().catch(() => null);
+    docId = cloned?.id ?? cloned?.document_id ?? cloned?.document?.id ?? null;
+    if (docId) {
+      await page
+        .waitForResponse(
+          (r) => r.url().includes(`/documents/${docId}/markdown`) && r.status() === 200,
+          { timeout: 5000 },
+        )
+        .catch(() => null);
+    }
+  }
+  await page
+    .locator('[data-testid="page-title-input"], [data-testid="block-row-0"], [data-testid="editor-bottom-append-zone"]')
+    .first()
+    .waitFor({ state: 'visible', timeout: 10000 });
+  return { resp, wsId, docId };
 }
 
 async function waitForIdbOutbox(page, timeout = 10000) {
@@ -285,12 +305,20 @@ async function waitForIdbOutbox(page, timeout = 10000) {
 
 async function focusEditorAndType(page, text) {
   const row0 = page.locator('[data-testid="block-row-0"]');
-  if (await row0.isVisible().catch(() => false)) {
-    await row0.click();
-  } else {
-    const appendZone = page.locator('[data-testid="editor-bottom-append-zone"]');
-    await appendZone.waitFor({ state: 'visible', timeout: 15000 });
-    await appendZone.click();
+  const appendZone = page.locator('[data-testid="editor-bottom-append-zone"]');
+  let clicked = false;
+  for (let attempt = 0; attempt < 3 && !clicked; attempt++) {
+    try {
+      if (await row0.isVisible().catch(() => false)) {
+        await row0.click({ timeout: 5000 });
+      } else {
+        await appendZone.waitFor({ state: 'visible', timeout: 10000 });
+        await appendZone.click({ timeout: 5000 });
+      }
+      clicked = true;
+    } catch {
+      if (attempt === 2) throw new Error('failed to click editor block-row-0 or append zone after 3 attempts');
+    }
   }
   await page.locator('[data-testid="block-row-0"]').waitFor({ state: 'visible', timeout: 10000 });
   await page.keyboard.type(text, { delay: 15 });
@@ -830,12 +858,7 @@ async function main() {
     // ── 3. Create new page, edit & verify reload persistence via HttpOnly cookie ─
     console.log('==> [3/10] Create page, edit, reload persistence (HttpOnly cookie)...');
     const tag = `E2E-${Date.now()}`;
-    const createdResp = await createNewPage(pageA);
-    const createdUrl = createdResp ? new URL(createdResp.url()).pathname : '';
-    const wsMatch = createdUrl.match(/^\/api\/workspaces\/([^/]+)\/documents$/);
-    const createdJson = createdResp ? await createdResp.json().catch(() => null) : null;
-    const createdWsId = wsMatch ? wsMatch[1] : null;
-    const createdDocId = createdJson?.id ?? createdJson?.document_id ?? createdJson?.document?.id ?? null;
+    const { wsId: createdWsId, docId: createdDocId } = await createNewPage(pageA);
 
     const titleHost = pageA.locator('[data-testid="page-title-input"]');
     if (await titleHost.isVisible().catch(() => false)) {
