@@ -297,6 +297,87 @@ pub async fn login(
   Ok((auth_cookie_headers(&state, &response), Json(response)).into_response())
 }
 
+/// Outcome of inline email/password (+ optional TOTP) authentication used by
+/// server-rendered OAuth 2.1 authorization pages (`/oauth/login`).
+pub(crate) enum BrowserLoginOutcome {
+  Authenticated(HeaderMap),
+  TotpRequired,
+  InvalidCredentials,
+  EmailNotVerified,
+}
+
+/// Authenticate a browser session for server-rendered OAuth consent flows using
+/// the exact same constant-time Argon2, email verification, TOTP 2FA, and
+/// user-row-lock guarantees as [`login`].
+pub(crate) async fn authenticate_browser_session(
+  state: &AppState,
+  headers: &HeaderMap,
+  raw_email: &str,
+  password: &str,
+  totp_code: Option<&str>,
+) -> ApiResult<BrowserLoginOutcome> {
+  let Ok(email) = normalize_email(raw_email) else {
+    let _ = verify_password(password, dummy_password_hash().await).await;
+    return Ok(BrowserLoginOutcome::InvalidCredentials);
+  };
+
+  let user = sqlx::query_as::<_, UserRow>(
+    r#"
+      SELECT id, email, display_name, password_hash, created_at, avatar_key, email_verified_at
+      FROM users
+      WHERE email = $1 AND deleted_at IS NULL
+    "#,
+  )
+  .bind(email)
+  .fetch_optional(&state.db)
+  .await?;
+  let Some(user) = user else {
+    let _ = verify_password(password, dummy_password_hash().await).await;
+    return Ok(BrowserLoginOutcome::InvalidCredentials);
+  };
+
+  if verify_password(password, &user.password_hash)
+    .await
+    .is_err()
+  {
+    return Ok(BrowserLoginOutcome::InvalidCredentials);
+  }
+  if email_verify::ensure_verified(user.email_verified_at).is_err() {
+    return Ok(BrowserLoginOutcome::EmailNotVerified);
+  }
+
+  if super::totp::is_totp_enabled(&state.db, user.id).await? {
+    match totp_code.map(str::trim).filter(|s| !s.is_empty()) {
+      Some(code) => {
+        if !super::totp::verify_user_totp_or_recovery(state, user.id, code).await? {
+          return Ok(BrowserLoginOutcome::InvalidCredentials);
+        }
+      }
+      None => return Ok(BrowserLoginOutcome::TotpRequired),
+    }
+  }
+
+  let (device_label, user_agent) = super::sessions::extract_device_info(headers);
+  let mut tx = state.db.begin().await?;
+  let locked = lock_user_row(&mut tx, user.id).await?;
+  if locked.password_hash != user.password_hash {
+    return Ok(BrowserLoginOutcome::InvalidCredentials);
+  }
+  let response = auth_response_locked(
+    state,
+    &mut tx,
+    locked,
+    Uuid::new_v4(),
+    Some(&device_label),
+    Some(&user_agent),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(BrowserLoginOutcome::Authenticated(auth_cookie_headers(
+    state, &response,
+  )))
+}
+
 /// Complete a 2FA login challenge after `totp::login_totp` verified the code.
 pub(crate) async fn complete_mfa_login(
   state: &AppState,

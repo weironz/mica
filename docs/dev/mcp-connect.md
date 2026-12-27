@@ -103,13 +103,14 @@ url = "https://mica.cloudcele.com/mcp"
 http_headers = { Authorization = "Bearer mica_pat_…" }
 ```
 
-**支持 OAuth 2.1 自动发现的远程客户端（如 ChatGPT / Claude Web 等）**
+**支持 OAuth 2.1 自动发现的远程客户端（如 Gemini Connected Apps / ChatGPT / Claude Web 等）**
 
-直接填写 MCP 端点 `https://mica.cloudcele.com/mcp`，客户端会自动发现：
-- `GET /.well-known/oauth-protected-resource`（RFC 9728）
+直接填写 MCP 端点 `https://mica.cloudcele.com/mcp`，客户端会自动发现并完成动态注册：
+- `GET /.well-known/oauth-protected-resource` 与 `/.well-known/oauth-protected-resource/mcp`（RFC 9728）
 - `GET /.well-known/oauth-authorization-server`（RFC 8414）
-- 授权页 `/oauth/authorize`（零内联脚本，支持逐个勾选授权工作区与读写范围）
-- 令牌端点 `/oauth/token`（公共客户端 `PKCE S256`，无需 `clientSecret`，`refresh_token` 30 天滑动轮换）与吊销端点 `/oauth/revoke`
+- `POST /oauth/register`（RFC 7591 无状态动态客户端注册，无需手动填 Client ID / Client secret）
+- 授权页 `/oauth/authorize`（零内联脚本；未登录时就地展示登录表单并在登录/两步验证后自动跳回授权确认页，不会把完整 Mica 应用嵌进授权弹窗；支持逐个勾选授权工作区）
+- 令牌端点 `/oauth/token`（`PKCE S256`，同时兼容 `none`、`client_secret_post` 与 `Authorization: Basic`，`refresh_token` 30 天滑动轮换）与吊销端点 `/oauth/revoke`
 
 > 回调地址要求：`https://…` 或本机回环 `http://127.0.0.1` / `http://localhost` / `http://[::1]`（不含 `#fragment`）。
 

@@ -2,11 +2,13 @@
 //! (ChatGPT Web, Claude.ai, Cursor/VS Code remote MCP, etc.).
 //!
 //! Endpoints (mounted at root outside `/api`):
-//! - `GET /.well-known/oauth-protected-resource` (RFC 9728)
+//! - `GET /.well-known/oauth-protected-resource` & `/.well-known/oauth-protected-resource/mcp` (RFC 9728)
 //! - `GET /.well-known/oauth-authorization-server` (RFC 8414)
+//! - `POST /oauth/register` (RFC 7591 stateless Dynamic Client Registration for public PKCE clients)
 //! - `GET /oauth/authorize` & `POST /oauth/authorize` (cookie-authenticated consent page,
 //!   zero inline JS under `SAFE_HTML_CSP`, optional workspace restriction)
-//! - `POST /oauth/token` (`authorization_code` + `refresh_token`)
+//! - `POST /oauth/login` (inline login for embedded OAuth WebViews, redirects back to `/oauth/authorize`)
+//! - `POST /oauth/token` (`authorization_code` + `refresh_token`, supports `none`, `client_secret_post`, `client_secret_basic`)
 //! - `POST /oauth/revoke` (RFC 7009)
 //!
 //! Tokens follow Mica's hash-only credential model (`mica_oat_…` 1h access,
@@ -32,17 +34,21 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::routes::auth::{
-  OAT_PREFIX, ORT_PREFIX, SESSION_COOKIE, Scope, constant_time_eq, cookie_value,
-  ensure_pat_mint_allowed_in_tx, mint_secret, sha256_hex, user_and_iat_from_token,
+  BrowserLoginOutcome, OAT_PREFIX, ORT_PREFIX, SESSION_COOKIE, Scope, authenticate_browser_session,
+  constant_time_eq, cookie_value, ensure_pat_mint_allowed_in_tx, mint_secret, sha256_hex,
+  user_and_iat_from_token,
 };
 use crate::routes::password_reset::escape_html;
 
 type HmacSha256 = Hmac<Sha256>;
 
 const OAUTH_CODE_PREFIX: &str = "mica_oac_";
+const OAUTH_CLIENT_ID_PREFIX: &str = "mica_cid_";
 const OAUTH_CODE_TTL_SECS: i64 = 300;
 const OAUTH_ACCESS_TTL_SECS: i64 = 3600;
 const OAUTH_REFRESH_TTL_DAYS: i64 = 30;
+const MAX_DCR_BODY_BYTES: usize = 32 * 1024;
+const MAX_DCR_REDIRECT_URIS: usize = 16;
 
 pub fn router() -> Router<AppState> {
   use crate::rate_limit::ip_throttled;
@@ -52,9 +58,15 @@ pub fn router() -> Router<AppState> {
       get(protected_resource_metadata),
     )
     .route(
+      "/.well-known/oauth-protected-resource/mcp",
+      get(protected_resource_metadata),
+    )
+    .route(
       "/.well-known/oauth-authorization-server",
       get(authorization_server_metadata),
     )
+    .route("/oauth/register", ip_throttled(post(register_client)))
+    .route("/oauth/login", ip_throttled(post(authorize_login_post)))
     .route("/oauth/authorize", get(authorize_get).post(authorize_post))
     .route("/oauth/token", ip_throttled(post(token_endpoint)))
     .route("/oauth/revoke", ip_throttled(post(revoke_endpoint)))
@@ -82,13 +94,147 @@ async fn authorization_server_metadata(State(state): State<AppState>) -> impl In
     "issuer": base,
     "authorization_endpoint": format!("{base}/oauth/authorize"),
     "token_endpoint": format!("{base}/oauth/token"),
+    "registration_endpoint": format!("{base}/oauth/register"),
     "revocation_endpoint": format!("{base}/oauth/revoke"),
     "response_types_supported": ["code"],
     "grant_types_supported": ["authorization_code", "refresh_token"],
     "code_challenge_methods_supported": ["S256"],
-    "token_endpoint_auth_methods_supported": ["none"],
+    "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
     "scopes_supported": ["read", "write"]
   }))
+}
+
+#[derive(Debug, Deserialize)]
+struct DynamicClientRegisterRequest {
+  #[serde(default)]
+  client_name: Option<String>,
+  #[serde(default)]
+  redirect_uris: Vec<String>,
+  #[serde(default)]
+  grant_types: Option<Vec<String>>,
+  #[serde(default)]
+  response_types: Option<Vec<String>>,
+  #[serde(default)]
+  token_endpoint_auth_method: Option<String>,
+}
+
+/// RFC 7591 — Stateless Dynamic Client Registration for MCP OAuth 2.1 clients
+/// (Gemini Connected Apps, Claude Web, ChatGPT Connectors, etc.).
+///
+/// Public PKCE S256 clients do not hold a server-side secret, and every grant
+/// is gated by an interactive consent page displaying `client_name` +
+/// `redirect_uri` plus exact `(client_id, redirect_uri, code_challenge)`
+/// binding in `mcp_oauth_codes`. Issuing stateless `mica_cid_…` IDs prevents
+/// unauthenticated DCR traffic from causing unbounded DB growth.
+async fn register_client(State(state): State<AppState>, body: Bytes) -> Response {
+  if !state.config.mcp_http_enabled {
+    return oauth_error(
+      StatusCode::NOT_FOUND,
+      "invalid_request",
+      "Remote MCP is disabled",
+    );
+  }
+  if body.len() > MAX_DCR_BODY_BYTES {
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_client_metadata",
+      "registration payload too large",
+    );
+  }
+  let Ok(req) = serde_json::from_slice::<DynamicClientRegisterRequest>(&body) else {
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_client_metadata",
+      "malformed registration JSON",
+    );
+  };
+  if req.redirect_uris.is_empty() || req.redirect_uris.len() > MAX_DCR_REDIRECT_URIS {
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_redirect_uri",
+      "redirect_uris must contain between 1 and 16 valid URIs",
+    );
+  }
+  let mut normalized_uris = Vec::with_capacity(req.redirect_uris.len());
+  for raw in &req.redirect_uris {
+    if let Err(msg) = validate_redirect_uri(raw) {
+      return oauth_error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", &msg);
+    }
+    normalized_uris.push(raw.trim().to_string());
+  }
+
+  if let Some(method) = req.token_endpoint_auth_method.as_deref()
+    && !matches!(
+      method,
+      "none" | "client_secret_post" | "client_secret_basic"
+    )
+  {
+    return oauth_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_client_metadata",
+      "unsupported token_endpoint_auth_method",
+    );
+  }
+
+  let grant_types: Vec<String> = match req.grant_types {
+    Some(list) if !list.is_empty() => {
+      if !list
+        .iter()
+        .all(|g| matches!(g.as_str(), "authorization_code" | "refresh_token"))
+      {
+        return oauth_error(
+          StatusCode::BAD_REQUEST,
+          "invalid_client_metadata",
+          "unsupported grant_types (only authorization_code and refresh_token are supported)",
+        );
+      }
+      list
+    }
+    _ => vec![
+      "authorization_code".to_string(),
+      "refresh_token".to_string(),
+    ],
+  };
+
+  let response_types: Vec<String> = match req.response_types {
+    Some(list) if !list.is_empty() => {
+      if !list.iter().all(|r| r == "code") {
+        return oauth_error(
+          StatusCode::BAD_REQUEST,
+          "invalid_client_metadata",
+          "unsupported response_types (only code is supported)",
+        );
+      }
+      list
+    }
+    _ => vec!["code".to_string()],
+  };
+
+  let client_id = format!("{OAUTH_CLIENT_ID_PREFIX}{}", Uuid::new_v4().simple());
+  let client_name = req
+    .client_name
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or("MCP Client")
+    .chars()
+    .take(120)
+    .collect::<String>();
+
+  (
+    StatusCode::CREATED,
+    [(header::CACHE_CONTROL, "no-store")],
+    Json(serde_json::json!({
+      "client_id": client_id,
+      "client_id_issued_at": Utc::now().timestamp(),
+      "client_name": client_name,
+      "redirect_uris": normalized_uris,
+      "grant_types": grant_types,
+      "response_types": response_types,
+      "token_endpoint_auth_method": "none",
+    })),
+  )
+    .into_response()
 }
 
 /// Validate an OAuth 2.1 `redirect_uri`: must be `https://` or loopback `http://`.
@@ -255,17 +401,7 @@ async fn authorize_get(
   };
 
   let Some(user_id) = user_id else {
-    return safe_html(
-      StatusCode::OK,
-      "<!doctype html><html lang='zh-CN'><meta charset=utf-8><title>登录以授权 MCP · Mica</title>\
-       <body style='font-family:system-ui,sans-serif;background:#f5f4f0;display:flex;justify-content:center;padding:48px'>\
-       <main style='background:#fff;border:1px solid #e4e1da;border-radius:12px;padding:28px;max-width:420px;width:100%'>\
-       <h1 style='margin:0 0 8px;font-size:19px'>授权连接 Mica MCP</h1>\
-       <p style='color:#666;font-size:13.5px;line-height:1.6'>当前浏览器尚未登录此 Mica 实例。请先登录账号，再刷新此页面完成授权。</p>\
-       <p style='margin-top:18px'><a href='/' style='display:inline-block;background:#5464e8;color:#fff;padding:9px 18px;border-radius:8px;text-decoration:none;font-weight:600'>前往登录 Mica</a></p>\
-       </main></body></html>"
-        .to_string(),
-    );
+    return render_oauth_login_page(StatusCode::OK, &q, "", None, false);
   };
 
   let workspaces: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
@@ -345,6 +481,201 @@ async fn authorize_get(
     ws_html,
   );
   safe_html(StatusCode::OK, html)
+}
+
+fn render_oauth_login_page(
+  status: StatusCode,
+  q: &AuthorizeQuery,
+  email: &str,
+  error_msg: Option<&str>,
+  show_totp: bool,
+) -> Response {
+  let scopes = parse_requested_scopes(q.scope.as_deref());
+  let scope_str = scopes.join(" ");
+  let client_label = q
+    .client_name
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or(q.client_id.trim());
+  let err_html = match error_msg {
+    Some(msg) => format!(
+      "<div style='background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:14px'>{}</div>",
+      escape_html(msg)
+    ),
+    None => String::new(),
+  };
+  let totp_html = if show_totp {
+    "<label style='display:block;margin-bottom:14px'>\
+       <span style='display:block;font-size:12.5px;font-weight:600;margin-bottom:5px;color:#333'>两步验证码或恢复码</span>\
+       <input type='text' name='totp_code' autocomplete='one-time-code' required autofocus \
+         placeholder='6 位数字或恢复码' \
+         style='width:100%;box-sizing:border-box;height:38px;padding:0 11px;border:1px solid #d5d2ca;border-radius:8px;font-size:14px' />\
+     </label>"
+  } else {
+    ""
+  };
+  let html = format!(
+    "<!doctype html><html lang='zh-CN'><meta charset=utf-8><meta name='viewport' content='width=device-width,initial-scale=1'>\
+     <title>登录以授权 MCP · Mica</title>\
+     <body style='font-family:system-ui,-apple-system,sans-serif;background:#f5f4f0;display:flex;justify-content:center;padding:40px 16px;margin:0'>\
+     <main style='background:#fff;border:1px solid #e4e1da;border-radius:14px;padding:26px 24px;max-width:420px;width:100%'>\
+     <h1 style='margin:0 0 6px;font-size:19px'>登录 Mica 以授权 MCP</h1>\
+     <p style='margin:0 0 16px;color:#666;font-size:13px;line-height:1.5'>登录后将自动返回授权页，由你确认是否允许 <strong>{}</strong> 访问你的工作区。</p>\
+     {}\
+     <form method='POST' action='/oauth/login'>\
+       <input type='hidden' name='client_id' value='{}' />\
+       <input type='hidden' name='client_name' value='{}' />\
+       <input type='hidden' name='redirect_uri' value='{}' />\
+       <input type='hidden' name='code_challenge' value='{}' />\
+       <input type='hidden' name='code_challenge_method' value='S256' />\
+       <input type='hidden' name='scope' value='{}' />\
+       <input type='hidden' name='state' value='{}' />\
+       <label style='display:block;margin-bottom:12px'>\
+         <span style='display:block;font-size:12.5px;font-weight:600;margin-bottom:5px;color:#333'>邮箱</span>\
+         <input type='email' name='email' value='{}' autocomplete='username' required \
+           style='width:100%;box-sizing:border-box;height:38px;padding:0 11px;border:1px solid #d5d2ca;border-radius:8px;font-size:14px' />\
+       </label>\
+       <label style='display:block;margin-bottom:14px'>\
+         <span style='display:block;font-size:12.5px;font-weight:600;margin-bottom:5px;color:#333'>密码</span>\
+         <input type='password' name='password' autocomplete='current-password' required \
+           style='width:100%;box-sizing:border-box;height:38px;padding:0 11px;border:1px solid #d5d2ca;border-radius:8px;font-size:14px' />\
+       </label>\
+       {}\
+       <button type='submit' style='width:100%;height:40px;border:0;border-radius:8px;background:#5464e8;color:#fff;font-weight:600;font-size:14px;cursor:pointer'>登录并继续授权</button>\
+     </form></main></body></html>",
+    escape_html(client_label),
+    err_html,
+    escape_html(&q.client_id),
+    escape_html(client_label),
+    escape_html(&q.redirect_uri),
+    escape_html(&q.code_challenge),
+    escape_html(&scope_str),
+    escape_html(q.state.as_deref().unwrap_or("")),
+    escape_html(email),
+    totp_html,
+  );
+  safe_html(status, html)
+}
+
+fn build_authorize_return_url(q: &AuthorizeQuery) -> String {
+  let mut url = reqwest::Url::parse("https://mica.local/oauth/authorize").expect("valid base");
+  {
+    let mut pairs = url.query_pairs_mut();
+    pairs.append_pair("response_type", "code");
+    pairs.append_pair("client_id", q.client_id.trim());
+    if let Some(name) = q
+      .client_name
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      pairs.append_pair("client_name", name);
+    }
+    pairs.append_pair("redirect_uri", q.redirect_uri.trim());
+    pairs.append_pair("code_challenge", q.code_challenge.trim());
+    pairs.append_pair("code_challenge_method", "S256");
+    if let Some(scope) = q.scope.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+      pairs.append_pair("scope", scope);
+    }
+    if let Some(st) = q.state.as_deref().filter(|s| !s.is_empty()) {
+      pairs.append_pair("state", st);
+    }
+  }
+  match url.query() {
+    Some(qs) => format!("/oauth/authorize?{qs}"),
+    None => "/oauth/authorize".to_string(),
+  }
+}
+
+/// Inline login endpoint for embedded OAuth WebViews (Gemini / ChatGPT /
+/// Claude). Authenticates via [`authenticate_browser_session`], sets the
+/// standard HttpOnly session cookies, and `303 See Other` redirects right back
+/// to `/oauth/authorize?<preserved OAuth query>` without loading the SPA.
+async fn authorize_login_post(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  body: Bytes,
+) -> Response {
+  if !state.config.mcp_http_enabled {
+    return (StatusCode::NOT_FOUND, "Remote MCP is disabled").into_response();
+  }
+  let mut fields: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+  for (k, v) in url_form_pairs(&body) {
+    fields.insert(k, v);
+  }
+  let q = AuthorizeQuery {
+    response_type: "code".to_string(),
+    client_id: fields.get("client_id").cloned().unwrap_or_default(),
+    client_name: fields.get("client_name").cloned(),
+    redirect_uri: fields.get("redirect_uri").cloned().unwrap_or_default(),
+    code_challenge: fields.get("code_challenge").cloned().unwrap_or_default(),
+    code_challenge_method: fields
+      .get("code_challenge_method")
+      .cloned()
+      .unwrap_or_default(),
+    scope: fields.get("scope").cloned(),
+    state: fields.get("state").cloned().filter(|s| !s.is_empty()),
+  };
+  if let Err(msg) = validate_authorize_params(&q) {
+    return safe_html(
+      StatusCode::BAD_REQUEST,
+      format!(
+        "<!doctype html><meta charset=utf-8><title>授权请求无效 · Mica</title>\
+         <p style='font-family:sans-serif;padding:32px'>授权请求参数无效：{}</p>",
+        escape_html(&msg)
+      ),
+    );
+  }
+
+  let email = fields.get("email").map(String::as_str).unwrap_or("");
+  let password = fields.get("password").map(String::as_str).unwrap_or("");
+  let totp_code = fields
+    .get("totp_code")
+    .map(String::as_str)
+    .filter(|s| !s.trim().is_empty());
+
+  match authenticate_browser_session(&state, &headers, email, password, totp_code).await {
+    Ok(BrowserLoginOutcome::Authenticated(mut cookie_headers)) => {
+      let target = build_authorize_return_url(&q);
+      if let Ok(loc) = axum::http::HeaderValue::from_str(&target) {
+        cookie_headers.insert(header::LOCATION, loc);
+      }
+      cookie_headers.insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+      );
+      (StatusCode::SEE_OTHER, cookie_headers).into_response()
+    }
+    Ok(BrowserLoginOutcome::TotpRequired) => render_oauth_login_page(
+      StatusCode::UNAUTHORIZED,
+      &q,
+      email,
+      Some("该账号已开启两步验证，请输入 6 位动态验证码或恢复码后继续。"),
+      true,
+    ),
+    Ok(BrowserLoginOutcome::EmailNotVerified) => render_oauth_login_page(
+      StatusCode::FORBIDDEN,
+      &q,
+      email,
+      Some("请先验证注册邮箱后再登录授权。"),
+      false,
+    ),
+    Ok(BrowserLoginOutcome::InvalidCredentials) => render_oauth_login_page(
+      StatusCode::UNAUTHORIZED,
+      &q,
+      email,
+      Some("邮箱、密码或验证码不正确，请重试。"),
+      totp_code.is_some(),
+    ),
+    Err(_) => render_oauth_login_page(
+      StatusCode::INTERNAL_SERVER_ERROR,
+      &q,
+      email,
+      Some("登录服务暂时不可用，请稍后重试。"),
+      totp_code.is_some(),
+    ),
+  }
 }
 
 async fn authorize_post(
@@ -546,28 +877,56 @@ fn oauth_error(status: StatusCode, code: &str, desc: &str) -> Response {
     .into_response()
 }
 
+fn extract_basic_client_id(headers: &HeaderMap) -> Option<String> {
+  let auth = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+  let (scheme, encoded) = auth.split_once(' ')?;
+  if !scheme.eq_ignore_ascii_case("basic") {
+    return None;
+  }
+  let decoded = base64::engine::general_purpose::STANDARD
+    .decode(encoded.trim())
+    .ok()?;
+  let raw = String::from_utf8(decoded).ok()?;
+  let (raw_id, _secret) = raw.split_once(':')?;
+  let client_id = percent_decode_form(raw_id);
+  if client_id.trim().is_empty() {
+    None
+  } else {
+    Some(client_id)
+  }
+}
+
 fn parse_token_request(headers: &HeaderMap, body: &Bytes) -> Result<TokenRequestBody, String> {
   let is_json = headers
     .get(header::CONTENT_TYPE)
     .and_then(|v| v.to_str().ok())
     .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"));
-  if is_json {
-    serde_json::from_slice(body).map_err(|e| e.to_string())
+  let mut req = if is_json {
+    serde_json::from_slice::<TokenRequestBody>(body).map_err(|e| e.to_string())?
   } else {
-    let mut req = TokenRequestBody::default();
+    let mut parsed = TokenRequestBody::default();
     for (k, v) in url_form_pairs(body) {
       match k.as_str() {
-        "grant_type" => req.grant_type = v,
-        "code" => req.code = Some(v),
-        "redirect_uri" => req.redirect_uri = Some(v),
-        "client_id" => req.client_id = Some(v),
-        "code_verifier" => req.code_verifier = Some(v),
-        "refresh_token" => req.refresh_token = Some(v),
+        "grant_type" => parsed.grant_type = v,
+        "code" => parsed.code = Some(v),
+        "redirect_uri" => parsed.redirect_uri = Some(v),
+        "client_id" => parsed.client_id = Some(v),
+        "code_verifier" => parsed.code_verifier = Some(v),
+        "refresh_token" => parsed.refresh_token = Some(v),
         _ => {}
       }
     }
-    Ok(req)
+    parsed
+  };
+  if req
+    .client_id
+    .as_deref()
+    .is_none_or(|cid| cid.trim().is_empty())
+    && let Some(basic_cid) = extract_basic_client_id(headers)
+  {
+    req.client_id = Some(basic_cid);
   }
+  Ok(req)
 }
 
 async fn token_endpoint(
@@ -931,5 +1290,88 @@ mod tests {
     assert!(constant_time_eq(b"abc123", b"abc123"));
     assert!(!constant_time_eq(b"abc123", b"abc124"));
     assert!(!constant_time_eq(b"abc123", b"abc12"));
+  }
+
+  #[test]
+  fn parse_token_request_extracts_basic_auth_client_id_fallback() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+      header::CONTENT_TYPE,
+      axum::http::HeaderValue::from_static("application/x-www-form-urlencoded"),
+    );
+    let basic = base64::engine::general_purpose::STANDARD.encode("gemini%2Bclient:unused-secret");
+    headers.insert(
+      header::AUTHORIZATION,
+      axum::http::HeaderValue::from_str(&format!("Basic {basic}")).unwrap(),
+    );
+    let body = Bytes::from_static(b"grant_type=authorization_code&code=mica_oac_abc");
+    let req = parse_token_request(&headers, &body).unwrap();
+    assert_eq!(req.client_id.as_deref(), Some("gemini+client"));
+
+    // Explicit body client_id takes precedence over Basic header.
+    let body_with_id =
+      Bytes::from_static(b"grant_type=authorization_code&client_id=body-id&code=mica_oac_abc");
+    let req2 = parse_token_request(&headers, &body_with_id).unwrap();
+    assert_eq!(req2.client_id.as_deref(), Some("body-id"));
+  }
+
+  #[test]
+  fn build_authorize_return_url_preserves_oauth_params() {
+    let q = AuthorizeQuery {
+      response_type: "code".into(),
+      client_id: "mica_cid_123".into(),
+      client_name: Some("Gemini App".into()),
+      redirect_uri: "https://gemini.google.com/oauth/callback".into(),
+      code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
+      code_challenge_method: "S256".into(),
+      scope: Some("read write".into()),
+      state: Some("st-42".into()),
+    };
+    let target = build_authorize_return_url(&q);
+    assert!(target.starts_with("/oauth/authorize?"));
+    let parsed = reqwest::Url::parse(&format!("https://mica.local{target}")).unwrap();
+    let map: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+    assert_eq!(
+      map.get("client_id").map(String::as_str),
+      Some("mica_cid_123")
+    );
+    assert_eq!(
+      map.get("client_name").map(String::as_str),
+      Some("Gemini App")
+    );
+    assert_eq!(
+      map.get("redirect_uri").map(String::as_str),
+      Some("https://gemini.google.com/oauth/callback")
+    );
+    assert_eq!(
+      map.get("code_challenge_method").map(String::as_str),
+      Some("S256")
+    );
+    assert_eq!(map.get("state").map(String::as_str), Some("st-42"));
+  }
+
+  #[tokio::test]
+  async fn oauth_login_page_submits_to_oauth_login_without_spa_link_or_scripts() {
+    let q = AuthorizeQuery {
+      response_type: "code".into(),
+      client_id: "mica_cid_999".into(),
+      client_name: Some("Gemini".into()),
+      redirect_uri: "https://gemini.google.com/oauth/callback".into(),
+      code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
+      code_challenge_method: "S256".into(),
+      scope: Some("read write".into()),
+      state: Some("s1".into()),
+    };
+    let resp = render_oauth_login_page(StatusCode::OK, &q, "a@b.com", Some("err"), true);
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+      .await
+      .unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("action='/oauth/login'"));
+    assert!(html.contains("name='totp_code'"));
+    assert!(html.contains("mica_cid_999"));
+    assert!(!html.contains("href='/'"));
+    assert!(!html.to_ascii_lowercase().contains("<script"));
   }
 }

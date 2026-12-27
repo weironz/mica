@@ -646,6 +646,213 @@ async fn mcp_oauth_pg_epoch_guard_pkce_client_id_replay_and_refresh_rotation() {
   cleanup_users_and_workspaces(&db, &[ws_id], &[user_id]).await;
 }
 
+#[tokio::test]
+async fn mcp_oauth_pg_dcr_inline_login_and_basic_auth_token_exchange() {
+  use base64::Engine as _;
+
+  let Some(db) = pool().await else { return };
+  let password = "Dcr-Login-Pass-123!";
+  let (user_id, email) = seed_verified_user(&db, "oauth-dcr", password).await;
+  let ws_id = seed_workspace(&db, user_id, false).await;
+  let state = test_state(&db, false);
+  let app = test_router(state);
+
+  // 1) Discovery endpoints advertise RFC 9728 path alias + RFC 7591 registration_endpoint
+  let (status, _, prm_bytes) = send(
+    &app,
+    Method::GET,
+    "/.well-known/oauth-protected-resource/mcp",
+    &[],
+    Body::empty(),
+  )
+  .await;
+  assert_eq!(status, StatusCode::OK);
+  let prm: Value = serde_json::from_slice(&prm_bytes).unwrap();
+  assert_eq!(prm["resource"], json!("https://mica.test/mcp"));
+
+  let (status, _, asm_bytes) = send(
+    &app,
+    Method::GET,
+    "/.well-known/oauth-authorization-server",
+    &[],
+    Body::empty(),
+  )
+  .await;
+  assert_eq!(status, StatusCode::OK);
+  let asm: Value = serde_json::from_slice(&asm_bytes).unwrap();
+  assert_eq!(
+    asm["registration_endpoint"],
+    json!("https://mica.test/oauth/register")
+  );
+
+  // 2) RFC 7591 Dynamic Client Registration rejects non-https redirect_uri and accepts https
+  let (status, _, _) = send_json(
+    &app,
+    Method::POST,
+    "/oauth/register",
+    &[],
+    json!({
+      "client_name": "Bad Client",
+      "redirect_uris": ["http://evil.example.com/callback"]
+    }),
+  )
+  .await;
+  assert_eq!(status, StatusCode::BAD_REQUEST);
+
+  let redirect_uri = "https://gemini.google.com/oauth/callback";
+  let (status, _, reg_json) = send_json(
+    &app,
+    Method::POST,
+    "/oauth/register",
+    &[],
+    json!({
+      "client_name": "Gemini Connected App",
+      "redirect_uris": [redirect_uri],
+      "token_endpoint_auth_method": "none"
+    }),
+  )
+  .await;
+  assert_eq!(status, StatusCode::CREATED, "DCR failed: {reg_json}");
+  let client_id = reg_json["client_id"].as_str().unwrap().to_string();
+  assert!(client_id.starts_with("mica_cid_"));
+
+  // 3) Unauthenticated GET /oauth/authorize renders inline /oauth/login form (never redirects to SPA `/`)
+  let verifier = "dcr-verifier-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGH";
+  let challenge = mcp_oauth::pkce_s256_challenge(verifier);
+  let authz_uri = format!(
+    "/oauth/authorize?response_type=code&client_id={}&client_name=Gemini&redirect_uri={}&code_challenge={}&code_challenge_method=S256&scope=read+write&state=st-dcr",
+    url_encode_simple(&client_id),
+    url_encode_simple(redirect_uri),
+    url_encode_simple(&challenge),
+  );
+  let (status, _, unauth_html_bytes) =
+    send(&app, Method::GET, &authz_uri, &[], Body::empty()).await;
+  assert_eq!(status, StatusCode::OK);
+  let unauth_html = String::from_utf8(unauth_html_bytes).unwrap();
+  assert!(unauth_html.contains("action='/oauth/login'"));
+  assert!(!unauth_html.contains("href='/'"));
+
+  // 4) POST /oauth/login rejects bad password, then accepts valid credentials and 303s back to /oauth/authorize
+  let bad_login = format!(
+    "client_id={}&client_name=Gemini&redirect_uri={}&code_challenge={}&code_challenge_method=S256&scope=read+write&state=st-dcr&email={}&password=wrong",
+    url_encode_simple(&client_id),
+    url_encode_simple(redirect_uri),
+    url_encode_simple(&challenge),
+    url_encode_simple(&email),
+  );
+  let (status, _, _) = send(
+    &app,
+    Method::POST,
+    "/oauth/login",
+    &[("content-type", "application/x-www-form-urlencoded")],
+    Body::from(bad_login),
+  )
+  .await;
+  assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+  let ok_login = format!(
+    "client_id={}&client_name=Gemini&redirect_uri={}&code_challenge={}&code_challenge_method=S256&scope=read+write&state=st-dcr&email={}&password={}",
+    url_encode_simple(&client_id),
+    url_encode_simple(redirect_uri),
+    url_encode_simple(&challenge),
+    url_encode_simple(&email),
+    url_encode_simple(password),
+  );
+  let (status, login_headers, _) = send(
+    &app,
+    Method::POST,
+    "/oauth/login",
+    &[("content-type", "application/x-www-form-urlencoded")],
+    Body::from(ok_login),
+  )
+  .await;
+  assert_eq!(status, StatusCode::SEE_OTHER);
+  let return_loc = login_headers
+    .get("location")
+    .unwrap()
+    .to_str()
+    .unwrap()
+    .to_string();
+  assert!(return_loc.starts_with("/oauth/authorize?"));
+  let session_cookie = login_headers
+    .get_all("set-cookie")
+    .iter()
+    .filter_map(|v| v.to_str().ok())
+    .find_map(|s| {
+      s.split(';')
+        .next()
+        .filter(|p| p.starts_with("mica_session="))
+    })
+    .expect("mica_session cookie must be set")
+    .to_string();
+
+  // 5) Follow redirect back to /oauth/authorize -> approve -> exchange via Authorization: Basic (no client_id in body)
+  let (status, _, consent_bytes) = send(
+    &app,
+    Method::GET,
+    &return_loc,
+    &[("cookie", &session_cookie)],
+    Body::empty(),
+  )
+  .await;
+  assert_eq!(status, StatusCode::OK);
+  let consent_html = String::from_utf8(consent_bytes).unwrap();
+  let csrf = extract_input_value(&consent_html, "csrf").expect("consent csrf");
+
+  let approve_form = format!(
+    "csrf={}&client_id={}&client_name=Gemini&redirect_uri={}&code_challenge={}&code_challenge_method=S256&scope=read+write&state=st-dcr&decision=approve",
+    url_encode_simple(&csrf),
+    url_encode_simple(&client_id),
+    url_encode_simple(redirect_uri),
+    url_encode_simple(&challenge),
+  );
+  let (status, approve_headers, _) = send(
+    &app,
+    Method::POST,
+    "/oauth/authorize",
+    &[
+      ("cookie", &session_cookie),
+      ("content-type", "application/x-www-form-urlencoded"),
+    ],
+    Body::from(approve_form),
+  )
+  .await;
+  assert_eq!(status, StatusCode::SEE_OTHER);
+  let cb_loc = approve_headers.get("location").unwrap().to_str().unwrap();
+  let code = extract_query_param(cb_loc, "code").expect("authorization code");
+
+  let basic_header = format!(
+    "Basic {}",
+    base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:placeholder-secret"))
+  );
+  let token_form = format!(
+    "grant_type=authorization_code&code={}&redirect_uri={}&code_verifier={}",
+    url_encode_simple(&code),
+    url_encode_simple(redirect_uri),
+    url_encode_simple(verifier),
+  );
+  let (status, _, token_bytes) = send(
+    &app,
+    Method::POST,
+    "/oauth/token",
+    &[
+      ("authorization", &basic_header),
+      ("content-type", "application/x-www-form-urlencoded"),
+    ],
+    Body::from(token_form),
+  )
+  .await;
+  assert_eq!(status, StatusCode::OK);
+  let token_json: Value = serde_json::from_slice(&token_bytes).unwrap();
+  assert!(
+    token_json["access_token"]
+      .as_str()
+      .is_some_and(|t| t.starts_with(auth::OAT_PREFIX))
+  );
+
+  cleanup_users_and_workspaces(&db, &[ws_id], &[user_id]).await;
+}
+
 // ── 3. MCP transfer tickets ──────────────────────────────────────────────────
 
 #[tokio::test]

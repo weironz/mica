@@ -28,8 +28,9 @@
 
 - **按工作区限权 PAT（迁移 `0050`）**：`api_tokens.workspace_ids UUID[]` 白名单由 `auth::scope_guard` 与列表/搜索/路径解析/跨工作区移动统一强制执行；`PATCH /api/auth/tokens/{id}` 支持不轮换密钥原地编辑名称、读写权限与工作区白名单。
 - **轻量 MCP OAuth 2.1（迁移 `0051`，[mcp_oauth.rs](../../crates/api-server/src/routes/mcp_oauth.rs)）**：
-  - `GET /.well-known/oauth-protected-resource`（RFC 9728）与 `GET /.well-known/oauth-authorization-server`（RFC 8414）；
-  - 公共客户端 `PKCE S256`（`token_endpoint_auth_methods_supported: ["none"]`），授权页 `/oauth/authorize` 在严格 CSP 零内联脚本下运行，允许用户逐项勾选工作区与读写权限；
+  - `GET /.well-known/oauth-protected-resource`（含 `/mcp` 路径别名，RFC 9728）与 `GET /.well-known/oauth-authorization-server`（RFC 8414）；
+  - `POST /oauth/register`（RFC 7591 无状态动态客户端注册，带限流与严格 `redirect_uris` 校验，签发 `mica_cid_…`，避免匿名注册撑爆库表）；
+  - `PKCE S256`（兼容 `none` / `client_secret_post` / `client_secret_basic`），授权页 `/oauth/authorize` 在严格 CSP 零内联脚本下运行，未登录时就地经 `POST /oauth/login` 完成邮箱密码/TOTP 登录并 `303` 返回授权页，允许用户逐项勾选工作区与读写权限；
   - `refresh_token` 30 天滑动轮换 + `POST /oauth/revoke`（RFC 7009）；回调地址仅放行 `https://` 或 loopback `http://`。
 - **单文件预签名上传/下载票据（迁移 `0051`，[mcp_transfer.rs](../../crates/api-server/src/routes/mcp_transfer.rs)）**：
   - `mica_create_upload_url` → `PUT /api/public/mcp-uploads/{token}`（15 分钟一次性、绑定精确字节数与 MIME、内容哈希去重）；
