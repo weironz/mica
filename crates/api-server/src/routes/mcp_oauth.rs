@@ -317,13 +317,14 @@ const OAUTH_STATIC_CSP: &str =
   "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
 const OAUTH_LOGIN_CSP: &str =
   "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'";
-
-fn oauth_consent_csp(redirect: &reqwest::Url) -> String {
-  let origin = redirect.origin().ascii_serialization();
-  format!(
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' {origin}; base-uri 'none'"
-  )
-}
+// Intentionally omit `form-action` on the consent page: Chromium enforces
+// `form-action` across every hop of a 303/302 redirect chain, so bouncing
+// through an OAuth client's intermediate origin (e.g.
+// oauth-redirect.googleusercontent.com -> gemini.google.com / custom scheme)
+// silently aborts the "Allow" button with zero UI feedback. The form action is
+// hardcoded to `/oauth/authorize` with zero scripts (`default-src 'none'`),
+// strict CSRF HMAC verification, and validated `redirect_uri` server-side.
+const OAUTH_CONSENT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'";
 
 fn safe_html(status: StatusCode, csp: &str, html: String) -> Response {
   let csp_val = axum::http::HeaderValue::from_str(csp)
@@ -391,20 +392,17 @@ async fn authorize_get(
   if !state.config.mcp_http_enabled {
     return (StatusCode::NOT_FOUND, "Remote MCP is disabled").into_response();
   }
-  let redirect_url = match validate_authorize_params(&q) {
-    Ok(url) => url,
-    Err(msg) => {
-      return safe_html(
-        StatusCode::BAD_REQUEST,
-        OAUTH_STATIC_CSP,
-        format!(
-          "<!doctype html><meta charset=utf-8><title>授权请求无效 · Mica</title>\
-           <p style='font-family:sans-serif;padding:32px'>授权请求参数无效：{}</p>",
-          escape_html(&msg)
-        ),
-      );
-    }
-  };
+  if let Err(msg) = validate_authorize_params(&q) {
+    return safe_html(
+      StatusCode::BAD_REQUEST,
+      OAUTH_STATIC_CSP,
+      format!(
+        "<!doctype html><meta charset=utf-8><title>授权请求无效 · Mica</title>\
+         <p style='font-family:sans-serif;padding:32px'>授权请求参数无效：{}</p>",
+        escape_html(&msg)
+      ),
+    );
+  }
 
   let session_user = cookie_value(&headers, SESSION_COOKIE)
     .and_then(|tok| user_and_iat_from_token(&state, &tok).ok());
@@ -506,8 +504,7 @@ async fn authorize_get(
     escape_html(q.state.as_deref().unwrap_or("")),
     ws_html,
   );
-  let csp = oauth_consent_csp(&redirect_url);
-  safe_html(StatusCode::OK, &csp, html)
+  safe_html(StatusCode::OK, OAUTH_CONSENT_CSP, html)
 }
 
 fn render_oauth_login_page(
@@ -1407,12 +1404,12 @@ mod tests {
       "login CSP must forbid scripts: {csp}"
     );
 
-    let consent_csp = oauth_consent_csp(&validate_authorize_params(&q).unwrap());
     assert!(
-      consent_csp.contains("form-action 'self' https://gemini.google.com"),
-      "consent CSP must allow Chromium form redirect to validated redirect_uri origin: {consent_csp}"
+      !OAUTH_CONSENT_CSP.contains("form-action"),
+      "consent CSP must omit form-action so Chromium allows multi-hop OAuth redirects: {OAUTH_CONSENT_CSP}"
     );
-    assert!(!consent_csp.contains("script-src"));
+    assert!(!OAUTH_CONSENT_CSP.contains("script-src"));
+    assert!(OAUTH_CONSENT_CSP.contains("default-src 'none'"));
 
     let body = axum::body::to_bytes(resp.into_body(), 1024 * 64)
       .await
