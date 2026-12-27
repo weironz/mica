@@ -91,6 +91,7 @@ async fn authorization_server_metadata(State(state): State<AppState>) -> impl In
   let base = issuer_base(&state);
   Json(serde_json::json!({
     "issuer": base,
+    "logo_uri": format!("{base}/favicon.svg"),
     "authorization_endpoint": format!("{base}/oauth/authorize"),
     "token_endpoint": format!("{base}/oauth/token"),
     "registration_endpoint": format!("{base}/oauth/register"),
@@ -473,7 +474,7 @@ async fn authorize_get(
     "<!doctype html><html lang='zh-CN'><meta charset=utf-8><title>授权 MCP 连接 · Mica</title>\
      <body style='font-family:system-ui,sans-serif;background:#f5f4f0;display:flex;justify-content:center;padding:40px 16px'>\
      <main style='background:#fff;border:1px solid #e4e1da;border-radius:14px;padding:26px 24px;max-width:460px;width:100%'>\
-     <h1 style='margin:0 0 6px;font-size:19px'>授权连接 Mica MCP</h1>\
+     <div style='display:flex;align-items:center;gap:10px;margin-bottom:6px'>{MICA_INLINE_LOGO_SVG}<h1 style='margin:0;font-size:19px'>授权连接 Mica MCP</h1></div>\
      <p style='margin:0 0 16px;color:#666;font-size:13px;line-height:1.5'>应用 <strong>{}</strong> 请求以 <code>{}</code> 权限访问你的 Mica 知识库。</p>\
      <form method='POST' action='/oauth/authorize'>\
        <input type='hidden' name='csrf' value='{}' />\
@@ -506,6 +507,8 @@ async fn authorize_get(
   );
   safe_html(StatusCode::OK, OAUTH_CONSENT_CSP, html)
 }
+
+const MICA_INLINE_LOGO_SVG: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024' width='32' height='32' aria-hidden='true' style='flex:0 0 auto'><g transform='translate(512,512) scale(1.3) translate(-512,-512)'><defs><linearGradient id='mo-m' x1='180' y1='180' x2='850' y2='850' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#4F7CFF'/><stop offset='0.48' stop-color='#6357E8'/><stop offset='1' stop-color='#8B4DE8'/></linearGradient><linearGradient id='mo-l' x1='190' y1='270' x2='510' y2='760' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#5E8CFF'/><stop offset='1' stop-color='#4656D8'/></linearGradient><linearGradient id='mo-r' x1='520' y1='280' x2='840' y2='760' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#7968F1'/><stop offset='1' stop-color='#9B4DDA'/></linearGradient></defs><path fill='url(#mo-m)' d='M 178 282 Q 178 236 224 236 L 318 236 Q 342 236 358 257 L 512 462 L 666 257 Q 682 236 706 236 L 800 236 Q 846 236 846 282 L 846 742 Q 846 788 800 788 L 706 788 Q 674 788 674 756 L 674 494 L 558 650 Q 536 680 512 680 Q 488 680 466 650 L 350 494 L 350 756 Q 350 788 318 788 L 224 788 Q 178 788 178 742 Z'/><path fill='url(#mo-l)' d='M 242 302 L 312 302 L 512 570 L 466 632 L 342 466 L 342 726 L 242 726 Z'/><path fill='url(#mo-r)' d='M 782 302 L 712 302 L 512 570 L 558 632 L 682 466 L 682 726 L 782 726 Z'/></g></svg>";
 
 fn render_oauth_login_page(
   status: StatusCode,
@@ -544,7 +547,7 @@ fn render_oauth_login_page(
      <title>登录以授权 MCP · Mica</title>\
      <body style='font-family:system-ui,-apple-system,sans-serif;background:#f5f4f0;display:flex;justify-content:center;padding:40px 16px;margin:0'>\
      <main style='background:#fff;border:1px solid #e4e1da;border-radius:14px;padding:26px 24px;max-width:420px;width:100%'>\
-     <h1 style='margin:0 0 6px;font-size:19px'>登录 Mica 以授权 MCP</h1>\
+     <div style='display:flex;align-items:center;gap:10px;margin-bottom:6px'>{MICA_INLINE_LOGO_SVG}<h1 style='margin:0;font-size:19px'>登录 Mica 以授权 MCP</h1></div>\
      <p style='margin:0 0 16px;color:#666;font-size:13px;line-height:1.5'>登录后将自动返回授权页，由你确认是否允许 <strong>{}</strong> 访问你的工作区。</p>\
      {}\
      <form method='POST' action='/oauth/login'>\

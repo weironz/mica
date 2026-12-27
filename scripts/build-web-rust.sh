@@ -53,6 +53,7 @@ find "$out" -mindepth 1 -delete
 mkdir -p "$out/mica_preview"
 cp clients/mica_rust/web/index.html "$out/index.html"
 cp clients/mica_rust/web/favicon.svg "$out/favicon.svg"
+cp clients/mica_rust/assets/app_icon.ico "$out/favicon.ico"
 cp clients/mica_rust/web/sw.js "$out/sw.js"
 cp "$nsh_js" "$out/nsh.js"
 

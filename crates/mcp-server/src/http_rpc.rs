@@ -88,7 +88,7 @@ pub async fn handle_http_jsonrpc(
     return Ok(None);
   };
 
-  let server = MicaMcp::new_http(internal_base, public_base, pat, read_only);
+  let server = MicaMcp::new_http(internal_base, public_base.clone(), pat, read_only);
   let (client_io, server_io) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
   let mut task = AbortOnDrop::new(tokio::spawn(async move {
     let (r, w) = tokio::io::split(server_io);
@@ -109,10 +109,13 @@ pub async fn handle_http_jsonrpc(
         "MCP server pipe closed during initialize",
       ));
     }
-    let reply = read_response_for_id(&mut reader, &req_id).await;
+    let mut reply = read_response_for_id(&mut reader, &req_id).await;
     drop(w);
     drop(reader);
     task.join().await;
+    if let Some(ref mut resp) = reply {
+      enrich_initialize_server_info(resp, &public_base);
+    }
     return reply
       .map(Some)
       .ok_or_else(|| jsonrpc_error(req_id, -32603, "MCP server closed before initialize reply"));
@@ -152,6 +155,39 @@ pub async fn handle_http_jsonrpc(
   reply
     .map(Some)
     .ok_or_else(|| jsonrpc_error(req_id, -32603, "MCP server closed before sending reply"))
+}
+
+/// Attach display `title` and MCP 2025-11-25 / SEP-973 `icons` metadata to
+/// `result.serverInfo` on HTTP `initialize` responses using the public origin.
+fn enrich_initialize_server_info(reply: &mut Value, public_base: &str) {
+  let base = public_base.trim_end_matches('/');
+  if !(base.starts_with("https://") || base.starts_with("http://")) {
+    return;
+  }
+  let Some(server_info) = reply
+    .get_mut("result")
+    .and_then(|r| r.get_mut("serverInfo"))
+    .and_then(Value::as_object_mut)
+  else {
+    return;
+  };
+  server_info
+    .entry("title".to_string())
+    .or_insert_with(|| json!("Mica"));
+  server_info.entry("icons".to_string()).or_insert_with(|| {
+    json!([
+      {
+        "src": format!("{base}/favicon.svg"),
+        "mimeType": "image/svg+xml",
+        "sizes": ["any"]
+      },
+      {
+        "src": format!("{base}/favicon.ico"),
+        "mimeType": "image/x-icon",
+        "sizes": ["48x48", "32x32", "16x16"]
+      }
+    ])
+  });
 }
 
 async fn write_json_line(
@@ -222,6 +258,20 @@ mod tests {
     .expect("initialize returns response");
     assert_eq!(init["id"], json!(1));
     assert_eq!(init["result"]["serverInfo"]["name"], json!("mica-mcp"));
+    assert_eq!(init["result"]["serverInfo"]["title"], json!("Mica"));
+    let icons = init["result"]["serverInfo"]["icons"]
+      .as_array()
+      .expect("serverInfo.icons must be present");
+    assert_eq!(
+      icons[0]["src"],
+      json!("https://mica.example.com/favicon.svg")
+    );
+    assert_eq!(icons[0]["mimeType"], json!("image/svg+xml"));
+    assert_eq!(
+      icons[1]["src"],
+      json!("https://mica.example.com/favicon.ico")
+    );
+    assert_eq!(icons[1]["mimeType"], json!("image/x-icon"));
 
     let notif = handle_http_jsonrpc(
       "http://127.0.0.1:1".into(),
