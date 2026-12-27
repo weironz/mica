@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use mica_infra::{LogMailer, Mail, Mailer};
 use sha1::Sha1;
 

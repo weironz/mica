@@ -23,7 +23,7 @@ use axum::{
 };
 use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use mica_app_core::AppState;
 use mica_infra::ApiResult;
 use mica_markdown::SAFE_HTML_CSP;

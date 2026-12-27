@@ -14,7 +14,7 @@ use axum::{
 };
 use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use mica_app_core::AppState;
 use mica_infra::{ApiError, ApiResult};

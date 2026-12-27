@@ -38,7 +38,10 @@ pub(super) async fn create(
   let title = normalize_view_name(&page.title)?;
   reject_mangled_latex(&page.markdown)?;
   let bytes = serde_json::to_vec(request).map_err(|e| ApiError::Internal(e.to_string()))?;
-  let digest = format!("{:x}", Sha256::digest(&bytes));
+  let digest: String = Sha256::digest(&bytes)
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect();
   let mut tx = db.begin().await?;
   let role: Option<String> = sqlx::query_scalar(
     "SELECT role::text FROM workspace_members WHERE workspace_id=$1 AND user_id=$2 FOR SHARE",

@@ -331,7 +331,13 @@ fn sha256_of(path: &Path) -> Result<String> {
     }
     hasher.update(&buffer[..read]);
   }
-  Ok(format!("{:x}", hasher.finalize()))
+  Ok(
+    hasher
+      .finalize()
+      .iter()
+      .map(|b| format!("{b:02x}"))
+      .collect(),
+  )
 }
 
 /// `<staged> --version` must run and report EXACTLY [want].

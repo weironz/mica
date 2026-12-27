@@ -2,7 +2,7 @@
 //! domain-separated subkey derivation, and typed entity encryption helpers.
 
 use hkdf::Hkdf;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -84,7 +84,8 @@ impl WorkspaceMasterKey {
 
   /// Compute the 16-byte Key Check Value (`HMAC-SHA256(WMK, "mica-e2ee-v1/kcv" || ws_id)[0..16]`).
   pub fn kcv(&self, ws_id: Uuid) -> [u8; KCV_LEN] {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.0).expect("HMAC accepts 32-byte keys");
+    let mut mac =
+      <HmacSha256 as KeyInit>::new_from_slice(&self.0).expect("HMAC accepts 32-byte keys");
     mac.update(b"mica-e2ee-v1/kcv/");
     mac.update(ws_id.as_bytes());
     let tag = mac.finalize().into_bytes();

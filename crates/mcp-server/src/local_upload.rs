@@ -130,7 +130,11 @@ impl MicaMcp {
 
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
-    let content_hash = format!("{:x}", hasher.finalize());
+    let content_hash: String = hasher
+      .finalize()
+      .iter()
+      .map(|b| format!("{b:02x}"))
+      .collect();
     let byte_size = bytes.len() as i64;
 
     let presign = self

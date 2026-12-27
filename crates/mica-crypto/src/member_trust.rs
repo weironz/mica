@@ -5,7 +5,7 @@
 //! for it with an approval tag. Without this, whoever controls the server could
 //! swap in a key of their own and receive the next workspace key.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -50,7 +50,7 @@ fn approval_mac(
 ) -> Hmac<Sha256> {
   let key = wmk.derive_member_approval_key(ws_id, key_epoch);
   let mut mac =
-    <Hmac<Sha256> as Mac>::new_from_slice(key.as_bytes()).expect("HMAC accepts 32-byte keys");
+    <Hmac<Sha256> as KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC accepts 32-byte keys");
   mac.update(user_id.as_bytes());
   mac.update(key_id);
   mac

@@ -9,7 +9,7 @@ use axum::{
 };
 use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use mica_app_core::{
   AppState,
   store::{self},

@@ -118,7 +118,12 @@ pub(super) fn views_etag(views: &[View], query: &ListViewsQuery) -> String {
       hasher.update(meta.as_bytes());
     }
   }
-  format!("\"{:x}\"", hasher.finalize())
+  let hex: String = hasher
+    .finalize()
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect();
+  format!("\"{hex}\"")
 }
 
 /// Whether an `If-None-Match` header matches [etag].

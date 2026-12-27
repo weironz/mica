@@ -383,7 +383,13 @@ fn export_revision_digest(value: &impl Serialize) -> ApiResult<String> {
   let mut hasher = Sha256::new();
   hasher.update(INCREMENTAL_EXPORT_VERSION.to_be_bytes());
   hasher.update(serde_json::to_vec(value).map_err(|e| ApiError::Internal(e.to_string()))?);
-  Ok(format!("{:x}", hasher.finalize()))
+  Ok(
+    hasher
+      .finalize()
+      .iter()
+      .map(|b| format!("{b:02x}"))
+      .collect(),
+  )
 }
 
 #[derive(Debug, Default, Deserialize)]
