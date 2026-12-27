@@ -228,7 +228,7 @@ async with stdio_client(params) as (read, write), ClientSession(read, write) as 
   - 页面标题存在 `view.name` 中并自动渲染为 H1，**不要在正文顶部重复写 `# 页面标题`**；
   - GFM 表格单元格内换行用 `<br>`，不要插原始换行；
   - 避免裸 HTML 排版标签（`<div>`、`<details>`、`<span style=...>`）；
-  - 代码块按真实类型标注语言（日志用 `log`，命令用 `bash`，配置用 `ini`/`yaml`/`toml`/`env`/`nginx`，HTTP 报文用 `http`，仅纯文本表或 ASCII 图用 `text`）；
+  - 代码块按真实类型标注语言：日志、报错与**终端命令输出**（`syslog`/`dmesg`/`journalctl`/`ip`/`docker ps`/`ls`/`rdma`/`nvidia-smi` 等）统一用 `log`，仅可直接执行的命令/脚本用 `bash`，配置用 `ini`/`yaml`/`toml`/`env`/`nginx`，HTTP 报文用 `http`，仅纯 ASCII 框图/示意图用 `text`；
   - JSON 参数里的 LaTeX 反斜杠必须双写（如 `"$\\times$"`），写工具会拦截裸控制字符并报错提示。
 - **远程与本地传图 / 附件**：
   - `![](https://…)` 只是外链；要入库请先 `mica_add_image(workspace_id, url)` 再把返回的 `markdown` 写入文档；读图用 `mica_read_image(file_id)`（上限 4 MB）；

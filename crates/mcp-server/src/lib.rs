@@ -578,9 +578,10 @@ impl ServerHandler for MicaMcp {
          `[[Page Name]]` / `[label](mica://page/<view_id>)` links (drive backlinks & graph). \
          Avoid raw HTML layout tags (`<div>`, `<details>`, `<span style=...>`). For code fences, \
          pick accurate languages instead of defaulting to ```text — use ```log for syslog/dmesg/\
-         journalctl/app logs, ```bash for commands/sessions, ```ini / ```yaml / ```toml / ```env \
-         / ```nginx for configs, ```http for HTTP messages, and ```text only for plain tables or \
-         ASCII diagrams.\n\
+         journalctl/app logs AND terminal command outputs (ip, docker ps, ls, rdma, nvidia-smi, \
+         status tables), ```bash ONLY for executable commands/scripts, ```ini / ```yaml / ```toml \
+         / ```env / ```nginx for configs, ```http for HTTP messages, and ```text only for ASCII \
+         diagrams.\n\
          \n\
          NAVIGATE fast: omit `workspace_id` on `mica_search` to search ACROSS ALL WORKSPACES \
          in ONE call (every hit carries `workspace_id`, `view_id`, `object_id`, `parent_view_id`, \
