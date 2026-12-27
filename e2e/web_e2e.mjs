@@ -243,18 +243,40 @@ async function createNewPage(page) {
 }
 
 async function waitForIdbOutbox(page, timeout = 10000) {
+  const outboxFingerprint = async () => {
+    const idb = await readIdbDocs(page);
+    let total = 0;
+    const parts = [];
+    for (const e of idb.entries) {
+      try {
+        const parsed = JSON.parse(e.value);
+        if (Array.isArray(parsed.outbox) && parsed.outbox.length > 0) {
+          total += parsed.outbox.length;
+          parts.push(`${e.key}:${e.value.length}`);
+        }
+      } catch {
+        // ignore non-JSON entries
+      }
+    }
+    return total > 0 ? parts.sort().join('|') : '';
+  };
+  let prev = '';
+  let stableSince = 0;
   await expect
     .poll(
       async () => {
-        const idb = await readIdbDocs(page);
-        return idb.entries.some((e) => {
-          try {
-            const parsed = JSON.parse(e.value);
-            return Array.isArray(parsed.outbox) && parsed.outbox.length > 0;
-          } catch {
-            return false;
-          }
-        });
+        const cur = await outboxFingerprint();
+        if (!cur) {
+          prev = '';
+          stableSince = 0;
+          return false;
+        }
+        if (cur !== prev) {
+          prev = cur;
+          stableSince = Date.now();
+          return false;
+        }
+        return Date.now() - stableSince >= 600;
       },
       { timeout },
     )
