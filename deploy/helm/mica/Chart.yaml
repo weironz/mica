@@ -1,0 +1,11 @@
+apiVersion: v2
+name: mica
+description: Self-hosted Mica — Markdown notes with real-time collaboration
+type: application
+# Chart 自身的版本；与 Mica 版本无关，改模板或默认值时递增。
+version: 0.1.0
+# 不写 appVersion：要装哪个 Mica 版本由 image.tag 明确指定。
+home: https://github.com/weironz/mica
+sources:
+  - https://github.com/weironz/mica
+kubeVersion: ">=1.25.0-0"

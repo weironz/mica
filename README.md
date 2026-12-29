@@ -110,7 +110,7 @@ building from source.
 
 ## 🏗 Self-hosting
 
-Two compose files ship in `deploy/`. The single-server one is **self-contained** —
+Two compose files and a Helm chart ship in `deploy/`. The single-server one is **self-contained** —
 PostgreSQL and RustFS (S3-compatible storage) run alongside the app, so you don't
 need to bring your own.
 
@@ -175,6 +175,24 @@ anything you would mind being read off the wire.
 `deploy/docker-compose.yml` is the canonical stack: label routing plus Let's
 Encrypt, pulling published images rather than building. Set `MICA_VERSION` to pin
 a release. See [Deployment](docs/ops/deploy.md#behind-traefik-the-canonical-production-stack).
+
+</details>
+
+<details>
+<summary><b>Kubernetes — Helm chart</b></summary>
+
+`deploy/helm/mica` runs the same images with PostgreSQL and RustFS included, or
+with your own database and S3. It needs an Ingress controller and two hostnames:
+one for the app, one for file storage.
+
+```sh
+helm install mica deploy/helm/mica -n mica --create-namespace \
+  --set image.tag=v<release> \
+  --set app.url=https://mica.example.com \
+  --set objectStorage.publicUrl=https://s3.mica.example.com
+```
+
+TLS, backups and upgrades: [Kubernetes](docs/ops/kubernetes.md).
 
 </details>
 

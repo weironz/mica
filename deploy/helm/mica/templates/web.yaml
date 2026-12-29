@@ -1,0 +1,60 @@
+{{- $name := include "mica.fullname" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-web
+  labels: {{- include "mica.labels" (list . "web") | nindent 4 }}
+spec:
+  selector: {{- include "mica.selector" (list . "web") | nindent 4 }}
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-web
+  labels: {{- include "mica.labels" (list . "web") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "mica.selector" (list . "web") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "mica.selector" (list . "web") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # 镜像里的 nginx.conf 把后端写成 compose 的 `api:8080`。只改这一处，
+        # 其余规则（缓存、CSP、上传上限）始终跟随镜像版本。
+        - name: config
+          image: {{ include "mica.image" (list . "mica-web") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - sh
+            - -ec
+            - |
+              sed 's#http://api:8080#http://{{ $name }}-api:8080#g' /etc/nginx/nginx.conf >/config/nginx.conf
+              grep -q 'http://{{ $name }}-api:8080' /config/nginx.conf
+          volumeMounts:
+            - { name: config, mountPath: /config }
+      containers:
+        - name: web
+          image: {{ include "mica.image" (list . "mica-web") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 80 }
+          readinessProbe:
+            httpGet: { path: /index.html, port: http }
+          livenessProbe:
+            httpGet: { path: /index.html, port: http }
+            periodSeconds: 20
+          volumeMounts:
+            - { name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf }
+          resources: {{- toYaml .Values.web.resources | nindent 12 }}
+      volumes:
+        - name: config
+          emptyDir: {}

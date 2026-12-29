@@ -1,0 +1,81 @@
+{{- if .Values.postgresql.enabled }}
+{{- $name := printf "%s-postgresql" (include "mica.fullname" .) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "mica.labels" (list . "postgresql") | nindent 4 }}
+spec:
+  selector: {{- include "mica.selector" (list . "postgresql") | nindent 4 }}
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "mica.labels" (list . "postgresql") | nindent 4 }}
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "mica.selector" (list . "postgresql") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "mica.selector" (list . "postgresql") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # 让 postgres 收到信号后有时间写完检查点。
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: postgres
+          image: {{ .Values.postgresql.image }}
+          # 参数与 deploy/docker-compose.yml 一致：迁移 0039 需要 pg_stat_statements；
+          # 慢查询日志不记录参数，因为里面有正文和邮箱。
+          args:
+            - postgres
+            - -c
+            - shared_preload_libraries=pg_stat_statements
+            - -c
+            - pg_stat_statements.track=top
+            - -c
+            - track_io_timing=on
+            - -c
+            - log_min_duration_statement=500
+            - -c
+            - log_parameter_max_length=0
+            - -c
+            - log_lock_waits=on
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          env:
+            - { name: POSTGRES_USER, value: mica }
+            - { name: POSTGRES_DB, value: mica }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ include "mica.secretName" . }}, key: POSTGRES_PASSWORD }
+          startupProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, mica, -d, mica] }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, mica, -d, mica] }
+          volumeMounts:
+            # PG18 起镜像把数据放在 <挂载点>/18/docker，挂载点必须是这一层。
+            - { name: data, mountPath: /var/lib/postgresql }
+          resources: {{- toYaml .Values.postgresql.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgresql.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests: { storage: {{ .Values.postgresql.storage }} }
+{{- end }}

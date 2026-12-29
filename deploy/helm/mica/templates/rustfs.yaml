@@ -1,0 +1,75 @@
+{{- if .Values.objectStorage.rustfs.enabled }}
+{{- $name := printf "%s-rustfs" (include "mica.fullname" .) }}
+{{- $cfg := .Values.objectStorage.rustfs }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "mica.labels" (list . "rustfs") | nindent 4 }}
+spec:
+  selector: {{- include "mica.selector" (list . "rustfs") | nindent 4 }}
+  ports:
+    - { name: s3, port: 9000, targetPort: s3 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "mica.labels" (list . "rustfs") | nindent 4 }}
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "mica.selector" (list . "rustfs") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "mica.selector" (list . "rustfs") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        # 镜像内 rustfs 用户的组；新建的数据卷默认属于 root，不改组就写不进去。
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: rustfs
+          image: {{ $cfg.image }}
+          ports:
+            - { name: s3, containerPort: 9000 }
+          env:
+            - { name: RUSTFS_VOLUMES, value: /data }
+            - { name: RUSTFS_ADDRESS, value: "0.0.0.0:9000" }
+            # 管理台能浏览和删除整个桶，不对外开放。
+            - { name: RUSTFS_CONSOLE_ENABLE, value: "false" }
+            - { name: RUSTFS_CORS_ALLOWED_ORIGINS, value: {{ trimSuffix "/" .Values.app.url | quote }} }
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "mica.secretName" . }}, key: S3_ACCESS_KEY_ID }
+            - name: RUSTFS_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "mica.secretName" . }}, key: S3_SECRET_ACCESS_KEY }
+          readinessProbe:
+            tcpSocket: { port: s3 }
+          livenessProbe:
+            tcpSocket: { port: s3 }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          resources: {{- toYaml $cfg.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $cfg.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests: { storage: {{ $cfg.storage }} }
+{{- end }}

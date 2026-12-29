@@ -1,0 +1,82 @@
+{{- $name := include "mica.fullname" . }}
+{{- $s3 := .Values.objectStorage }}
+{{- $_ := include "mica.host" (list .Values.app.url "app.url") }}
+{{- $_ := include "mica.host" (list $s3.publicUrl "objectStorage.publicUrl") }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-api
+  labels: {{- include "mica.labels" (list . "api") | nindent 4 }}
+spec:
+  selector: {{- include "mica.selector" (list . "api") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-api
+  labels: {{- include "mica.labels" (list . "api") | nindent 4 }}
+spec:
+  # 固定一个副本：协作房间和限流计数都在进程内存里，两个副本会各说各话。
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "mica.selector" (list . "api") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "mica.selector" (list . "api") | nindent 8 }}
+      annotations:
+        checksum/env: {{ list .Values.api .Values.objectStorage .Values.postgresql.externalUrl | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      # 否则名为 mica 的 Service 会注入一批 MICA_* 环境变量。
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: api
+          image: {{ include "mica.image" (list . "mica-api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: APP_ENV, value: production }
+            - { name: HTTP_ADDR, value: "0.0.0.0:8080" }
+            - { name: MICA_APP_BASE_URL, value: {{ trimSuffix "/" .Values.app.url | quote }} }
+            # 预签名地址里写的就是它，必须能从浏览器访问。
+            - { name: S3_ENDPOINT, value: {{ trimSuffix "/" $s3.publicUrl | quote }} }
+            {{- if $s3.rustfs.enabled }}
+            - { name: S3_INTERNAL_ENDPOINT, value: "http://{{ $name }}-rustfs:9000" }
+            {{- else if $s3.internalUrl }}
+            - { name: S3_INTERNAL_ENDPOINT, value: {{ $s3.internalUrl | quote }} }
+            {{- end }}
+            - { name: S3_BUCKET, value: {{ $s3.bucket | quote }} }
+            - { name: S3_REGION, value: {{ $s3.region | quote }} }
+            - { name: S3_PRESIGN_TTL_SECONDS, value: "604800" }
+            {{- range $k, $v := .Values.api.env }}
+            - { name: {{ $k }}, value: {{ $v | toString | quote }} }
+            {{- end }}
+          envFrom:
+            - secretRef: { name: {{ include "mica.secretName" . }} }
+          # 数据库迁移在启动时执行，给足时间；存活检查等它通过后才开始。
+          startupProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /api/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              # 把搜索索引锁在内存里，不被换出；见 MICA_SEARCH_INDEX_MLOCK。
+              add: [IPC_LOCK]
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}

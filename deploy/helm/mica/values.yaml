@@ -1,0 +1,75 @@
+# Mica Helm chart。必填三项：image.tag、app.url、objectStorage.publicUrl。
+# 说明见 docs/ops/kubernetes.md。
+
+image:
+  # 国内可改为 registry.cn-shenzhen.aliyuncs.com/willspace
+  registry: docker.io/willdockerhub
+  # 必填，例如 v0.15.25。版本列表：https://github.com/weironz/mica/releases
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+app:
+  # 必填：浏览器访问 Mica 的地址，例如 https://mica.example.com
+  url: ""
+
+ingress:
+  enabled: true
+  className: ""
+  # 上传大文件、导入 ZIP 时，Ingress 控制器自身的请求体上限也要放宽，
+  # 例如 ingress-nginx：nginx.ingress.kubernetes.io/proxy-body-size: 1g
+  annotations: {}
+  # 已有的 TLS 证书 Secret，须同时覆盖应用和对象存储两个域名。留空则不配 TLS。
+  # 用 cert-manager 时填一个名字，并在 annotations 里写签发者。
+  tlsSecretName: ""
+
+# 账号、数据库和对象存储的密码。留空时首次安装自动生成，升级时沿用。
+# 用 Argo CD 等只渲染模板的工具时，请自建 Secret 并填 existingSecret，
+# 否则每次渲染都会得到新密码。需要的键：
+#   DATABASE_URL、POSTGRES_PASSWORD（仅内置数据库）、
+#   S3_ACCESS_KEY_ID、S3_SECRET_ACCESS_KEY；
+#   可选：JWT_SECRET、MICA_MAIL_ACCESS_KEY_ID、MICA_MAIL_SECRET_ACCESS_KEY
+existingSecret: ""
+
+api:
+  # 传给 API 的其他环境变量，名称与 deploy/.env.prod.example 相同，例如：
+  #   MICA_ADMIN_EMAIL: you@example.com
+  #   MICA_REGISTRATION_ENABLED: "true"
+  # 密码类的值请放进 secretEnv 或 existingSecret。
+  env: {}
+  secretEnv: {}
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+
+web:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+
+postgresql:
+  # 用外部数据库时关闭，并填 externalUrl（或在 existingSecret 里给 DATABASE_URL）。
+  enabled: true
+  externalUrl: ""
+  # 主版本是数据目录的一部分，不能直接改；升级见 docs/ops/upgrade-infra.md。
+  image: docker.io/library/postgres:18.6-alpine
+  storage: 10Gi
+  storageClass: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+
+objectStorage:
+  # 必填：浏览器直接上传和下载文件的地址，例如 https://s3.mica.example.com
+  publicUrl: ""
+  bucket: mica
+  region: us-east-1
+  # 只用于外部对象存储；内置存储会自动生成。
+  accessKeyId: ""
+  secretAccessKey: ""
+  # 使用外部 S3 时关闭内置存储。集群内访问地址不同于 publicUrl 时填 internalUrl。
+  internalUrl: ""
+  rustfs:
+    enabled: true
+    image: docker.io/rustfs/rustfs:1.0.6
+    storage: 20Gi
+    storageClass: ""
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }

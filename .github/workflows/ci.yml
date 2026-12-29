@@ -150,6 +150,7 @@ jobs:
           python3 scripts/test-compose-api-env.py
           python3 scripts/test-release-cli-matrix.py
           bash scripts/nginx-limit-check.sh
+          bash scripts/check-helm-chart.sh
       - name: Cache Ansible test venv
         uses: actions/cache@v5
         with:

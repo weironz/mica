@@ -1,0 +1,11 @@
+Mica 已部署：{{ .Values.app.url }}
+
+第一次启动要执行数据库迁移，等 API 就绪：
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "mica.fullname" . }}-api
+
+打开上面的地址，注册的第一个账号就是你的账号；之后默认关闭公开注册。
+{{- if .Values.objectStorage.rustfs.enabled }}
+上传图片需要浏览器能访问 {{ .Values.objectStorage.publicUrl }}。
+{{- end }}
+
+升级前先备份，步骤见 docs/ops/kubernetes.md。

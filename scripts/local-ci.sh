@@ -36,6 +36,7 @@ done
 python3 scripts/test-compose-api-env.py
 python3 scripts/test-release-cli-matrix.py
 bash scripts/nginx-limit-check.sh
+bash scripts/check-helm-chart.sh
 
 if [ "$part" = all ] || [ "$part" = rust ]; then
   note "rust: fmt (--check, as CI)"
