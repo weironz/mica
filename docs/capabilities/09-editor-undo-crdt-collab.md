@@ -23,6 +23,7 @@
   - 若远端删除了本地光标所在的块，按旧文档邻接关系优先跳到后继存活块开头，再回退到前驱存活块末尾（不机械停留在已移位的旧数字下标）。
 - **`CAP-09-05` 离线优先与失败重试**：断网时所有本地编辑照常写入本地 SQLite / IndexedDB 持久化与同步 outbox；网络恢复后按指数退避自动重连重放，写队列失败必须明确向用户报错而非静默吞掉编辑。
 - **`CAP-09-06` 同页协作光标**：正文按块 ID 和 UTF-16 偏移，在实际排版行上显示远端连接的光标和名称。表格、代码等独立编辑控件只收到块级位置，标记显示在块边。移到其他块、离开房间、切页或连接断开时移除旧标记。
+- **`CAP-09-07` 服务端多副本协作**：同一数据库上运行多个 API 副本时，连到不同副本的人仍能实时看到彼此的修改（含加密页面）、在线人数和光标；某个副本停止或通知中断后，打开着的页面自动补齐缺失内容，已离开者的光标随之消失。
 
 ---
 
@@ -45,6 +46,7 @@
 | `CAP-09-03` 增量 yrs 合并与无回声 | P0 | 全端 | ✅ | `mica-editor::crdt_two_peer_remote_merge_preserves_local_caret_and_undo` + `mica-core::root_invariant` + `mica-editor::ensure_root_in_doc_never_wipes_existing_blocks_when_root_missing` + `mica_rust::doc_sync_session::tests::synthetic_markdown_session_suppresses_crdt_diff_until_load_crdt_doc_binds_lineage` |
 | `CAP-09-04` 远端合并选区重定位 | P0 | 全端 | ✅ | `mica-editor::reconcile_selection_tracks_remote_insert_and_block_shift` |
 | `CAP-09-06` 同页协作光标 | P1 | Web ✅ / 桌面 🟡 | Chromium 双会话已实测，桌面通过无头回归 | `e2e/web_e2e.mjs` 场景 4、`remote_cursor_moves_between_prose_blocks_and_leaves` |
+| `CAP-09-07` 服务端多副本协作 | P1 | 服务端 | ✅ | `an_update_reaches_the_other_replica_once` + `an_encrypted_update_reaches_the_other_replica` + `whatever_was_missed_makes_the_clients_catch_up` + `presence_is_shared_and_removed` |
 | `CAP-09-05` 本地 SQLite / IndexedDB 离线存储与云同步重试 | P0 | 桌面/Web | ✅ | `storage_and_sync`（`cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence` 多轮断连/重启 SQLite outbox/退避与并发合并回归）+ `doc_sync_session::tests::per_page_sync_receipt_tracks_pending_offline_and_server_ack` + 真实 Chromium `e2e/web_e2e.mjs` `[5]` & `[18]`（断网编辑 → `mica_sync_v1` outbox → 关页重连 → 服务端 Postgres Markdown API 收敛确认） |
 
 ---
@@ -57,6 +59,7 @@
 
 ## 演进记录
 
+- **2026-12-29（`CAP-09-07`，API 多副本）**：协作房间原先只在单个进程内广播。现在页面更新由数据库触发器（迁移 0055）随写入通知其他副本，在线状态由副本经 PostgreSQL NOTIFY 转发；监听连接断开时改用 `try_recv` 识别，重连后让打开的页面重新对齐。k3s 上 2 个 API 副本、4 个浏览器边编辑边滚动升级，请求无失败，按键全部保存。
 - **2026-11-30**：将当前文档房间的远端位置接入虚拟列表行，使用本地正文光标的排版坐标绘制。
 
 - **2026-11-23**：沉淀单栈 CRDT 撤销、本地脏块保护与 `SelectionReconcile` 契约。

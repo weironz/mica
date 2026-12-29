@@ -227,13 +227,14 @@ had already landed.
 
 > ### ⚠️ Do not deploy while an import is running
 >
-> Job state lives in memory (`state.import_jobs`) and the work is a spawned
-> task, so restarting the api **kills a running import** and loses its record.
-> The pages already written stay, which is the bad part: the workspace is left
-> holding part of an archive with nothing saying so, and the job id you were
-> polling returns nothing. Wait for it to finish, or cancel deliberately (which
-> at least reports what landed). This is also why "reopen the app and pick the
-> progress back up" is not offered — it would work only until the next deploy.
+> The work is a task inside one api process, so restarting that process **stops
+> the import**. Pages already written stay, and the job is stored as
+> `interrupted` with how far it got: at once on a clean shutdown, after a minute
+> without a heartbeat otherwise. It is not resumed. Wait for it to finish, or
+> cancel it deliberately.
+>
+> With several api replicas, any of them answers for the job and can cancel it;
+> progress is stored every 3 seconds.
 
 #### Why an import can be slow, and what the numbers are
 

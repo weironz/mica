@@ -13,6 +13,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use mica_api_types::WS_CLOSE_TOKEN_EXPIRED;
 use mica_app_core::{
   AppState, PresenceEntry, Room,
+  replicas::ReplicaNote,
   store::{self, AppliedUpdate},
   sync,
 };
@@ -221,7 +222,7 @@ pub async fn document_socket(
 /// One socket per open sidebar. The only thing it ever carries downstream is
 /// `{"type":"views_changed"}`, emitted whenever any writer touches this
 /// workspace's `views` rows (a Postgres trigger, migration 0025, forwarded by
-/// [`views_change_listener`]) — including writers that are not this client:
+/// [`crate::replicas`]) — including writers that are not this client:
 /// MCP, the CLI, another device. The client answers with its existing
 /// ETag-guarded tree refetch, so a ping that changed nothing it can see costs
 /// one 304.
@@ -352,69 +353,6 @@ async fn run_views_connection(
 /// The one message [`views_socket`] ever sends.
 pub const VIEWS_CHANGED_EVENT: &str = r#"{"type":"views_changed"}"#;
 
-/// Forward Postgres `views` change notifications (migration 0025) to the
-/// per-workspace rooms. Spawned once at startup; runs for the life of the
-/// process.
-///
-/// LISTEN/NOTIFY rather than a broadcast call in every mutating route: the
-/// mutation surface is a dozen routes and growing, and one forgotten site is a
-/// silently stale tree — the N-places problem `docs/dev/lessons.md` #2 exists to
-/// warn about. The trigger sees every writer of the table, this task is the
-/// single bridge, and the rooms only fan out.
-///
-/// Notifications carry no queue: whatever fired while the listener's connection
-/// was down is gone. So after every (re)connect it pings all ACTIVE rooms once
-/// — each client's ETag refetch turns a false alarm into a 304, which is what
-/// makes over-notifying safe and under-notifying the only real failure here.
-pub async fn views_change_listener(state: AppState) {
-  loop {
-    let mut listener = match sqlx::postgres::PgListener::connect_with(&state.db).await {
-      Ok(listener) => listener,
-      Err(error) => {
-        tracing::warn!(%error, "views-change listener: connect failed; retrying");
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        continue;
-      }
-    };
-    if let Err(error) = listener.listen("mica_views_changed").await {
-      tracing::warn!(%error, "views-change listener: LISTEN failed; retrying");
-      tokio::time::sleep(Duration::from_secs(5)).await;
-      continue;
-    }
-
-    for workspace_id in state.views_hub.active_ids() {
-      state.views_hub.broadcast_if_active(
-        workspace_id,
-        Uuid::nil(),
-        Arc::from(VIEWS_CHANGED_EVENT),
-      );
-    }
-
-    loop {
-      match listener.recv().await {
-        Ok(notification) => {
-          let Ok(workspace_id) = notification.payload().parse::<Uuid>() else {
-            tracing::warn!(
-              payload = notification.payload(),
-              "views-change listener: non-uuid payload"
-            );
-            continue;
-          };
-          state.views_hub.broadcast_if_active(
-            workspace_id,
-            Uuid::nil(),
-            Arc::from(VIEWS_CHANGED_EVENT),
-          );
-        }
-        Err(error) => {
-          tracing::warn!(%error, "views-change listener: connection lost; reconnecting");
-          break;
-        }
-      }
-    }
-  }
-}
-
 /// Close code when the user was removed from the workspace mid-session.
 pub(crate) const WS_CLOSE_NOT_A_MEMBER: u16 = 4403;
 
@@ -471,6 +409,7 @@ async fn run_connection(
   let room = state.hub.join(document_id);
   let mut events = room.subscribe();
   let mut presence_events = room.subscribe_presence();
+  state.replicas.publish(ReplicaNote::Who { document_id });
 
   if send_bootstrap(
     &mut socket,
@@ -552,7 +491,7 @@ async fn run_connection(
       }
       broadcast = events.recv() => {
         match broadcast {
-          Ok(message) => {
+          Ok(message) if !message.resync => {
             // Skip our own echoes; the originator gets a direct ack instead.
             if message.origin != connection_id
               && socket
@@ -563,7 +502,7 @@ async fn run_connection(
               break;
             }
           }
-          Err(RecvError::Lagged(_)) => {
+          Ok(_) | Err(RecvError::Lagged(_)) => {
             crate::metrics::METRICS.lag_notice();
             let notice = json!({
               "type": "error",
@@ -602,14 +541,11 @@ async fn run_connection(
     }
   }
 
-  if room.remove_presence(connection_id).is_some() {
-    let leave = json!({
-      "type": "presence.leave",
-      "document_id": document_id,
-      "connection_id": connection_id,
-      "user_id": user_id,
+  if room.hide_presence(connection_id) {
+    state.replicas.publish(ReplicaNote::Gone {
+      document_id,
+      connection_id,
     });
-    room.broadcast_presence(connection_id, Arc::from(leave.to_string()));
   }
 }
 
@@ -737,21 +673,18 @@ fn handle_presence_update(ctx: &ClientCtx<'_>, payload: Value) -> Vec<String> {
   if !ctx.room.allow_presence(ctx.connection_id) {
     return Vec::new();
   }
-  ctx.room.set_presence(PresenceEntry {
+  ctx.state.replicas.publish(ReplicaNote::Here {
+    document_id: ctx.document_id,
     connection_id: ctx.connection_id,
     user_id: ctx.user_id,
     data: payload.clone(),
   });
-  let event = json!({
-    "type": "presence.update",
-    "document_id": ctx.document_id,
-    "connection_id": ctx.connection_id,
-    "user_id": ctx.user_id,
-    "data": payload,
+  ctx.room.show_presence(PresenceEntry {
+    connection_id: ctx.connection_id,
+    user_id: ctx.user_id,
+    data: payload,
+    replica: None,
   });
-  ctx
-    .room
-    .broadcast_presence(ctx.connection_id, Arc::from(event.to_string()));
   Vec::new()
 }
 

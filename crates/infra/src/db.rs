@@ -1,4 +1,7 @@
+use std::sync::OnceLock;
+
 use sqlx::{PgPool, postgres::PgPoolOptions};
+use uuid::Uuid;
 
 use crate::config::AppConfig;
 
@@ -7,10 +10,30 @@ use crate::config::AppConfig;
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
 pub async fn connect_pg_pool(config: &AppConfig) -> Result<PgPool, sqlx::Error> {
-  PgPoolOptions::new()
+  pool_options(replica_id())
     .max_connections(config.database_max_connections)
     .connect(&config.database_url)
     .await
+}
+
+/// This process's id among the api processes sharing the database.
+pub fn replica_id() -> Uuid {
+  static ID: OnceLock<Uuid> = OnceLock::new();
+  *ID.get_or_init(Uuid::new_v4)
+}
+
+/// Connections that sign the update notifications they cause with `replica`
+/// (migration 0055), so that process can skip its own.
+pub fn pool_options(replica: Uuid) -> PgPoolOptions {
+  PgPoolOptions::new().after_connect(move |connection, _| {
+    Box::pin(async move {
+      sqlx::query("SELECT set_config('mica.replica', $1, false)")
+        .bind(replica.to_string())
+        .execute(connection)
+        .await?;
+      Ok(())
+    })
+  })
 }
 
 pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {

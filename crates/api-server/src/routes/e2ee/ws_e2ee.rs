@@ -198,14 +198,14 @@ pub(crate) async fn run_e2ee_connection(
       }
       broadcast = events.recv() => {
         match broadcast {
-          Ok(msg) => {
+          Ok(msg) if !msg.resync => {
             if msg.origin != connection_id
               && socket.send(Message::Text(msg.text.to_string().into())).await.is_err()
             {
               break;
             }
           }
-          Err(RecvError::Lagged(_)) => {
+          Ok(_) | Err(RecvError::Lagged(_)) => {
             let notice = json!({
               "type": "e2ee.resync_required",
               "document_id": document_id,

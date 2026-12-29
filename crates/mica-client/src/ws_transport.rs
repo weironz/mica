@@ -531,7 +531,7 @@ mod imp {
 
   use wasm_bindgen::JsCast;
   use wasm_bindgen::closure::Closure;
-  use web_sys::{CloseEvent, ErrorEvent, MessageEvent, WebSocket};
+  use web_sys::{CloseEvent, Event, MessageEvent, WebSocket};
 
   use super::WsEvent;
 
@@ -563,7 +563,7 @@ mod imp {
     _onopen: Option<Closure<dyn FnMut()>>,
     _onmessage: Option<Closure<dyn FnMut(MessageEvent)>>,
     _onclose: Option<Closure<dyn FnMut(CloseEvent)>>,
-    _onerror: Option<Closure<dyn FnMut(ErrorEvent)>>,
+    _onerror: Option<Closure<dyn FnMut(Event)>>,
   }
 
   impl WebWsInner {
@@ -676,13 +676,12 @@ mod imp {
         ws.set_onclose(Some(onclose.as_ref().unchecked_ref()));
 
         let q_err = Rc::clone(&queue);
-        let onerror = Closure::<dyn FnMut(ErrorEvent)>::new(move |ev: ErrorEvent| {
-          let msg = ev.message();
-          q_err.borrow_mut().push(WsEvent::Error(if msg.is_empty() {
-            "websocket error".into()
-          } else {
-            msg
-          }));
+        // A plain `Event`: browsers give no reason here, and reading `message`
+        // as if this were an `ErrorEvent` throws.
+        let onerror = Closure::<dyn FnMut(Event)>::new(move |_: Event| {
+          q_err
+            .borrow_mut()
+            .push(WsEvent::Error("websocket error".into()));
         });
         ws.set_onerror(Some(onerror.as_ref().unchecked_ref()));
 

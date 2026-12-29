@@ -1,6 +1,6 @@
 use anyhow::Context;
 use axum::Router;
-use mica_app_core::AppState;
+use mica_app_core::{AppState, import_store};
 use mica_infra::{
   AppConfig, Environment, connect_pg_pool, run_migrations, telemetry::init_tracing,
 };
@@ -18,6 +18,7 @@ mod metrics;
 mod origin;
 mod password_strength;
 mod rate_limit;
+mod replicas;
 mod routes;
 
 #[tokio::main]
@@ -138,18 +139,22 @@ async fn main() -> anyhow::Result<()> {
     );
   }
 
-  // Any import still marked `running` belonged to a process that no longer
-  // exists — this one just started. Left alone they are a progress bar that can
-  // never advance, which is worse than no record at all: the user sees "importing"
-  // forever while the pages that DID land sit there unexplained. See
-  // migration 0023.
-  match mica_app_core::import_store::mark_interrupted(&db).await {
-    0 => {}
-    n => tracing::warn!(
-      jobs = n,
-      "marked import job(s) as interrupted — they were running when the server \
-       last stopped, and whatever they had already imported is still in the workspace"
-    ),
+  // Imports whose process died without closing them (see `import_store`).
+  {
+    let db = db.clone();
+    tokio::spawn(async move {
+      let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
+      loop {
+        every.tick().await;
+        let jobs = import_store::mark_abandoned(&db).await;
+        if jobs > 0 {
+          tracing::warn!(
+            jobs,
+            "marked import job(s) as interrupted: their server is gone"
+          );
+        }
+      }
+    });
   }
 
   let addr = config.http_addr;
@@ -197,10 +202,7 @@ async fn main() -> anyhow::Result<()> {
     info!(provider = %stored.provider.as_str(), model = %stored.model, "loaded saved AI settings");
     *state.ai.write().await = Some(stored);
   }
-  // Live sidebar trees: bridge Postgres `views` change NOTIFYs (migration 0025)
-  // to the per-workspace WS rooms. Backgrounded for the life of the process; it
-  // reconnects on its own and re-pings active rooms after a gap.
-  tokio::spawn(routes::ws::views_change_listener(state.clone()));
+  replicas::spawn(state.clone());
   // Reclaim blobs no page points at any more. Backgrounded and best-effort: a
   // GC that stops is a disk-space problem, never a reason to fail a request.
   // No-op when object storage is not configured — nothing to reclaim.
@@ -248,7 +250,7 @@ async fn main() -> anyhow::Result<()> {
   // already finished its job — 1428 bases built on 0.13.3, leaving 3735 bases for
   // 3735 documents — which is exactly the precondition that made the drop safe.
   let mcp_loopback = routes::mcp::McpLoopbackBase::new();
-  let app = app_router(state, mcp_loopback.clone());
+  let app = app_router(state.clone(), mcp_loopback.clone());
 
   let listener = TcpListener::bind(addr)
     .await
@@ -282,6 +284,9 @@ async fn main() -> anyhow::Result<()> {
   .await
   .context("HTTP server failed")?;
 
+  replicas::say_bye(&state).await;
+  let imports: Vec<_> = state.import_jobs.read().await.keys().copied().collect();
+  import_store::mark_interrupted(&state.db, &imports).await;
   Ok(())
 }
 

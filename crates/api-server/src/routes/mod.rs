@@ -21,7 +21,7 @@ mod email_verify;
 mod files;
 mod health;
 mod history;
-mod import;
+pub(crate) mod import;
 mod import_notifications;
 mod invitations;
 mod legal;

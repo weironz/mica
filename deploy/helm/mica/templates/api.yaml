@@ -18,9 +18,11 @@ metadata:
   name: {{ $name }}-api
   labels: {{- include "mica.labels" (list . "api") | nindent 4 }}
 spec:
-  # 固定一个副本：协作房间和限流计数都在进程内存里，两个副本会各说各话。
-  replicas: 1
-  strategy: { type: Recreate }
+  replicas: {{ .Values.api.replicas }}
+  # 新副本就绪后才停旧的，升级不中断。
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
   selector:
     matchLabels: {{- include "mica.selector" (list . "api") | nindent 6 }}
   template:
@@ -34,6 +36,15 @@ spec:
       enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if gt (int .Values.api.replicas) 1 }}
+      # 尽量分到不同节点，一台节点故障时另一个副本还在。
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "mica.selector" (list . "api") | nindent 14 }}
       {{- end }}
       containers:
         - name: api
@@ -73,6 +84,10 @@ spec:
             httpGet: { path: /api/health, port: http }
             periodSeconds: 20
             timeoutSeconds: 5
+          # 先等 Service 把这个副本摘掉再退出，否则升级时会有请求打空。
+          lifecycle:
+            preStop:
+              exec: { command: [sleep, "5"] }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

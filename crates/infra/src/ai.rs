@@ -139,16 +139,21 @@ impl AiConfig {
   /// AI is a convenience feature and a server that will not start is a worse
   /// outcome than one whose assistant is briefly unconfigured.
   pub async fn load(db: &PgPool) -> Option<Self> {
+    Self::try_load(db).await.ok().flatten()
+  }
+
+  /// [`Self::load`] that tells "nothing stored" from a failed read.
+  pub async fn try_load(db: &PgPool) -> Result<Option<Self>, sqlx::Error> {
     let row = sqlx::query_as::<_, (String, String, String, String, String, i32)>(
       "SELECT provider_id, protocol, base_url, model, api_key, max_tokens        FROM ai_provider_settings WHERE is_active",
     )
     .fetch_optional(db)
-    .await
-    .ok()
-    .flatten()?;
-
-    let provider = AiProvider::parse(&row.1)?;
-    Some(Self {
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let Some(provider) = AiProvider::parse(&row.1) else {
+      return Ok(None);
+    };
+    Ok(Some(Self {
       provider_id: row.0,
       provider,
       base_url: row.2,
@@ -159,7 +164,7 @@ impl AiConfig {
         AiProvider::Anthropic => "2023-06-01".to_string(),
         AiProvider::OpenAi => String::new(),
       },
-    })
+    }))
   }
 
   /// Every provider that has been configured, newest first. Powers the settings

@@ -5,7 +5,7 @@ use std::{
 };
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
@@ -29,6 +29,9 @@ pub struct RoomMessage {
   pub origin: Uuid,
   /// Pre-serialized server message JSON.
   pub text: Arc<str>,
+  /// Updates were missed: tell the client to catch up, as for a lagged
+  /// receiver. `text` is empty.
+  pub resync: bool,
 }
 
 /// Ephemeral presence for one connection (cursor, selection, display metadata).
@@ -37,6 +40,9 @@ pub struct PresenceEntry {
   pub connection_id: Uuid,
   pub user_id: Uuid,
   pub data: Value,
+  /// The api process holding the connection; `None` for this one.
+  #[serde(skip)]
+  pub replica: Option<Uuid>,
 }
 
 /// A live editing room for a single document.
@@ -92,15 +98,74 @@ impl Room {
 
   /// Fan a reliable CRDT/sync message out to every joined connection.
   pub fn broadcast(&self, origin: Uuid, text: Arc<str>) -> usize {
-    self.sender.send(RoomMessage { origin, text }).unwrap_or(0)
+    self
+      .sender
+      .send(RoomMessage {
+        origin,
+        text,
+        resync: false,
+      })
+      .unwrap_or(0)
+  }
+
+  /// Have every joined client catch up from the database.
+  pub fn request_resync(&self) {
+    let _ = self.sender.send(RoomMessage {
+      origin: Uuid::nil(),
+      text: Arc::from(""),
+      resync: true,
+    });
   }
 
   /// Fan an ephemeral presence message out on the dedicated lossy channel.
   pub fn broadcast_presence(&self, origin: Uuid, text: Arc<str>) -> usize {
     self
       .presence_sender
-      .send(RoomMessage { origin, text })
+      .send(RoomMessage {
+        origin,
+        text,
+        resync: false,
+      })
       .unwrap_or(0)
+  }
+
+  /// Record a connection's presence and show it to everyone else here.
+  pub fn show_presence(&self, entry: PresenceEntry) {
+    let event = json!({
+      "type": "presence.update",
+      "document_id": self.document_id,
+      "connection_id": entry.connection_id,
+      "user_id": entry.user_id,
+      "data": entry.data,
+    });
+    let origin = entry.connection_id;
+    self.set_presence(entry);
+    self.broadcast_presence(origin, Arc::from(event.to_string()));
+  }
+
+  /// Forget a connection's presence and tell everyone else; false when it had
+  /// none.
+  pub fn hide_presence(&self, connection_id: Uuid) -> bool {
+    let Some(entry) = self.remove_presence(connection_id) else {
+      return false;
+    };
+    let event = json!({
+      "type": "presence.leave",
+      "document_id": self.document_id,
+      "connection_id": connection_id,
+      "user_id": entry.user_id,
+    });
+    self.broadcast_presence(connection_id, Arc::from(event.to_string()));
+    true
+  }
+
+  /// Hide everyone connected through `replica`.
+  pub fn hide_replica(&self, replica: Uuid) {
+    for entry in self.presences() {
+      if entry.replica == Some(replica) {
+        self.hide_presence(entry.connection_id);
+      }
+    }
   }
 
   pub fn set_presence(&self, entry: PresenceEntry) {
@@ -157,7 +222,7 @@ impl DocumentHub {
 
     // Drop the entries of rooms that emptied. Nothing else ever removed them,
     // so the map grew by one per distinct document ever opened, for the life
-    // of the process (and `active_ids` scanned them all). Only on the
+    // of the process (and `active_rooms` scanned them all). Only on the
     // create path, which is when the map would grow anyway.
     rooms.retain(|_, room| room.strong_count() > 0);
 
@@ -174,21 +239,25 @@ impl DocumentHub {
     room
   }
 
-  /// The ids whose rooms currently have live connections.
-  ///
-  /// For the views-change listener's reconnect path: notifications that fired
-  /// while its Postgres connection was down are gone, so on reconnect it pings
-  /// every ACTIVE room once and lets each client's ETag refetch decide whether
-  /// anything actually moved. Without this, a listener outage would leave every
-  /// open sidebar quietly stale until the next unrelated change.
-  pub fn active_ids(&self) -> Vec<Uuid> {
+  /// The room for a document, if anyone is in it.
+  pub fn active(&self, document_id: Uuid) -> Option<Arc<Room>> {
     self
       .rooms
       .lock()
       .expect("document hub mutex poisoned")
-      .iter()
-      .filter(|(_, room)| room.strong_count() > 0)
-      .map(|(id, _)| *id)
+      .get(&document_id)
+      .and_then(Weak::upgrade)
+  }
+
+  /// Every room with live connections: whom to tell after notifications were
+  /// missed.
+  pub fn active_rooms(&self) -> Vec<Arc<Room>> {
+    self
+      .rooms
+      .lock()
+      .expect("document hub mutex poisoned")
+      .values()
+      .filter_map(Weak::upgrade)
       .collect()
   }
 
@@ -196,14 +265,7 @@ impl DocumentHub {
   /// REST writes so changes reach anyone editing over WebSocket, without
   /// spinning up a room that nobody is watching.
   pub fn broadcast_if_active(&self, document_id: Uuid, origin: Uuid, text: Arc<str>) -> usize {
-    let room = self
-      .rooms
-      .lock()
-      .expect("document hub mutex poisoned")
-      .get(&document_id)
-      .and_then(Weak::upgrade);
-
-    match room {
+    match self.active(document_id) {
       Some(room) => room.broadcast(origin, text),
       None => 0,
     }
@@ -213,7 +275,6 @@ impl DocumentHub {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use serde_json::json;
 
   /// A presence flood is cut off after the burst and recovers with time; one
   /// connection's flood does not spend another's budget.
@@ -271,11 +332,11 @@ mod tests {
     assert_eq!(reached, 0);
   }
 
-  /// The views-change listener's reconnect path pings whatever this returns —
+  /// The replica listener's reconnect path pings whatever this returns —
   /// listing a dead room is a harmless extra 304, but MISSING a live one means
   /// a sidebar that stays stale after a listener outage.
   #[test]
-  fn active_ids_sees_live_rooms_and_not_released_ones() {
+  fn active_rooms_sees_live_rooms_and_not_released_ones() {
     let hub = DocumentHub::new();
     let live = Uuid::from_u128(1);
     let released = Uuid::from_u128(2);
@@ -283,9 +344,12 @@ mod tests {
     let _held = hub.join(live);
     drop(hub.join(released));
 
-    let active = hub.active_ids();
-    assert!(active.contains(&live));
-    assert!(!active.contains(&released));
+    let active: Vec<Uuid> = hub
+      .active_rooms()
+      .iter()
+      .map(|room| room.document_id())
+      .collect();
+    assert_eq!(active, vec![live]);
   }
 
   #[test]
@@ -298,6 +362,7 @@ mod tests {
       connection_id,
       user_id: Uuid::from_u128(2),
       data: json!({ "name": "Alice" }),
+      replica: None,
     });
 
     assert_eq!(room.presences().len(), 1);

@@ -78,13 +78,36 @@ helm upgrade mica deploy/helm/mica -n mica -f values.yaml
 
 PostgreSQL 主版本不能直接改镜像，做法见 [upgrade-infra.md](upgrade-infra.md)。
 
+## 多副本
+
+```yaml
+api:
+  replicas: 2
+web:
+  replicas: 2
+```
+
+API 副本之间通过 PostgreSQL 的 LISTEN/NOTIFY 同步，不需要 Redis，也不需要会话保持：
+
+- **协作**：页面更新由数据库触发器随写入一起通知，其他副本按编号读出后推给自己的连接；在线状态和光标由副本互相转发。通知连接中断后，打开着的页面会自动从数据库补齐。
+- **导入**：任务在接收它的副本上运行，进度每 3 秒写库，任何副本都能查进度和取消。超过 60 秒没有心跳的任务才标为「已中断」。
+- **AI 设置**：在任一副本修改，其他副本随即重新加载。
+
+需要留意：
+
+- 登录限流按副本分别计数，实际上限约为设定值乘以副本数。要精确限制，请在 Ingress 上配置。
+- 每个 API 副本各占一份搜索索引内存，以及最多 10 个数据库连接（`DATABASE_MAX_CONNECTIONS`）外加 1 个通知连接；副本多时检查数据库的 `max_connections`。
+- 外部数据库前面若有 PgBouncer，不能用 transaction 模式，它不支持 LISTEN。
+- 升级为滚动方式，新副本就绪后才停旧的。正在运行的导入会随旧副本停止，已导入的页面保留。
+- 升级期间新旧版本会短暂同时运行，而数据库迁移由第一个新副本执行。发布说明若写明迁移与旧版不兼容，先把 `api.replicas` 降为 0 再升级。
+
+内置的 PostgreSQL 和 RustFS 仍是单副本，它们停机时 Mica 也会停；需要高可用请用外部服务。
+
 ## 限制
 
-- API 固定一个副本：协作房间和限流计数在进程内存里。升级时会有短暂中断。
-- 内置 PostgreSQL 和 RustFS 都是单副本；需要高可用请用外部服务。
 - RustFS 管理台不开放。
 - 命名空间若启用 `restricted` Pod 安全标准会拒绝这些 Pod：API 需要 `IPC_LOCK`，几个镜像以 root 启动。
 
 ## 校验
 
-`scripts/check-helm-chart.sh` 检查 lint、两种部署形态和必填项，CI 会运行。首版在 k3s 1.33 上用 v0.15.24 镜像实测过安装、升级、卸载重装、浏览器上传、实时协作连接和备份还原。
+`scripts/check-helm-chart.sh` 检查 lint、两种部署形态和必填项，CI 会运行。首版在 k3s 1.33 上用 v0.15.24 镜像实测过安装、升级、卸载重装、浏览器上传、实时协作连接和备份还原；多副本在同一环境（单节点）用 2 个 API 副本实测过跨副本协作，以及边编辑边滚动升级。

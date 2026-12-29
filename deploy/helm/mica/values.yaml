@@ -32,6 +32,9 @@ ingress:
 existingSecret: ""
 
 api:
+  # 可以多于 1；协作、导入和 AI 设置通过 PostgreSQL 在副本间同步。
+  # 各副本分别限制登录频率，也各占一份搜索索引内存和最多 10 个数据库连接。
+  replicas: 1
   # 传给 API 的其他环境变量，名称与 deploy/.env.prod.example 相同，例如：
   #   MICA_ADMIN_EMAIL: you@example.com
   #   MICA_REGISTRATION_ENABLED: "true"
@@ -42,6 +45,7 @@ api:
     requests: { cpu: 100m, memory: 192Mi }
 
 web:
+  replicas: 1
   resources:
     requests: { cpu: 20m, memory: 32Mi }
 

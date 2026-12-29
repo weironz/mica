@@ -15,7 +15,11 @@ metadata:
   name: {{ $name }}-web
   labels: {{- include "mica.labels" (list . "web") | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.web.replicas }}
+  # 新副本就绪后才停旧的，升级不中断。
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
   selector:
     matchLabels: {{- include "mica.selector" (list . "web") | nindent 6 }}
   template:
@@ -26,6 +30,15 @@ spec:
       enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if gt (int .Values.web.replicas) 1 }}
+      # 尽量分到不同节点，一台节点故障时另一个副本还在。
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "mica.selector" (list . "web") | nindent 14 }}
       {{- end }}
       initContainers:
         # 镜像里的 nginx.conf 把后端写成 compose 的 `api:8080`。只改这一处，
@@ -52,6 +65,10 @@ spec:
           livenessProbe:
             httpGet: { path: /index.html, port: http }
             periodSeconds: 20
+          # 先等 Service 把这个副本摘掉再退出，否则升级时会有请求打空。
+          lifecycle:
+            preStop:
+              exec: { command: [sleep, "5"] }
           volumeMounts:
             - { name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf }
           resources: {{- toYaml .Values.web.resources | nindent 12 }}

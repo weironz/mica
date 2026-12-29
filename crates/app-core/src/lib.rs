@@ -10,6 +10,7 @@ use uuid::Uuid;
 mod body_arena;
 pub mod comments;
 pub mod documents;
+pub mod replicas;
 pub mod rooms;
 pub mod search;
 pub mod store;
@@ -29,6 +30,8 @@ pub struct AppState {
   /// instance: one map keyed by two kinds of id would work only until it
   /// didn't, and nothing would say which kind a given entry was.
   pub views_hub: DocumentHub,
+  /// The other api processes on this database (see [`replicas`]).
+  pub replicas: Arc<replicas::Replicas>,
   /// Object-store config for file uploads; `None` disables the file endpoints.
   pub storage: Option<Arc<S3Config>>,
   /// AI provider config, mutable at runtime via the settings endpoint. `None`
@@ -202,6 +205,7 @@ impl AppState {
       db,
       hub: DocumentHub::new(),
       views_hub: DocumentHub::new(),
+      replicas: Arc::new(replicas::Replicas::new(mica_infra::replica_id())),
       storage: S3Config::from_env().map(Arc::new),
       ai: Arc::new(RwLock::new(AiConfig::from_env())),
       ai_write_lock: Arc::new(Mutex::new(())),
@@ -249,19 +253,24 @@ pub mod import_store {
   /// updates memory — see the caller — because one UPDATE per page turns a
   /// 600-page archive into 600 write round-trips for a number nobody is reading
   /// between polls.
-  pub async fn update(db: &PgPool, id: Uuid, job: &ImportJob) {
+  ///
+  /// Returns whether someone asked the import to stop, possibly through another
+  /// api process. A finished job is never set back to running, so a late
+  /// progress write cannot undo the outcome.
+  pub async fn update(db: &PgPool, id: Uuid, job: &ImportJob) -> bool {
     let skipped = serde_json::to_value(&job.skipped).unwrap_or_else(|_| serde_json::json!([]));
     // Same fallback as `skipped`: a serialisation failure must degrade to an
     // empty list, never stop the progress write. Losing the list is bad; losing
     // the row that says an import is running is worse.
     let image_failures =
       serde_json::to_value(&job.image_failures).unwrap_or_else(|_| serde_json::json!([]));
-    let result = sqlx::query(
+    let result = sqlx::query_scalar::<_, bool>(
       "UPDATE import_jobs SET status = $2, total = $3, done = $4, error = $5, \
          skipped = $6, skipped_total = $7, workspace_id = COALESCE($8, workspace_id), \
          image_failures = $9, image_failures_total = $10, \
          updated_at = now() \
-       WHERE id = $1",
+       WHERE id = $1 AND (status = 'running' OR $2 <> 'running') \
+       RETURNING cancel_requested",
     )
     .bind(id)
     .bind(job.status.as_str())
@@ -273,11 +282,29 @@ pub mod import_store {
     .bind(job.workspace_id)
     .bind(image_failures)
     .bind(job.image_failures_total as i32)
-    .execute(db)
+    .fetch_optional(db)
     .await;
-    if let Err(error) = result {
-      tracing::warn!(%error, %id, "could not update the stored import job");
+    match result {
+      Ok(cancel_requested) => cancel_requested.unwrap_or(false),
+      Err(error) => {
+        tracing::warn!(%error, %id, "could not update the stored import job");
+        false
+      }
     }
+  }
+
+  /// Ask a running import to stop; the process running it finds out at its next
+  /// [`update`].
+  pub async fn request_cancel(db: &PgPool, id: Uuid, user_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+      "UPDATE import_jobs SET cancel_requested = true \
+       WHERE id = $1 AND user_id = $2 AND status = 'running'",
+    )
+    .bind(id)
+    .bind(user_id)
+    .execute(db)
+    .await?;
+    Ok(())
   }
 
   /// One stored job, for a poll that outlived the process that started it.
@@ -294,10 +321,11 @@ pub mod import_store {
         i32,
         serde_json::Value,
         i32,
+        bool,
       ),
     >(
       "SELECT status, total, done, workspace_id, error, skipped, skipped_total, \
-              image_failures, image_failures_total \
+              image_failures, image_failures_total, cancel_requested \
        FROM import_jobs WHERE id = $1 AND user_id = $2",
     )
     .bind(id)
@@ -316,7 +344,7 @@ pub mod import_store {
       skipped_total: row.6.max(0) as usize,
       image_failures: serde_json::from_value(row.7).unwrap_or_default(),
       image_failures_total: row.8.max(0) as usize,
-      cancel_requested: false,
+      cancel_requested: row.9,
     })
   }
 
@@ -370,17 +398,37 @@ pub mod import_store {
       .collect()
   }
 
-  /// At boot: every job still marked `running` belongs to a process that no
-  /// longer exists.
+  /// How often a running import writes its progress, which also shows that the
+  /// process behind it is alive.
+  pub const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(3);
+
+  /// Close the jobs whose process is gone: marked `running`, but without a
+  /// heartbeat for a minute. Other processes' running imports keep beating, so
+  /// any process may do this at any time.
   ///
   /// Without this they stay `running` forever and the UI polls a progress bar
   /// that can never advance — the exact "nothing says what happened" this table
   /// was added to end. Returns how many were corrected, so the log can say it
-  /// out loud: a deploy that interrupts an import is worth one line.
-  pub async fn mark_interrupted(db: &PgPool) -> u64 {
+  /// out loud.
+  pub async fn mark_abandoned(db: &PgPool) -> u64 {
     sqlx::query(
-      "UPDATE import_jobs SET status = 'interrupted', updated_at = now() WHERE status = 'running'",
+      "UPDATE import_jobs SET status = 'interrupted', updated_at = now() \
+       WHERE status = 'running' AND updated_at < now() - interval '60 seconds'",
     )
+    .execute(db)
+    .await
+    .map(|r| r.rows_affected())
+    .unwrap_or(0)
+  }
+
+  /// Close this process's own imports as it shuts down, without the minute's
+  /// wait.
+  pub async fn mark_interrupted(db: &PgPool, ids: &[Uuid]) -> u64 {
+    sqlx::query(
+      "UPDATE import_jobs SET status = 'interrupted', updated_at = now() \
+       WHERE status = 'running' AND id = ANY($1)",
+    )
+    .bind(ids)
     .execute(db)
     .await
     .map(|r| r.rows_affected())

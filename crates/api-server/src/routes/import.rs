@@ -13,7 +13,7 @@ use axum::{
   extract::{Path, Query, State},
   http::HeaderMap,
 };
-use mica_app_core::{AppState, ImportJob, ImportJobStatus};
+use mica_app_core::{AppState, ImportJob, ImportJobStatus, import_store};
 use mica_infra::{ApiError, ApiResult};
 use mica_interchange::{ImportMode, ImportPlan, plan_import, read_zip, resolve_ref};
 use mica_md::compat::import_markdown;
@@ -546,9 +546,13 @@ pub async fn start_import(
     .write()
     .await
     .insert(job_id, initial_job.clone());
-  mica_app_core::import_store::create(&state.db, job_id, user_id, &initial_job).await;
+  import_store::create(&state.db, job_id, user_id, &initial_job).await;
 
   tokio::spawn(async move {
+    // Its own task, because an import can hold its thread for a while. Dropping
+    // the set ends it, also when the import panics.
+    let mut heartbeat = tokio::task::JoinSet::new();
+    heartbeat.spawn(import_heartbeat(state.clone(), job_id));
     let result = run_import(&state, user_id, job_id, params, body).await;
     let finished = {
       let mut jobs = state.import_jobs.write().await;
@@ -580,7 +584,7 @@ pub async fn start_import(
     // cannot take back. Progress updates during the run are throttled and may
     // lag, but the final state is recorded exactly once, here.
     if let Some(job) = finished {
-      mica_app_core::import_store::update(&state.db, job_id, &job).await;
+      import_store::update(&state.db, job_id, &job).await;
       // Terminal state is now persisted in `import_jobs`; drop the in-memory
       // entry so completed/failed jobs don't accumulate forever (`import_job`
       // falls back cleanly to `import_store::get`).
@@ -590,6 +594,21 @@ pub async fn start_import(
   });
 
   Ok(Json(ImportStartResponse { job_id }))
+}
+
+/// Store a running import's progress every few seconds: it shows the others that
+/// this process is alive, answers polls that reach them, and brings back a
+/// cancel they were asked for.
+pub(crate) async fn import_heartbeat(state: AppState, job_id: Uuid) {
+  loop {
+    tokio::time::sleep(import_store::HEARTBEAT).await;
+    let Some(job) = state.import_jobs.read().await.get(&job_id).cloned() else {
+      return;
+    };
+    if import_store::update(&state.db, job_id, &job).await {
+      update_job(&state, job_id, |job| job.cancel_requested = true).await;
+    }
+  }
 }
 
 /// Mirror progress into `import_jobs`, but only every [`PERSIST_EVERY`] pages.
@@ -609,7 +628,7 @@ async fn persist_progress(state: &AppState, job_id: Uuid, done: usize) {
   }
   let snapshot = state.import_jobs.read().await.get(&job_id).cloned();
   if let Some(job) = snapshot {
-    mica_app_core::import_store::update(&state.db, job_id, &job).await;
+    import_store::update(&state.db, job_id, &job).await;
   }
 }
 
@@ -651,6 +670,8 @@ pub async fn cancel_import_job(
 ) -> ApiResult<Json<ImportJob>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_not_someone_elses_job(&state, job_id, user_id).await?;
+  // Stored as well: the import may be running in another process.
+  import_store::request_cancel(&state.db, job_id, user_id).await?;
   let mut jobs = state.import_jobs.write().await;
   if let Some(job) = jobs.get_mut(&job_id) {
     if matches!(job.status, ImportJobStatus::Running) {
@@ -659,8 +680,8 @@ pub async fn cancel_import_job(
     return Ok(Json(job.clone()));
   }
   drop(jobs);
-  // Idempotent on already-finished jobs evicted from the in-memory map.
-  mica_app_core::import_store::get(&state.db, job_id, user_id)
+  // Finished, or running elsewhere.
+  import_store::get(&state.db, job_id, user_id)
     .await
     .map(Json)
     .ok_or(ApiError::NotFound)
@@ -677,12 +698,12 @@ pub async fn import_job(
   if let Some(job) = state.import_jobs.read().await.get(&job_id).cloned() {
     return Ok(Json(job));
   }
-  // Not in memory: either this api restarted since the import started, or the
-  // job finished long enough ago to have been dropped. Both used to be a 404,
+  // Not in memory: another process is running it, this api restarted since the
+  // import started, or the job finished long enough ago to have been dropped. Both used to be a 404,
   // which is how a client that reopened after a deploy lost the ability to say
   // ANYTHING about an import that had written half a workspace. Scoped to the
   // caller so a job id is not a lookup into someone else's history.
-  mica_app_core::import_store::get(&state.db, job_id, user_id)
+  import_store::get(&state.db, job_id, user_id)
     .await
     .map(Json)
     .ok_or(ApiError::NotFound)
@@ -700,7 +721,7 @@ pub async fn import_history(
 ) -> ApiResult<Json<ImportHistoryResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   Ok(Json(ImportHistoryResponse {
-    jobs: mica_app_core::import_store::history(&state.db, user_id)
+    jobs: import_store::history(&state.db, user_id)
       .await
       .into_iter()
       .map(|(id, job, created_at)| ImportHistoryEntry {

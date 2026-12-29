@@ -83,6 +83,7 @@ fn is_proxy_hop(ip: IpAddr) -> bool {
 
 /// Per-IP token bucket. `capacity` is the burst; tokens refill at
 /// `refill_per_sec`. A plain `Mutex<HashMap>` is ample at one node's login rate.
+/// With several api replicas each counts on its own (docs/ops/kubernetes.md).
 pub struct RateLimiter {
   buckets: Mutex<HashMap<IpAddr, Bucket>>,
   capacity: f64,
