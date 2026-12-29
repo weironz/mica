@@ -16,7 +16,12 @@ use nsh_core::{
 
 /// Follows the language setting on this thread, and in workers when `process`.
 pub fn install(locale_zh: Signal<bool>, process: bool) {
-  mica_client::i18n::follow(move || locale_zh.try_get());
+  mica_client::i18n::follow(move || {
+    // A browser callback runs on this thread with no runtime entered, where
+    // touching a signal panics.
+    nsh_core::element::engine_id()?;
+    locale_zh.try_get()
+  });
   if process {
     effect(move || mica_client::i18n::set_process_zh(locale_zh.get()));
   }
@@ -153,4 +158,22 @@ pub fn starter_board_json(template: &str) -> String {
     edge.label = stored_label(&edge.label);
   }
   board.to_compact_json()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Browser callbacks (IndexedDB, locks) run on the UI thread with no
+  /// reactive runtime entered, and report errors as text too.
+  #[test]
+  fn text_can_be_looked_up_outside_the_reactive_runtime() {
+    let rt = nsh_core::element::Runtime::default();
+    let entered = rt.enter();
+    install(signal(false), false);
+    assert_eq!(t!("保存"), "Save");
+    drop(entered);
+    // The setting is out of reach here: the process's language is used.
+    assert_eq!(t!("保存"), "保存");
+  }
 }
