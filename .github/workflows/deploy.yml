@@ -110,7 +110,20 @@ jobs:
             export PIPX_HOME="$HOME/.local/pipx"
             export PIPX_BIN_DIR="$HOME/.local/bin"
             pipx install --force --include-deps ansible-core
-            ansible-galaxy collection install -r ansible/requirements.yml
+            # galaxy.ansible.com down must not stop a release (it answered 503
+            # for hours on 2026-12-29): PyPI's `ansible` wheel carries the same
+            # collections, and only these two are taken from it.
+            if ! ansible-galaxy collection install -r ansible/requirements.yml; then
+              echo "::warning::Galaxy is unavailable; taking community.docker from PyPI"
+              wheel=$(mktemp -d)
+              python3 -m pip download -q --no-deps --only-binary=:all: --python-version 3.14 -d "$wheel" ansible
+              mkdir -p "$HOME/.ansible/collections"
+              unzip -q "$wheel"/ansible-*.whl \
+                'ansible_collections/community/docker/*' \
+                'ansible_collections/community/library_inventory_filtering_v1/*' \
+                -d "$HOME/.ansible/collections"
+              ansible-galaxy collection list community.docker
+            fi
           else
             echo "ansible-core + community.docker restored from cache"
           fi
