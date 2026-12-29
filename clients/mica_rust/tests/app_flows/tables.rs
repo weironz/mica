@@ -798,3 +798,89 @@ fn regression_wide_page_table_keeps_narrow_first_column_compact_without_dead_whi
     "wide-page 3-col timeline table must keep narrow timestamp/event columns compact and give >=56% to long description, got [{tl_col0}, {tl_col1}, {tl_col2}]"
   );
 }
+
+/// Issues #219, #221 and #226: with the caret in a cell, formatting, alignment and
+/// undo act on the table, not on the page behind it or on the input's own history.
+#[test]
+fn regression_table_cell_formatting_alignment_and_undo_act_on_the_table() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1500.0), px(900.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  let has = |app: &mut Headless, id: &str| {
+    app
+      .screen()
+      .layout_nodes()
+      .iter()
+      .any(|n| n.test_id.as_deref() == Some(id))
+  };
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:sidebar-root-drop-zone").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("id:page-title-input").unwrap();
+  app.type_text("id:page-title-input", "单元格操作").unwrap();
+  app.press_key("enter").unwrap();
+  app.settle();
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "| a | b |\n| --- | --- |\n| ~~gone~~ | 2 |".to_owned();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:table-cell-0-1-1").unwrap();
+  app.settle();
+  assert!(!has(&mut app, "ed-table-align-left"));
+
+  // Enter in the last row adds one, from any column; undo takes it back and keeps
+  // a cell focused.
+  app.press("id:table-cell-0-1-0").unwrap();
+  app.wait_for("id:table-cell-input-0-1-0").unwrap();
+  app.press_key("enter").unwrap();
+  app.wait_for("id:table-cell-input-0-2-0").unwrap();
+  app.press_key("ctrl+z").unwrap();
+  app.settle();
+  assert!(!has(&mut app, "table-cell-0-2-1"), "undo removes the row");
+  assert!(
+    has(&mut app, "table-cell-input-0-1-0"),
+    "focus moves to the last remaining row"
+  );
+  app.press_key("ctrl+y").unwrap();
+  app.wait_for("id:table-cell-0-2-1").unwrap();
+  app.press_key("ctrl+z").unwrap();
+  app.settle();
+
+  // Alignment buttons stand in for the block types while a cell is active.
+  assert!(has(&mut app, "ed-table-align-left") && !has(&mut app, "ed-h1"));
+  app.press("id:ed-table-align-right").unwrap();
+  app.settle();
+  assert!(
+    has(&mut app, "table-cell-input-0-1-0"),
+    "the cell stays active"
+  );
+
+  // Strike off by button, back on by shortcut.
+  app.press("id:table-cell-0-1-0").unwrap();
+  app.wait_for("id:table-cell-input-0-1-0").unwrap();
+  app.press_key("ctrl+a").unwrap();
+  app.settle();
+  // The cell text is selected here; one more Ctrl+A takes the whole table.
+  let table = |app: &mut Headless| {
+    app.press_key("ctrl+a").unwrap();
+    app.settle();
+    app.press_key("ctrl+c").unwrap();
+    app.settle();
+    let copied = app.screen().clipboard().expect("table copied").to_owned();
+    app.press("id:table-cell-0-1-0").unwrap();
+    app.wait_for("id:table-cell-input-0-1-0").unwrap();
+    app.press_key("ctrl+a").unwrap();
+    app.settle();
+    copied
+  };
+  app.press("id:ed-strike").unwrap();
+  app.settle();
+  let off = table(&mut app);
+  assert!(off.contains("gone") && !off.contains("~~"), "{off}");
+  assert!(off.contains("---:") || off.contains("--:"), "{off}");
+  app.press_key("ctrl+shift+s").unwrap();
+  app.settle();
+  let on = table(&mut app);
+  assert!(on.contains("~~gone~~"), "{on}");
+}

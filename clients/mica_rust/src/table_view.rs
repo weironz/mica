@@ -24,8 +24,8 @@ use std::{
 };
 
 use mica_editor::{
-  EditorBlock, TableCell, TableModel, TableNavDirection, TableOp, marks::EditorMark,
-  utf16::utf16_len,
+  EditorBlock, TableCell, TableModel, TableNavDirection, TableOp, TableTextRange,
+  marks::EditorMark, utf16::utf16_len,
 };
 use nsh_base::{ScrollbarMode, button, scrollbar};
 use nsh_core::{
@@ -46,6 +46,7 @@ use crate::{
     live_index, open_editor_link, render_inline_span,
   },
   editor_bridge::MicaDocumentBridge,
+  editor_keys::{EDITOR_KEYS, EditorKeyAction},
   mica_theme::palette,
   text_geometry::{
     caret_rect_for_offset, lines_usable_for_text, offset_at_point, selection_rects_for_range,
@@ -552,6 +553,8 @@ pub(crate) fn render_table_block_view(
   let drag_anchor = env.drag_anchor;
   let editor_focused = env.editor_focused;
   let block_id = block.id.clone();
+
+  keep_table_focus_inside(&bridge, focused_cell, table_selection);
 
   let model = TableModel::from_block_data(&block.data);
   let row_count = model.rows.len().max(1);
@@ -1800,6 +1803,101 @@ pub(crate) fn render_table_block_view(
     ))
 }
 
+/// Undo, redo and inline formatting while a table cell or a rectangle of cells is
+/// active. The body shortcuts are off then, and a native input keeps these keys to
+/// itself: its own undo knows nothing of a row `Enter` added (#226).
+pub(crate) fn bind_table_editing_keys(
+  bridge: &Rc<MicaDocumentBridge>,
+  focused_cell: Signal<Option<(String, usize, usize)>>,
+  table_selection: Signal<Option<crate::block_views::TableCellSelection>>,
+) {
+  let br_target = bridge.clone();
+  effect(move || {
+    if focused_cell.get().is_some() {
+      return; // The cell itself reports its text selection.
+    }
+    br_target.set_table_text(table_selection.get().map(|(id, a, f)| {
+      let range = TableTextRange {
+        r0: a.0.min(f.0),
+        c0: a.1.min(f.1),
+        r1: a.0.max(f.0),
+        c1: a.1.max(f.1),
+        text: None,
+      };
+      (id, range)
+    }));
+  });
+
+  let active = computed(move || focused_cell.get().is_some() || table_selection.get().is_some());
+  let bridge = bridge.clone();
+  effect(move || {
+    if !active.get() {
+      return;
+    }
+    for &(stroke, repeat, action) in EDITOR_KEYS {
+      if !matches!(
+        action,
+        EditorKeyAction::Undo | EditorKeyAction::Redo | EditorKeyAction::ToggleMark(_)
+      ) {
+        continue;
+      }
+      let br = bridge.clone();
+      on_key_with(
+        stroke,
+        KeyOptions {
+          when: When::Always,
+          repeat,
+          for_focus: true,
+          ..KeyOptions::default()
+        },
+        move |_| {
+          match action {
+            EditorKeyAction::Undo => br.undo(),
+            EditorKeyAction::Redo => br.redo(),
+            EditorKeyAction::ToggleMark(kind) => return br.toggle_mark(kind),
+            _ => return,
+          }
+          keep_table_focus_inside(&br, focused_cell, table_selection);
+        },
+      );
+    }
+  });
+}
+
+/// Undo, or another client, can take away the row, column or table that held
+/// the focus.
+fn keep_table_focus_inside(
+  bridge: &Rc<MicaDocumentBridge>,
+  focused_cell: Signal<Option<(String, usize, usize)>>,
+  table_selection: Signal<Option<crate::block_views::TableCellSelection>>,
+) {
+  let last_cell = |id: &str| {
+    let block = bridge.block_at(bridge.index_of_block_id(id)?)?;
+    let table = TableModel::from_block_data(&block.data);
+    Some((
+      table.row_count().checked_sub(1)?,
+      table.columns().checked_sub(1)?,
+    ))
+  };
+  if let Some((id, r, c)) = focused_cell.get_untracked() {
+    match last_cell(&id) {
+      Some((max_r, max_c)) if r > max_r || c > max_c => {
+        focused_cell.set(Some((id, r.min(max_r), c.min(max_c))));
+      }
+      Some(_) => {}
+      None => {
+        focused_cell.set(None);
+        bridge.request_focus();
+      }
+    }
+  }
+  if let Some((id, a, f)) = table_selection.get_untracked()
+    && last_cell(&id).is_none_or(|(max_r, max_c)| a.0.max(f.0) > max_r || a.1.max(f.1) > max_c)
+  {
+    table_selection.set(None);
+  }
+}
+
 struct TableCellCtx {
   init_idx: usize,
   at: Position,
@@ -1854,12 +1952,21 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   } = ctx;
 
   let init_len_u16 = utf16_len(&cell_obj.text);
+  // Formatting, alignment and undo rebuild the table: keep the text selection of
+  // the cell being edited instead of jumping to its end.
+  let init_sel = bridge
+    .table_text()
+    .filter(|(id, range)| *id == block_id && (range.r0, range.c0) == (r, c))
+    .and_then(|(_, range)| range.text)
+    .map_or((init_len_u16, init_len_u16), |(s, e)| {
+      (s.min(init_len_u16), e.min(init_len_u16))
+    });
   let live_text = signal(cell_obj.text);
   let live_marks = signal(cell_obj.marks);
   let cell_preedit: Signal<Option<(u32, String)>> = signal(None);
-  let desired_sel: Signal<(u32, u32)> = signal((init_len_u16, init_len_u16));
+  let desired_sel: Signal<(u32, u32)> = signal(init_sel);
   let sel_push_rev = signal(0u64);
-  let visual_sel: Signal<(u32, u32)> = signal((init_len_u16, init_len_u16));
+  let visual_sel: Signal<(u32, u32)> = signal(init_sel);
   let cell_text_drag_anchor: Signal<Option<u32>> = signal(None);
   let cell_input_ref = element_ref();
   let layout_rev = signal(0u64);
@@ -1907,6 +2014,26 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       r >= r0 && r <= r1 && c >= c0 && c <= c1
     })
   });
+
+  {
+    let br_sel = bridge.clone();
+    let bid_sel = block_id.clone();
+    effect(move || {
+      if is_active.get() {
+        let text = Some(visual_sel.get());
+        br_sel.set_table_text(Some((
+          bid_sel.clone(),
+          TableTextRange {
+            r0: r,
+            c0: c,
+            r1: r,
+            c1: c,
+            text,
+          },
+        )));
+      }
+    });
+  }
 
   // Helper: borrow native `EventKind::TextLayout` lines when usable, or
   // synthesize exact wrapped lines via `text_measurer` so clicking/dragging
@@ -2449,11 +2576,12 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
               if next_r < row_count {
                 focused_cell.set(Some((bid_n2.clone(), next_r, c)));
               } else {
+                // Only Tab out of the last cell adds a row.
                 br_s2.table_op(
                   live_index(at),
                   TableOp::Navigate {
                     row: r,
-                    col: c,
+                    col: live_col_pxs.get_untracked().len().saturating_sub(1),
                     direction: TableNavDirection::Tab,
                   },
                 );

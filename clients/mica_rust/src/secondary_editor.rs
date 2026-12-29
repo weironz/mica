@@ -333,6 +333,8 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
     });
   }
 
+  crate::table_view::bind_table_editing_keys(&bridge, focused_table_cell, table_selection);
+
   // Prune stale layouts when block structure changes.
   {
     let struct_rev = bridge.structure_rev_signal();

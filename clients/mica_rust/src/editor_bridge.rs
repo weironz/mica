@@ -20,7 +20,7 @@ use std::{
 use mica_core::MicaDoc;
 use mica_editor::{
   ClipboardPayload, DocPosition, DocSelection, EditorBlock, EditorCommand, EditorPatch,
-  EditorSession, FindMatch, FindReplaceOp, PasteInput, TableOp,
+  EditorSession, FindMatch, FindReplaceOp, PasteInput, TableModel, TableOp, TableTextRange,
   marks::EditorMark,
   model::BlockPatch,
   utf16::{utf16_len, utf16_slice},
@@ -132,6 +132,12 @@ pub struct MicaDocumentBridge {
   active_kind: Signal<String>,
   active_level: Signal<u64>,
   active_marks: Signal<Vec<String>>,
+  /// Table text the formatting commands act on while a cell or a rectangle of
+  /// cells is active; the document selection only names the table block.
+  table_text: Signal<Option<(String, TableTextRange)>>,
+  /// Shared alignment of the active table columns (`""` when they differ),
+  /// `None` outside a table.
+  table_align: Signal<Option<String>>,
   last_edited: Signal<String>,
   status_flash: Signal<Option<(String, u64)>>,
   front_matter: Signal<String>,
@@ -210,6 +216,8 @@ impl MicaDocumentBridge {
       active_kind: signal(ak),
       active_level: signal(al),
       active_marks: signal(am),
+      table_text: signal(None),
+      table_align: signal(None),
       last_edited: signal(String::from(DEFAULT_STATUS_TEXT)),
       status_flash: signal(None),
       front_matter: signal(fm),
@@ -605,6 +613,8 @@ impl MicaDocumentBridge {
 
   fn replace_session(&self, mut next_session: EditorSession, scroll_to_top: bool) {
     self.title_selection_start.set(None);
+    self.table_text.set(None);
+    self.table_align.set(None);
     let ids: Vec<String> = next_session.blocks().iter().map(|b| b.id.clone()).collect();
     let kinds: Vec<String> = next_session
       .blocks()
@@ -996,7 +1006,11 @@ impl MicaDocumentBridge {
     set_if_changed(self.can_redo, can_r);
     set_if_changed(self.active_kind, ak);
     set_if_changed(self.active_level, al);
-    set_if_changed(self.active_marks, am);
+    if self.table_text.get_untracked().is_some() {
+      self.publish_table_text_state();
+    } else {
+      set_if_changed(self.active_marks, am);
+    }
     set_if_changed(self.block_count, bc);
 
     if let Some(wc_str) = wc {
@@ -1061,7 +1075,93 @@ impl MicaDocumentBridge {
     self.dispatch(EditorCommand::Redo);
   }
 
+  pub(crate) fn table_text(&self) -> Option<(String, TableTextRange)> {
+    self.table_text.get_untracked()
+  }
+
+  pub(crate) fn set_table_text(&self, next: Option<(String, TableTextRange)>) {
+    if self.table_text.get_untracked() == next {
+      return;
+    }
+    self.table_text.set(next);
+    self.publish_table_text_state();
+  }
+
+  fn publish_table_text_state(&self) {
+    let table = self.table_text().and_then(|(id, range)| {
+      let block = self.block_at(self.index_of_block_id(&id)?)?;
+      Some((TableModel::from_block_data(&block.data), range))
+    });
+    let Some((table, range)) = table else {
+      set_if_changed(self.table_align, None);
+      let (_, _, marks) = compute_active_state(&self.session.borrow());
+      set_if_changed(self.active_marks, marks);
+      return;
+    };
+    let caret = range.text.filter(|(s, e)| s == e).map(|(s, _)| s);
+    let marks = ["bold", "italic", "strike", "highlight", "code", "link"]
+      .into_iter()
+      .filter(|kind| match caret {
+        Some(at) => table
+          .rows
+          .get(range.r0)
+          .and_then(|row| row.get(range.c0))
+          .is_some_and(|cell| {
+            cell
+              .marks
+              .iter()
+              .any(|m| m.kind == *kind && m.start < at && at <= m.end)
+          }),
+        None => table.range_has_mark(&range, kind),
+      })
+      .map(str::to_owned)
+      .collect();
+    set_if_changed(self.active_marks, marks);
+    let align = table.align_for(range.c0);
+    let shared = (range.c0..=range.c1).all(|c| table.align_for(c) == align);
+    set_if_changed(
+      self.table_align,
+      Some(if shared {
+        align.to_owned()
+      } else {
+        String::new()
+      }),
+    );
+  }
+
+  pub fn table_align_signal(&self) -> Signal<Option<String>> {
+    self.table_align
+  }
+
+  /// Aligns the columns of the active cell or cell rectangle.
+  pub fn align_table_columns(&self, align: &str) {
+    if let Some((id, range)) = self.table_text()
+      && let Some(idx) = self.index_of_block_id(&id)
+    {
+      self.table_op(
+        idx,
+        TableOp::SetColumnsAlign {
+          c0: range.c0,
+          c1: range.c1,
+          align: align.to_owned(),
+        },
+      );
+    }
+  }
+
   pub fn toggle_mark(&self, mark_name: &str) {
+    if let Some((id, range)) = self.table_text() {
+      if let Some(idx) = self.index_of_block_id(&id) {
+        self.table_op(
+          idx,
+          TableOp::ToggleMark {
+            range,
+            kind: mark_name.to_owned(),
+          },
+        );
+      }
+      return;
+    }
     self.dispatch(EditorCommand::ToggleMark {
       kind: mark_name.to_owned(),
       href: None,

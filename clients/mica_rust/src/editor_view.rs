@@ -566,6 +566,8 @@ pub fn editor_view(
     });
   }
 
+  crate::table_view::bind_table_editing_keys(&bridge, focused_table_cell, table_selection);
+
   // Release hidden prose IME sink whenever focus enters a code block or table cell,
   // so `Backspace` / `Delete` / arrows belong exclusively to the nested editor!
   // Also keep `bridge.selection()` anchored on the active table block so toolbar

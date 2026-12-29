@@ -513,3 +513,120 @@ fn export_markdown_preserves_yaml_front_matter_roundtrip() {
   assert!(exported.contains("## 概要"));
   assert!(exported.contains("- [ ] 待办事项"));
 }
+
+/// #224: Backspace at the start of a quote below a table deleted the table.
+#[test]
+fn backspace_and_delete_next_to_an_atomic_block_never_drop_it_on_first_press() {
+  const TABLE: &str = "| a | b |\n| --- | --- |\n| 1 | 2 |";
+  let at = |s: &mut EditorSession, node: usize, off: u32| {
+    s.dispatch(EditorCommand::SetSelection {
+      selection: Some(DocSelection::caret(node, off)),
+    });
+  };
+  let kinds =
+    |s: &EditorSession| -> Vec<String> { s.blocks().iter().map(|b| b.kind.clone()).collect() };
+
+  let mut s = EditorSession::from_markdown(&format!("{TABLE}\n\n> **q1**\n>\n> q2"));
+  at(&mut s, 1, 0);
+  s.dispatch(EditorCommand::DeleteBackward);
+  assert_eq!(kinds(&s)[..3], ["table", "paragraph", "quote"]);
+  assert_eq!(s.blocks()[1].text, "q1");
+  assert_eq!(s.blocks()[1].quote_depth(), 0);
+  assert_eq!(s.blocks()[1].marks().len(), 1, "formatting survives");
+  // Now plain text under the table: the first press only selects the table.
+  s.dispatch(EditorCommand::DeleteBackward);
+  assert_eq!(kinds(&s)[0], "table");
+  assert_eq!(s.selection(), Some(&DocSelection::block_atom(0)));
+  s.dispatch(EditorCommand::DeleteBackward);
+  assert_eq!(kinds(&s)[0], "paragraph");
+  assert_eq!(s.blocks()[0].text, "q1");
+
+  // Later lines of one quote still merge into the line above.
+  let mut s = EditorSession::from_markdown("para\n\n> q1\n>\n> q2");
+  at(&mut s, 2, 0);
+  s.dispatch(EditorCommand::DeleteBackward);
+  assert_eq!(s.blocks()[1].text, "q1q2");
+  at(&mut s, 1, 0);
+  s.dispatch(EditorCommand::DeleteBackward);
+  assert_eq!(s.blocks()[0].text, "para");
+  assert_eq!(s.blocks()[1].kind, "paragraph");
+
+  // Forward delete is the mirror image.
+  let mut s = EditorSession::from_markdown(&format!("text\n\n{TABLE}"));
+  at(&mut s, 0, 4);
+  s.dispatch(EditorCommand::DeleteForward);
+  assert_eq!(kinds(&s)[..2], ["paragraph", "table"]);
+  assert_eq!(s.selection(), Some(&DocSelection::block_atom(1)));
+
+  // A styled first line keeps its inline marks when it sheds its block style.
+  let mut s = EditorSession::from_markdown("# **head**");
+  at(&mut s, 0, 0);
+  s.dispatch(EditorCommand::DeleteBackward);
+  assert_eq!(s.blocks()[0].kind, "paragraph");
+  assert_eq!(s.blocks()[0].marks().len(), 1);
+}
+
+/// #221: formatting commands had no way to reach text inside a table.
+#[test]
+fn table_text_marks_toggle_over_a_text_range_and_over_cells() {
+  let mut s = EditorSession::from_markdown("| a | b |\n| --- | --- |\n| x ~~gone~~ y | 2 |");
+  let toggle = |s: &mut EditorSession, r1: usize, c1: usize, text: Option<(u32, u32)>| {
+    s.dispatch(EditorCommand::TableOp {
+      block_index: 0,
+      op: TableOp::ToggleMark {
+        range: TableTextRange {
+          r0: 1,
+          c0: 0,
+          r1,
+          c1,
+          text,
+        },
+        kind: "strike".into(),
+      },
+    });
+    TableModel::from_block_data(&s.blocks()[0].data)
+  };
+  let t = toggle(&mut s, 1, 0, Some((2, 6)));
+  assert!(
+    t.rows[1][0].marks.is_empty(),
+    "selected text loses the mark"
+  );
+  // A partly struck selection becomes fully struck, then clears.
+  s.dispatch(EditorCommand::Undo);
+  let t = toggle(&mut s, 1, 1, None);
+  assert_eq!(t.rows[1][0].marks, vec![EditorMark::new(0, 8, "strike")]);
+  assert_eq!(t.rows[1][1].marks, vec![EditorMark::new(0, 1, "strike")]);
+  let t = toggle(&mut s, 1, 1, None);
+  assert!(t.rows[1].iter().all(|c| c.marks.is_empty()));
+  // Out-of-range rows and a bare caret change nothing.
+  let rev = s.content_revision();
+  toggle(&mut s, 1, 0, Some((3, 3)));
+  toggle(&mut s, 0, 0, None);
+  assert_eq!(s.content_revision(), rev);
+}
+
+/// #226: typing in a cell is one undo step, separate from the row Enter added.
+#[test]
+fn undo_reverts_cell_typing_as_one_step_and_an_added_row_as_another() {
+  let mut s = EditorSession::from_markdown("| a |\n| --- |\n| 1 |");
+  for text in ["1x", "1xy", "1xyz"] {
+    s.dispatch(EditorCommand::TableOp {
+      block_index: 0,
+      op: TableOp::SetCell {
+        row: 1,
+        col: 0,
+        cell: TableCell::new(text, vec![]),
+      },
+    });
+  }
+  s.dispatch(EditorCommand::TableOp {
+    block_index: 0,
+    op: TableOp::InsertRow { at: 2 },
+  });
+  let table = |s: &EditorSession| TableModel::from_block_data(&s.blocks()[0].data);
+  s.dispatch(EditorCommand::Undo);
+  assert_eq!(table(&s).row_count(), 2);
+  assert_eq!(table(&s).rows[1][0].text, "1xyz");
+  s.dispatch(EditorCommand::Undo);
+  assert_eq!(table(&s).rows[1][0].text, "1");
+}

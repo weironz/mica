@@ -52,7 +52,9 @@ pub use selection::{
 pub use session::{
   EditorSession, ImageLookup, export_blocks_markdown, find_all_matches, join_front_matter,
 };
-pub use table::{TableCell, TableModel, TableNavDirection, TableNavResult, TableOp};
+pub use table::{
+  TableCell, TableModel, TableNavDirection, TableNavResult, TableOp, TableTextRange,
+};
 pub use utf16::{
   common_prefix_utf16, common_suffix_utf16, diff_edit_range, inserted_text_utf16,
   snap_utf16_boundary, utf16_len, utf16_next_boundary, utf16_prev_boundary, utf16_replace_range,

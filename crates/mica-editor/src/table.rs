@@ -6,8 +6,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::marks::{EditorMark, marks_equal};
+use crate::marks::{EditorMark, apply_or_remove_mark, marks_equal, range_has_mark};
 use crate::model::ClipboardPayload;
+use crate::utf16_len;
 
 /// One table cell: plain text plus UTF-16 inline marks.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -48,6 +49,18 @@ impl PartialEq for TableCell {
 }
 
 impl Eq for TableCell {}
+
+/// Text inside a table that a formatting command applies to: every cell of the
+/// rectangle, or only UTF-16 `text` of the single cell `(r0, c0)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableTextRange {
+  pub r0: usize,
+  pub c0: usize,
+  pub r1: usize,
+  pub c1: usize,
+  #[serde(default)]
+  pub text: Option<(u32, u32)>,
+}
 
 /// Cell navigation direction inside a table grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +108,11 @@ pub enum TableOp {
     r1: usize,
     c1: usize,
   },
+  /// Toggle an inline mark over text inside the table (`CAP-05-08`).
+  ToggleMark {
+    range: TableTextRange,
+    kind: String,
+  },
   InsertRow {
     at: usize,
   },
@@ -120,6 +138,12 @@ pub enum TableOp {
   },
   SetColumnAlign {
     col: usize,
+    align: String,
+  },
+  /// Align columns `c0..=c1` as one undo step.
+  SetColumnsAlign {
+    c0: usize,
+    c1: usize,
     align: String,
   },
   SetColumnWidths {
@@ -299,6 +323,48 @@ impl TableModel {
 
   pub fn columns(&self) -> usize {
     self.rows.first().map_or(0, Vec::len)
+  }
+
+  /// Non-empty `(row, col, start, end)` spans covered by `range`.
+  fn text_spans(&self, range: &TableTextRange) -> Vec<(usize, usize, u32, u32)> {
+    let mut out = Vec::new();
+    for r in range.r0..=range.r1.min(self.rows.len().saturating_sub(1)) {
+      let row = self.rows.get(r).map_or(&[][..], Vec::as_slice);
+      for (c, cell) in row
+        .iter()
+        .enumerate()
+        .take(range.c1.saturating_add(1))
+        .skip(range.c0)
+      {
+        let len = utf16_len(&cell.text);
+        let (s, e) = range.text.unwrap_or((0, len));
+        let (s, e) = (s.min(e).min(len), s.max(e).min(len));
+        if s < e {
+          out.push((r, c, s, e));
+        }
+      }
+    }
+    out
+  }
+
+  /// Whether all text covered by `range` carries `kind`.
+  pub fn range_has_mark(&self, range: &TableTextRange, kind: &str) -> bool {
+    let spans = self.text_spans(range);
+    !spans.is_empty()
+      && spans
+        .iter()
+        .all(|&(r, c, s, e)| range_has_mark(&self.rows[r][c].marks, s, e, kind))
+  }
+
+  /// Add `kind` over `range`, or remove it when all of it already has the mark.
+  pub fn toggle_mark(&mut self, range: &TableTextRange, kind: &str) -> bool {
+    let add = !self.range_has_mark(range, kind);
+    let spans = self.text_spans(range);
+    for &(r, c, s, e) in &spans {
+      let cell = &mut self.rows[r][c];
+      cell.marks = apply_or_remove_mark(&cell.marks, s, e, kind, None, None, add);
+    }
+    !spans.is_empty()
   }
 
   /// Effective alignment for column `col`.

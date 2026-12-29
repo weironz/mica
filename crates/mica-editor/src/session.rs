@@ -1682,14 +1682,35 @@ impl EditorSession {
       return;
     }
 
+    // First line of a quote leaves the quote before it can touch the block above
+    // (`CAP-01-08`, #224); later lines of the same quote merge as usual.
+    let opens_quote = cur.quote_depth() > 0
+      && (idx == 0
+        || self.blocks[idx - 1].quote_depth() == 0
+        || cur.data_map().contains_key("qbreak"));
+    if opens_quote {
+      let b = &mut self.blocks[idx];
+      if b.kind == "quote" {
+        b.kind = "paragraph".to_string();
+      }
+      let map = b.data_map_mut();
+      map.remove("quote");
+      map.remove("qbreak");
+      ctx.ops.push(Self::update_full_op(b));
+      ctx.typing_block = None;
+      return;
+    }
+
     // Empty first line drops when there is a block below (2026-08-28 fix);
     // styled first block (e.g. heading/quote) sheds its block formatting first
     // so a subsequent Backspace can merge its plain text into the page title.
     if idx == 0 {
       if cur.kind != "paragraph" && !cur.is_atomic() {
+        let marks = cur.marks();
         let b = &mut self.blocks[0];
         b.kind = "paragraph".to_string();
         b.data = json!({});
+        b.set_marks(&marks);
         ctx.ops.push(Self::update_full_op(b));
         ctx.typing_block = None;
         return;
@@ -1719,14 +1740,10 @@ impl EditorSession {
       return;
     }
 
-    // Non-empty line below atomic block: remove the atomic block, keeping text.
+    // Non-empty line below atomic block: only select it. A whole table or image
+    // must never disappear on one keystroke (#224); a second press removes it.
     if prev.is_atomic() {
-      let removed_id = self.blocks.remove(idx - 1).id;
-      ctx.ops.push(DocOp::DeleteBlock {
-        block_id: removed_id,
-      });
-      ctx.typing_block = None;
-      self.collapse_to(DocPosition::new(idx - 1, 0));
+      self.selection = Some(DocSelection::block_atom(idx - 1));
       return;
     }
 
@@ -1817,13 +1834,9 @@ impl EditorSession {
       return;
     }
 
+    // Same two-press protection as `merge_backward` (#224).
     if self.blocks[idx + 1].is_atomic() {
-      let removed_id = self.blocks.remove(idx + 1).id;
-      ctx.ops.push(DocOp::DeleteBlock {
-        block_id: removed_id,
-      });
-      ctx.typing_block = None;
-      self.collapse_to(DocPosition::new(idx, len));
+      self.selection = Some(DocSelection::block_atom(idx + 1));
       return;
     }
 

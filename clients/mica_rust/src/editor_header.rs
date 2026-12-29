@@ -13,8 +13,8 @@ use crate::{
   editor_bridge::MicaDocumentBridge,
   editor_keys::{close_slash, toggle_block_type, update_slash_anchor},
   editor_overlays::{
-    format_bar_btn, image_icon, lock_icon, terminal_icon, toolbar_btn_active, toolbar_btn_dim,
-    toolbar_btn_with_ref, toolbar_sep,
+    FORMAT_BTN_SIZE, format_bar_btn, image_icon, lock_icon, terminal_icon, toolbar_btn_active,
+    toolbar_btn_dim, toolbar_btn_with_ref, toolbar_sep,
   },
   editor_view::SlashMenuSignals,
   mica_icons,
@@ -29,6 +29,31 @@ use nsh_core::{
   keymap::When,
   prelude::*,
 };
+
+/// Width of the four block-type buttons the alignment buttons stand in for.
+const BLOCK_GROUP_W: f32 = 4.0 * FORMAT_BTN_SIZE + 3.0 * 2.0;
+
+type AlignButton = (&'static str, &'static str, &'static str, fn(&str) -> Svg);
+const TABLE_ALIGN_BUTTONS: [AlignButton; 3] = [
+  (
+    "ed-table-align-left",
+    "列左对齐",
+    "left",
+    mica_icons::align_left_icon,
+  ),
+  (
+    "ed-table-align-center",
+    "列居中对齐",
+    "center",
+    mica_icons::align_center_icon,
+  ),
+  (
+    "ed-table-align-right",
+    "列右对齐",
+    "right",
+    mica_icons::align_right_icon,
+  ),
+];
 
 pub struct EditorHeaderProps {
   pub workspace_name: Signal<String>,
@@ -207,6 +232,7 @@ pub(crate) fn editor_header_view(
   let active_kind = bridge.active_kind_signal();
   let active_level = bridge.active_level_signal();
   let active_marks = bridge.active_marks_signal();
+  let table_align = bridge.table_align_signal();
   let can_undo = bridge.can_undo_signal();
   let can_redo = bridge.can_redo_signal();
   let last_edited = bridge.last_edited_signal();
@@ -226,6 +252,7 @@ pub(crate) fn editor_header_view(
       let b_undo = br.clone();
       let b_redo = br.clone();
       let b_para = br.clone();
+      let b_align = br.clone();
       let b_h1 = br.clone();
       let b_h2 = br.clone();
       let b_h3 = br.clone();
@@ -269,37 +296,67 @@ pub(crate) fn editor_header_view(
           mica_icons::redo,
         ))
         .child(toolbar_sep(dark_mode))
-        .child(toolbar_btn_active(
-          "ed-para",
-          "正文段落",
-          dark_mode,
-          computed(move || active_kind.get() == "paragraph"),
-          move || b_para.set_block_type("paragraph", None),
-          mica_icons::align_text,
+        .child(when(
+          move || table_align.get().is_none(),
+          move || {
+            let (b_para, b_h1, b_h2, b_h3) =
+              (b_para.clone(), b_h1.clone(), b_h2.clone(), b_h3.clone());
+            view()
+              .flex_row()
+              .gap(px(2.0))
+              .child(toolbar_btn_active(
+                "ed-para",
+                "正文段落",
+                dark_mode,
+                computed(move || active_kind.get() == "paragraph"),
+                move || b_para.set_block_type("paragraph", None),
+                mica_icons::align_text,
+              ))
+              .child(toolbar_btn_active(
+                "ed-h1",
+                "一级标题",
+                dark_mode,
+                computed(move || active_kind.get() == "heading" && active_level.get() == 1),
+                move || toggle_block_type(&b_h1, "heading", Some(1)),
+                |c| mica_icons::heading_box("1", c),
+              ))
+              .child(toolbar_btn_active(
+                "ed-h2",
+                "二级标题",
+                dark_mode,
+                computed(move || active_kind.get() == "heading" && active_level.get() == 2),
+                move || toggle_block_type(&b_h2, "heading", Some(2)),
+                |c| mica_icons::heading_box("2", c),
+              ))
+              .child(toolbar_btn_active(
+                "ed-h3",
+                "三级标题",
+                dark_mode,
+                computed(move || active_kind.get() == "heading" && active_level.get() == 3),
+                move || toggle_block_type(&b_h3, "heading", Some(3)),
+                |c| mica_icons::heading_box("3", c),
+              ))
+          },
         ))
-        .child(toolbar_btn_active(
-          "ed-h1",
-          "一级标题",
-          dark_mode,
-          computed(move || active_kind.get() == "heading" && active_level.get() == 1),
-          move || toggle_block_type(&b_h1, "heading", Some(1)),
-          |c| mica_icons::heading_box("1", c),
-        ))
-        .child(toolbar_btn_active(
-          "ed-h2",
-          "二级标题",
-          dark_mode,
-          computed(move || active_kind.get() == "heading" && active_level.get() == 2),
-          move || toggle_block_type(&b_h2, "heading", Some(2)),
-          |c| mica_icons::heading_box("2", c),
-        ))
-        .child(toolbar_btn_active(
-          "ed-h3",
-          "三级标题",
-          dark_mode,
-          computed(move || active_kind.get() == "heading" && active_level.get() == 3),
-          move || toggle_block_type(&b_h3, "heading", Some(3)),
-          |c| mica_icons::heading_box("3", c),
+        // A table cell takes no block type, so the group holds column alignment
+        // there (#219). Same four slots: the buttons after it stay in place.
+        .child(when(
+          move || table_align.get().is_some(),
+          move || {
+            let mut group = view().flex_row().gap(px(2.0)).min_w(px(BLOCK_GROUP_W));
+            for (tid, label, align, icon) in TABLE_ALIGN_BUTTONS {
+              let b_align = b_align.clone();
+              group = group.child(toolbar_btn_active(
+                tid,
+                label,
+                dark_mode,
+                computed(move || table_align.get().as_deref() == Some(align)),
+                move || b_align.align_table_columns(align),
+                icon,
+              ));
+            }
+            group
+          },
         ))
         .child(toolbar_sep(dark_mode))
         .child(toolbar_btn_active(

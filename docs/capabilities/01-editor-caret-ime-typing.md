@@ -31,7 +31,8 @@
 - **`CAP-01-08` `Backspace` 阶梯退化规则**：
   - 嵌套列表偏移 `0` 按 `Backspace`：先减一层缩进（`outdent`）。
   - 顶层列表/待办/引用/空标题偏移 `0` 按 `Backspace`：先剥离块样式转为普通段落，不直接与上一段合并。
-  - 普通段落偏移 `0` 按 `Backspace`：与上一段落合并（若上一块是原子块如图片/分割线，空行先删空行并选中原子块，防止一键误删图片）。
+  - 引用第一行偏移 `0` 按 `Backspace`：先退出引用变成普通段落，行内格式保留；引用中间的行仍与上一行合并。
+  - 普通段落偏移 `0` 按 `Backspace`：与上一段落合并。上一块是表格、图片、分割线等原子块时，第一次只选中它（空行同时删掉），再按一次才删除；`Delete` 在段尾遇到下方的原子块同样如此。
 - **`CAP-01-09` 页面标题与首行双向切换（回车下移 / 回退聚焦标题末尾）**：
   - 在页面标题按 `Enter`：若正文首行已有内容（或为非普通段落块），在索引 `0` 插入一个新空普通段落并将原首行下移至索引 `1`，光标落在新空行 `(0, 0)`；若文档本身为空白页（仅 1 个空段落），直接聚焦 `(0, 0)`；同时须具备单 tick 回车去重守卫，阻止 Web 端同一次 `keydown(Enter)` 冒泡到正文触发 `SplitBlock` 插入多余空行。
   - 光标位于正文首段开头时，按 `Backspace`（Windows 空输入代理也接受 `Delete`）会移除下方仍有正文的首个空行，再将光标移到**标题末尾**。首个空行既可以是独立段落，也可以由同段的 `Shift+Enter` 换行产生。后续文字和行内格式保留。若首行已有文字或整页仅剩一个空段落，则直接跳至标题末尾。
@@ -68,7 +69,7 @@
 | `CAP-01-05` CJK IME 预编辑与上屏 | P0 | 全端 | ✅ | `editor_positioning::schedule_ime_sink_pos_update` + `mica-editor::ime_update_handles_cjk_composition_commit_and_input_rules` + `block_views::inline_runs::tests::build_inline_runs_inserts_ime_preedit_inline_and_pushes_trailing_text` + `app_flows::regression_ime_sink_single_line_width_and_title_enter_no_extra_blank_line` + `app_flows::regression_ime_preedit_flows_inline_without_ghosting_over_existing_prose` |
 | `CAP-01-06` 跨块选中后直接中文输入 | P1 | 桌面/Web | ✅ | `mica-editor` 内核测试 + 2026-11-28 实机跨块选区中文 IME 原位替换验收通过 |
 | `CAP-01-07` Enter / Shift+Enter 规则 | P0 | 全端 | ✅ | `mica-editor::insert_text_split_and_backspace_merge_with_undo_redo` |
-| `CAP-01-08` Backspace 阶梯退化 | P0 | 全端 | ✅ | `mica-editor::list_indent_outdent_and_todo_toggle` |
+| `CAP-01-08` Backspace 阶梯退化 | P0 | 全端 | ✅ | `mica-editor::list_indent_outdent_and_todo_toggle` + `mica-editor::backspace_and_delete_next_to_an_atomic_block_never_drop_it_on_first_press` |
 | `CAP-01-09` 标题回车下移与首行回退标题 | P1 | 桌面/Web | ✅ | `editor_keys.rs::try_backspace_to_title`、`app_flows::regression_ime_sink_single_line_width_and_title_enter_no_extra_blank_line`、`app_flows::block_boundaries::leading_empty_body_paragraph_is_removed_by_backspace` |
 | `CAP-01-10` 底部点击自动新建空行 | P0 | 全端 | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-01-11` 无冗余空页占位提示 | P1 | 全端 | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` |
@@ -88,3 +89,4 @@
 - **2026-12-21（全正文块与表格单元格统一接入原生 `nsh_core::TextGeometry`）**：将 `VisibleLayoutCache` 与 `prose.rs` / `table_view.rs` / `editor_positioning.rs` / `editor_view.rs` / `touch_selection.rs` 全部升级为统一通过 `Text::on_text_layout` 缓存带 `text_hash` 新鲜度校验的原生 `TextGeometry`（含跨合成 span padding 占位符的 UTF-16 自动映射与精确字形簇几何），根治含多个行内代码胶囊与粗体段落中的选区漏字、无法点到行尾、光标停在汉字正中以及回车拆行错位问题；新增 `app_flows::regression_inline_code_and_bold_caret_selection_hit_test_and_split` 回归测试（`CAP-01-02`/`03`/`07`）。
 - **2026-12-22（#213 Android 移动端正文软键盘回车修复，`CAP-01-07`）**：在 `editor_view.rs` 与 `secondary_editor.rs` 的隐藏单行 IME 代理 `mica-editor-ime-sink` 上补齐 `.on_key_press("Enter")`（不再受 `st.text.is_empty()` 限制）与 `.on_submit` 处理器，经 `EditorKeyAction::Enter` 同时支持正文换行拆块与 `/` 斜杠菜单确认，并加入单 tick `enter_dispatched_this_tick` 去重守卫防止桌面端 `on_key_with("enter")` 与 `on_key_press`/`on_submit` 双触发；新增 `Os::Android` + `Idiom::Phone` 回归测试 `app_flows::regression_issue_213_android_soft_keyboard_enter_splits_paragraph_and_confirms_slash_menu`。
 - **2026-12-22（正文与代码块 IME 预编辑行内排版修复重影，`CAP-01-05`）**：移除 `prose.rs` 与 `block_code.rs` 光标层中导致行中打字与后续正文重影的绝对定位 `mica-ime-preedit` 浮层，改为按块级 `computed` `local_preedit` 将预编辑文本直接插入行内排版流（`build_inline_runs` 与 `render_highlighted_code_text`，预编辑期间隐藏空代码块占位提示与闪烁光标并冻结 `TextGeometry` 缓存），确保未上屏拼音将后续文字自然右推折行、无重影且非活跃块零重绘；同步新增单元测试与无头端到端回归 `app_flows::regression_ime_preedit_flows_inline_without_ghosting_over_existing_prose`。
+- **2026-12-29（#224，引用首行退格删掉上方表格，`CAP-01-08`）**：引用的样式在 `data.quote` 上，退格的「先剥离样式」没有识别它，直接走到「上一块是原子块就删除」。改为引用首行先变正文；非空行旁的原子块第一次只选中。

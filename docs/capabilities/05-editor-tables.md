@@ -31,11 +31,15 @@
 - **`CAP-05-05` 多单元格批量操作与三段式 `Mod+A` 渐进全选**：选中矩形多格区域后，支持 `Mod+C`（通过 `TableModel::copy_area` 输出 TSV + HTML + Markdown，可直接粘贴进 Excel/飞书或 Mica 其他表格）、`Mod+X`（复制并清空选中格）、`Delete`/`Backspace`（批量清空选中格内容）、`Esc`（取消多格选区）；在表格内连续按 `Mod+A` 遵循三段渐进升级：**第 1 次**选中当前单元格内全部文字（空单元格直接跳至整表）→ **第 2 次**（或局部多格选区时）扩选整张表格 → **第 3 次**退出表内态并将选区升级为全文内容（交还正文焦点，可直接 `Mod+C`/`Delete`）。
 - **`CAP-05-06` 单元格键盘导航与实时编辑**：
   - 编辑单个单元格时输入实时同步到 CRDT，不触发整表卸载重建丢焦。
-  - 支持 `Enter` / `Tab` / `Shift+Tab` 在单元格间顺序切换，末行末格按 `Tab` 自动追加新行并聚焦首列；到达边界可顺滑退出到上下相邻正文块。
+  - 支持 `Enter` / `Tab` / `Shift+Tab` 在单元格间顺序切换，末行末格按 `Tab`、末行任意格按 `Enter` 自动追加新行并聚焦首列；到达边界可顺滑退出到上下相邻正文块。
 - **`CAP-05-07` 表格结构操作与全高列宽拖拽**：
   - 表格左上角提供整表锚点菜单（整表左/中/右对齐、自适应列宽、复制表格、删除表格）；每列顶部与每行左侧紧贴外沿提供行/列锚点胶囊，点击整行/整列高亮并弹出顶层 `overlay()` 菜单（上/下/左/右移动、前/后插入、列对齐、清空、删除）。
   - 表格右侧与底部紧贴网格外沿提供 `+` 扩展列/扩展行横竖条，不遮挡表头文字。
   - 所有列分隔线及表格最右外边界在**整张表全高（覆盖全部数据行而非仅首行）**均可悬停高亮并左右拖拽调整列宽/表宽：**拖动过程中单元格宽度、文字折行、表头列胶囊与横向滚动条 60fps 实时跟随变化**，松手时通过单次原子 `TableOp::SetLayout` 持久化（支持单步撤销）。
+- **`CAP-05-08` 单元格内的格式、对齐与撤销都作用于表格**：
+  - 光标在单元格内或选中多格时，格式按钮和快捷键（加粗、斜体、删除线、高亮、行内代码）作用于所选文字或所选单元格，按钮高亮反映当前格式，单元格不失焦。
+  - 此时格式栏的「正文 / 标题」一组换成左、中、右对齐三个按钮，作用于所在列或所选各列；光标离开表格后换回。
+  - `Mod+Z` / `Mod+Y` 走文档历史：同一单元格的连续输入合并为一步，新增的行、对齐与格式各为一步。撤销掉焦点所在的行后，焦点移到最后一行。
 
 ---
 
@@ -49,6 +53,7 @@
 - **反例 5（列宽拖拽条仅挂在首行表头）**：把 `ColResize` 句柄只放在 `r == 0` 的单元格内，用户在第 2..N 行悬停竖线时既无箭头提示也不能拖动调宽。列分隔线拖拽层必须覆盖表格网格全高（`top_0..bottom_0`）。
 - **反例 6（单元格点击与格内拖选始终跳到尾部）**：① `cell_box.on_press_down`/`on_mouse_move` 把窗口级 `e.page_position` 传入 `hit_offset` 后却减去 `text_box.on_layout` 的父级局部坐标 `frame.origin`，导致算出的 `lx/ly` 远超格宽并恒落到 `max_off`；② 鼠标抬起时触发的 `on_press` 又无条件将 `desired_sel`/`visual_sel` 覆写回 `(end, end)` 冲掉格内选区；③ 缺少 `TextLayout` 折行兜底与聚焦时 `set_selection` 同步。根治方案：统一用 `cell_box` 局部坐标 `e.position` 命中、接入 `synthesize_wrapped_lines` 兜底、支持双击选词与三击全选、指针按下后拦截 `on_press` 尾部覆写，并在透明 IME 代理 `on_focus` 时同步 `desired_sel`。
 - **反例 7（自适应列宽按截断权重算纯百分比，导致宽屏页短列空出 150px+ 死白）**：原 `compute_adaptive_table_layout` 把每列长度强行 `clamp(4.0, 64.0)` 并 `.powf(0.85)` 压缩后再算纯比例 `shares`，渲染时直接 `avail * share`；在 1300px+ 宽屏页面下，2 列键值表第一列和 3 列时间线前两列会被硬拉到 260–360px，留下大片空白并挤压长描述列。必须改为按真实 `max_content_px`（含行内代码胶囊内边距）结合实时 `avail` 做水位封顶分配，短列锁在单行内容宽附近，剩余空间全给长列。
+- **反例 8（单元格内的按键留给输入框自己处理）**：输入框自带的撤销只知道本格的打字，撤不回 `Enter` 新增的行；格式命令落到表格块上则什么也不改。单元格激活时，撤销、重做和格式必须由表格层接管。
 
 ---
 
@@ -75,6 +80,7 @@
 | `CAP-05-05` 多格复制/剪切/清空与三段式 `Mod+A` | P0 | 桌面/Web | ✅ | `mica-editor::table_model_crud_alignment_navigation_and_area_copy` + `editor_view.rs` + `app_flows::regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_document` |
 | `CAP-05-06` 单元格编辑与 Tab/Enter 导航 | P0 | 全端 | ✅ | `mica-editor::table_ops_through_editor_session_and_undo` + `app_flows::regression_capability_gaps_closed` |
 | `CAP-05-07` 全高实时列宽/右缘拖拽与左上锚点/右下扩展条 | P1 | 全端 | ✅ | `table_view::tests::compute_live_column_drag_handles_inner_dividers_overflow_and_right_edge` + `mica-editor::table_layout_supports_overflow_width_and_atomic_undo` + `app_flows::regression_table_default_fits_page_live_column_drag_and_right_edge_resize` |
+| `CAP-05-08` 单元格格式、对齐按钮与撤销 | P0 | 全端 | ✅ | `mica-editor::table_text_marks_toggle_over_a_text_range_and_over_cells` + `mica-editor::undo_reverts_cell_typing_as_one_step_and_an_added_row_as_another` + `app_flows::regression_table_cell_formatting_alignment_and_undo_act_on_the_table` |
 
 ---
 
@@ -92,3 +98,4 @@
 - **2026-12-22（表格 `<br>` 多行换行解码与表格内三段式 `Mod+A` 渐进全选，`CAP-05-03` / `05`）**：① 在 `crates/md-core/src/serialize/export_md.rs` 的 `encode_table_cell` 与 `decode_table_cell` 中将行内 HTML `<br>` / `<br/>` / `<br />` 标记统一归一为 `\n` 并精确偏移 UTF-16 marks（保留行内代码 `` `<br>` `` 原文），同步补齐 HTML 导出/剪贴板 `<br />` / `<br>` 渲染与 HTML 表格粘贴保留 `<br>`，使存量与新建表格均正确多行展示且无损往返；② 在 `table_view.rs` 与 `editor_view.rs` 补齐表格内三段式 `Mod+A`（单元格内全选 → 整表全选 → 退出表格选中全文并交还正文焦点）；新增 `mica-md::table_cell_br_tags_decode_to_newlines_and_round_trip_without_affecting_code_spans` 与 `app_flows::regression_table_br_renders_multiline_and_progressive_ctrl_a_reaches_full_document` 回归测试。
 - **2026-12-22（表格极轻暖灰斑马纹层次，`CAP-05-03`）**：在 `mica_theme.rs` 新增 `table_header_bg`（浅 `#F4F4F1` / 深 `#232323`）与 `table_stripe_bg`（浅 `#FAFAF8` / 深 `#1D1D1D`，自定义主题插件按 `surface_base`/`table_header_bg` 45% 自动混色派生），应用于 `table_view.rs` 偶数数据行、HTML/打印导出（`transfer.rs`）与公开分享页 CSS（`crates/markdown/src/lib.rs`），提升长表与多行参数表的横向可读性且不压低行内代码胶囊和蓝色选区对比度。
 - **2026-12-26（宽页表格 `max-content` 封顶自适应列宽优化 & 记录不做行高拖拽的边界决策，`CAP-05-01`）**：① `table_view.rs` 引入 `visual_cell_content_px`（区分 CJK、ASCII 窄/宽字符、加粗与行内代码胶囊内边距）与 `distribute_adaptive_col_pixels`（类 CSS `table-layout: auto` 水位封顶分配），并在 `live_col_pxs` 中对未自定义列宽的默认表格直接按实时 `base_grid_w` 动态分配，根治宽屏下 2 列键值表与 3 列时间线表短列拉出 150px+ 死白的问题，新增单元测试与全宽页 `app_flows` 回归测试；② 在能力规格中明确记录「刻意不支持手工拖拽表格行高（Row Height）」的架构与交互边界依据。
+- **2026-12-29（#219 / #221 / #226，`CAP-05-08`）**：单元格内格式按钮、快捷键和撤销此前都不生效；对齐只藏在左上角和列顶的菜单里。改为作用于表格，并在格式栏给出对齐按钮。另修：在末行非末列按 `Enter` 不新增行、光标消失（`CAP-05-06`）。

@@ -1052,7 +1052,7 @@ pub(crate) fn math_icon(color: &str) -> Svg {
   )
 }
 
-const FORMAT_BTN_SIZE: f32 = 26.0;
+pub(crate) const FORMAT_BTN_SIZE: f32 = 26.0;
 const HEADER_BTN_SIZE: f32 = 28.0;
 
 fn toolbar_btn_bg(dark: bool, active: bool) -> nsh_core::Rgba {

@@ -535,13 +535,19 @@ impl EditorSession {
     }
     let mut table = TableModel::from_block_data(&self.blocks[block_index].data);
     let mut mutated = false;
+    // Typing in one cell coalesces into a single undo step, like prose.
+    let mut typing_key = None;
 
     match op {
       TableOp::SetCell { row, col, cell } => {
+        typing_key = Some(format!("{}:{row}:{col}", self.blocks[block_index].id));
         mutated = table.set_cell(row, col, cell);
       }
       TableOp::ClearCells { r0, c0, r1, c1 } => {
         mutated = table.clear_cells(r0, c0, r1, c1);
+      }
+      TableOp::ToggleMark { range, kind } => {
+        mutated = table.toggle_mark(&range, &kind);
       }
       TableOp::InsertRow { at } => {
         table.insert_row(at);
@@ -569,6 +575,11 @@ impl EditorSession {
       }
       TableOp::SetColumnAlign { col, align } => {
         mutated = table.set_column_align(col, &align);
+      }
+      TableOp::SetColumnsAlign { c0, c1, align } => {
+        for col in c0..=c1.min(table.columns().saturating_sub(1)) {
+          mutated |= table.set_column_align(col, &align);
+        }
       }
       TableOp::SetColumnWidths { widths } => {
         table.set_column_widths(&widths);
@@ -642,7 +653,7 @@ impl EditorSession {
         text: None,
         data: Some(self.blocks[block_index].data.clone()),
       });
-      ctx.typing_block = None;
+      ctx.typing_block = typing_key;
     }
   }
 

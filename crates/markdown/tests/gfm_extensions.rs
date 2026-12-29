@@ -164,6 +164,20 @@ fn a_single_tilde_between_word_characters_is_a_range() {
     "CJK range is not strike: {marks} {text:?}"
   );
 
+  // `~` as "about" (#221): it leads into a number or a code span both times.
+  for md in [
+    "中位数 **~390+ Gbps，默认 `3.9`**（会被卡死在~`77 Gbps`）",
+    "约 ~390、~77 和（~5）",
+    "from ~10 MB to ~20 MB",
+  ] {
+    let (text, marks) = one(md);
+    assert!(!marks.contains("strike"), "{md:?}: {marks}");
+    assert_eq!(text.matches('~').count(), md.matches('~').count(), "{md:?}");
+  }
+  // A struck price is still a strike.
+  let (_, marks) = one("原价 ~100~ 80");
+  assert!(marks.contains("strike"), "{marks}");
+
   // What must KEEP working: a single tilde with word boundaries around it,
   // which is the GFM spec's own single-tilde form.
   let (_, marks) = one("Hello, ~there~ world!");

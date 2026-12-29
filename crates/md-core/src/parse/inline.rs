@@ -1476,6 +1476,16 @@ pub(crate) fn parse_inline_memo(
             && is_word_char(chars[at - 1])
             && chars.get(at + run).copied().is_some_and(is_word_char)
         };
+        // `~390 … 约~`77 Gbps`` is the "about" sign written twice, not a pair
+        // (#221): a tilde that leads INTO a word or code span, or that follows
+        // whitespace, never closes. GFM's right-flanking rule already refuses
+        // the whitespace case.
+        let opens_approx = |at: usize| {
+          chars[at - 1].is_whitespace()
+            || chars
+              .get(at + 1)
+              .is_some_and(|&c| c == '`' || is_word_char(c))
+        };
         let mut j = i + n;
         let mut close = None;
         while j < chars.len() && !(n == 1 && intraword(i, n)) {
@@ -1490,7 +1500,7 @@ pub(crate) fn parse_inline_memo(
             while j + m < chars.len() && chars[j + m] == '~' {
               m += 1;
             }
-            if m == n && j > i + n && !(n == 1 && intraword(j, m)) {
+            if m == n && j > i + n && !(n == 1 && (intraword(j, m) || opens_approx(j))) {
               close = Some(j);
               break;
             }
