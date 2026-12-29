@@ -11,6 +11,7 @@
 //!   inside `EditorSession`, emitting incremental yrs updates and canonical
 //!   Markdown through `crates/md-core`.
 
+use crate::i18n::{t, tf};
 use std::{
   cell::RefCell,
   collections::{BTreeMap, HashMap, HashSet},
@@ -124,7 +125,7 @@ pub struct MicaDocumentBridge {
   find_active_idx: Signal<usize>,
 
   // ── Header / Inspector Signals (API-compatible with legacy bridge) ───────
-  word_count: Signal<String>,
+  word_count: Signal<mica_core::WordCount>,
   block_count: Signal<usize>,
   outline: Signal<Vec<OutlineItem>>,
   can_undo: Signal<bool>,
@@ -168,7 +169,7 @@ impl MicaDocumentBridge {
       .map(|(i, id)| (id.clone(), i))
       .collect();
     let (per_block_wc, total_wc) = compute_block_word_counts(session.blocks());
-    let word_count = signal(format_word_count_label(total_wc));
+    let word_count = signal(total_wc);
     let block_count = signal(session.blocks().len());
     let (ol_items, heading_ids) = compute_outline_with_ids(session.blocks());
     let outline = signal(ol_items);
@@ -422,7 +423,9 @@ impl MicaDocumentBridge {
     if self.title_selection_start.get_untracked().is_none() {
       return false;
     }
-    self.set_status_flash("选区跨越标题和正文，可复制。编辑请在标题或正文内重新选择。");
+    self.set_status_flash(t!(
+      "选区跨越标题和正文，可复制。编辑请在标题或正文内重新选择。"
+    ));
     true
   }
 
@@ -624,7 +627,7 @@ impl MicaDocumentBridge {
     let fm = read_root_front_matter(next_session.doc(), next_session.root_block_id());
     let sel = next_session.selection().cloned();
     let (per_block_wc, total_wc) = compute_block_word_counts(next_session.blocks());
-    let wc = format_word_count_label(total_wc);
+    let wc = total_wc;
     let bc = next_session.blocks().len();
     let (ol, next_heading_ids) = compute_outline_with_ids(next_session.blocks());
     let (ak, al, am) = compute_active_state(&next_session);
@@ -875,7 +878,7 @@ impl MicaDocumentBridge {
           let (per_block_wc, total_wc) = compute_block_word_counts(blocks);
           *self.block_word_counts.borrow_mut() = per_block_wc;
           self.total_word_count.set(total_wc);
-          Some(format_word_count_label(total_wc))
+          Some(total_wc)
         } else {
           let idx_map = self.id_to_index.borrow();
           let mut per_block = self.block_word_counts.borrow_mut();
@@ -883,7 +886,7 @@ impl MicaDocumentBridge {
             let (rebuilt, total_wc) = compute_block_word_counts(blocks);
             *per_block = rebuilt;
             self.total_word_count.set(total_wc);
-            Some(format_word_count_label(total_wc))
+            Some(total_wc)
           } else {
             let mut total_wc = self.total_word_count.get();
             for bp in &patch.dirty_blocks {
@@ -907,7 +910,7 @@ impl MicaDocumentBridge {
               }
             }
             self.total_word_count.set(total_wc);
-            Some(format_word_count_label(total_wc))
+            Some(total_wc)
           }
         }
       } else {
@@ -1375,7 +1378,7 @@ impl MicaDocumentBridge {
       }
       "board" | "mica-board" => {
         let src = if text.trim().is_empty() {
-          mica_board::starter_board_json("whiteboard")
+          crate::i18n::starter_board_json("whiteboard")
         } else {
           text.to_owned()
         };
@@ -1541,7 +1544,7 @@ impl MicaDocumentBridge {
       }
       "board" => {
         delete_slash();
-        let starter = mica_board::starter_board_json(template.unwrap_or("whiteboard"));
+        let starter = crate::i18n::starter_board_json(template.unwrap_or("whiteboard"));
         self.insert_custom_block("board", &starter, None);
       }
       "database" | "mica-db" => {
@@ -2317,7 +2320,7 @@ impl MicaDocumentBridge {
   pub fn front_matter_signal(&self) -> Signal<String> {
     self.front_matter
   }
-  pub fn word_count_signal(&self) -> Signal<String> {
+  pub fn word_count_signal(&self) -> Signal<mica_core::WordCount> {
     self.word_count
   }
   pub fn block_count_signal(&self) -> Signal<usize> {
@@ -2353,7 +2356,9 @@ impl MicaDocumentBridge {
       .get_untracked()
       .map(|(_, g)| g.wrapping_add(1))
       .unwrap_or(1);
-    self.status_flash.set(Some((msg.into(), next_gen)));
+    // Shared crates report their fixed errors in Chinese.
+    let msg = crate::i18n::stored_label(&msg.into());
+    self.status_flash.set(Some((msg, next_gen)));
   }
 }
 
@@ -2436,8 +2441,13 @@ fn compute_block_word_counts(
   (per_block, total)
 }
 
-fn format_word_count_label(total: mica_core::WordCount) -> String {
-  format!("{} 词 · {} 字", total.words, total.chars)
+pub(crate) fn format_word_count_label(total: mica_core::WordCount) -> String {
+  tf!(
+    "{} 词 · {} 字",
+    "{} words · {} characters",
+    total.words,
+    total.chars
+  )
 }
 
 fn compute_active_state(session: &EditorSession) -> (String, u64, Vec<String>) {
@@ -3390,7 +3400,7 @@ mod tests {
         let (expected_wc, expected_ol) = b.with_blocks(|bs| {
           let (_, tot) = compute_block_word_counts(bs);
           let (ol, _) = compute_outline_with_ids(bs);
-          (format_word_count_label(tot), ol)
+          (tot, ol)
         });
         assert_eq!(b.word_count_signal().get_untracked(), expected_wc);
         assert_eq!(b.outline_signal().get_untracked(), expected_ol);

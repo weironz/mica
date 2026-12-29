@@ -5,6 +5,7 @@
 //!   candidate windows open right beside the caret rather than at `(0, 0)`)
 //! - Cross-block vertical arrow navigation preserving visual `preferred_x`
 
+use crate::i18n::{text, ui};
 use std::{
   cell::{Cell, RefCell},
   rc::Rc,
@@ -718,7 +719,7 @@ pub fn inline_math_popover_view(
         .child(
           input()
             .test_id("inline-math-input")
-            .placeholder("例如: E = mc^2")
+            .placeholder(ui("例如: E = mc^2"))
             .submit_behavior(SubmitBehavior::Submit)
             .w_full()
             .h(px(30.0))

@@ -7,6 +7,7 @@
 //! - One-click Markdown quick-edit mode & swap-to-main (`⇄ 交换`)
 //! - Auto-collapses cleanly back to single-pane when the last right tab closes
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::{Cell, RefCell},
   collections::HashMap,
@@ -477,7 +478,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
           for (idx, tab) in tabs.iter().enumerate() {
             let is_active = idx == active_i;
             let disp = if tab.title.trim().is_empty() {
-              "未命名".to_string()
+              t!("未命名").to_string()
             } else {
               tab.title.clone()
             };
@@ -500,7 +501,10 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                 .child(
                   button()
                     .test_id(&format!("split-tab-{idx}"))
-                    .accessibility_label(format!("切换到右侧分屏标签 {disp}"))
+                    .accessibility_label(tf!(
+                      "切换到右侧分屏标签 {disp}",
+                      "Switch to right split tab {disp}"
+                    ))
                     .flex_1()
                     .min_w(px(0.0))
                     .overflow_hidden()
@@ -524,7 +528,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                 .child(
                   button()
                     .test_id(&format!("split-tab-close-{idx}"))
-                    .accessibility_label("关闭右侧分屏标签")
+                    .accessibility_label(ui("关闭右侧分屏标签"))
                     .w(px(16.0))
                     .h(px(16.0))
                     .flex_shrink_0()
@@ -580,7 +584,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
               text(move || {
                 let t = state.title.get();
                 if t.trim().is_empty() {
-                  "未命名".to_string()
+                  t!("未命名").to_string()
                 } else {
                   t
                 }
@@ -618,7 +622,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
             .child(tooltip::with_tooltip(
               button()
                 .test_id("split-pane-rich-toggle-btn")
-                .accessibility_label("切换右侧分屏完整富文本块编辑器")
+                .accessibility_label(ui("切换右侧分屏完整富文本块编辑器"))
                 .h(px(24.0))
                 .px(px(8.0))
                 .rounded(px(6.0))
@@ -664,7 +668,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
             .child(tooltip::with_tooltip(
               button()
                 .test_id("split-pane-edit-toggle-btn")
-                .accessibility_label("切换右侧分屏快速编辑模式")
+                .accessibility_label(ui("切换右侧分屏快速编辑模式"))
                 .h(px(24.0))
                 .px(px(8.0))
                 .rounded(px(6.0))
@@ -712,7 +716,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
               tooltip::with_tooltip(
                 button()
                   .test_id("split-pane-popout-btn")
-                  .accessibility_label("在新窗口中打开此分屏文档")
+                  .accessibility_label(ui("在新窗口中打开此分屏文档"))
                   .h(px(24.0))
                   .px(px(7.0))
                   .rounded(px(6.0))
@@ -738,7 +742,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
               tooltip::with_tooltip(
                 button()
                   .test_id("split-pane-swap-btn")
-                  .accessibility_label("切换到主栏打开")
+                  .accessibility_label(ui("切换到主栏打开"))
                   .h(px(24.0))
                   .px(px(8.0))
                   .rounded(px(6.0))
@@ -764,7 +768,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
               tooltip::with_tooltip(
                 button()
                   .test_id("split-pane-reset-ratio-btn")
-                  .accessibility_label("恢复左右均分宽度")
+                  .accessibility_label(ui("恢复左右均分宽度"))
                   .h(px(24.0))
                   .px(px(6.0))
                   .rounded(px(6.0))
@@ -786,7 +790,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
             .child(tooltip::with_tooltip(
               button()
                 .test_id("split-pane-close-btn")
-                .accessibility_label("关闭右侧分屏")
+                .accessibility_label(ui("关闭右侧分屏"))
                 .w(px(24.0))
                 .h(px(24.0))
                 .rounded(px(6.0))
@@ -853,7 +857,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                   .gap(px(12.0))
                   .child(
                     text(if title.trim().is_empty() {
-                      "未命名".to_string()
+                      t!("未命名").to_string()
                     } else {
                       title
                     })
@@ -865,7 +869,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
                     input()
                       .test_id("split-pane-md-editor")
                       .value(md)
-                      .placeholder("在此直接编辑 Markdown，实时保存并与主栏同步…")
+                      .placeholder(ui("在此直接编辑 Markdown，实时保存并与主栏同步…"))
                       .multiline(true)
                       .w_full()
                       .min_h(px(420.0))
@@ -903,7 +907,7 @@ pub fn render_split_right_pane(props: SplitRightPaneProps) -> impl IntoElement {
 
               col = col.child(
                 text(if title.trim().is_empty() {
-                  "未命名".to_string()
+                  t!("未命名").to_string()
                 } else {
                   title
                 })
@@ -1093,7 +1097,7 @@ fn render_split_block(
         .child(
           button()
             .test_id(&format!("split-todo-toggle-{block_idx}"))
-            .accessibility_label("切换右侧分屏待办勾选状态")
+            .accessibility_label(ui("切换右侧分屏待办勾选状态"))
             .w(px(22.0))
             .h(px(22.0))
             .items_center()
@@ -1186,7 +1190,7 @@ fn render_split_block(
         .get("caption")
         .and_then(|v| v.as_str())
         .or_else(|| b.data.get("alt").and_then(|v| v.as_str()))
-        .unwrap_or("图片");
+        .unwrap_or(t!("图片"));
       view()
         .w_full()
         .p(px(10.0))
@@ -1395,7 +1399,11 @@ pub fn build_split_handlers(ctx: SplitHandlersCtx) -> SplitHandlers {
     Rc::new(move |doc_id: Uuid, title: String| {
       let md = loader(doc_id);
       let saved = template_lib.save_current_as_template(&v, &title, &md);
-      toast_host.show(format!("已将「{}」存为页面模板", saved.name));
+      toast_host.show(tf!(
+        "已将「{}」存为页面模板",
+        "“{}” saved as a page template",
+        saved.name
+      ));
     })
   };
 
@@ -1750,16 +1758,22 @@ pub fn render_split_container(
                 .get()
                 .map(|(_, t)| {
                   if t.trim().is_empty() {
-                    "新页面".to_string()
+                    t!("新页面").to_string()
                   } else {
                     t
                   }
                 })
                 .unwrap_or_default();
               if state.drag_over_right.get() {
-                format!("◫ 松手在右侧分屏打开「{title}」")
+                tf!(
+                  "◫ 松手在右侧分屏打开「{title}」",
+                  "◫ Drop to open “{title}” in the right split"
+                )
               } else {
-                format!("拖到此处在右侧分屏打开「{title}」")
+                tf!(
+                  "拖到此处在右侧分屏打开「{title}」",
+                  "Drag here to open “{title}” in the right split"
+                )
               }
             })
             .text_size(px(14.0))

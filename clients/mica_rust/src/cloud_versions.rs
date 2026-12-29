@@ -2,6 +2,7 @@
 //! is there after a reload and on every device; the web client has no local
 //! store that could hold one (#223).
 
+use crate::i18n::{t, tf};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use mica_client::storage::VaultStore;
@@ -125,9 +126,10 @@ impl CloudVersions {
           )
         })),
         Err(err) => {
-          this
-            .bridge
-            .set_status_flash(format!("读取版本历史失败：{err}"));
+          this.bridge.set_status_flash(tf!(
+            "读取版本历史失败：{err}",
+            "Could not load the version history: {err}"
+          ));
         }
       }
       rows.sort_by_key(|(_, _, at)| std::cmp::Reverse(*at));
@@ -210,7 +212,7 @@ impl CloudVersions {
         timer(Duration::from_millis(SYNC_WAIT_STEP_MS)).await;
       }
       let res = if this.is_current(&scope) && this.cs.doc_sync.pending_edits() > 0 {
-        Err("当前页还有改动没同步到服务器".to_string())
+        Err(t!("当前页还有改动没同步到服务器").to_string())
       } else {
         let (ws, doc, name) = (scope.ws_id, scope.doc_id, label.clone());
         with_auto_refresh(&mut conn, move |c| {
@@ -221,7 +223,7 @@ impl CloudVersions {
         .map(drop)
       };
       let saved = match res {
-        Ok(()) => "已保存检查点",
+        Ok(()) => t!("已保存检查点"),
         // Offline, a desktop still has its own store; a browser has none.
         Err(_)
           if cfg!(not(target_arch = "wasm32"))
@@ -230,10 +232,13 @@ impl CloudVersions {
               .create_version_snapshot(&scope.origin, scope.doc_id, Some(label.as_str()))
               .is_ok() =>
         {
-          "没能存到服务器，检查点已存在本机"
+          t!("没能存到服务器，检查点已存在本机")
         }
         Err(err) => {
-          this.cs.toast.show(format!("检查点没有保存：{err}"));
+          this.cs.toast.show(tf!(
+            "检查点没有保存：{err}",
+            "The checkpoint was not saved: {err}"
+          ));
           return;
         }
       };
@@ -258,10 +263,13 @@ impl CloudVersions {
       })
       .await;
       if let Err(err) = res {
-        this.cs.toast.show(format!("恢复失败：{err}"));
+        this
+          .cs
+          .toast
+          .show(tf!("恢复失败：{err}", "Could not restore: {err}"));
       } else if this.is_current(&scope) {
         // The restored text arrives over the page's live connection.
-        this.bridge.set_status_flash("已恢复历史版本");
+        this.bridge.set_status_flash(t!("已恢复历史版本"));
         this.refresh(false);
       }
     });

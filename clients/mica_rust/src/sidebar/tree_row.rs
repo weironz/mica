@@ -1,6 +1,7 @@
 //! Page tree row renderer.
 
 use super::*;
+use crate::i18n::{t, text, tf, ui};
 
 pub(super) fn tree_row_bg(
   p: &crate::mica_theme::MicaPalette,
@@ -129,7 +130,7 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
       .get()
       .map(|r| {
         if r.name.trim().is_empty() {
-          "新页面".to_string()
+          t!("新页面").to_string()
         } else {
           r.name
         }
@@ -341,7 +342,7 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
               let ctx_ch = ctx_chevron.clone();
               view().w(px(18.0)).h(px(TREE_ROW_HEIGHT)).child(
                 button()
-                  .accessibility_label(if expanded { "收起" } else { "展开" })
+                  .accessibility_label(ui(if expanded { "收起" } else { "展开" }))
                   .w(px(18.0))
                   .h(px(TREE_ROW_HEIGHT))
                   .items_center()
@@ -369,9 +370,15 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
             .optional_label(move || {
               let label = row_label.get();
               if row_info.get().is_some_and(|r| r.is_folder) {
-                Some(SharedString::from(format!("展开或收起文件夹 {label}")))
+                Some(SharedString::from(tf!(
+                  "展开或收起文件夹 {label}",
+                  "Expand or collapse folder {label}"
+                )))
               } else {
-                Some(SharedString::from(format!("打开页面 {label}")))
+                Some(SharedString::from(tf!(
+                  "打开页面 {label}",
+                  "Open page {label}"
+                )))
               }
             })
             .flex_1()
@@ -500,11 +507,11 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
                   {
                     let vid = row.view_id;
                     let initial_name = if row.name.trim().is_empty() {
-                      "新文件夹".to_string()
+                      t!("新文件夹").to_string()
                     } else {
                       row.name
                     };
-                    let is_default = initial_name == "新文件夹";
+                    let is_default = crate::i18n::is_message(&initial_name, "新文件夹");
                     let initial_draft = if is_default {
                       String::new()
                     } else {
@@ -568,7 +575,7 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
                           // give the control a non-zero client rect, causing `msftedit.dll` to throw
                           // `CxxThrowException` across WndProc (`0xc0000409`).
                           .submit_behavior(SubmitBehavior::Submit)
-                          .placeholder(initial_name)
+                          .placeholder(ui(initial_name))
                           .w_full()
                           .h(px(24.0))
                           .px(px(6.0))
@@ -650,7 +657,7 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
                 view()
                   .test_id(&format!("sidebar-row-menu-{row_idx}"))
                   .role(AccessibilityRole::Button)
-                  .label("更多操作")
+                  .label(ui("更多操作"))
                   .w(px(24.0))
                   .h(px(24.0))
                   .items_center()
@@ -683,7 +690,7 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
                     .child(
                       button()
                         .test_id(&format!("sidebar-row-new-page-{row_idx}"))
-                        .accessibility_label("新建子页面")
+                        .accessibility_label(ui("新建子页面"))
                         .w(px(22.0))
                         .h(px(22.0))
                         .items_center()
@@ -702,7 +709,7 @@ pub(super) fn render_tree_row(ctx: Rc<TreeRowContext>, at: Position) -> impl Int
                     .child(
                       button()
                         .test_id(&format!("sidebar-row-new-folder-{row_idx}"))
-                        .accessibility_label("新建子文件夹")
+                        .accessibility_label(ui("新建子文件夹"))
                         .w(px(22.0))
                         .h(px(22.0))
                         .items_center()

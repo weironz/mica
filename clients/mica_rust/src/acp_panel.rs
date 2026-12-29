@@ -7,6 +7,7 @@
 //!
 //! Zero external crates; compiles cleanly on `wasm32` as a desktop-only notice.
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 
 use mica_client::storage::VaultStore;
@@ -154,7 +155,7 @@ pub fn resolve_agent_command(
   if cfg.preset_id == "custom" {
     let cmd = cfg.custom_command.trim().to_string();
     if cmd.is_empty() {
-      return Err("请先填写自定义 ACP Agent 可执行命令".to_string());
+      return Err(t!("请先填写自定义 ACP Agent 可执行命令").to_string());
     }
     let args = cfg
       .custom_args
@@ -226,16 +227,21 @@ pub fn run_acp_stdio_turn(
     .stdout(Stdio::piped())
     .stderr(Stdio::null())
     .spawn()
-    .map_err(|e| format!("无法启动本地 ACP Agent `{cmd}`：{e}（请确认已安装并在 PATH 中）"))?;
+    .map_err(|e| {
+      tf!(
+        "无法启动本地 ACP Agent `{cmd}`：{e}（请确认已安装并在 PATH 中）",
+        "Could not start the local ACP agent `{cmd}`: {e} (check that it is installed and on PATH)"
+      )
+    })?;
 
   let mut stdin = child
     .stdin
     .take()
-    .ok_or_else(|| "无法打开 ACP Agent stdin".to_string())?;
+    .ok_or_else(|| t!("无法打开 ACP Agent stdin").to_string())?;
   let stdout = child
     .stdout
     .take()
-    .ok_or_else(|| "无法打开 ACP Agent stdout".to_string())?;
+    .ok_or_else(|| t!("无法打开 ACP Agent stdout").to_string())?;
   let mut reader = BufReader::new(stdout);
 
   let send_msg =
@@ -244,7 +250,12 @@ pub fn run_acp_stdio_turn(
       line.push('\n');
       w.write_all(line.as_bytes())
         .and_then(|_| w.flush())
-        .map_err(|e| format!("向 ACP Agent 发送消息失败: {e}"))
+        .map_err(|e| {
+          tf!(
+            "向 ACP Agent 发送消息失败: {e}",
+            "Could not send a message to the ACP agent: {e}"
+          )
+        })
     };
 
   // 1. initialize
@@ -368,7 +379,7 @@ pub fn run_acp_stdio_turn(
   let _ = child.kill();
   let _ = child.wait();
   if reply.trim().is_empty() {
-    reply = "（Agent 已完成，未返回文本内容）".to_string();
+    reply = t!("（Agent 已完成，未返回文本内容）").to_string();
   }
   Ok((reply, receipts))
 }
@@ -382,11 +393,14 @@ fn read_until_id(
   let mut line = String::new();
   loop {
     line.clear();
-    let n = reader
-      .read_line(&mut line)
-      .map_err(|e| format!("读取 ACP Agent 输出失败: {e}"))?;
+    let n = reader.read_line(&mut line).map_err(|e| {
+      tf!(
+        "读取 ACP Agent 输出失败: {e}",
+        "Could not read the ACP agent's output: {e}"
+      )
+    })?;
     if n == 0 {
-      return Err("ACP Agent 在握手完成前意外退出".to_string());
+      return Err(t!("ACP Agent 在握手完成前意外退出").to_string());
     }
     let Ok(val) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
       continue;
@@ -482,7 +496,7 @@ pub fn acp_agent_panel(props: AcpPanelProps) -> impl IntoElement {
               prompt: q,
               reply: String::new(),
               receipts: Vec::new(),
-              error: Some("本地 ACP Agent 仅支持桌面端 Mica。".to_string()),
+              error: Some(t!("本地 ACP Agent 仅支持桌面端 Mica。").to_string()),
             });
           });
         }
@@ -756,7 +770,7 @@ pub fn acp_agent_panel(props: AcpPanelProps) -> impl IntoElement {
                     .bg(p.surface_base)
                     .text_size(px(11.5))
                     .text_color(p.text_primary)
-                    .placeholder("用于临时 MCP 代理的个人 API 令牌（mica_pat_…）")
+                    .placeholder(ui("用于临时 MCP 代理的个人 API 令牌（mica_pat_…）"))
                     .value(move || cfg_sig.get().mcp_pat)
                     .on_change(move |v: &str| {
                       let mut next = cfg_sig.get_untracked();
@@ -803,7 +817,7 @@ pub fn acp_agent_panel(props: AcpPanelProps) -> impl IntoElement {
                   .bg(p.surface_raised)
                   .gap_2()
                   .child(
-                    text(format!("你：{}", t.prompt))
+                    text(tf!("你：{}", "You: {}", t.prompt))
                       .text_size(px(12.5))
                       .font_weight(FontWeight::MEDIUM)
                       .text_color(p.text_primary),
@@ -828,7 +842,7 @@ pub fn acp_agent_panel(props: AcpPanelProps) -> impl IntoElement {
                 }
                 if let Some(err) = t.error {
                   card = card.child(
-                    text(format!("错误：{err}"))
+                    text(tf!("错误：{err}", "Error: {err}"))
                       .text_size(px(12.0))
                       .text_color(p.danger),
                   );
@@ -866,7 +880,7 @@ pub fn acp_agent_panel(props: AcpPanelProps) -> impl IntoElement {
                 .bg(move || palette(dm.get()).surface_base)
                 .text_size(px(13.0))
                 .text_color(move || palette(dm.get()).text_primary)
-                .placeholder("向本地 ACP Agent 提问或下达整理任务…")
+                .placeholder(ui("向本地 ACP Agent 提问或下达整理任务…"))
                 .submit_behavior(SubmitBehavior::Submit)
                 .value(move || prompt_draft.get())
                 .on_change(move |v: &str| prompt_draft.set(v.to_owned()))

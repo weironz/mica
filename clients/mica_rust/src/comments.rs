@@ -7,6 +7,7 @@
 //! transparent 401 refresh, and a result is applied only if the user is still on
 //! the same server, workspace and document it was fetched for.
 
+use crate::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -139,7 +140,7 @@ impl CommentsController {
               .collect(),
           );
         }
-        Err(err) => me.report(conn.base_url(), "加载评论", &err),
+        Err(err) => me.report(conn.base_url(), t!("加载评论"), &err),
       }
     });
   }
@@ -151,7 +152,7 @@ impl CommentsController {
       .selection()
       .and_then(|sel| selection_anchor(&sel, |i| bridge.block_at(i).map(|b| b.id)))
     else {
-      bridge.set_status_flash("请先选中要评论的文字");
+      bridge.set_status_flash(t!("请先选中要评论的文字"));
       return;
     };
     *self.pending_anchor.borrow_mut() = Some(anchor);
@@ -236,7 +237,7 @@ impl CommentsController {
       }
       match res {
         Ok(_) => me.reload(),
-        Err(err) => me.report(conn.base_url(), label, &err),
+        Err(err) => me.report(conn.base_url(), t!(label), &err),
       }
     });
   }
@@ -248,7 +249,7 @@ impl CommentsController {
       self
         .cs
         .bridge
-        .set_status_flash(format!("{label}失败：{err}"));
+        .set_status_flash(tf!("{label}失败：{err}", "{label} failed: {err}"));
     }
   }
 }
@@ -277,7 +278,7 @@ pub(crate) fn thread_to_entry(
           .filter(|n| !n.trim().is_empty())
           .cloned()
           .or_else(|| (!c.author_name.trim().is_empty()).then(|| c.author_name.clone()))
-          .unwrap_or_else(|| "成员".to_string()),
+          .unwrap_or_else(|| t!("成员").to_string()),
         body: c.body.clone(),
         created_at: chrono::DateTime::parse_from_rfc3339(&c.created_at)
           .map(|t| crate::settings_view::format_relative_time(t.with_timezone(&chrono::Utc), now))

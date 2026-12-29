@@ -1,6 +1,7 @@
 //! Floating zoom & pan lightbox dialog for images and Mermaid diagrams.
 
 use super::*;
+use crate::i18n::{text, ui};
 
 // ── 9. Floating Zoom & Pan Lightbox Dialog (Mermaid & Images) ────────────────
 
@@ -349,7 +350,7 @@ pub fn render_lightbox_modal(
             .child(
               button()
                 .test_id("lightbox-zoom-out")
-                .accessibility_label("缩小")
+                .accessibility_label(ui("缩小"))
                 .w(px(28.0))
                 .h(px(28.0))
                 .rounded(px(8.0))
@@ -368,7 +369,7 @@ pub fn render_lightbox_modal(
             .child(
               button()
                 .test_id("lightbox-zoom-in")
-                .accessibility_label("放大")
+                .accessibility_label(ui("放大"))
                 .w(px(28.0))
                 .h(px(28.0))
                 .rounded(px(8.0))
@@ -410,7 +411,7 @@ pub fn render_lightbox_modal(
               .child(crate::tooltip::with_tooltip(
                 button()
                   .test_id("lightbox-download-btn")
-                  .accessibility_label("下载图片")
+                  .accessibility_label(ui("下载图片"))
                   .w(px(30.0))
                   .h(px(28.0))
                   .rounded(px(8.0))
@@ -427,7 +428,7 @@ pub fn render_lightbox_modal(
               .child(crate::tooltip::with_tooltip(
                 button()
                   .test_id("lightbox-copy-btn")
-                  .accessibility_label("复制图片")
+                  .accessibility_label(ui("复制图片"))
                   .w(px(30.0))
                   .h(px(28.0))
                   .rounded(px(8.0))
@@ -481,7 +482,7 @@ pub fn render_lightbox_modal(
                   .child(crate::tooltip::with_tooltip(
                     button()
                       .test_id("lightbox-delete-btn")
-                      .accessibility_label("删除图片")
+                      .accessibility_label(ui("删除图片"))
                       .w(px(30.0))
                       .h(px(28.0))
                       .rounded(px(8.0))
@@ -519,7 +520,7 @@ pub fn render_lightbox_modal(
                 .child(crate::tooltip::with_tooltip(
                   button()
                     .test_id("lightbox-close-btn")
-                    .accessibility_label("关闭预览")
+                    .accessibility_label(ui("关闭预览"))
                     .w(px(36.0))
                     .h(px(36.0))
                     .rounded(px(18.0))
@@ -649,7 +650,7 @@ pub fn render_lightbox_modal(
                     .child(
                       button()
                         .test_id("lightbox-zoom-out")
-                        .accessibility_label("缩小")
+                        .accessibility_label(ui("缩小"))
                         .min_h(px(32.0))
                         .justify_center()
                         .px_2()
@@ -671,7 +672,7 @@ pub fn render_lightbox_modal(
                     .child(
                       button()
                         .test_id("lightbox-zoom-in")
-                        .accessibility_label("放大")
+                        .accessibility_label(ui("放大"))
                         .min_h(px(32.0))
                         .justify_center()
                         .px_2()
@@ -688,7 +689,7 @@ pub fn render_lightbox_modal(
                     .child(
                       button()
                         .test_id("lightbox-zoom-reset")
-                        .accessibility_label("恢复适配")
+                        .accessibility_label(ui("恢复适配"))
                         .min_h(px(32.0))
                         .justify_center()
                         .px_2()
@@ -712,7 +713,7 @@ pub fn render_lightbox_modal(
                     .child(
                       button()
                         .test_id("lightbox-close-btn")
-                        .accessibility_label("关闭预览")
+                        .accessibility_label(ui("关闭预览"))
                         .min_h(px(32.0))
                         .justify_center()
                         .px_3()
@@ -788,7 +789,7 @@ pub fn render_lightbox_modal(
         .child(
           button()
             .test_id("lightbox-backdrop-dismiss")
-            .accessibility_label("关闭预览弹窗")
+            .accessibility_label(ui("关闭预览弹窗"))
             .absolute()
             .inset_0()
             .on_press(close_dialog),

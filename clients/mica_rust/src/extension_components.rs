@@ -1,4 +1,5 @@
 //! Native components shared by extension views and read-only fence previews.
+use crate::i18n::{text, ui};
 use mica_client::plugins::wire::ViewNode;
 use nsh_base::button;
 use nsh_core::prelude::*;
@@ -152,7 +153,7 @@ pub(crate) fn named_control(
     button = button.test_id(id);
   }
   button
-    .accessibility_label(label.clone())
+    .accessibility_label(ui(label.clone()))
     .px_2()
     .py_1()
     .rounded(px(4.))

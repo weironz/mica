@@ -12,6 +12,7 @@
 //!   (badge, browser unlock policy toggle, recovery code rotation, lock now,
 //!   pairing approvals, and Phase 1 feature boundary notice).
 
+use crate::i18n::{t, text, tf, ui};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -244,7 +245,7 @@ impl E2eeAppState {
   /// Human-readable name of the active desktop keychain / persistence backend.
   pub fn persistence_backend_label(&self) -> &'static str {
     if self.is_web_client.get_untracked() {
-      "仅内存"
+      t!("仅内存")
     } else {
       self.key_manager.persistence_backend_label()
     }
@@ -320,7 +321,7 @@ impl E2eeAppState {
   pub fn generate_wizard_keys(&self, fast_kdf: bool) -> Result<(), String> {
     let trimmed = self.create_name.get_untracked().trim().to_string();
     if trimmed.is_empty() {
-      self.create_error.set("请输入工作区名称".to_string());
+      self.create_error.set(t!("请输入工作区名称").to_string());
       return Err("empty workspace name".to_string());
     }
     let allow_web = self.create_allow_web_unlock.get_untracked();
@@ -434,7 +435,7 @@ pub fn create_e2ee_workspace_modal(
           .child(
             button()
               .test_id("e2ee-create-backdrop-dismiss")
-              .accessibility_label("关闭新建加密工作区")
+              .accessibility_label(ui("关闭新建加密工作区"))
               .absolute()
               .inset_0()
               .on_press(move || st_bg.close_create_wizard()),
@@ -469,7 +470,7 @@ pub fn create_e2ee_workspace_modal(
                   .child(
                     button()
                       .test_id("e2ee-create-close")
-                      .accessibility_label("关闭")
+                      .accessibility_label(ui("关闭"))
                       .w(px(26.0))
                       .h(px(26.0))
                       .items_center()
@@ -550,7 +551,7 @@ fn render_create_step_zero(
             .test_id("e2ee-create-name-input")
             .auto_focus(true)
             .submit_behavior(SubmitBehavior::Submit)
-            .placeholder("例如：个人隐私保险库")
+            .placeholder(ui("例如：个人隐私保险库"))
             .w_full()
             .h(px(36.0))
             .px_3()
@@ -570,7 +571,7 @@ fn render_create_step_zero(
     .child(
       button()
         .test_id("e2ee-create-web-unlock-toggle")
-        .accessibility_label("允许在浏览器中解锁")
+        .accessibility_label(ui("允许在浏览器中解锁"))
         .w_full()
         .p(px(10.0))
         .rounded(px(8.0))
@@ -662,11 +663,11 @@ fn render_create_step_zero(
 /// of the Create Encrypted Workspace wizard.
 pub fn format_recovery_code_backup_txt(workspace_name: &str, recovery_code: &str) -> String {
   let ws = if workspace_name.trim().is_empty() {
-    "Mica 加密工作区"
+    t!("Mica 加密工作区")
   } else {
     workspace_name.trim()
   };
-  format!(
+  tf!(
     "Mica 端到端加密工作区恢复码（e2ee_v1）\n\
      ========================================\n\
      工作区名称：{ws}\n\
@@ -675,7 +676,8 @@ pub fn format_recovery_code_backup_txt(workspace_name: &str, recovery_code: &str
      重要安全提示：\n\
      1. 请将此文件离线保存至加密盘、纸质备份或密码管理器，并及时删除临时下载副本。\n\
      2. Mica 服务器不持有任何明文密钥；若丢失所有已授权设备且遗失恢复码，数据将无法恢复。\n\
-     3. 您可随时在「工作区设置 → 端到端加密」中轮换新的恢复码（旧恢复码立即失效）。\n"
+     3. 您可随时在「工作区设置 → 端到端加密」中轮换新的恢复码（旧恢复码立即失效）。\n",
+    "Mica encrypted workspace recovery code (e2ee_v1)\n========================================\nWorkspace: {ws}\n256-bit recovery code: {recovery_code}\n\nImportant:\n1. Keep this file offline on an encrypted drive, on paper or in a password manager, and delete the downloaded copy.\n2. The Mica server holds no plaintext keys. If you lose every approved device and this code, the data can't be recovered.\n3. You can replace the recovery code at any time in Workspace settings → End-to-end encryption (the old one stops working immediately).\n"
   )
 }
 
@@ -763,7 +765,7 @@ fn render_create_step_one(
             .child(
               button()
                 .test_id("e2ee-download-recovery-btn")
-                .accessibility_label("下载恢复码文本文件")
+                .accessibility_label(ui("下载恢复码文本文件"))
                 .px_3()
                 .h(px(28.0))
                 .items_center()
@@ -798,7 +800,7 @@ fn render_create_step_one(
     .child(
       button()
         .test_id("e2ee-recovery-saved-checkbox")
-        .accessibility_label("我已妥善保存恢复码")
+        .accessibility_label(ui("我已妥善保存恢复码"))
         .w_full()
         .p(px(10.0))
         .rounded(px(6.0))
@@ -1039,7 +1041,7 @@ pub fn e2ee_locked_gate_pane(
             .test_id("e2ee-unlock-recovery-input")
             .auto_focus(!is_compact_mobile)
             .submit_behavior(SubmitBehavior::Submit)
-            .placeholder("输入分组恢复码，如 XXXX-XXXX-…")
+            .placeholder(ui("输入分组恢复码，如 XXXX-XXXX-…"))
             .w_full()
             .h(px(if is_compact_mobile { 42.0 } else { 36.0 }))
             .px_3()
@@ -1062,7 +1064,7 @@ pub fn e2ee_locked_gate_pane(
           card = card.child(
             button()
               .test_id("e2ee-remember-keychain-toggle")
-              .accessibility_label("在此设备上通过系统钥匙串记住解锁状态")
+              .accessibility_label(ui("在此设备上通过系统钥匙串记住解锁状态"))
               .w_full()
               .px_2()
               .py(px(6.0))
@@ -1077,7 +1079,7 @@ pub fn e2ee_locked_gate_pane(
                   .text_color(if remember_now { p.accent } else { p.text_muted }),
               )
               .child(
-                text(format!("在此设备上记住解锁状态（{backend_lbl}）"))
+                text(tf!("在此设备上记住解锁状态（{backend_lbl}）", "Keep unlocked on this device ({backend_lbl})"))
                   .text_size(px(12.0))
                   .text_color(p.text_muted),
               ),
@@ -1314,7 +1316,7 @@ pub fn e2ee_workspace_settings_section(
           .bg(p.surface_sunken)
           .gap(px(4.0))
           .child(
-            text(format!("🔒 端到端加密工作区（e2ee_v1 · Key Epoch v{cur_epoch}）"))
+            text(tf!("🔒 端到端加密工作区（e2ee_v1 · Key Epoch v{cur_epoch}）", "🔒 End-to-end encrypted workspace (e2ee_v1 · key epoch v{cur_epoch})"))
               .text_size(px(13.0))
               .font_weight(FontWeight::SEMIBOLD)
               .text_color(p.text_primary),
@@ -1376,7 +1378,7 @@ pub fn e2ee_workspace_settings_section(
                   .text_color(p.text_primary),
               )
               .child(
-                text(format!("托管于系统钥匙串：{backend_lbl}"))
+                text(tf!("托管于系统钥匙串：{backend_lbl}", "Kept in the system keychain: {backend_lbl}"))
                   .text_size(px(11.5))
                   .text_color(p.text_muted),
               ),
@@ -1481,7 +1483,7 @@ pub fn e2ee_workspace_settings_section(
                 input()
                   .test_id("e2ee-verify-recovery-input")
                   .submit_behavior(SubmitBehavior::Submit)
-                  .placeholder("粘贴恢复码以核验备份是否有效")
+                  .placeholder(ui("粘贴恢复码以核验备份是否有效"))
                   .flex_1()
                   .h(px(30.0))
                   .px_2()
@@ -1650,7 +1652,7 @@ pub fn e2ee_workspace_settings_section(
           .items_center()
           .justify_between()
           .child(
-            text(format!("👥 成员与密钥 · Epoch v{cur_epoch}"))
+            text(tf!("👥 成员与密钥 · Epoch v{cur_epoch}", "👥 Members and keys · epoch v{cur_epoch}"))
               .text_size(px(12.5))
               .font_weight(FontWeight::SEMIBOLD)
               .text_color(p.text_primary),
@@ -1698,8 +1700,8 @@ pub fn e2ee_workspace_settings_section(
             .border_1()
             .border_color(p.border_normal)
             .child(
-              text(format!(
-                "提示：有 {missing_identity_count} 位成员尚未注册混合后量子身份公钥，暂无法分发密钥包裹。请点击右侧「复制激活提醒」通知对方打开最新版 Mica 登录一次，再点击「刷新成员」。"
+              text(tf!(
+                "提示：有 {missing_identity_count} 位成员尚未注册混合后量子身份公钥，暂无法分发密钥包裹。请点击右侧「复制激活提醒」通知对方打开最新版 Mica 登录一次，再点击「刷新成员」。", "{missing_identity_count} members haven't set up encryption yet, so they can't be sent the key. Click “Copy reminder” on the right and ask them to sign in once with the latest Mica, then click “Refresh members”."
               ))
               .text_size(px(11.0))
               .text_color(p.text_muted),
@@ -1718,11 +1720,11 @@ pub fn e2ee_workspace_settings_section(
         let target_uid = m.user_id;
         let is_owner_row = m.role == "owner";
         let status_label = if m.has_current_epoch_wrap {
-          format!("已授权 v{cur_epoch}")
+          tf!("已授权 v{cur_epoch}", "Approved v{cur_epoch}")
         } else if m.has_identity_key {
-          "待分发密钥包裹".to_string()
+          t!("待分发密钥包裹").to_string()
         } else {
-          "尚未登录激活加密身份（无公钥）".to_string()
+          t!("尚未登录激活加密身份（无公钥）").to_string()
         };
         let mut row = view()
           .w_full()
@@ -1754,7 +1756,7 @@ pub fn e2ee_workspace_settings_section(
                   }),
               )
               .children(safety_code.map(|code| {
-                text(format!("安全码 {code}"))
+                text(tf!("安全码 {code}", "Safety number {code}"))
                   .test_id(&format!("e2ee-member-safety-code-{idx}"))
                   .text_size(px(11.0))
                   .text_color(p.text_faint)
@@ -1785,7 +1787,7 @@ pub fn e2ee_workspace_settings_section(
                 let name = target_name.clone();
                 let st = st_fb.clone();
                 st.settings_feedback.set(Some((
-                  format!("已复制加密身份激活提醒（{name}），对方登录最新版 Mica 后点击「刷新成员」即可分发密钥"),
+                  tf!("已复制加密身份激活提醒（{name}），对方登录最新版 Mica 后点击「刷新成员」即可分发密钥", "Reminder copied ({name}). After they sign in with the latest Mica, click “Refresh members” to send the key"),
                   false,
                 )));
                 spawn(async move {
@@ -1849,7 +1851,7 @@ pub fn e2ee_workspace_settings_section(
           }
         })
         .child(
-          text(format!("轮换工作区主密钥（升级至 Epoch v{}）", cur_epoch + 1))
+          text(tf!("轮换工作区主密钥（升级至 Epoch v{}）", "Replace the workspace key (move to epoch v{})", cur_epoch + 1))
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if rot_required { p.on_primary } else { p.text_primary }),
@@ -1873,7 +1875,7 @@ pub fn format_member_identity_activation_hint(
   email: &str,
 ) -> String {
   let ws = if workspace_name.trim().is_empty() {
-    "端到端加密工作区"
+    t!("端到端加密工作区")
   } else {
     workspace_name.trim()
   };
@@ -1882,8 +1884,9 @@ pub fn format_member_identity_activation_hint(
   } else {
     display_name.trim()
   };
-  format!(
-    "你好 {who}，已邀请你加入端到端加密工作区「{ws}」。请先打开最新版 Mica 并登录你的账号（{email}），客户端会自动生成并上传你的混合后量子身份公钥；完成后告诉我，我将为你分发加密密钥，届时你无需恢复码即可自动解锁。"
+  tf!(
+    "你好 {who}，已邀请你加入端到端加密工作区「{ws}」。请先打开最新版 Mica 并登录你的账号（{email}），客户端会自动生成并上传你的混合后量子身份公钥；完成后告诉我，我将为你分发加密密钥，届时你无需恢复码即可自动解锁。",
+    "Hi {who}, I've invited you to the end-to-end encrypted workspace “{ws}”. Please open the latest Mica and sign in to your account ({email}); it will set up your encryption key automatically. Let me know when that's done and I'll send you the workspace key, so you can open it without a recovery code."
   )
 }
 
@@ -1942,8 +1945,8 @@ pub fn e2ee_workspace_rotation_banner(
             .justify_between()
             .gap_3()
             .child(
-              text(format!(
-                "⚠ 检测到加密工作区成员变动，建议立即轮换主密钥（Epoch v{cur_epoch} → v{}），防止旧密钥继续解密新内容。",
+              text(tf!(
+                "⚠ 检测到加密工作区成员变动，建议立即轮换主密钥（Epoch v{cur_epoch} → v{}），防止旧密钥继续解密新内容。", "⚠ Members of this encrypted workspace have changed. Replace the key now (epoch v{cur_epoch} → v{}) so the old one can't decrypt anything new.",
                 cur_epoch + 1
               ))
               .flex_1()
@@ -1992,9 +1995,9 @@ pub fn e2ee_workspace_rotation_banner(
                     })
                     .child(
                       text(if busy {
-                        "轮换中…".to_string()
+                        t!("轮换中…").to_string()
                       } else {
-                        format!("立即轮换至 v{}", cur_epoch + 1)
+                        tf!("立即轮换至 v{}", "Replace now (v{})", cur_epoch + 1)
                       })
                       .text_size(px(11.5))
                       .font_weight(FontWeight::MEDIUM)
@@ -2141,10 +2144,16 @@ pub(crate) fn build_e2ee_app_callbacks(
                 sw_a(entry);
                 // Leaves the owner a wrap of their own for their next device.
                 cs_a.sync_e2ee_account(orig_a, vec![ws_id]);
-                th_a.show(format!("🔒 已创建端到端加密工作区「{name_a}」"));
+                th_a.show(tf!(
+                  "🔒 已创建端到端加密工作区「{name_a}」",
+                  "🔒 Encrypted workspace “{name_a}” created"
+                ));
               }
               Err(err) => {
-                th_a.show(format!("创建云端加密工作区失败：{err}"));
+                th_a.show(tf!(
+                  "创建云端加密工作区失败：{err}",
+                  "Could not create the encrypted cloud workspace: {err}"
+                ));
               }
             }
           });
@@ -2175,7 +2184,10 @@ pub(crate) fn build_e2ee_app_callbacks(
         workspaces.set(all);
       }
       sw(entry);
-      th.show(format!("🔒 已创建端到端加密工作区「{name}」"));
+      th.show(tf!(
+        "🔒 已创建端到端加密工作区「{name}」",
+        "🔒 Encrypted workspace “{name}” created"
+      ));
     })
   };
 
@@ -2191,13 +2203,16 @@ pub(crate) fn build_e2ee_app_callbacks(
           Ok(ki) => ki,
           Err(TaskError::Stale) => return,
           Err(TaskError::Failed(err)) => {
-            e2.unlock_error.set(format!("获取密钥信息失败：{err}"));
+            e2.unlock_error.set(tf!(
+              "获取密钥信息失败：{err}",
+              "Could not get the key information: {err}"
+            ));
             return;
           }
         };
         if e2.is_web_client.get_untracked() && !ki.allow_web_unlock {
           e2.unlock_error
-            .set("此加密工作区已禁止在浏览器中解锁".to_string());
+            .set(t!("此加密工作区已禁止在浏览器中解锁").to_string());
           return;
         }
         let persist = e2.should_persist_key();
@@ -2208,11 +2223,14 @@ pub(crate) fn build_e2ee_app_callbacks(
           Ok(ws_name) => {
             e2.unlock_code_input.set(String::new());
             h.finish_explicit_unlock(orig, ws_id);
-            th.show(format!("🔓 已解锁工作区「{ws_name}」"));
+            th.show(tf!(
+              "🔓 已解锁工作区「{ws_name}」",
+              "🔓 Workspace “{ws_name}” unlocked"
+            ));
           }
           Err(_) => e2
             .unlock_error
-            .set("恢复码错误或校验失败，请检查后重试".to_string()),
+            .set(t!("恢复码错误或校验失败，请检查后重试").to_string()),
         }
       });
     })
@@ -2230,9 +2248,9 @@ pub(crate) fn build_e2ee_app_callbacks(
         e2.set_local_allow_web_unlock(ws_id, allow);
         e2.settings_feedback.set(Some((
           if allow {
-            "已允许在浏览器中解锁（仅内存会话）".to_string()
+            t!("已允许在浏览器中解锁（仅内存会话）").to_string()
           } else {
-            "已禁止在浏览器中解锁此工作区".to_string()
+            t!("已禁止在浏览器中解锁此工作区").to_string()
           },
           false,
         )));
@@ -2267,16 +2285,24 @@ pub(crate) fn build_e2ee_app_callbacks(
             e2.bump_rev();
             e2.settings_feedback.set(Some((
               if remember {
-                format!("已将本工作区密钥保存至系统钥匙串（{lbl}）")
+                tf!(
+                  "已将本工作区密钥保存至系统钥匙串（{lbl}）",
+                  "This workspace's key was saved to the system keychain ({lbl})"
+                )
               } else {
-                "已从本机系统钥匙串移除，下次重启需重新解锁".to_string()
+                t!("已从本机系统钥匙串移除，下次重启需重新解锁").to_string()
               },
               false,
             )));
           }
           Err(err) => {
-            e2.settings_feedback
-              .set(Some((format!("更新系统钥匙串失败：{err}"), true)));
+            e2.settings_feedback.set(Some((
+              tf!(
+                "更新系统钥匙串失败：{err}",
+                "Could not update the system keychain: {err}"
+              ),
+              true,
+            )));
           }
         }
       })
@@ -2292,7 +2318,7 @@ pub(crate) fn build_e2ee_app_callbacks(
         cs.set_explicit_unlock(ws_id, true);
         e2.lock_workspace(&orig, ws_id);
         workspace_settings_open.set(false);
-        th.show("🔒 已锁定加密工作区并清除本机密钥");
+        th.show(t!("🔒 已锁定加密工作区并清除本机密钥"));
       })
     },
     on_open_pairings: {

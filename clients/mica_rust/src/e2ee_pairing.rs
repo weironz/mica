@@ -4,6 +4,7 @@
 //! answer gives a tampering server one guess at a matching code, so answering
 //! whatever is listed, again and again, would let it guess until it succeeds.
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -81,7 +82,7 @@ pub(crate) fn build_pairing_callbacks(
           approve.spawn_on_app(async move { approve_request(h, record, toast).await });
         } else {
           approve.e2ee_state.drop_request(record.pairing_id);
-          toast.show("已批准设备配对授权");
+          toast.show(t!("已批准设备配对授权"));
         }
       }),
       on_reject: Rc::new(move |record| {
@@ -90,7 +91,7 @@ pub(crate) fn build_pairing_callbacks(
         reject
           .e2ee_state
           .approval_status
-          .set("已拒绝。请在新设备上重新发起配对".to_string());
+          .set(t!("已拒绝。请在新设备上重新发起配对").to_string());
         reject.spawn_cloud_op("拒绝设备配对", move |c| async move {
           c.consume_e2ee_pairing(id).await
         });
@@ -137,7 +138,9 @@ async fn unlock_by_pairing(cs: CloudSessionHandles, ws_id: Uuid, toast: ToastHos
   let id = match started {
     Ok(resp) => resp.pairing_id,
     Err(TaskError::Stale) => return,
-    Err(TaskError::Failed(err)) => return e2.end_pairing(format!("发起配对失败：{err}")),
+    Err(TaskError::Failed(err)) => {
+      return e2.end_pairing(tf!("发起配对失败：{err}", "Could not start pairing: {err}"));
+    }
   };
   e2.active_pairing_sas.set(None);
   e2.active_pairing_id.set(Some(id));
@@ -159,7 +162,7 @@ async fn unlock_by_pairing(cs: CloudSessionHandles, ws_id: Uuid, toast: ToastHos
       Ok(record) => record,
       Err(TaskError::Stale) => return,
       Err(err) if err.status() == Some(404) => {
-        return e2.end_pairing("已信任设备拒绝了这次配对，请重新发起");
+        return e2.end_pairing(t!("已信任设备拒绝了这次配对，请重新发起"));
       }
       Err(TaskError::Failed(_)) => continue,
     };
@@ -167,12 +170,17 @@ async fn unlock_by_pairing(cs: CloudSessionHandles, ws_id: Uuid, toast: ToastHos
       return;
     }
     if record.status != "pending" && record.status != "approved" {
-      return e2.end_pairing("配对请求已过期，请重新发起");
+      return e2.end_pairing(t!("配对请求已过期，请重新发起"));
     }
     if code.is_none() {
       code = match E2eeKeyManager::accept_pairing_challenge(&mut session, &record) {
         Ok(answer) => answer,
-        Err(err) => return e2.end_pairing(format!("配对校验失败，请重新发起：{err}")),
+        Err(err) => {
+          return e2.end_pairing(tf!(
+            "配对校验失败，请重新发起：{err}",
+            "Pairing check failed. Start again: {err}"
+          ));
+        }
       };
     }
     let Some((reveal, sas)) = code.clone() else {
@@ -218,11 +226,19 @@ async fn unlock_by_pairing(cs: CloudSessionHandles, ws_id: Uuid, toast: ToastHos
       .finish_pairing(&origin, session, &record, &key_info, persist);
     let (name, identity) = match finished {
       Ok(done) => done,
-      Err(err) => return e2.end_pairing(format!("配对密钥解封或校验失败，请重新发起：{err}")),
+      Err(err) => {
+        return e2.end_pairing(tf!(
+          "配对密钥解封或校验失败，请重新发起：{err}",
+          "The pairing key could not be opened or checked. Start again: {err}"
+        ));
+      }
     };
     e2.end_pairing("");
     cs.finish_explicit_unlock(origin, ws_id);
-    toast.show(format!("🔓 配对成功，已解锁工作区「{name}」"));
+    toast.show(tf!(
+      "🔓 配对成功，已解锁工作区「{name}」",
+      "🔓 Paired. Workspace “{name}” is unlocked"
+    ));
     if let Some(identity) = identity
       && cs.adopt_paired_identity(&mut task, identity).await == Err(TaskError::Stale)
     {
@@ -234,7 +250,7 @@ async fn unlock_by_pairing(cs: CloudSessionHandles, ws_id: Uuid, toast: ToastHos
     return;
   }
   if e2.active_pairing_id.get_untracked() == Some(id) {
-    e2.end_pairing("配对请求已过期，请重新发起");
+    e2.end_pairing(t!("配对请求已过期，请重新发起"));
   }
 }
 
@@ -247,7 +263,7 @@ async fn list_requests(cs: CloudSessionHandles) {
     return;
   };
   e2.approval_status
-    .set("正在拉取待授权配对请求…".to_string());
+    .set(t!("正在拉取待授权配对请求…").to_string());
   let records = match task
     .call(|c| async move { c.list_e2ee_pairings().await })
     .await
@@ -255,7 +271,10 @@ async fn list_requests(cs: CloudSessionHandles) {
     Ok(records) => records,
     Err(TaskError::Stale) => return,
     Err(TaskError::Failed(err)) => {
-      e2.approval_status.set(format!("拉取配对请求失败：{err}"));
+      e2.approval_status.set(tf!(
+        "拉取配对请求失败：{err}",
+        "Could not load pairing requests: {err}"
+      ));
       return;
     }
   };
@@ -299,7 +318,7 @@ async fn check_request(cs: CloudSessionHandles, record: PairingRecord) {
   };
   const START_AGAIN: &str = "这次配对已失效，请在新设备上重新发起";
   let Ok((mut approver, answer)) = E2eeKeyManager::challenge_pairing(&record) else {
-    return fail(START_AGAIN);
+    return fail(t!(START_AGAIN));
   };
   *e2.verified_approver.borrow_mut() = None;
   e2.checking_pairing.set(Some(id));
@@ -312,8 +331,13 @@ async fn check_request(cs: CloudSessionHandles, record: PairingRecord) {
   {
     Ok(_) => {}
     Err(TaskError::Stale) => return,
-    Err(err) if err.status() == Some(409) => return fail(START_AGAIN),
-    Err(TaskError::Failed(err)) => return fail(&format!("应答配对请求失败：{err}")),
+    Err(err) if err.status() == Some(409) => return fail(t!(START_AGAIN)),
+    Err(TaskError::Failed(err)) => {
+      return fail(&tf!(
+        "应答配对请求失败：{err}",
+        "Could not answer the pairing request: {err}"
+      ));
+    }
   }
   for _ in polls() {
     if e2.checking_pairing.get_untracked() != Some(id) {
@@ -324,9 +348,9 @@ async fn check_request(cs: CloudSessionHandles, record: PairingRecord) {
       .await
     {
       Err(TaskError::Stale) => return,
-      Err(err) if err.status() == Some(404) => return fail(START_AGAIN),
+      Err(err) if err.status() == Some(404) => return fail(t!(START_AGAIN)),
       Err(TaskError::Failed(_)) => {}
-      Ok(current) if current.status != "pending" => return fail(START_AGAIN),
+      Ok(current) if current.status != "pending" => return fail(t!(START_AGAIN)),
       Ok(current) => match E2eeKeyManager::verify_pairing_reveal(&mut approver, &current) {
         Ok(None) => {}
         Ok(Some(code)) => {
@@ -351,7 +375,7 @@ async fn check_request(cs: CloudSessionHandles, record: PairingRecord) {
     timer(POLL_INTERVAL).await;
   }
   if e2.checking_pairing.get_untracked() == Some(id) {
-    fail(START_AGAIN);
+    fail(t!(START_AGAIN));
   }
 }
 
@@ -367,12 +391,13 @@ async fn approve_request(cs: CloudSessionHandles, record: PairingRecord, toast: 
       .key_manager
       .approve_pairing(&task.origin, Some(task.user_id), approver, &record)
       .map_err(|err| err.to_string()),
-    _ => Err("请先核对安全码".to_string()),
+    _ => Err(t!("请先核对安全码").to_string()),
   };
   let approval = match sealed {
     Ok(approval) => approval,
     Err(err) => {
-      e2.approval_status.set(format!("授权失败：{err}"));
+      e2.approval_status
+        .set(tf!("授权失败：{err}", "Could not approve: {err}"));
       return;
     }
   };
@@ -385,11 +410,13 @@ async fn approve_request(cs: CloudSessionHandles, record: PairingRecord, toast: 
   {
     Ok(_) => {
       e2.drop_request(id);
-      e2.approval_status.set("已授权新设备 ✓".to_string());
-      toast.show("已批准设备配对授权");
+      e2.approval_status.set(t!("已授权新设备 ✓").to_string());
+      toast.show(t!("已批准设备配对授权"));
     }
     Err(TaskError::Stale) => {}
-    Err(TaskError::Failed(err)) => e2.approval_status.set(format!("授权失败：{err}")),
+    Err(TaskError::Failed(err)) => e2
+      .approval_status
+      .set(tf!("授权失败：{err}", "Could not approve: {err}")),
   }
 }
 
@@ -458,7 +485,7 @@ pub fn e2ee_pairing_approval_modal(
         .bg(move || palette(dark_mode.get()).backdrop)
         .child(
           button()
-            .accessibility_label("关闭设备配对授权")
+            .accessibility_label(ui("关闭设备配对授权"))
             .absolute()
             .inset_0()
             .on_press(move || st_bg.approval_modal_open.set(false)),
@@ -494,7 +521,7 @@ pub fn e2ee_pairing_approval_modal(
                       let st = st_refresh.clone();
                       view().child(small_button(
                         "e2ee-approval-refresh-btn",
-                        "刷新",
+                        t!("刷新"),
                         palette(dark_mode.get()),
                         false,
                         move || {
@@ -507,7 +534,7 @@ pub fn e2ee_pairing_approval_modal(
                     .child(
                       button()
                         .test_id("e2ee-approval-close")
-                        .accessibility_label("关闭")
+                        .accessibility_label(ui("关闭"))
                         .w(px(26.0))
                         .h(px(26.0))
                         .items_center()
@@ -528,7 +555,9 @@ pub fn e2ee_pairing_approval_modal(
               let mut col = view().w_full().gap(px(10.0));
               if items.is_empty() && status.is_empty() {
                 col = col.child(note(
-                  "当前没有待授权的设备配对请求。请先在新设备上点「发起设备配对」，再点「刷新」。",
+                  t!(
+                    "当前没有待授权的设备配对请求。请先在新设备上点「发起设备配对」，再点「刷新」。"
+                  ),
                   p,
                 ));
               }
@@ -566,27 +595,34 @@ fn request_card(
     .bg(p.surface_sunken)
     .gap(px(8.0))
     .child(note(
-      format!("新设备 · {} 发起", started.format("%H:%M:%S")),
+      tf!(
+        "新设备 · {} 发起",
+        "New device · started {}",
+        started.format("%H:%M:%S")
+      ),
       p,
     ));
   let Some(code) = item.sas_code else {
     if checking == Some(record.pairing_id) {
-      return card.child(note("正在等待新设备应答…", p));
+      return card.child(note(t!("正在等待新设备应答…"), p));
     }
     if record.old_nonce_b64.is_some() {
-      return card.child(note("这个请求正由另一台设备核对。", p));
+      return card.child(note(t!("这个请求正由另一台设备核对。"), p));
     }
     let on_check = actions.on_check.clone();
     return card.child(view().flex_row().child(small_button(
       &format!("e2ee-approve-check-{idx}"),
-      "核对这台设备",
+      t!("核对这台设备"),
       p,
       true,
       move || on_check(record.clone()),
     )));
   };
   card = card
-    .child(note("请看新设备的屏幕，两边的 6 位安全码必须完全相同：", p))
+    .child(note(
+      t!("请看新设备的屏幕，两边的 6 位安全码必须完全相同："),
+      p,
+    ))
     .child(
       text(format_sas_display(&code))
         .test_id("e2ee-approve-sas-code")
@@ -596,9 +632,11 @@ fn request_card(
     )
     .child(note(
       if record.wants_identity {
-        "授权后，新设备会得到这个工作区的密钥和你的账号加密身份（可自动解锁你的其他加密工作区）。"
+        t!(
+          "授权后，新设备会得到这个工作区的密钥和你的账号加密身份（可自动解锁你的其他加密工作区）。"
+        )
       } else {
-        "授权后，新设备会得到这个工作区的密钥。"
+        t!("授权后，新设备会得到这个工作区的密钥。")
       },
       p,
     ));
@@ -610,14 +648,14 @@ fn request_card(
       .gap_2()
       .child(small_button(
         "e2ee-approve-confirm",
-        "核对一致，允许授权",
+        t!("核对一致，允许授权"),
         p,
         true,
         move || on_approve(record.clone()),
       ))
       .child(small_button(
         "e2ee-approve-reject",
-        "不一致，拒绝",
+        t!("不一致，拒绝"),
         p,
         false,
         move || on_reject(rejected.clone()),

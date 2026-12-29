@@ -30,8 +30,6 @@ pub struct UiAppearance {
   pub editor_line_height: Signal<f32>,
   /// Editor paragraph vertical spacing scale (`0.65` compact / `1.0` standard / `1.45` relaxed).
   pub editor_paragraph_spacing: Signal<f32>,
-  /// `true` = 简体中文, `false` = English.
-  pub locale_zh: Signal<bool>,
   /// `true` = follow the OS accent color from `nsh_core::element::accent_color()`.
   pub follow_system_accent: Signal<bool>,
 }
@@ -43,10 +41,6 @@ impl UiAppearance {
 
   pub fn editor_zoom_factor(&self) -> f32 {
     self.zoom_factor.get().clamp(0.65, 1.80)
-  }
-
-  pub fn is_zh(&self) -> bool {
-    self.locale_zh.get()
   }
 }
 
@@ -108,16 +102,9 @@ pub fn ui_scale_factor() -> f32 {
     .unwrap_or(1.0)
 }
 
-/// Read ambient `locale_zh` (`true` = Chinese fallback when no context is mounted).
-pub fn is_locale_zh() -> bool {
-  use_context::<UiAppearance>()
-    .map(|a| a.is_zh())
-    .unwrap_or(true)
-}
-
 /// Convenience bilingual selector (`zh` when Chinese, `en` when English).
 pub fn tr(zh: &'static str, en: &'static str) -> &'static str {
-  if is_locale_zh() { zh } else { en }
+  if crate::i18n::is_zh() { zh } else { en }
 }
 
 #[derive(Clone, Copy, PartialEq)]

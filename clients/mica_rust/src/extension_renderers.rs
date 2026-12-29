@@ -1,4 +1,5 @@
 //! A visible code cell owns the guest lease, cached reply and request generation.
+use crate::i18n::{t, text};
 use std::{collections::BTreeMap, rc::Rc};
 
 use crate::{
@@ -319,14 +320,16 @@ fn preview(
             },
           )
           .await
-          .map_err(|err| {
-            overloaded = err == mica_client::extension_packages::access::guest::WORKER_BUSY;
-            err
+          .inspect_err(|err| {
+            overloaded = crate::i18n::is_message(
+              err,
+              mica_client::extension_packages::access::guest::WORKER_BUSY,
+            );
           })?;
         match session.take_guest_result(reply)? {
           GuestOutput::Render(RenderResult::View { root }) => Ok(root.as_node().clone()),
           GuestOutput::Render(RenderResult::Error { message }) => Err(message),
-          _ => Err("扩展返回了错误的结果类型".into()),
+          _ => Err(t!("扩展返回了错误的结果类型").into()),
         }
       }
       .await;
@@ -336,7 +339,7 @@ fn preview(
       })
       .await
       {
-        Err("测试检测到已失效的回送".into())
+        Err(t!("测试检测到已失效的回送").into())
       } else {
         read
       };

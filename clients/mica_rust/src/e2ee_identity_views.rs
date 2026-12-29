@@ -1,6 +1,7 @@
 //! The account's encryption identity as the user sees it: its safety code, the
 //! backup code, and what to do when this device does not have it.
 
+use crate::i18n::{t, text, ui};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -100,14 +101,14 @@ pub fn identity_card(state: E2eeAppState, dark_mode: Signal<bool>) -> impl IntoE
           .text_color(p.text_primary),
       );
     card = match status {
-      IdentityStatus::Unknown => card.child(note("正在与服务器核对账号加密身份…", p)),
+      IdentityStatus::Unknown => card.child(note(t!("正在与服务器核对账号加密身份…"), p)),
       IdentityStatus::Ready { kept, has_backup } => {
         ready_section(card, &state, kept, has_backup, p)
       }
       IdentityStatus::NeedsLink { has_backup } => link_section(card, &state, has_backup, p),
     };
     if state.identity_busy.get() {
-      card = card.child(note("处理中…", p));
+      card = card.child(note(t!("处理中…"), p));
     }
     if let Some((message, is_err)) = state.identity_feedback.get() {
       card = card.child(
@@ -131,7 +132,7 @@ fn ready_section(
   if let Some(code) = state.identity_safety_code.get() {
     card = card
       .child(note(
-        "你的安全码。对方给你分发密钥前，请通过电话或当面把它念给对方核对：",
+        t!("你的安全码。对方给你分发密钥前，请通过电话或当面把它念给对方核对："),
         p,
       ))
       .child(
@@ -144,10 +145,10 @@ fn ready_section(
   }
   card = card.child(note(
     match (kept, has_backup) {
-      (_, true) => "已设置账号加密备份码：没有其他设备时，可以凭它在新设备上恢复。",
-      (true, false) => "身份保存在你的设备上。再设置一个备份码，设备全部丢失时也能恢复。",
+      (_, true) => t!("已设置账号加密备份码：没有其他设备时，可以凭它在新设备上恢复。"),
+      (true, false) => t!("身份保存在你的设备上。再设置一个备份码，设备全部丢失时也能恢复。"),
       (false, false) => {
-        "这个身份只存在于当前页面，刷新或关闭后就会失效，到时需要对方重新分发密钥。设置备份码后即可长期使用。"
+        t!("这个身份只存在于当前页面，刷新或关闭后就会失效，到时需要对方重新分发密钥。设置备份码后即可长期使用。")
       }
     },
     p,
@@ -165,7 +166,7 @@ fn ready_section(
         .bg(p.surface_sunken)
         .gap(px(6.0))
         .child(note(
-          "账号加密备份码（只显示这一次，请立即保存；旧备份码已失效）：",
+          t!("账号加密备份码（只显示这一次，请立即保存；旧备份码已失效）："),
           p,
         ))
         .child(
@@ -181,7 +182,7 @@ fn ready_section(
             .gap_2()
             .child(small_button(
               "e2ee-identity-backup-copy",
-              "复制备份码",
+              t!("复制备份码"),
               p,
               true,
               move || {
@@ -193,7 +194,7 @@ fn ready_section(
             ))
             .child(small_button(
               "e2ee-identity-backup-saved",
-              "我已保存",
+              t!("我已保存"),
               p,
               false,
               move || st.identity_backup_code.set(None),
@@ -205,9 +206,9 @@ fn ready_section(
   card.child(view().flex_row().child(small_button(
     "e2ee-identity-create-backup",
     if has_backup {
-      "更换备份码"
+      t!("更换备份码")
     } else {
-      "创建备份码"
+      t!("创建备份码")
     },
     p,
     !has_backup,
@@ -223,9 +224,9 @@ fn link_section(mut card: View, state: &E2eeAppState, has_backup: bool, p: MicaP
   let is_web = state.is_web_client.get();
   card = card.child(note(
     if is_web {
-      "这个账号的加密身份保存在你的其他设备上，此浏览器还没有它，因此不能自动解锁分享给你的加密工作区。"
+      t!("这个账号的加密身份保存在你的其他设备上，此浏览器还没有它，因此不能自动解锁分享给你的加密工作区。")
     } else {
-      "这个账号的加密身份保存在你的其他设备上。从那台设备配对，身份会一并交给这台设备。"
+      t!("这个账号的加密身份保存在你的其他设备上。从那台设备配对，身份会一并交给这台设备。")
     },
     p,
   ));
@@ -242,7 +243,7 @@ fn link_section(mut card: View, state: &E2eeAppState, has_backup: bool, p: MicaP
         input()
           .test_id("e2ee-identity-restore-input")
           .submit_behavior(SubmitBehavior::Submit)
-          .placeholder("输入账号加密备份码")
+          .placeholder(ui("输入账号加密备份码"))
           .w_full()
           .h(px(34.0))
           .px_3()
@@ -258,14 +259,16 @@ fn link_section(mut card: View, state: &E2eeAppState, has_backup: bool, p: MicaP
       )
       .child(view().flex_row().child(small_button(
         "e2ee-identity-restore-btn",
-        "用备份码恢复",
+        t!("用备份码恢复"),
         p,
         true,
         move || restore(&st_press, st_press.identity_code_input.get_untracked()),
       )));
     if is_web {
       card = card.child(note(
-        "在浏览器里输入备份码，等于信任服务器此刻发给你的网页代码；更稳妥的做法是在桌面端恢复。",
+        t!(
+          "在浏览器里输入备份码，等于信任服务器此刻发给你的网页代码；更稳妥的做法是在桌面端恢复。"
+        ),
         p,
       ));
     }
@@ -274,7 +277,7 @@ fn link_section(mut card: View, state: &E2eeAppState, has_backup: bool, p: MicaP
   if !state.identity_reset_armed.get() {
     return card.child(view().flex_row().child(small_button(
       "e2ee-identity-reset-btn",
-      "都找不到了，重置身份…",
+      t!("都找不到了，重置身份…"),
       p,
       false,
       move || st_arm.identity_reset_armed.set(true),
@@ -292,7 +295,7 @@ fn link_section(mut card: View, state: &E2eeAppState, has_backup: bool, p: MicaP
         .gap_2()
         .child(small_button(
           "e2ee-identity-reset-confirm",
-          "确认重置",
+          t!("确认重置"),
           p,
           true,
           move || {
@@ -303,7 +306,7 @@ fn link_section(mut card: View, state: &E2eeAppState, has_backup: bool, p: MicaP
         ))
         .child(small_button(
           "e2ee-identity-reset-cancel",
-          "取消",
+          t!("取消"),
           p,
           false,
           move || st_cancel.identity_reset_armed.set(false),

@@ -1,6 +1,7 @@
 //! Vault path resolution, doc/board conversion, and memory-vault tree helpers.
 
 use super::*;
+use crate::t;
 
 #[cfg(target_os = "windows")]
 pub(super) fn env_dir(name: &str) -> Option<PathBuf> {
@@ -180,7 +181,7 @@ pub(super) fn format_deleted_label(view: &View) -> String {
   if view.updated_at != DateTime::UNIX_EPOCH {
     view.updated_at.format("%Y-%m-%d %H:%M").to_string()
   } else {
-    "已删除".to_string()
+    t!("已删除").to_string()
   }
 }
 

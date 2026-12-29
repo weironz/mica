@@ -2,6 +2,7 @@
 //! members, and rotating it. Every step that decides who can read the workspace
 //! is confirmed by the server before the user is told it happened.
 
+use crate::i18n::{t, text, tf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -174,7 +175,13 @@ impl Admin {
       }
       Err(err) => {
         if let TaskError::Failed(message) = &err {
-          self.feedback(format!("拉取加密成员列表失败：{message}"), true);
+          self.feedback(
+            tf!(
+              "拉取加密成员列表失败：{message}",
+              "Could not load the encrypted members: {message}"
+            ),
+            true,
+          );
         }
         Err(err)
       }
@@ -221,7 +228,15 @@ impl Admin {
       .prepare_rotate_recovery_code(&origin, ws_id, &self.kdf())
     {
       Ok(prepared) => prepared,
-      Err(err) => return self.feedback(format!("轮换恢复码失败：{err}"), true),
+      Err(err) => {
+        return self.feedback(
+          tf!(
+            "轮换恢复码失败：{err}",
+            "Could not replace the recovery code: {err}"
+          ),
+          true,
+        );
+      }
     };
     if self.is_cloud() {
       let Some(mut task) = self.task() else {
@@ -246,11 +261,17 @@ impl Admin {
               TaskError::Failed(reason) => reason,
               TaskError::Stale => return,
             };
-            return self.feedback(format!("轮换恢复码失败，原恢复码仍然有效：{reason}"), true);
+            return self.feedback(
+              tf!(
+                "轮换恢复码失败，原恢复码仍然有效：{reason}",
+                "Could not replace the recovery code. The old one still works: {reason}"
+              ),
+              true,
+            );
           }
           Ok(Outcome::Unknown) => {
             self.show_recovery_code(code.to_formatted_string(), true);
-            return self.feedback("网络中断，未能确认恢复码是否已更换", true);
+            return self.feedback(t!("网络中断，未能确认恢复码是否已更换"), true);
           }
         }
       }
@@ -267,13 +288,13 @@ impl Admin {
       e2.register_encrypted_workspace(meta);
     }
     self.show_recovery_code(code.to_formatted_string(), false);
-    self.feedback("恢复码已轮换，旧恢复码已失效", false);
+    self.feedback(t!("恢复码已轮换，旧恢复码已失效"), false);
   }
 
   fn verify_recovery_code(&self, ws_id: Uuid, code: String) {
     let feedback = self.state().verify_feedback;
     if code.trim().is_empty() {
-      feedback.set(Some(("请先粘贴恢复码再校验".to_string(), true)));
+      feedback.set(Some((t!("请先粘贴恢复码再校验").to_string(), true)));
       return;
     }
     let cs = self.cs.clone();
@@ -283,7 +304,13 @@ impl Admin {
         Ok(info) => info,
         Err(TaskError::Stale) => return,
         Err(TaskError::Failed(err)) => {
-          feedback.set(Some((format!("拉取密钥信息失败：{err}"), true)));
+          feedback.set(Some((
+            tf!(
+              "拉取密钥信息失败：{err}",
+              "Could not load the key information: {err}"
+            ),
+            true,
+          )));
           return;
         }
       };
@@ -291,9 +318,9 @@ impl Admin {
         match E2eeKeyManager::verify_recovery_code(&info, &code) {
           Ok(()) => {
             cs.e2ee_state.verify_code_input.set(String::new());
-            ("✓ 恢复码校验通过，备份有效".to_string(), false)
+            (t!("✓ 恢复码校验通过，备份有效").to_string(), false)
           }
-          Err(_) => ("恢复码错误或已失效，请重新核对".to_string(), true),
+          Err(_) => (t!("恢复码错误或已失效，请重新核对").to_string(), true),
         },
       ));
     });
@@ -305,7 +332,7 @@ impl Admin {
     e2.grant_review.set(None);
     let (Some(mut task), Some(public)) = (self.task(), E2eeKeyManager::member_public_key(&member))
     else {
-      return self.feedback("该成员尚未上传 E2EE 身份公钥", true);
+      return self.feedback(t!("该成员尚未上传 E2EE 身份公钥"), true);
     };
     let user_id = member.user_id;
     let req =
@@ -314,7 +341,15 @@ impl Admin {
         .prepare_member_wrap_request(&task.origin, ws_id, user_id, &public)
       {
         Ok(req) => req,
-        Err(err) => return self.feedback(format!("封装成员密钥失败：{err}"), true),
+        Err(err) => {
+          return self.feedback(
+            tf!(
+              "封装成员密钥失败：{err}",
+              "Could not encrypt the key for the member: {err}"
+            ),
+            true,
+          );
+        }
       };
     let result = task
       .call(move |c| {
@@ -323,13 +358,19 @@ impl Admin {
       })
       .await;
     match result {
-      Ok(_) => self.toast.show("🔐 已为协作者分发加密密钥包裹"),
+      Ok(_) => self.toast.show(t!("🔐 已为协作者分发加密密钥包裹")),
       Err(TaskError::Stale) => return,
       Err(err) if err.status() == Some(409) => self.feedback(
-        "对方刚更换了加密身份，安全码已改变。请按列表中的新安全码重新核对后再分发",
+        t!("对方刚更换了加密身份，安全码已改变。请按列表中的新安全码重新核对后再分发"),
         true,
       ),
-      Err(TaskError::Failed(err)) => self.feedback(format!("分发成员密钥失败：{err}"), true),
+      Err(TaskError::Failed(err)) => self.feedback(
+        tf!(
+          "分发成员密钥失败：{err}",
+          "Could not send the key to the member: {err}"
+        ),
+        true,
+      ),
     }
     let _ = self.refresh_members(&mut task, ws_id).await;
   }
@@ -358,7 +399,15 @@ impl Admin {
       revoke_user_id,
     ) {
       Ok(recipients) => recipients,
-      Err(err) => return self.feedback(format!("生成轮换密钥失败：{err}"), true),
+      Err(err) => {
+        return self.feedback(
+          tf!(
+            "生成轮换密钥失败：{err}",
+            "Could not create a new key: {err}"
+          ),
+          true,
+        );
+      }
     };
     if !recipients.needs_review.is_empty() {
       e2.rotation_review.set(Some(RotationReview {
@@ -367,7 +416,7 @@ impl Admin {
         recipients,
       }));
       self.settings_open.set(true);
-      return self.feedback("有成员的加密身份需要先核对，见下方", true);
+      return self.feedback(t!("有成员的加密身份需要先核对，见下方"), true);
     }
     self
       .rotate(ws_id, revoke_user_id, recipients.approved)
@@ -388,7 +437,7 @@ impl Admin {
       .get_untracked()
       .into_iter()
       .find(|w| w.id == ws_id)
-      .map_or_else(|| "加密工作区".to_string(), |w| w.name);
+      .map_or_else(|| t!("加密工作区").to_string(), |w| w.name);
     let (req, code, wmk, epoch) = match e2.key_manager.prepare_rotate_epoch_request(
       &origin,
       ws_id,
@@ -398,7 +447,15 @@ impl Admin {
       self.kdf(),
     ) {
       Ok(prepared) => prepared,
-      Err(err) => return self.feedback(format!("生成轮换密钥失败：{err}"), true),
+      Err(err) => {
+        return self.feedback(
+          tf!(
+            "生成轮换密钥失败：{err}",
+            "Could not create a new key: {err}"
+          ),
+          true,
+        );
+      }
     };
     let code = code.to_formatted_string();
     let req = Rc::new(req);
@@ -425,16 +482,22 @@ impl Admin {
             let reason = match err {
               TaskError::Stale => return,
               err if err.status() == Some(409) => {
-                "成员或密钥版本刚发生变化，请刷新成员后重试".to_string()
+                t!("成员或密钥版本刚发生变化，请刷新成员后重试").to_string()
               }
               TaskError::Failed(reason) => reason,
             };
-            return self.feedback(format!("轮换密钥失败，原密钥仍然有效：{reason}"), true);
+            return self.feedback(
+              tf!(
+                "轮换密钥失败，原密钥仍然有效：{reason}",
+                "Could not replace the key. The old one still works: {reason}"
+              ),
+              true,
+            );
           }
           Ok(Outcome::Unknown) => {
             self.show_recovery_code(code, true);
             self.settings_open.set(true);
-            return self.feedback("网络中断，未能确认工作区密钥是否已轮换", true);
+            return self.feedback(t!("网络中断，未能确认工作区密钥是否已轮换"), true);
           }
         }
       }
@@ -451,7 +514,10 @@ impl Admin {
       let _ = e2
         .key_manager
         .install_key(&origin, ws_id, epoch, wmk, false);
-      self.toast.show(format!("新密钥未能存入系统钥匙串：{err}"));
+      self.toast.show(tf!(
+        "新密钥未能存入系统钥匙串：{err}",
+        "The new key could not be saved to the system keychain: {err}"
+      ));
     }
     if let Some(mut meta) = e2.workspace_meta(ws_id) {
       meta.key_epoch = epoch as i32;
@@ -465,10 +531,17 @@ impl Admin {
     e2.e2ee_rotation_required.set(false);
     self.show_recovery_code(code, false);
     self.settings_open.set(true);
-    self.feedback(format!("✓ 已轮换至 Key Epoch v{epoch}"), false);
-    self
-      .toast
-      .show(format!("🔐 已轮换工作区主密钥至 Epoch v{epoch}"));
+    self.feedback(
+      tf!(
+        "✓ 已轮换至 Key Epoch v{epoch}",
+        "✓ Now on key epoch v{epoch}"
+      ),
+      false,
+    );
+    self.toast.show(tf!(
+      "🔐 已轮换工作区主密钥至 Epoch v{epoch}",
+      "🔐 Workspace key replaced (epoch v{epoch})"
+    ));
     if let Some(mut task) = task {
       let _ = self.refresh_members(&mut task, ws_id).await;
     }
@@ -505,7 +578,7 @@ fn safety_code_line(
     .unwrap_or_default();
   view()
     .child(note(
-      format!("{}（{}）", member.display_name, member.email),
+      tf!("{}（{}）", "{} ({})", member.display_name, member.email),
       p,
     ))
     .child(
@@ -528,10 +601,10 @@ pub(crate) fn grant_review_card(
   let grant = hooks.on_grant_member_wrap.clone();
   let review = hooks.state.grant_review;
   Some(
-    review_box("e2ee-grant-review", "先核对对方的安全码", p)
+    review_box("e2ee-grant-review", t!("先核对对方的安全码"), p)
       .child(safety_code_line(&hooks.state, origin, &member, p))
       .child(note(
-        "请打电话或当面让对方念出「账号加密身份」里显示的安全码，与上面完全一致才分发。不要只通过 Mica 或邮件核对。",
+        t!("请打电话或当面让对方念出「账号加密身份」里显示的安全码，与上面完全一致才分发。不要只通过 Mica 或邮件核对。"),
         p,
       ))
       .child(
@@ -540,12 +613,12 @@ pub(crate) fn grant_review_card(
           .gap_2()
           .child(small_button(
             "e2ee-grant-confirm",
-            "已核对，分发",
+            t!("已核对，分发"),
             p,
             true,
             move || grant(ws_id, member.clone()),
           ))
-          .child(small_button("e2ee-grant-cancel", "取消", p, false, move || {
+          .child(small_button("e2ee-grant-cancel", t!("取消"), p, false, move || {
             review.set(None)
           })),
       ),
@@ -569,8 +642,8 @@ pub(crate) fn rotation_review_card(
     hooks.on_confirm_rotation.clone(),
   );
   let slot = hooks.state.rotation_review;
-  let mut card = review_box("e2ee-rotation-review", "轮换前请核对这些成员的安全码", p).child(note(
-    "他们的加密身份与上次授权时不同，或还没有核对过。可能是对方换了设备，也可能是有人在冒充；请打电话或当面核对。",
+  let mut card = review_box("e2ee-rotation-review", t!("轮换前请核对这些成员的安全码"), p).child(note(
+    t!("他们的加密身份与上次授权时不同，或还没有核对过。可能是对方换了设备，也可能是有人在冒充；请打电话或当面核对。"),
     p,
   ));
   for member in &review.recipients.needs_review {
@@ -580,21 +653,21 @@ pub(crate) fn rotation_review_card(
     card
       .child(small_button(
         "e2ee-rotation-review-include",
-        "已核对，一并授权并轮换",
+        t!("已核对，一并授权并轮换"),
         p,
         true,
         move || with(true),
       ))
       .child(small_button(
         "e2ee-rotation-review-exclude",
-        "先轮换，暂不授权他们",
+        t!("先轮换，暂不授权他们"),
         p,
         false,
         move || without(false),
       ))
       .child(small_button(
         "e2ee-rotation-review-cancel",
-        "取消",
+        t!("取消"),
         p,
         false,
         move || slot.set(None),

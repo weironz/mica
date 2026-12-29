@@ -15,6 +15,7 @@
 //! - Account footer (`28×28` avatar `本` + `本地工作区`, plus `⚙` settings button).
 //! - Exported `workspace_switcher_popover` (`320px`) & `rename_dialog_modal` (`400px`).
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::{Cell, RefCell},
   rc::Rc,
@@ -975,7 +976,7 @@ fn workspace_header(
     .child(
       button()
         .test_id("workspace-switcher-btn")
-        .accessibility_label("切换或新建工作区")
+        .accessibility_label(ui("切换或新建工作区"))
         .flex_1()
         .min_w(px(0.0))
         .h(px(32.0))
@@ -1000,7 +1001,7 @@ fn workspace_header(
             })),
         )
         .child(
-          text(move || workspace_name.get())
+          text(move || crate::i18n::workspace_label(&workspace_name.get()))
             .flex_1()
             .text_size(px(14.0))
             .font_weight(FontWeight::MEDIUM)
@@ -1020,7 +1021,7 @@ fn workspace_header(
         .child(crate::tooltip::with_tooltip(
           button()
             .test_id("open-graph-btn")
-            .accessibility_label("关系图")
+            .accessibility_label(ui("关系图"))
             .w(px(28.0))
             .h(px(28.0))
             .items_center()
@@ -1039,7 +1040,7 @@ fn workspace_header(
         .child(crate::tooltip::with_tooltip(
           button()
             .test_id("open-ws-settings-btn")
-            .accessibility_label("工作区设置")
+            .accessibility_label(ui("工作区设置"))
             .w(px(28.0))
             .h(px(28.0))
             .items_center()
@@ -1065,7 +1066,7 @@ fn workspace_header(
             crate::tooltip::with_tooltip(
               button()
                 .test_id("toggle-sidebar-btn")
-                .accessibility_label("折叠侧边栏")
+                .accessibility_label(ui("折叠侧边栏"))
                 .w(px(28.0))
                 .h(px(28.0))
                 .items_center()
@@ -1094,7 +1095,7 @@ fn search_pill(dark_mode: Signal<bool>, cb: Rc<SidebarCallbacks>) -> impl IntoEl
   view().px_3().pb_2().child(
     button()
       .test_id("open-search-btn")
-      .accessibility_label("搜索工作区")
+      .accessibility_label(ui("搜索工作区"))
       .w_full()
       .h(px(30.0))
       .px_2()
@@ -1175,7 +1176,7 @@ fn favorites_section(
                 let select_cb = cb_dyn.clone();
                 let is_active = curr == Some(doc_id);
                 let display_name = if raw_name.trim().is_empty() {
-                  "新页面".to_string()
+                  t!("新页面").to_string()
                 } else {
                   raw_name.clone()
                 };
@@ -1197,7 +1198,10 @@ fn favorites_section(
                   view()
                     .test_id(&format!("favorite-page-{idx}"))
                     .role(AccessibilityRole::Button)
-                    .label(SharedString::from(format!("打开收藏页面 {display_name}")))
+                    .label(SharedString::from(tf!(
+                      "打开收藏页面 {display_name}",
+                      "Open favorite {display_name}"
+                    )))
                     .w_full()
                     .h(px(TREE_ROW_HEIGHT))
                     .pl(px(20.0))
@@ -1280,7 +1284,7 @@ fn section_toggle_header(
     .child(
       button()
         .test_id(tid)
-        .accessibility_label(a11y)
+        .accessibility_label(ui(a11y))
         .flex_row()
         .items_center()
         .gap_1()
@@ -1326,7 +1330,7 @@ fn pages_section_header(
     .child(
       button()
         .test_id("toggle-pages-section")
-        .accessibility_label("展开或收起页面列表")
+        .accessibility_label(ui("展开或收起页面列表"))
         .flex_row()
         .items_center()
         .gap_1()
@@ -1364,7 +1368,7 @@ fn pages_section_header(
         .child(crate::tooltip::with_tooltip(
           button()
             .test_id("new-page-btn")
-            .accessibility_label("新建页面")
+            .accessibility_label(ui("新建页面"))
             .w(px(24.0))
             .h(px(24.0))
             .items_center()
@@ -1384,7 +1388,7 @@ fn pages_section_header(
         .child(crate::tooltip::with_tooltip(
           button()
             .test_id("new-folder-btn")
-            .accessibility_label("新建文件夹")
+            .accessibility_label(ui("新建文件夹"))
             .w(px(24.0))
             .h(px(24.0))
             .items_center()
@@ -1532,11 +1536,14 @@ fn page_tree_area(ctx: Rc<TreeRowContext>) -> impl IntoElement {
 /// inside the account popover, while the resident row shows only the owner name).
 pub(crate) fn format_footer_account_label(raw: &str) -> String {
   let t = raw.trim();
+  if matches!(t, "本地工作区" | "未登录") {
+    return crate::i18n::stored_label(t);
+  }
   if t.is_empty() || t.eq_ignore_ascii_case("local") {
     return if crate::web_runtime::is_web() {
-      "未登录".to_string()
+      t!("未登录").to_string()
     } else {
-      "本地工作区".to_string()
+      t!("本地工作区").to_string()
     };
   }
   if let Some((local_part, domain)) = t.split_once('@')
@@ -1584,7 +1591,7 @@ fn account_footer(
     .child(
       button()
         .test_id("account-menu-btn")
-        .accessibility_label("打开账号菜单")
+        .accessibility_label(ui("打开账号菜单"))
         .flex_1()
         .min_w(px(0.0))
         .h(px(34.0))
@@ -1672,7 +1679,7 @@ fn account_footer(
               crate::tooltip::with_dynamic_tooltip(
                 button()
                   .test_id("sidebar-update-btn")
-                  .accessibility_label("发现新版本，点击更新")
+                  .accessibility_label(ui("发现新版本，点击更新"))
                   .w(px(28.0))
                   .h(px(28.0))
                   .flex_shrink_0()
@@ -1697,14 +1704,18 @@ fn account_footer(
                   if u_tip.update_busy.get_untracked() {
                     let status = u_tip.update_status.get_untracked();
                     if status.trim().is_empty() {
-                      "正在检查更新…".to_string()
+                      t!("正在检查更新…").to_string()
                     } else {
                       status
                     }
                   } else if let Some(info) = u_tip.available_update.get_untracked() {
-                    format!("发现新版本 v{}，点击更新", info.version)
+                    tf!(
+                      "发现新版本 v{}，点击更新",
+                      "Version {} is available. Click to update",
+                      info.version
+                    )
                   } else {
-                    "检查更新".to_string()
+                    t!("检查更新").to_string()
                   }
                 },
               )
@@ -1715,7 +1726,7 @@ fn account_footer(
         .child(crate::tooltip::with_tooltip(
           button()
             .test_id("open-settings-btn")
-            .accessibility_label("打开设置")
+            .accessibility_label(ui("打开设置"))
             .w(px(28.0))
             .h(px(28.0))
             .flex_shrink_0()
@@ -1743,7 +1754,7 @@ fn sidebar_resize_handle(sidebar_width: Signal<f32>, dark_mode: Signal<bool>) ->
   resize_handle()
     .axis(Axis::Horizontal)
     .edge(HandleEdge::Trailing)
-    .accessibility_label("拖拽调整侧边栏宽度")
+    .accessibility_label(ui("拖拽调整侧边栏宽度"))
     .on_drag_start(move || drag_start_w.set(sidebar_width.get_untracked()))
     .on_drag_move(move |offset: &Points| {
       sidebar_width

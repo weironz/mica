@@ -6,6 +6,7 @@
 //! 2. Instant fuzzy jump to any live page in the active workspace
 //! 3. Installed extension palette commands (`extension_commands::Commands`)
 
+use crate::i18n::{t, text, tf, ui};
 use std::{cell::RefCell, rc::Rc};
 
 use mica_client::PageTreeModel;
@@ -146,8 +147,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-new-page".into(),
       group: "命令",
       icon: "➕",
-      title: "新建页面".into(),
-      subtitle: "在当前工作区创建一篇空白页面".into(),
+      title: t!("新建页面").into(),
+      subtitle: t!("在当前工作区创建一篇空白页面").into(),
       shortcut: "Ctrl+N",
       run: cb.on_new_page.clone(),
     },
@@ -155,8 +156,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-templates".into(),
       group: "命令",
       icon: "✨",
-      title: "打开页面模板库".into(),
-      subtitle: "从会议纪要 / 周报 / 读书笔记 / RFC 或自定义模板新建".into(),
+      title: t!("打开页面模板库").into(),
+      subtitle: t!("从会议纪要 / 周报 / 读书笔记 / RFC 或自定义模板新建").into(),
       shortcut: "",
       run: cb.on_open_templates.clone(),
     },
@@ -164,8 +165,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-split-view".into(),
       group: "命令",
       icon: "◫",
-      title: "开关双栏分屏（Split View）".into(),
-      subtitle: "同窗口双栏对照 / 右栏完整富文本块编辑".into(),
+      title: t!("开关双栏分屏（Split View）").into(),
+      subtitle: t!("同窗口双栏对照 / 右栏完整富文本块编辑").into(),
       shortcut: "Ctrl+\\",
       run: cb.on_toggle_split.clone(),
     },
@@ -173,8 +174,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-reading-mode".into(),
       group: "命令",
       icon: "📖",
-      title: "切换阅读模式（专注只读浏览）".into(),
-      subtitle: "锁定页面防止误触编辑，隐藏编辑工具栏".into(),
+      title: t!("切换阅读模式（专注只读浏览）").into(),
+      subtitle: t!("锁定页面防止误触编辑，隐藏编辑工具栏").into(),
       shortcut: "Ctrl+Alt+R",
       run: {
         let reading_ctx = use_context::<crate::editor_view::ReadingModeSignal>();
@@ -189,8 +190,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-new-window".into(),
       group: "命令",
       icon: "↗",
-      title: "在新窗口中打开当前页面".into(),
-      subtitle: "独立操作系统窗口实时同步编辑".into(),
+      title: t!("在新窗口中打开当前页面").into(),
+      subtitle: t!("独立操作系统窗口实时同步编辑").into(),
       shortcut: "",
       run: cb.on_open_current_new_window.clone(),
     },
@@ -198,8 +199,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-ai-qa".into(),
       group: "命令",
       icon: "🤖",
-      title: "AI 知识库问答（RAG 溯源）".into(),
-      subtitle: "基于当前工作区或文件夹检索问答并附来源引用".into(),
+      title: t!("AI 知识库问答（RAG 溯源）").into(),
+      subtitle: t!("基于当前工作区或文件夹检索问答并附来源引用").into(),
       shortcut: "",
       run: cb.on_open_ai_qa.clone(),
     },
@@ -207,8 +208,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-acp-agent".into(),
       group: "命令",
       icon: "🤖",
-      title: "本地 ACP Agent 助手（Claude / Codex / OpenCode）".into(),
-      subtitle: "直连本机 CLI Agent 并通过单轮临时 MCP 代理操作工作区".into(),
+      title: t!("本地 ACP Agent 助手（Claude / Codex / OpenCode）").into(),
+      subtitle: t!("直连本机 CLI Agent 并通过单轮临时 MCP 代理操作工作区").into(),
       shortcut: "",
       run: Rc::new(move || {
         if let Some(ctl) = use_context::<crate::acp_panel::AcpPanelController>() {
@@ -220,8 +221,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-database".into(),
       group: "命令",
       icon: "🗂",
-      title: "打开全部页面 / 结构化数据库视图".into(),
-      subtitle: "表格 / 看板 / 画廊多维筛选管理页面".into(),
+      title: t!("打开全部页面 / 结构化数据库视图").into(),
+      subtitle: t!("表格 / 看板 / 画廊多维筛选管理页面").into(),
       shortcut: "",
       run: cb.on_open_overview.clone(),
     },
@@ -229,8 +230,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-tags".into(),
       group: "命令",
       icon: "#",
-      title: "打开全局 #标签 聚合视图".into(),
-      subtitle: "按正文 #tag 与 YAML 标签多维交集筛选页面".into(),
+      title: t!("打开全局 #标签 聚合视图").into(),
+      subtitle: t!("按正文 #tag 与 YAML 标签多维交集筛选页面").into(),
       shortcut: "",
       run: cb.on_open_tags.clone(),
     },
@@ -238,8 +239,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-graph".into(),
       group: "命令",
       icon: "🕸",
-      title: "打开知识关系图".into(),
-      subtitle: "力导向双链图谱 · 支持按标签着色与筛选子图".into(),
+      title: t!("打开知识关系图").into(),
+      subtitle: t!("力导向双链图谱 · 支持按标签着色与筛选子图").into(),
       shortcut: "",
       run: cb.on_open_graph.clone(),
     },
@@ -247,8 +248,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-toggle-theme".into(),
       group: "命令",
       icon: "🌓",
-      title: "切换浅色 / 深色主题".into(),
-      subtitle: "实时切换界面与文档配色方案".into(),
+      title: t!("切换浅色 / 深色主题").into(),
+      subtitle: t!("实时切换界面与文档配色方案").into(),
       shortcut: "",
       run: cb.on_toggle_theme.clone(),
     },
@@ -256,8 +257,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-search".into(),
       group: "命令",
       icon: "🔍",
-      title: "全局全文搜索".into(),
-      subtitle: "跨工作区检索页面标题与正文内容".into(),
+      title: t!("全局全文搜索").into(),
+      subtitle: t!("跨工作区检索页面标题与正文内容").into(),
       shortcut: "Ctrl+Shift+F",
       run: cb.on_open_search.clone(),
     },
@@ -265,8 +266,8 @@ pub(crate) fn build_palette_entries(
       id: "cmd-settings".into(),
       group: "命令",
       icon: "⚙",
-      title: "打开设置中心".into(),
-      subtitle: "外观、快捷键、E2EE 安全、AI 服务商与扩展".into(),
+      title: t!("打开设置中心").into(),
+      subtitle: t!("外观、快捷键、E2EE 安全、AI 服务商与扩展").into(),
       shortcut: "Ctrl+,",
       run: cb.on_open_settings.clone(),
     },
@@ -292,7 +293,7 @@ pub(crate) fn build_palette_entries(
       let br_run = bridge.clone();
       let cmd_key = cmd.key();
       let title = cmd.label().to_string();
-      let subtitle = format!("扩展命令 · {}", cmd.package());
+      let subtitle = tf!("扩展命令 · {}", "Extension command · {}", cmd.package());
       let cmd_run = cmd;
       candidates.push((
         400,
@@ -317,7 +318,7 @@ pub(crate) fn build_palette_entries(
       continue;
     }
     let name = if row.name.trim().is_empty() {
-      "未命名".to_string()
+      t!("未命名").to_string()
     } else {
       row.name.clone()
     };
@@ -336,7 +337,7 @@ pub(crate) fn build_palette_entries(
           group: "页面",
           icon: "📄",
           title: name,
-          subtitle: "跳转到此页面".into(),
+          subtitle: t!("跳转到此页面").into(),
           shortcut: "",
           run: Rc::new(move || sel(did, title_c.clone())),
         },
@@ -485,7 +486,7 @@ pub fn command_palette_modal(
                     .element_ref(&input_ref)
                     .test_id("command-palette-input")
                     .submit_behavior(SubmitBehavior::Submit)
-                    .placeholder("输入命令或页面名称…（↑↓ 选择，Enter 执行，Esc 关闭）")
+                    .placeholder(ui("输入命令或页面名称…（↑↓ 选择，Enter 执行，Esc 关闭）"))
                     .flex_1()
                     .h(px(32.0))
                     .bg(p.surface_overlay)

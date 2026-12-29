@@ -12,6 +12,7 @@
 //!   4. Graceful local excerpt digest fallback when offline/unconfigured.
 //! - One-click multi-page **周报 / 项目复盘** synthesis + **存为新页面**.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::RefCell,
   collections::{HashMap, HashSet},
@@ -112,16 +113,22 @@ pub fn build_qa_tool_receipts(
   let mut out = Vec::with_capacity(citations.len() + 2);
   out.push(AiToolReceipt {
     action: "search",
-    label: format!("检索命中 {} 篇文档", citations.len()),
+    label: tf!("检索命中 {} 篇文档", "{} pages found", citations.len()),
     doc_id: None,
     doc_title: None,
   });
   out.push(AiToolReceipt {
     action: "model",
     label: if is_local_fallback {
-      format!("离线摘录 · {provider_badge}")
+      tf!(
+        "离线摘录 · {provider_badge}",
+        "Offline excerpts · {provider_badge}"
+      )
     } else {
-      format!("生成回答 · {provider_badge}")
+      tf!(
+        "生成回答 · {provider_badge}",
+        "Answered by · {provider_badge}"
+      )
     },
     doc_id: None,
     doc_title: None,
@@ -129,7 +136,7 @@ pub fn build_qa_tool_receipts(
   for c in citations.iter().take(4) {
     out.push(AiToolReceipt {
       action: "read",
-      label: format!("已读取 《{}》", c.title),
+      label: tf!("已读取 《{}》", "Read “{}”", c.title),
       doc_id: Some(c.doc_id),
       doc_title: Some(c.title.clone()),
     });
@@ -264,7 +271,7 @@ pub fn collect_custom_sources(
       continue;
     }
     let title = if v.name.trim().is_empty() {
-      "未命名".to_string()
+      t!("未命名").to_string()
     } else {
       v.name.clone()
     };
@@ -308,7 +315,7 @@ pub fn retrieve_relevant_sources(
       continue;
     }
     let title = if v.name.trim().is_empty() {
-      "未命名".to_string()
+      t!("未命名").to_string()
     } else {
       v.name.clone()
     };
@@ -380,10 +387,17 @@ pub fn retrieve_relevant_sources(
 pub fn build_rag_prompt(question: &str, sources: &[QaCitation]) -> String {
   let mut ctx = String::from("以下是从当前知识库检索到的参考资料：\n\n");
   for s in sources {
-    ctx.push_str(&format!("[{}] 《{}》\n{}\n\n", s.index, s.title, s.excerpt));
+    ctx.push_str(&tf!(
+      "[{}] 《{}》\n{}\n\n",
+      "[{}] “{}”\n{}\n\n",
+      s.index,
+      s.title,
+      s.excerpt
+    ));
   }
-  ctx.push_str(&format!(
-    "用户问题：{question}\n请结合上述资料作答，并标注引用编号。"
+  ctx.push_str(&tf!(
+    "用户问题：{question}\n请结合上述资料作答，并标注引用编号。",
+    "Question: {question}\nAnswer using the references above, and cite their numbers."
   ));
   ctx
 }
@@ -394,37 +408,56 @@ fn build_local_fallback_answer(
   reason: Option<&str>,
 ) -> String {
   if sources.is_empty() {
-    return format!(
-      "未在当前范围内检索到与「{question}」直接相关的页面内容，可尝试更换关键词或切换至「整个工作区」范围。"
+    return tf!(
+      "未在当前范围内检索到与「{question}」直接相关的页面内容，可尝试更换关键词或切换至「整个工作区」范围。",
+      "Nothing in the current scope is directly related to “{question}”. Try other words, or switch the scope to “Whole workspace”."
     );
   }
   let mut out = String::new();
   if let Some(r) = reason {
-    out.push_str(&format!("（{r}，以下为本地检索汇总的相关依据）\n\n"));
+    out.push_str(&tf!(
+      "（{r}，以下为本地检索汇总的相关依据）\n\n",
+      "({r}. These are the relevant passages found by local search)\n\n"
+    ));
   }
   for s in sources {
-    out.push_str(&format!("- [{}] **{}**：{}\n", s.index, s.title, s.excerpt));
+    out.push_str(&tf!(
+      "- [{}] **{}**：{}\n",
+      "- [{}] **{}**: {}\n",
+      s.index,
+      s.title,
+      s.excerpt
+    ));
   }
   out
 }
 
+fn asks_for(question: &str, words: &[&str]) -> bool {
+  let q = question.to_lowercase();
+  words.iter().any(|w| q.contains(w))
+}
+const WEEKLY_WORDS: &[&str] = &["周报", "weekly report"];
+const RETRO_WORDS: &[&str] = &["复盘", "retrospective"];
+const SUMMARY_WORDS: &[&str] = &["汇总", "summary", "summarize", "summarise"];
+
 /// Format a Q&A or summary turn as a clean Markdown document ready for "存为新页面".
 pub fn format_turn_as_markdown(turn: &QaTurn) -> (String, String) {
   let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-  let title = if turn.question.contains("周报") {
-    format!("工作周报 ({today})")
-  } else if turn.question.contains("复盘") {
-    format!("项目复盘 ({today})")
+  let title = if asks_for(&turn.question, WEEKLY_WORDS) {
+    tf!("工作周报 ({today})", "Weekly report ({today})")
+  } else if asks_for(&turn.question, RETRO_WORDS) {
+    tf!("项目复盘 ({today})", "Retrospective ({today})")
   } else {
     let short: String = turn.question.chars().take(18).collect();
-    format!("AI 汇总：{short}")
+    tf!("AI 汇总：{short}", "AI summary: {short}")
   };
-  let mut md = format!(
+  let mut md = tf!(
     "---\ndate: {today}\ntags:\n  - AI汇总\n---\n\n# {title}\n\n{}\n",
+    "---\ndate: {today}\ntags:\n  - ai-summary\n---\n\n# {title}\n\n{}\n",
     turn.answer.trim()
   );
   if !turn.citations.is_empty() {
-    md.push_str("\n## 参考来源\n\n");
+    md.push_str(t!("\n## 参考来源\n\n"));
     for c in &turn.citations {
       md.push_str(&format!(
         "- [{}] [{}](mica://page/{})\n",
@@ -557,7 +590,9 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
           }
         }
 
-        let is_summary_query = q.contains("周报") || q.contains("复盘") || q.contains("汇总");
+        let is_summary_query = [WEEKLY_WORDS, RETRO_WORDS, SUMMARY_WORDS]
+          .iter()
+          .any(|words| asks_for(&q, words));
         let citations = match &scope {
           QaScope::CustomSet { doc_ids, .. } => {
             collect_custom_sources(&views, &docs_map, doc_ids, 12)
@@ -605,7 +640,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
               answer: ans,
               citations,
               is_local_fallback: true,
-              provider_badge: "本地检索".into(),
+              provider_badge: t!("本地检索").into(),
             });
           });
           return;
@@ -616,9 +651,9 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
 
         if !use_local_ollama && !is_cloud_signed_in.get_untracked() {
           let hint = if allow_local_llm {
-            "未登录云端 AI 且未开启本地 Ollama"
+            t!("未登录云端 AI 且未开启本地 Ollama")
           } else {
-            "未登录云端 AI 服务"
+            t!("未登录云端 AI 服务")
           };
           let ans = build_local_fallback_answer(&q, &citations, Some(hint));
           state.turns.update(|list| {
@@ -627,7 +662,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
               answer: ans,
               citations,
               is_local_fallback: true,
-              provider_badge: "本地摘要".into(),
+              provider_badge: t!("本地摘要").into(),
             });
           });
           return;
@@ -647,16 +682,16 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                 &lcfg.base_url,
                 &lcfg.model,
                 Some(&lcfg.api_key),
-                K_WORKSPACE_QA_SYSTEM,
+                t!(K_WORKSPACE_QA_SYSTEM),
                 &rag_prompt,
               )
               .await;
-              (r, format!("本地模型 · {}", lcfg.model))
+              (r, tf!("本地模型 · {}", "Local model · {}", lcfg.model))
             } else {
               let r = conn
-                .stream_ai_prompt(K_WORKSPACE_QA_SYSTEM, &rag_prompt)
+                .stream_ai_prompt(t!(K_WORKSPACE_QA_SYSTEM), &rag_prompt)
                 .await;
-              (r, "云端 AI".to_string())
+              (r, t!("云端 AI").to_string())
             };
             if req_gen.get_untracked() != epoch
               || active_origin.get_untracked() != orig_snap
@@ -668,18 +703,21 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
             let (answer, is_local_fallback, final_badge) = match res {
               Ok(text) if !text.trim().is_empty() => (text, false, badge),
               Ok(_) => (
-                build_local_fallback_answer(&q, &citations, Some("AI 返回为空")),
+                build_local_fallback_answer(&q, &citations, Some(t!("AI 返回为空"))),
                 true,
-                "本地摘要".to_string(),
+                t!("本地摘要").to_string(),
               ),
               Err(err) => (
                 build_local_fallback_answer(
                   &q,
                   &citations,
-                  Some(&format!("{badge} 暂不可用：{err}")),
+                  Some(&tf!(
+                    "{badge} 暂不可用：{err}",
+                    "{badge} isn't available: {err}"
+                  )),
                 ),
                 true,
-                "本地摘要".to_string(),
+                t!("本地摘要").to_string(),
               ),
             };
             state.turns.update(|list| {
@@ -970,7 +1008,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                         .child(
                           input()
                             .test_id("ai-qa-local-url-input")
-                            .placeholder("服务地址，如 http://127.0.0.1:11434")
+                            .placeholder(ui("服务地址，如 http://127.0.0.1:11434"))
                             .flex_1()
                             .h(px(28.0))
                             .px(px(8.0))
@@ -986,7 +1024,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                         .child(
                           input()
                             .test_id("ai-qa-local-model-input")
-                            .placeholder("模型名，如 qwen2.5:7b")
+                            .placeholder(ui("模型名，如 qwen2.5:7b"))
                             .w(px(150.0))
                             .h(px(28.0))
                             .px(px(8.0))
@@ -1002,7 +1040,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                         .child(
                           input()
                             .test_id("ai-qa-local-key-input")
-                            .placeholder("API Key（Ollama 留空）")
+                            .placeholder(ui("API Key（Ollama 留空）"))
                             .w(px(120.0))
                             .h(px(28.0))
                             .px(px(8.0))
@@ -1029,7 +1067,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                             .on_press(move || {
                               let url = draft_url.get_untracked();
                               let key = draft_key.get_untracked();
-                              local_probe_status.set("正在检测本地模型…".into());
+                              local_probe_status.set(t!("正在检测本地模型…").into());
                               app_owner.run(move || {
                                 spawn(async move {
                                   match mica_client::net::probe_local_openai_models(&url, Some(&key))
@@ -1042,16 +1080,16 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                                       }
                                       let count = list.len();
                                       local_models.set(list);
-                                      local_probe_status.set(format!("连接成功，检测到 {count} 个模型"));
+                                      local_probe_status.set(tf!("连接成功，检测到 {count} 个模型", "Connected. {count} models found"));
                                     }
                                     Ok(_) => {
                                       local_models.set(Vec::new());
                                       local_probe_status
-                                        .set("已连通，但未返回模型列表（可手动填写模型名）".into());
+                                        .set(t!("已连通，但未返回模型列表（可手动填写模型名）").into());
                                     }
                                     Err(err) => {
                                       local_models.set(Vec::new());
-                                      local_probe_status.set(format!("连接失败：{err}"));
+                                      local_probe_status.set(tf!("连接失败：{err}", "Could not connect: {err}"));
                                     }
                                   }
                                 });
@@ -1081,7 +1119,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                               };
                               save_local_ai_config(&v_s, &c);
                               local_cfg.set(c);
-                              local_probe_status.set("已保存并启用本地模型配置".into());
+                              local_probe_status.set(t!("已保存并启用本地模型配置").into());
                             })
                             .child(
                               text("保存")
@@ -1378,7 +1416,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                           .bg(p_in.surface_sunken)
                           .items_center()
                           .justify_center()
-                          .on_press(move || sw(Some(K_WEEKLY_SUMMARY_PROMPT.to_string())))
+                          .on_press(move || sw(Some(t!(K_WEEKLY_SUMMARY_PROMPT).to_string())))
                           .child(
                             text("📋 生成周报")
                               .text_size(px(11.0))
@@ -1396,7 +1434,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                           .bg(p_in.surface_sunken)
                           .items_center()
                           .justify_center()
-                          .on_press(move || sr(Some(K_RETRO_SUMMARY_PROMPT.to_string())))
+                          .on_press(move || sr(Some(t!(K_RETRO_SUMMARY_PROMPT).to_string())))
                           .child(
                             text("🔁 项目复盘")
                               .text_size(px(11.0))
@@ -1415,7 +1453,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                       input()
                         .test_id("ai-qa-input")
                         .submit_behavior(SubmitBehavior::Submit)
-                        .placeholder("输入问题，例如：Mica 支持哪些核心能力？")
+                        .placeholder(ui("输入问题，例如：Mica 支持哪些核心能力？"))
                         .flex_1()
                         .h(px(34.0))
                         .px(px(10.0))

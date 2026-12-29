@@ -1,4 +1,5 @@
 use super::{InstalledPackage, MAX_SETTINGS_BYTES, PackageStore, Registry, bundle};
+use crate::t;
 use mica_plugin_protocol::{manifest::Manifest, settings::SettingField};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -7,7 +8,7 @@ use uuid::Uuid;
 fn schema(reg: &Registry, id: &str, installation: Uuid) -> Result<Manifest, String> {
   let record = reg.active(id)?;
   if record.summary.installation_id != installation {
-    return Err("扩展版本已更改".into());
+    return Err(t!("扩展版本已更改").into());
   }
   bundle::read_manifest(&record.envelope)
 }
@@ -83,9 +84,9 @@ impl PackageStore {
           .settings
           .iter()
           .find(|f| f.id == key)
-          .ok_or("设置项不存在")?;
+          .ok_or(t!("设置项不存在"))?;
         if !field.accepts(&value) {
-          return Err("设置值超出声明范围".into());
+          return Err(t!("设置值超出声明范围").into());
         }
         let mut current = reg
           .settings
@@ -96,7 +97,7 @@ impl PackageStore {
         current.insert(key, value);
         let value = Value::Object(current);
         if serde_json::to_vec(&value).map_err(|e| e.to_string())?.len() > MAX_SETTINGS_BYTES {
-          return Err("扩展配置超过 64 KiB".into());
+          return Err(t!("扩展配置超过 64 KiB").into());
         }
         reg.settings.insert(id, value);
         Ok(())

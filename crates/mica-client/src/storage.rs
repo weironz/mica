@@ -10,6 +10,7 @@
 //!   [`mica_core::tree_rules`] page-tree invariants and storing preferences in
 //!   memory.
 
+use crate::{t, tf};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -945,7 +946,7 @@ impl VaultStore {
       .map(|v| v.name.clone())
       .collect();
     let desired = if new_name.trim().is_empty() {
-      format!("{} (副本)", root.name)
+      tf!("{} (副本)", "{} (copy)", root.name)
     } else {
       new_name.trim().to_string()
     };
@@ -1450,7 +1451,7 @@ impl VaultStore {
           let label = self
             .get_pref(&format!("workspaceName:{origin}:{}", v.workspace_id))
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "Mica 本地工作区".to_string());
+            .unwrap_or_else(|| t!("Mica 本地工作区").to_string());
           ws_ids.push((v.workspace_id, label));
         }
       }
@@ -1841,7 +1842,7 @@ impl VaultStore {
         .map(|v| {
           (
             v.id,
-            v.label.unwrap_or_else(|| "自动快照".to_string()),
+            v.label.unwrap_or_else(|| t!("自动快照").to_string()),
             v.created_at,
           )
         })
@@ -1863,7 +1864,7 @@ impl VaultStore {
             .map(|(idx, (lbl, _))| {
               (
                 idx.to_string(),
-                lbl.clone().unwrap_or_else(|| "自动快照".to_string()),
+                lbl.clone().unwrap_or_else(|| t!("自动快照").to_string()),
                 0i64,
               )
             })

@@ -1,6 +1,7 @@
 //! Bundled offline catalog. The catalog key authenticates publisher identity;
 //! each publisher signs its package digest. Only verified releases are actionable.
 use super::{InstalledPackage, PackageStore, Record, Registry, Source, bundle, current_platform};
+use crate::{t, tf};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signature, VerifyingKey};
 use mica_plugin_protocol::manifest::{Manifest, Platform};
@@ -40,27 +41,28 @@ struct Release {
 pub(super) fn verify(key: &str, signature: &str, domain: &[u8], value: &str) -> Result<(), String> {
   let public: [u8; 32] = STANDARD
     .decode(key)
-    .map_err(|_| "签名公钥编码无效")?
+    .map_err(|_| t!("签名公钥编码无效"))?
     .try_into()
-    .map_err(|_| "签名公钥长度无效")?;
-  let key = VerifyingKey::from_bytes(&public).map_err(|_| "签名公钥无效")?;
-  let signature_bytes = STANDARD.decode(signature).map_err(|_| "签名编码无效")?;
-  let signature = Signature::try_from(signature_bytes.as_slice()).map_err(|_| "签名长度无效")?;
+    .map_err(|_| t!("签名公钥长度无效"))?;
+  let key = VerifyingKey::from_bytes(&public).map_err(|_| t!("签名公钥无效"))?;
+  let signature_bytes = STANDARD.decode(signature).map_err(|_| t!("签名编码无效"))?;
+  let signature =
+    Signature::try_from(signature_bytes.as_slice()).map_err(|_| t!("签名长度无效"))?;
   let mut bytes = Vec::with_capacity(domain.len() + value.len());
   bytes.extend_from_slice(domain);
   bytes.extend_from_slice(value.as_bytes());
   key
     .verify_strict(&bytes, &signature)
-    .map_err(|_| "签名验证失败".to_string())
+    .map_err(|_| t!("签名验证失败").to_string())
 }
 
 impl Provenance {
   fn check(&self, raw: &str) -> Result<(), String> {
     if self.publisher.trim().is_empty() || self.publisher.len() > 128 {
-      return Err("发布者标识无效".into());
+      return Err(t!("发布者标识无效").into());
     }
     if self.sha256 != crate::sha256_hex(raw.as_bytes()) {
-      return Err("扩展包 SHA-256 不匹配".into());
+      return Err(t!("扩展包 SHA-256 不匹配").into());
     }
     verify(
       &self.public_key,
@@ -127,24 +129,25 @@ impl Catalog {
   }
   pub(super) fn from_signed(raw: &str, key: &str, channel: &'static str) -> Result<Self, String> {
     if raw.len() > MAX_CATALOG {
-      return Err("精选目录过大".into());
+      return Err(t!("精选目录过大").into());
     }
-    let signed: SignedIndex = serde_json::from_str(raw).map_err(|e| format!("精选目录：{e}"))?;
+    let signed: SignedIndex =
+      serde_json::from_str(raw).map_err(|e| tf!("精选目录：{e}", "Featured catalog: {e}"))?;
     verify(
       key,
       &signed.signature,
       b"mica-catalog-v1\0",
       &signed.payload,
     )?;
-    let index: Index =
-      serde_json::from_str(&signed.payload).map_err(|e| format!("精选目录：{e}"))?;
+    let index: Index = serde_json::from_str(&signed.payload)
+      .map_err(|e| tf!("精选目录：{e}", "Featured catalog: {e}"))?;
     if index.version != 1 || index.releases.len() > 128 {
-      return Err("精选目录版本或条目数无效".into());
+      return Err(t!("精选目录版本或条目数无效").into());
     }
     let mut items = BTreeMap::new();
     for release in index.releases {
       if release.package.len() > super::MAX_PACKAGE_BYTES {
-        return Err("目录扩展包过大".into());
+        return Err(t!("目录扩展包过大").into());
       }
       release.publisher.check(&release.package)?;
       let manifest = bundle::read_manifest(&release.package)?;
@@ -167,7 +170,7 @@ impl Catalog {
         permissions: capabilities(&manifest).into_iter().collect(),
       };
       if items.insert(manifest.id, (entry, release)).is_some() {
-        return Err("精选目录包含重复扩展 ID".into());
+        return Err(t!("精选目录包含重复扩展 ID").into());
       }
     }
     Ok(Self {
@@ -190,9 +193,9 @@ pub struct UpdatePlan {
 }
 impl Catalog {
   fn plan(&self, reg: &Registry, id: &str) -> Result<UpdatePlan, String> {
-    let (entry, release) = self.items.get(id).ok_or("目录中没有此扩展")?;
+    let (entry, release) = self.items.get(id).ok_or(t!("目录中没有此扩展"))?;
     if !entry.platforms.contains(&current_platform()) {
-      return Err("扩展在当前平台没有可用贡献".into());
+      return Err(t!("扩展在当前平台没有可用贡献").into());
     }
     let mut plan = UpdatePlan {
       entry: entry.clone(),
@@ -205,14 +208,14 @@ impl Catalog {
       let old_author = old
         .provenance
         .as_ref()
-        .ok_or("同名本地扩展已安装，请先卸载以切换来源")?;
+        .ok_or(t!("同名本地扩展已安装，请先卸载以切换来源"))?;
       if !old_author.same_author(&release.publisher) {
-        return Err("发布身份已改变，继续使用当前版本".into());
+        return Err(t!("发布身份已改变，继续使用当前版本").into());
       }
       let before = bundle::read_manifest(&old.envelope)?;
       let after = bundle::read_manifest(&release.package)?;
       if !after.version.cmp_precedence(&before.version).is_gt() {
-        return Err("已安装同版本或更新版本".into());
+        return Err(t!("已安装同版本或更新版本").into());
       }
       plan.added = capabilities(&after)
         .difference(&capabilities(&before))
@@ -242,7 +245,7 @@ impl Catalog {
     let (_, release) = catalog
       .items
       .get(&plan.entry.id)
-      .ok_or("精选目录条目已改变")?;
+      .ok_or(t!("精选目录条目已改变"))?;
     let release = release.clone();
     let (mut verified, manifest) = crate::net::run_blocking(move || {
       release.publisher.check(&release.package)?;
@@ -262,10 +265,10 @@ impl Catalog {
       .backend
       .transact(true, move |reg| {
         if catalog.plan(reg, &plan.entry.id)? != plan {
-          return Err("更新预览已过期，请重新打开".into());
+          return Err(t!("更新预览已过期，请重新打开").into());
         }
         if !plan.added.is_empty() && !allow_expansion {
-          return Err("更新增加了权限或可执行贡献，已保留原版本".into());
+          return Err(t!("更新增加了权限或可执行贡献，已保留原版本").into());
         }
         let (_, release) = &catalog.items[&plan.entry.id];
         verified.envelope = release.package.clone();
@@ -274,7 +277,7 @@ impl Catalog {
         let active = reg
           .packages
           .get_mut(&plan.entry.id)
-          .ok_or("扩展安装记录缺失")?;
+          .ok_or(t!("扩展安装记录缺失"))?;
         active.provenance = Some(release.publisher.clone());
         active.summary.publisher = Some(release.publisher.publisher.clone());
         if let Some(mut old) = previous {
@@ -331,15 +334,15 @@ impl PackageStore {
     self
       .backend
       .transact(true, move |reg| {
-        let current = reg.packages.remove(&installed.id).ok_or("扩展已卸载")?;
+        let current = reg.packages.remove(&installed.id).ok_or(t!("扩展已卸载"))?;
         if current.summary.installation_id != installed.installation_id {
-          return Err("已安装版本发生变化".into());
+          return Err(t!("已安装版本发生变化").into());
         }
-        let previous = current.previous.ok_or("没有可回滚版本")?;
-        let author = current.provenance.as_ref().ok_or("缺少当前发布身份")?;
-        let old_author = previous.provenance.ok_or("缺少上个版本的发布身份")?;
+        let previous = current.previous.ok_or(t!("没有可回滚版本"))?;
+        let author = current.provenance.as_ref().ok_or(t!("缺少当前发布身份"))?;
+        let old_author = previous.provenance.ok_or(t!("缺少上个版本的发布身份"))?;
         if !author.same_author(&old_author) {
-          return Err("回滚版本发布身份不匹配".into());
+          return Err(t!("回滚版本发布身份不匹配").into());
         }
         old_author.check(&previous.envelope)?;
         let mut verified = bundle::Verified::parse(&previous.envelope, Source::Catalog)?;
@@ -349,7 +352,7 @@ impl PackageStore {
         let record = reg
           .packages
           .get_mut(&installed.id)
-          .ok_or("扩展安装记录缺失")?;
+          .ok_or(t!("扩展安装记录缺失"))?;
         record.summary.enabled = current.summary.enabled;
         record.grants = current.grants;
         record.grants.retain(|g| g.still_declared(&manifest));
@@ -369,7 +372,7 @@ impl PackageStore {
   }
   pub async fn set_execution_disabled(&self, disabled: bool) -> Result<(), String> {
     if !disabled && startup_recovery() {
-      return Err("移除 --disable-extensions 并重新启动后可恢复执行".into());
+      return Err(t!("移除 --disable-extensions 并重新启动后可恢复执行").into());
     }
     self
       .backend
@@ -399,7 +402,10 @@ fn startup_recovery() -> bool {
 impl Registry {
   pub(super) fn executable(&self, id: &str) -> Result<&Record, String> {
     if self.executables_disabled || startup_recovery() {
-      return Err(format!("{id}：可执行扩展已全局停用"));
+      return Err(tf!(
+        "{id}：可执行扩展已全局停用",
+        "{id}: executable extensions are turned off"
+      ));
     }
     self.active(id)
   }

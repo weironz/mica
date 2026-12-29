@@ -1,6 +1,7 @@
 //! Settings Tabs 1-3: Shortcuts, Account, and API Tokens.
 
 use super::*;
+use crate::i18n::{t, text, tf, ui};
 
 // ── Tab 1: 快捷键 (25 rows in 3 groups) ──────────────────────────────────────
 
@@ -73,9 +74,13 @@ pub(super) fn shortcuts_tab(dm: Signal<bool>, allow_local: bool) -> impl IntoEle
     APP_ROWS_WEB
   };
   let footer_note = if allow_local {
-    "在 macOS 上用 ⌘ 代替 Ctrl。标题快捷键遵循 Notion/Word 约定（Ctrl+Alt+N）。\n注意：Ctrl+, 可能被中文输入法吞掉（标点切换）；若无响应，请切换到英文输入。"
+    t!(
+      "在 macOS 上用 ⌘ 代替 Ctrl。标题快捷键遵循 Notion/Word 约定（Ctrl+Alt+N）。\n注意：Ctrl+, 可能被中文输入法吞掉（标点切换）；若无响应，请切换到英文输入。"
+    )
   } else {
-    "在 macOS 上用 ⌘ 代替 Ctrl。标题快捷键遵循 Notion/Word 约定（Ctrl+Alt+N）—— 浏览器会拦截 Ctrl+N/T/W/Tab。\n注意：Ctrl+, 可能被中文输入法吞掉（标点切换）；若无响应，请切换到英文输入。"
+    t!(
+      "在 macOS 上用 ⌘ 代替 Ctrl。标题快捷键遵循 Notion/Word 约定（Ctrl+Alt+N）—— 浏览器会拦截 Ctrl+N/T/W/Tab。\n注意：Ctrl+, 可能被中文输入法吞掉（标点切换）；若无响应，请切换到英文输入。"
+    )
   };
 
   view()
@@ -270,7 +275,7 @@ fn cloud_login_card(
       dm,
       styled_input(dm)
         .test_id("settings-password-input")
-        .placeholder("输入账号密码")
+        .placeholder(ui("输入账号密码"))
         .masked(true)
         .submit_behavior(SubmitBehavior::Submit)
         .w_full()
@@ -303,7 +308,7 @@ fn cloud_login_card(
           },
         ))
         .child(
-          text(move || cloud_status.get())
+          text(move || crate::i18n::stored_label(&cloud_status.get()))
             .flex_1()
             .text_size(px(12.0))
             .text_color(move || palette(dm.get()).text_muted)
@@ -373,7 +378,7 @@ fn cloud_signed_in_section(
                       text(move || {
                         let e = email.get();
                         if e.trim().is_empty() {
-                          "已登录云端账号".into()
+                          t!("已登录云端账号").into()
                         } else {
                           e
                         }
@@ -383,7 +388,7 @@ fn cloud_signed_in_section(
                       .text_color(move || palette(dm.get()).text_primary),
                     )
                     .child(
-                      text(move || format!("服务器：{}", server_url.get()))
+                      text(move || tf!("服务器：{}", "Server: {}", server_url.get()))
                         .text_size(px(12.0))
                         .text_color(move || palette(dm.get()).text_muted),
                     ),
@@ -420,7 +425,7 @@ fn cloud_signed_in_section(
                 if let Some(cb) = &on_up_av {
                   cb(Rc::new(move |res| match res {
                     Ok(()) => {
-                      account_msg.set("头像已更新".into());
+                      account_msg.set(t!("头像已更新").into());
                       account_msg_err.set(false);
                     }
                     Err(e) => {
@@ -429,7 +434,7 @@ fn cloud_signed_in_section(
                     }
                   }));
                 } else {
-                  account_msg.set("当前环境不支持修改头像".into());
+                  account_msg.set(t!("当前环境不支持修改头像").into());
                   account_msg_err.set(true);
                 }
               },
@@ -449,7 +454,7 @@ fn cloud_signed_in_section(
                     if let Some(cb) = &dcb {
                       cb(Rc::new(move |res| match res {
                         Ok(()) => {
-                          account_msg.set("头像已移除".into());
+                          account_msg.set(t!("头像已移除").into());
                           account_msg_err.set(false);
                         }
                         Err(e) => {
@@ -480,7 +485,7 @@ fn cloud_signed_in_section(
             .border_1()
             .border_color(move || palette(dm.get()).border_subtle)
             .child(
-              text(move || cloud_status.get())
+              text(move || crate::i18n::stored_label(&cloud_status.get()))
                 .text_size(px(12.0))
                 .text_color(move || palette(dm.get()).text_muted),
             ),
@@ -520,7 +525,7 @@ fn cloud_signed_in_section(
             .child(
               styled_input(dm)
                 .test_id("settings-display-name-input")
-                .placeholder("输入显示名称")
+                .placeholder(ui("输入显示名称"))
                 .flex_1()
                 .value(move || display_name_draft.get())
                 .on_change(move |v: &str| display_name_draft.set(v.to_owned())),
@@ -532,7 +537,7 @@ fn cloud_signed_in_section(
               move || {
                 let next = display_name_draft.get_untracked().trim().to_string();
                 if next.is_empty() {
-                  account_msg.set("显示名称不能为空".into());
+                  account_msg.set(t!("显示名称不能为空").into());
                   account_msg_err.set(true);
                   return;
                 }
@@ -541,7 +546,7 @@ fn cloud_signed_in_section(
                     next,
                     Rc::new(move |res| match res {
                       Ok(()) => {
-                        account_msg.set("已保存".into());
+                        account_msg.set(t!("已保存").into());
                         account_msg_err.set(false);
                       }
                       Err(e) => {
@@ -551,7 +556,7 @@ fn cloud_signed_in_section(
                     }),
                   );
                 } else {
-                  account_msg.set("需要连接云端账号后才能修改个人资料".into());
+                  account_msg.set(t!("需要连接云端账号后才能修改个人资料").into());
                   account_msg_err.set(true);
                 }
               },
@@ -572,7 +577,7 @@ fn cloud_signed_in_section(
             .child(
               styled_input(dm)
                 .test_id("settings-cur-password-input")
-                .placeholder("当前密码")
+                .placeholder(ui("当前密码"))
                 .masked(true)
                 .w_full()
                 .value(move || cur_pass_draft.get())
@@ -581,7 +586,7 @@ fn cloud_signed_in_section(
             .child(
               styled_input(dm)
                 .test_id("settings-new-password-input")
-                .placeholder("新密码（至少 8 位）")
+                .placeholder(ui("新密码（至少 8 位）"))
                 .masked(true)
                 .w_full()
                 .value(move || new_pass_draft.get())
@@ -594,7 +599,7 @@ fn cloud_signed_in_section(
               move || {
                 let np = new_pass_draft.get_untracked();
                 if np.len() < 8 {
-                  account_msg.set("新密码至少需要 8 个字符".into());
+                  account_msg.set(t!("新密码至少需要 8 个字符").into());
                   account_msg_err.set(true);
                   return;
                 }
@@ -606,7 +611,7 @@ fn cloud_signed_in_section(
                       Ok(()) => {
                         cur_pass_draft.set(String::new());
                         new_pass_draft.set(String::new());
-                        account_msg.set("密码已修改，请重新登录所有设备".into());
+                        account_msg.set(t!("密码已修改，请重新登录所有设备").into());
                         account_msg_err.set(false);
                       }
                       Err(e) => {
@@ -616,7 +621,7 @@ fn cloud_signed_in_section(
                     }),
                   );
                 } else {
-                  account_msg.set("需要连接云端账号后才能修改密码".into());
+                  account_msg.set(t!("需要连接云端账号后才能修改密码").into());
                   account_msg_err.set(true);
                 }
               },
@@ -688,7 +693,7 @@ fn cloud_signed_in_section(
                   .child(
                     styled_input(dm)
                       .test_id("settings-delete-account-pass")
-                      .placeholder("输入当前密码确认")
+                      .placeholder(ui("输入当前密码确认"))
                       .masked(true)
                       .flex_1()
                       .value(move || delete_pass_draft.get())
@@ -714,7 +719,7 @@ fn cloud_signed_in_section(
                           }),
                         );
                       } else {
-                        account_msg.set("需要连接云端账号后才能执行注销操作".into());
+                        account_msg.set(t!("需要连接云端账号后才能执行注销操作").into());
                         account_msg_err.set(true);
                       }
                     },
@@ -775,9 +780,9 @@ fn totp_and_sessions_cards(
                   )
                   .child(
                     text(if st.enabled {
-                      format!("已启用 · 剩余 {} 个一次性恢复码", st.recovery_codes_remaining)
+                      tf!("已启用 · 剩余 {} 个一次性恢复码", "On · {} one-time recovery codes left", st.recovery_codes_remaining)
                     } else {
-                      "使用身份验证器 App（Google Authenticator / 1Password / Bitwarden）保护登录安全".to_string()
+                      t!("使用身份验证器 App（Google Authenticator / 1Password / Bitwarden）保护登录安全").to_string()
                     })
                     .text_size(px(11.5))
                     .text_color(p.text_muted),
@@ -872,7 +877,7 @@ fn totp_and_sessions_cards(
                     .child(
                       styled_input(dm)
                         .test_id("settings-totp-verify-input")
-                        .placeholder("输入 6 位动态验证码完成激活")
+                        .placeholder(ui("输入 6 位动态验证码完成激活"))
                         .flex_1()
                         .value(move || verify_code_draft.get())
                         .on_change(move |v: &str| verify_code_draft.set(v.to_owned())),
@@ -892,7 +897,7 @@ fn totp_and_sessions_cards(
                             Rc::new(move |res| match res {
                               Ok(()) => {
                                 verify_code_draft.set(String::new());
-                                account_msg.set("两步验证已启用".into());
+                                account_msg.set(t!("两步验证已启用").into());
                                 account_msg_err.set(false);
                               }
                               Err(e) => {
@@ -919,7 +924,7 @@ fn totp_and_sessions_cards(
                 .child(
                   styled_input(dm)
                     .test_id("settings-totp-disable-pw")
-                    .placeholder("当前密码")
+                    .placeholder(ui("当前密码"))
                     .masked(true)
                     .w_full()
                     .value(move || disable_pw_draft.get())
@@ -933,7 +938,7 @@ fn totp_and_sessions_cards(
                     .child(
                       styled_input(dm)
                         .test_id("settings-totp-disable-code")
-                        .placeholder("6 位验证码或恢复码")
+                        .placeholder(ui("6 位验证码或恢复码"))
                         .flex_1()
                         .value(move || disable_code_draft.get())
                         .on_change(move |v: &str| disable_code_draft.set(v.to_owned())),
@@ -952,7 +957,7 @@ fn totp_and_sessions_cards(
                                 disable_pw_draft.set(String::new());
                                 disable_code_draft.set(String::new());
                                 disable_open.set(false);
-                                account_msg.set("已关闭两步验证".into());
+                                account_msg.set(t!("已关闭两步验证").into());
                                 account_msg_err.set(false);
                               }
                               Err(e) => {
@@ -1016,16 +1021,16 @@ fn totp_and_sessions_cards(
                     .gap(px(2.0))
                     .child(
                       text(if sess.is_current {
-                        format!("{}（当前设备）", sess.device_label)
+                        tf!("{}（当前设备）", "{} (this device)", device_label(&sess.device_label))
                       } else {
-                        sess.device_label.clone()
+                        device_label(&sess.device_label)
                       })
                       .text_size(px(12.5))
                       .font_weight(FontWeight::MEDIUM)
                       .text_color(p.text_primary),
                     )
                     .child(
-                      text(format!("最近活跃：{last_seen}"))
+                      text(tf!("最近活跃：{last_seen}", "Last active: {last_seen}"))
                         .text_size(px(11.0))
                         .text_color(p.text_faint),
                     ),
@@ -1040,7 +1045,7 @@ fn totp_and_sessions_cards(
                         fid.clone(),
                         Rc::new(move |res| match res {
                           Ok(()) => {
-                            account_msg.set("已远程下线该设备".into());
+                            account_msg.set(t!("已远程下线该设备").into());
                             account_msg_err.set(false);
                           }
                           Err(e) => {
@@ -1116,8 +1121,8 @@ pub(super) fn tokens_tab(
     .gap_4()
     .child(
       text(move || {
-        format!(
-          "用于 API、CLI、定时备份与远程 HTTP MCP（{}）的长期令牌。密钥只显示一次 —— 请当场复制。默认只读。",
+        tf!(
+          "用于 API、CLI、定时备份与远程 HTTP MCP（{}）的长期令牌。密钥只显示一次 —— 请当场复制。默认只读。", "Long-lived tokens for the API, CLI, scheduled backups and remote HTTP MCP ({}). The key is shown only once, so copy it right away. Read-only by default.",
           mcp_http_endpoint_url(&server_url.get())
         )
       })
@@ -1132,7 +1137,7 @@ pub(super) fn tokens_tab(
           dm,
           styled_input(dm)
             .test_id("settings-token-name-input")
-            .placeholder("例如 backup")
+            .placeholder(ui("例如 backup"))
             .w_full()
             .value(move || name_draft.get())
             .on_change(move |v: &str| name_draft.set(v.to_owned())),
@@ -1306,13 +1311,13 @@ pub(super) fn tokens_tab(
           move || {
             let name = name_draft.get_untracked().trim().to_string();
             if name.is_empty() {
-              token_err.set("名称不能为空".into());
+              token_err.set(t!("名称不能为空").into());
               return;
             }
             let ws_ids = if scope_restricted.get_untracked() {
               let chosen = selected_workspaces.get_untracked();
               if chosen.is_empty() {
-                token_err.set("请至少选择一个允许访问的工作区".into());
+                token_err.set(t!("请至少选择一个允许访问的工作区").into());
                 return;
               }
               Some(chosen)
@@ -1339,7 +1344,7 @@ pub(super) fn tokens_tab(
                 }),
               );
             } else {
-              token_err.set("请先登录云端账号后创建 API 令牌".into());
+              token_err.set(t!("请先登录云端账号后创建 API 令牌").into());
             }
           },
         ))
@@ -1477,7 +1482,7 @@ pub(super) fn tokens_tab(
                         .gap_2()
                         .child(
                           text(if tok.name.is_empty() {
-                            "(未命名)".into()
+                            t!("(未命名)").into()
                           } else {
                             tok.name.clone()
                           })
@@ -1523,8 +1528,8 @@ pub(super) fn tokens_tab(
                         ),
                     )
                     .child(
-                      text(format!(
-                        "最近使用 {}  ·  过期 {}",
+                      text(tf!(
+                        "最近使用 {}  ·  过期 {}", "Last used {}  ·  Expires {}",
                         tok.last_used_label, tok.expires_label
                       ))
                       .text_size(px(11.5))
@@ -1680,13 +1685,13 @@ pub(super) fn tokens_tab(
                         move || {
                           let next_name = edit_name_draft.get_untracked().trim().to_string();
                           if next_name.is_empty() {
-                            token_err.set("名称不能为空".into());
+                            token_err.set(t!("名称不能为空").into());
                             return;
                           }
                           let ws_ids = if edit_restricted_draft.get_untracked() {
                             let chosen = edit_workspaces_draft.get_untracked();
                             if chosen.is_empty() {
-                              token_err.set("请至少选择一个允许访问的工作区".into());
+                              token_err.set(t!("请至少选择一个允许访问的工作区").into());
                               return;
                             }
                             Some(chosen)
@@ -1722,7 +1727,7 @@ pub(super) fn tokens_tab(
               move || {
                 let (rcb2, tdo2) = (rcb.clone(), tid_do.clone());
                 inline_danger_confirm(
-                  "使用这个令牌的脚本会立刻开始失败（401），不可撤销。",
+                  t!("使用这个令牌的脚本会立刻开始失败（401），不可撤销。"),
                   "确认吊销",
                   dm,
                   move || confirm_revoke_id.set(None),
@@ -1750,4 +1755,9 @@ pub(super) fn tokens_tab(
       }
       col
     }))
+}
+/// The server names a device `system · app`, with Chinese words for unknown ones.
+fn device_label(stored: &str) -> String {
+  let parts: Vec<String> = stored.split(" · ").map(crate::i18n::stored_label).collect();
+  parts.join(" · ")
 }

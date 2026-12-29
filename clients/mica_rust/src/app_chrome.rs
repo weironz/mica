@@ -4,6 +4,7 @@
 //! - New-Tab `+` 2-item popup menu
 //! - Embedded document board fullscreen modal with 3-way semantic merge
 
+use crate::i18n::{t, text, tf, ui};
 use std::{cell::RefCell, rc::Rc};
 
 use mica_board::BoardSession;
@@ -127,7 +128,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
           view().window_drag(false).child(tooltip::with_tooltip(
             button()
               .test_id("app-menu-btn")
-              .accessibility_label("应用菜单")
+              .accessibility_label(ui("应用菜单"))
               .w(px(30.0))
               .h(px(30.0))
               .items_center()
@@ -151,7 +152,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             .child(tooltip::with_dynamic_tooltip(
               button()
                 .test_id("toggle-sidebar-btn")
-                .accessibility_label("折叠或展开左侧边栏")
+                .accessibility_label(ui("折叠或展开左侧边栏"))
                 .w(px(30.0))
                 .h(px(30.0))
                 .items_center()
@@ -167,9 +168,9 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                 })),
               move || {
                 if sidebar_open.get_untracked() {
-                  "折叠侧边栏"
+                  t!("折叠侧边栏")
                 } else {
-                  "展开侧边栏"
+                  t!("展开侧边栏")
                 }
               },
             )),
@@ -201,7 +202,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             .child(tooltip::with_tooltip(
               button()
                 .test_id("nav-back-btn")
-                .accessibility_label("后退")
+                .accessibility_label(ui("后退"))
                 .w(px(26.0))
                 .h(px(26.0))
                 .items_center()
@@ -225,7 +226,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             .child(tooltip::with_tooltip(
               button()
                 .test_id("nav-forward-btn")
-                .accessibility_label("前进")
+                .accessibility_label(ui("前进"))
                 .w(px(26.0))
                 .h(px(26.0))
                 .items_center()
@@ -286,7 +287,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             let title_for_ctx = tab.title.clone();
             let title_for_drag = tab.title.clone();
             let title_display = if tab.title.trim().is_empty() {
-              "新页面".to_string()
+              t!("新页面").to_string()
             } else {
               tab.title.clone()
             };
@@ -349,7 +350,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             tab_el = tab_el.child(tooltip::with_shrinkable_tooltip(
               button()
                 .test_id(&format!("doc-tab-{idx}"))
-                .accessibility_label(format!("切换到标签 {}", title_display))
+                .accessibility_label(tf!("切换到标签 {}", "Switch to tab {}", title_display))
                 .flex_shrink(1.0)
                 .min_w(px(0.0))
                 .overflow_hidden()
@@ -383,7 +384,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
               tab_el = tab_el.child(
                 button()
                   .test_id(&format!("doc-tab-close-{idx}"))
-                  .accessibility_label("关闭标签页")
+                  .accessibility_label(ui("关闭标签页"))
                   .w(px(18.0))
                   .h(px(18.0))
                   .flex_shrink_0()
@@ -412,7 +413,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             .child(tooltip::with_tooltip(
               button()
                 .test_id("tab-new-page-btn")
-                .accessibility_label("新建标签页")
+                .accessibility_label(ui("新建标签页"))
                 .w(px(28.0))
                 .h(px(26.0))
                 .items_center()
@@ -580,7 +581,7 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
             .child(tooltip::with_dynamic_tooltip(
               button()
                 .test_id("toggle-right-panel-btn")
-                .accessibility_label("页面大纲与信息")
+                .accessibility_label(ui("页面大纲与信息"))
                 .w(px(30.0))
                 .h(px(30.0))
                 .items_center()
@@ -614,9 +615,9 @@ pub(crate) fn render_top_bar(props: TopBarProps) -> impl IntoElement {
                 })),
               move || {
                 if right_panel_open.get_untracked() {
-                  "折叠右侧边栏"
+                  t!("折叠右侧边栏")
                 } else {
-                  "展开右侧边栏"
+                  t!("展开右侧边栏")
                 }
               },
             )),
@@ -650,9 +651,9 @@ pub(crate) fn render_doc_loading_skeleton(
           text(move || {
             let t = active_title.get();
             if t.trim().is_empty() {
-              "正在加载页面内容…".to_string()
+              t!("正在加载页面内容…").to_string()
             } else {
-              format!("正在加载「{t}」…")
+              tf!("正在加载「{t}」…", "Loading “{t}”…")
             }
           })
           .text_size(px(13.0))
@@ -773,9 +774,9 @@ pub(crate) fn render_doc_load_error_overlay(
           text(move || {
             let t = active_title.get();
             if t.trim().is_empty() {
-              "暂无法加载云端页面".to_string()
+              t!("暂无法加载云端页面").to_string()
             } else {
-              format!("暂无法加载「{t}」")
+              tf!("暂无法加载「{t}」", "Can't load “{t}”")
             }
           })
           .text_size(px(16.0))
@@ -786,7 +787,7 @@ pub(crate) fn render_doc_load_error_overlay(
           text(move || {
             doc_load_error
               .get()
-              .unwrap_or_else(|| "云端登录已过期，请重新登录后加载该页面内容。".to_string())
+              .unwrap_or_else(|| t!("云端登录已过期，请重新登录后加载该页面内容。").to_string())
           })
           .text_size(px(13.0))
           .text_color(move || palette(dark_mode.get()).text_muted),
@@ -857,7 +858,7 @@ pub(crate) fn render_new_tab_menu_popover(
     .child(
       button()
         .test_id("new-tab-menu-backdrop")
-        .accessibility_label("关闭新建标签页菜单")
+        .accessibility_label(ui("关闭新建标签页菜单"))
         .absolute()
         .inset_0()
         .on_press(move || new_tab_menu_open.set(false)),
@@ -986,7 +987,7 @@ pub(crate) fn render_web_sidebar_toggle(
     .child(tooltip::with_tooltip(
       button()
         .test_id("toggle-sidebar-btn")
-        .accessibility_label("展开侧边栏")
+        .accessibility_label(ui("展开侧边栏"))
         .w(px(30.0))
         .h(px(30.0))
         .items_center()

@@ -5,6 +5,7 @@
 //! - `main:clients/mica_flutter/lib/ui/about_dialog.dart`
 //! - `main:clients/mica_flutter/lib/ui/account_menu.dart`
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 
 use nsh_base::button;
@@ -115,7 +116,7 @@ pub fn app_menu_popover(
         .child(
           button()
             .test_id("app-menu-backdrop")
-            .accessibility_label("关闭应用菜单")
+            .accessibility_label(ui("关闭应用菜单"))
             .absolute()
             .inset_0()
             .on_press(move || open.set(false)),
@@ -217,7 +218,7 @@ fn category_row(
     .child(
       button()
         .test_id(tid)
-        .accessibility_label(label)
+        .accessibility_label(ui(label))
         .w_full()
         .min_w(px(110.0))
         .h(px(34.0))
@@ -494,7 +495,7 @@ fn menu_action_row(
 
   let mut btn = button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .w_full()
     .min_w(px(202.0))
     .h(px(34.0))
@@ -553,7 +554,7 @@ fn menu_check_row(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(a11y_label)
+    .accessibility_label(ui(a11y_label))
     .w_full()
     .min_w(px(202.0))
     .h(px(34.0))
@@ -653,7 +654,7 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
         .child(
           button()
             .test_id("about-backdrop-dismiss")
-            .accessibility_label("关闭关于弹窗")
+            .accessibility_label(ui("关闭关于弹窗"))
             .absolute()
             .inset_0()
             .on_press(move || open.set(false)),
@@ -704,7 +705,7 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
               view().flex_row().items_center().child(
                 button()
                   .test_id("about-source-code-btn")
-                  .accessibility_label("打开 Mica 源代码仓库")
+                  .accessibility_label(ui("打开 Mica 源代码仓库"))
                   .h(px(32.0))
                   .px(px(10.0))
                   .rounded(px(6.0))
@@ -737,7 +738,7 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
                   text(move || {
                     let status = update_status.get();
                     if status.trim().is_empty() {
-                      format!("当前版本 v{app_version}")
+                      tf!("当前版本 v{app_version}", "Version {app_version}")
                     } else {
                       status
                     }
@@ -763,15 +764,15 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
                     let install_cb = install_cb.clone();
                     action_button()
                       .test_id("about-install-update-btn")
-                      .accessibility_label("下载并安装更新")
+                      .accessibility_label(ui("下载并安装更新"))
                       .bg(move || palette(dark_mode.get()).accent)
                       .disabled(move || update_busy.get())
                       .on_press(move || install_cb())
                       .child(
                         text(move || {
                           available_update.get().map_or_else(
-                            || "立即安装".to_string(),
-                            |info| format!("安装 v{}", info.version),
+                            || t!("立即安装").to_string(),
+                            |info| tf!("安装 v{}", "Install v{}", info.version),
                           )
                         })
                         .text_size(px(13.0))
@@ -786,7 +787,7 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
                     let check_cb = check_cb.clone();
                     action_button()
                       .test_id("about-check-update-btn")
-                      .accessibility_label("检查更新")
+                      .accessibility_label(ui("检查更新"))
                       .border_1()
                       .border_color(move || palette(dark_mode.get()).border_normal)
                       .bg(move || palette(dark_mode.get()).surface_overlay)
@@ -804,7 +805,7 @@ pub fn about_modal_view(props: AboutModalProps) -> impl IntoElement {
                 .child(
                   action_button()
                     .test_id("about-close-btn")
-                    .accessibility_label("关闭")
+                    .accessibility_label(ui("关闭"))
                     .border_1()
                     .border_color(move || palette(dark_mode.get()).border_normal)
                     .bg(move || palette(dark_mode.get()).surface_raised)
@@ -856,7 +857,7 @@ enum SessionAction {
 #[cfg_attr(not(test), allow(dead_code))]
 fn account_avatar_initial(is_local: bool, display_name: &str, email: &str) -> String {
   if is_local {
-    return "本".to_string();
+    return t!("本").to_string();
   }
   let source = if !display_name.trim().is_empty() {
     display_name.trim()
@@ -876,7 +877,10 @@ fn account_identity_copy(
   email: &str,
 ) -> (String, Option<String>) {
   if is_local {
-    ("本地工作区".to_string(), Some("这台设备".to_string()))
+    (
+      t!("本地工作区").to_string(),
+      Some(t!("这台设备").to_string()),
+    )
   } else {
     let raw_name = display_name.trim();
     let raw_email = email.trim();
@@ -890,7 +894,7 @@ fn account_identity_copy(
     } else if !raw_name.is_empty() {
       raw_name.to_string()
     } else {
-      "未登录".to_string()
+      t!("未登录").to_string()
     };
     let sub = if raw_email.is_empty() || raw_email.eq_ignore_ascii_case(&clean_name) {
       None
@@ -954,7 +958,7 @@ pub fn account_menu_popover(
         .child(
           button()
             .test_id("account-menu-backdrop")
-            .accessibility_label("关闭账号菜单")
+            .accessibility_label(ui("关闭账号菜单"))
             .absolute()
             .inset_0()
             .on_press(move || open.set(false)),
@@ -1060,7 +1064,7 @@ pub fn account_menu_popover(
                             .child(
                               button()
                                 .test_id("account-quick-local-btn")
-                                .accessibility_label("切换到本地离线库")
+                                .accessibility_label(ui("切换到本地离线库"))
                                 .w_full()
                                 .h(px(34.0))
                                 .px(px(10.0))
@@ -1135,7 +1139,10 @@ pub fn account_menu_popover(
                                   list = list.child(
                                     button()
                                       .test_id(&format!("account-quick-server-{idx}"))
-                                      .accessibility_label(format!("切换到服务器 {host}"))
+                                      .accessibility_label(tf!(
+                                        "切换到服务器 {host}",
+                                        "Switch to server {host}"
+                                      ))
                                       .w_full()
                                       .h(px(34.0))
                                       .px(px(10.0))
@@ -1236,7 +1243,7 @@ pub fn account_menu_popover(
                       move || {
                         let count = ctl_trail.unread_count.get();
                         if count > 0 {
-                          format!("{count} 条未读")
+                          tf!("{count} 条未读", "{count} unread")
                         } else {
                           String::new()
                         }
@@ -1412,7 +1419,7 @@ where
 {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .w_full()
     .h(px(38.0))
     .px(px(10.0))

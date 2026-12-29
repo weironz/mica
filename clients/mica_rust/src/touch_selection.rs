@@ -9,6 +9,7 @@
 //! Selecting the tapped character plus one neighbor (grapheme/UTF-16 safe)
 //! makes touch long-press and double-tap predictable and easy to refine.
 
+use crate::i18n::{t, text};
 use std::{
   cell::{Cell, RefCell},
   rc::Rc,
@@ -907,9 +908,9 @@ pub fn touch_selection_handles_layer(props: TouchHandlesProps) -> impl IntoEleme
       "touch-handle-end"
     };
     let label = if is_start {
-      "拖动调整选区起点"
+      t!("拖动调整选区起点")
     } else {
-      "拖动调整选区终点"
+      t!("拖动调整选区终点")
     };
 
     let br_start = props.bridge.clone();
@@ -1252,27 +1253,27 @@ pub fn touch_selection_bar_view(
     .bg(move || palette(dark_mode.get()).surface_overlay)
     .child(action_btn(
       "touch-sel-cut",
-      "剪切",
+      t!("剪切"),
       Rc::new(move || {
         if crate::editor_keys::cut_selection_to_clipboard(&b_cut, &img_cut) {
-          b_cut.set_status_flash("已剪切所选内容");
+          b_cut.set_status_flash(t!("已剪切所选内容"));
         }
       }),
     ))
     .child(action_btn(
       "touch-sel-copy",
-      "复制",
+      t!("复制"),
       Rc::new(move || {
         if crate::editor_keys::copy_selection_to_clipboard(&b_copy, &img_copy) {
           // Touch: drop the selection so the bar and handles collapse (CAP-16).
           b_copy.clear_selection();
-          b_copy.set_status_flash("已复制所选内容");
+          b_copy.set_status_flash(t!("已复制所选内容"));
         }
       }),
     ))
     .child(action_btn(
       "touch-sel-paste",
-      "粘贴",
+      t!("粘贴"),
       Rc::new(move || {
         let br = b_paste.clone();
         spawn(async move {
@@ -1285,7 +1286,7 @@ pub fn touch_selection_bar_view(
     ))
     .child(action_btn(
       "touch-sel-all",
-      "全选",
+      t!("全选"),
       Rc::new(move || {
         b_all.select_all();
       }),

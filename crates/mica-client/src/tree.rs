@@ -3,6 +3,7 @@
 //! Enforces the single-authority invariant: folders are the only containers and
 //! pages are always leaves; cycle checks mirror `mica_core::tree_rules`.
 
+use crate::t;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -80,14 +81,14 @@ impl TreeSortMode {
     }
   }
 
-  pub const fn label_zh(self) -> &'static str {
+  pub fn label_zh(self) -> &'static str {
     match self {
-      Self::Manual => "手动排序",
-      Self::Title => "标题",
-      Self::Created => "创建时间",
-      Self::Updated => "最近修改时间",
-      Self::Visited => "最近访问时间",
-      Self::Kind => "类型",
+      Self::Manual => t!("手动排序"),
+      Self::Title => t!("标题"),
+      Self::Created => t!("创建时间"),
+      Self::Updated => t!("最近修改时间"),
+      Self::Visited => t!("最近访问时间"),
+      Self::Kind => t!("类型"),
     }
   }
 }

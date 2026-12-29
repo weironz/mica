@@ -1,6 +1,7 @@
 //! Data, Trash, AI Provider, and Diagnostics Settings Tabs.
 
 use super::*;
+use crate::i18n::{t, text, tf, ui};
 
 // ── Tab 4: 数据 ──────────────────────────────────────────────────────────────
 
@@ -44,7 +45,7 @@ pub(super) fn data_tab(
     .child(
       button()
         .test_id("settings-import-zip-zone")
-        .accessibility_label("导入工作区(ZIP)")
+        .accessibility_label(ui("导入工作区(ZIP)"))
         .w_full()
         .p_5()
         .rounded(px(10.0))
@@ -78,7 +79,7 @@ pub(super) fn data_tab(
             spawn(async move {
               match transfer::pick_import_folder().await {
                 Ok(Some(dir)) => match transfer::import_folder_from_disk(&dir, true) {
-                  Ok(pages) => export_preview.set(format!("已扫描文件夹：共 {} 篇 Markdown 页面", pages.len())),
+                  Ok(pages) => export_preview.set(tf!("已扫描文件夹：共 {} 篇 Markdown 页面", "Folder scanned: {} Markdown pages", pages.len())),
                   Err(e) => export_preview.set(e),
                 },
                 Ok(None) => {}
@@ -114,9 +115,9 @@ pub(super) fn data_tab(
             let p = export_preview.get();
             if p.is_empty() {
               if allow_local {
-                "本地数据以 SQLite Vault 实时落盘，离线可用。".into()
+                t!("本地数据以 SQLite Vault 实时落盘，离线可用。").into()
               } else {
-                "数据实时同步至当前 Mica 云端工作区。".into()
+                t!("数据实时同步至当前 Mica 云端工作区。").into()
               }
             } else {
               p
@@ -149,7 +150,7 @@ pub(super) fn data_tab(
           .child(
             styled_input(dm)
               .test_id("settings-import-path-input")
-              .placeholder("输入本地 .md 文件路径，例如 C:\\notes\\demo.md")
+              .placeholder(ui("输入本地 .md 文件路径，例如 C:\\notes\\demo.md"))
               .submit_behavior(SubmitBehavior::Submit)
               .flex_1()
               .min_w(px(180.0))
@@ -208,7 +209,7 @@ pub(super) fn data_tab(
           if let Some(cb) = &on_imp_web {
             cb();
           } else {
-            export_preview.set("请从工作区左侧栏选择导入目标位置".into());
+            export_preview.set(t!("请从工作区左侧栏选择导入目标位置").into());
           }
         },
       )))
@@ -229,8 +230,9 @@ pub(super) fn data_tab(
           let p = palette(dm.get());
           let clear_cb = on_clear_cache.clone();
           let mut block = view().w_full().gap_2().child(
-            text(format!(
+            text(tf!(
               "本地独有：{} 篇页面 · {}",
+              "Only on this device: {} pages · {}",
               st.local_only_pages,
               format_bytes_human(st.local_only_bytes)
             ))
@@ -244,8 +246,9 @@ pub(super) fn data_tab(
                 .items_center()
                 .justify_between()
                 .child(
-                  text(format!(
+                  text(tf!(
                     "云端离线镜像：{} 篇页面 · {}",
+                    "Copies of cloud pages: {} pages · {}",
                     st.mirrored_pages,
                     format_bytes_human(st.mirrored_bytes)
                   ))
@@ -262,7 +265,7 @@ pub(super) fn data_tab(
           }
           if confirm_clear_cache.get() {
             block = block.child(inline_danger_confirm(
-              "仅清理可从云端重新拉取的镜像，本地独有页面与未同步离线编辑不受影响。",
+              t!("仅清理可从云端重新拉取的镜像，本地独有页面与未同步离线编辑不受影响。"),
               "确认清理",
               dm,
               move || confirm_clear_cache.set(false),
@@ -272,7 +275,7 @@ pub(super) fn data_tab(
                     Ok(m) | Err(m) => cache_msg.set(m),
                   }
                 } else {
-                  cache_msg.set("已清理 0 B 镜像缓存".into());
+                  cache_msg.set(t!("已清理 0 B 镜像缓存").into());
                 }
                 confirm_clear_cache.set(false);
               },
@@ -314,7 +317,11 @@ pub(super) fn spawn_zip_import_preview(notion_mode: bool, preview: Signal<String
     match transfer::pick_import_file_bytes(label, &["zip"], false).await {
       Ok(files) if !files.is_empty() => {
         match transfer::parse_zip_archive_to_pages(&files[0].bytes, notion_mode) {
-          Ok(pages) => preview.set(format!("已解析归档：共 {} 篇页面", pages.len())),
+          Ok(pages) => preview.set(tf!(
+            "已解析归档：共 {} 篇页面",
+            "Archive read: {} pages",
+            pages.len()
+          )),
           Err(e) => preview.set(e),
         }
       }
@@ -349,7 +356,7 @@ pub(super) fn trash_tab(
         .child(
           text(move || {
             let roots = build_trash_root_entries(&trashed.get(), &live.get(), Utc::now());
-            format!("共 {} 项已删除内容", roots.len())
+            tf!("共 {} 项已删除内容", "{} deleted items", roots.len())
           })
           .text_size(px(12.5))
           .text_color(move || palette(dm.get()).text_muted),
@@ -369,7 +376,7 @@ pub(super) fn trash_tab(
     .child(when(move || confirm_empty_trash.get(), move || {
       let pa = on_purge_all.clone();
       inline_danger_confirm(
-        "永久删除回收站里的全部项目？所有子页面、版本历史与评论都将无法恢复。",
+        t!("永久删除回收站里的全部项目？所有子页面、版本历史与评论都将无法恢复。"),
         "清空回收站",
         dm,
         move || confirm_empty_trash.set(false),
@@ -379,7 +386,7 @@ pub(super) fn trash_tab(
             trashed.set(Vec::new());
             count
           };
-          trash_notice.set(format!("已永久删除 {n} 项"));
+          trash_notice.set(tf!("已永久删除 {n} 项", "{n} items deleted permanently"));
           confirm_empty_trash.set(false);
         },
       )
@@ -406,9 +413,9 @@ pub(super) fn trash_tab(
         let mut meta = Vec::new();
         if !entry.original_path.is_empty() { meta.push(entry.original_path.clone()); }
         let mut counts = Vec::new();
-        if entry.child_folders > 0 { counts.push(format!("{} 个文件夹", entry.child_folders)); }
-        if entry.child_pages > 0 { counts.push(format!("{} 篇笔记", entry.child_pages)); }
-        if !counts.is_empty() { meta.push(format!("含 {}", counts.join("、"))); }
+        if entry.child_folders > 0 { counts.push(tf!("{} 个文件夹", "{} folders", entry.child_folders)); }
+        if entry.child_pages > 0 { counts.push(tf!("{} 篇笔记", "{} notes", entry.child_pages)); }
+        if !counts.is_empty() { meta.push(tf!("含 {}", "contains {}", counts.join(t!("、")))); }
         meta.push(entry.relative_deleted.clone());
         let (rcb, pcb) = (on_restore.clone(), on_purge.clone());
 
@@ -444,7 +451,7 @@ pub(super) fn trash_tab(
               move || {
                 let pcb2 = pcb.clone();
                 inline_danger_confirm(
-                  format!("永久删除「{cname}」？它和它的所有子页面、版本历史、评论都会被立即删除，无法恢复。"),
+                  tf!("永久删除「{cname}」？它和它的所有子页面、版本历史、评论都会被立即删除，无法恢复。", "Delete “{cname}” permanently? The item and all its subpages, version history and comments will be deleted right away and can't be recovered."),
                   "永久删除",
                   dm,
                   move || confirm_purge_id.set(None),
@@ -541,7 +548,7 @@ pub(super) fn ai_tab(
           col = col.child(
             button()
               .test_id(&format!("ai-provider-row-{rid}"))
-              .accessibility_label(ai_preset_label(&rid))
+              .accessibility_label(ui(ai_preset_label(&rid)))
               .w_full()
               .px_2()
               .py_2()
@@ -689,7 +696,7 @@ pub(super) fn ai_add_provider_form(
     chips = chips.child(
       button()
         .test_id(&format!("ai-add-preset-{pid}"))
-        .accessibility_label(label)
+        .accessibility_label(ui(label))
         .px_2()
         .py_1()
         .rounded(px(6.0))
@@ -773,18 +780,19 @@ pub(super) fn ai_add_provider_form(
               preset.clone()
             };
             if !is_valid_ai_provider_id(&id) {
-              add_err.set("请填名称：以小写字母或数字开头，其余可用字母、数字和 - _ .".into());
+              add_err.set(t!("请填名称：以小写字母或数字开头，其余可用字母、数字和 - _ .").into());
               return;
             }
             let base = add_base_url.get_untracked().trim().to_string();
             if base.is_empty() {
-              add_err.set("必须填写 API 基础 URL。".into());
+              add_err.set(t!("必须填写 API 基础 URL。").into());
               return;
             }
             let mut list = providers.get_untracked();
             if list.iter().any(|p| p.id == id) {
-              add_err.set(format!(
+              add_err.set(tf!(
                 "{} 已经配置过了 —— 在左边列表里选中它即可修改。",
+                "{} is already set up. Select it in the list on the left to change it.",
                 ai_preset_label(&id)
               ));
               return;
@@ -901,12 +909,15 @@ pub(super) fn ai_provider_detail_form(
           .child(
             text(if has_key {
               if key_hint.is_empty() {
-                "✓ 已配置 API 密钥".into()
+                t!("✓ 已配置 API 密钥").into()
               } else {
-                format!("✓ 已配置 API 密钥（尾号 {key_hint}）")
+                tf!(
+                  "✓ 已配置 API 密钥（尾号 {key_hint}）",
+                  "✓ API key set (ends in {key_hint})"
+                )
               }
             } else {
-              "尚未配置 API 密钥".into()
+              t!("尚未配置 API 密钥").into()
             })
             .text_size(px(12.0))
             .text_color(if has_key { p.success } else { p.text_muted }),
@@ -914,11 +925,11 @@ pub(super) fn ai_provider_detail_form(
           .child(
             styled_input(dm)
               .test_id("ai-api-key-input")
-              .placeholder(if has_key {
+              .placeholder(ui(if has_key {
                 "••••••••••••••••••••（留空保持不变）"
               } else {
                 "sk-..."
-              })
+              }))
               .masked(true)
               .w_full()
               .value(move || api_key_draft.get())
@@ -937,7 +948,7 @@ pub(super) fn ai_provider_detail_form(
               .child(
                 styled_input(dm)
                   .test_id("ai-model-input")
-                  .placeholder("点右侧拉取列表，或直接填模型 id")
+                  .placeholder(ui("点右侧拉取列表，或直接填模型 id"))
                   .flex_1()
                   .value(move || model.get())
                   .on_change(move |v: &str| model.set(v.to_owned())),
@@ -949,7 +960,7 @@ pub(super) fn ai_provider_detail_form(
                 move || {
                   if let Some(cb) = &ft {
                     let k = api_key_draft.get_untracked().trim().to_string();
-                    status_msg.set("正在拉取模型列表…".into());
+                    status_msg.set(t!("正在拉取模型列表…").into());
                     status_err.set(false);
                     cb(
                       proto.get_untracked(),
@@ -960,9 +971,9 @@ pub(super) fn ai_provider_detail_form(
                         Ok(ms) => {
                           status_err.set(ms.is_empty());
                           status_msg.set(if ms.is_empty() {
-                            "服务商没有返回任何模型。".into()
+                            t!("服务商没有返回任何模型。").into()
                           } else {
-                            format!("已拉取 {} 个可用模型", ms.len())
+                            tf!("已拉取 {} 个可用模型", "{} models available", ms.len())
                           });
                           fetched_models.set(ms);
                         }
@@ -973,7 +984,7 @@ pub(super) fn ai_provider_detail_form(
                       }),
                     );
                   } else {
-                    status_msg.set("请先连接云端服务或手动输入模型 ID".into());
+                    status_msg.set(t!("请先连接云端服务或手动输入模型 ID").into());
                     status_err.set(false);
                   }
                 },
@@ -990,7 +1001,7 @@ pub(super) fn ai_provider_detail_form(
               let sel = model.get() == m;
               chips = chips.child(
                 button()
-                  .accessibility_label(format!("选择模型 {m}"))
+                  .accessibility_label(tf!("选择模型 {m}", "Choose model {m}"))
                   .px_2()
                   .py_1()
                   .rounded(px(6.0))
@@ -1028,7 +1039,7 @@ pub(super) fn ai_provider_detail_form(
             };
             if let Some(cb) = &sv {
               let upd_done = upd.clone();
-              status_msg.set("正在保存配置…".into());
+              status_msg.set(t!("正在保存配置…").into());
               status_err.set(false);
               cb(
                 upd,
@@ -1045,9 +1056,11 @@ pub(super) fn ai_provider_detail_form(
                     }
                     providers.set(list);
                     api_key_draft.set(String::new());
-                    status_msg.set(format!(
+                    status_msg.set(tf!(
                       "已保存 {} 配置（{}）",
-                      upd_done.id, upd_done.base_url
+                      "{} saved ({})",
+                      upd_done.id,
+                      upd_done.base_url
                     ));
                     status_err.set(false);
                   }
@@ -1068,7 +1081,12 @@ pub(super) fn ai_provider_detail_form(
               }
               providers.set(list);
               api_key_draft.set(String::new());
-              status_msg.set(format!("已保存 {} 配置（{}）", upd.id, upd.base_url));
+              status_msg.set(tf!(
+                "已保存 {} 配置（{}）",
+                "{} saved ({})",
+                upd.id,
+                upd.base_url
+              ));
               status_err.set(false);
             }
           }))
@@ -1087,7 +1105,7 @@ pub(super) fn ai_provider_detail_form(
                       list.retain(|x| x.id != id_done);
                       selected_id.set(list.first().map(|x| x.id.clone()).unwrap_or_default());
                       providers.set(list);
-                      status_msg.set("已删除供应商".into());
+                      status_msg.set(t!("已删除供应商").into());
                       status_err.set(false);
                     }
                     Err(e) => {
@@ -1101,7 +1119,7 @@ pub(super) fn ai_provider_detail_form(
                 list.retain(|x| x.id != id_d);
                 selected_id.set(list.first().map(|x| x.id.clone()).unwrap_or_default());
                 providers.set(list);
-                status_msg.set("已删除供应商".into());
+                status_msg.set(t!("已删除供应商").into());
                 status_err.set(false);
               }
             },
@@ -1171,9 +1189,12 @@ pub(super) fn diagnostics_tab(props: Rc<SettingsViewProps>) -> impl IntoElement 
   if let Some(dropped) = props.diagnostics_dropped.clone() {
     col = col.child(
       setting_card(dm).child(
-        text(format!("本次运行被有意丢弃的错误：{dropped}"))
-          .text_size(px(12.0))
-          .text_color(move || palette(dm.get()).text_muted),
+        text(tf!(
+          "本次运行被有意丢弃的错误：{dropped}",
+          "Errors deliberately ignored in this run: {dropped}"
+        ))
+        .text_size(px(12.0))
+        .text_color(move || palette(dm.get()).text_muted),
       ),
     );
   }

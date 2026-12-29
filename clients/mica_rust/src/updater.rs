@@ -11,6 +11,7 @@
 //!   `cmd.exe` / `ping` console windows, passing `/MICAWAITPID=<pid>` so Inno
 //!   Setup waits for our process to flush and exit cleanly before replacing files.
 
+use crate::i18n::{t, tf};
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -50,13 +51,21 @@ pub enum UpdateError {
 impl fmt::Display for UpdateError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      Self::UnsupportedPlatform => write!(
-        f,
+      Self::UnsupportedPlatform => f.write_str(t!(
         "当前平台不支持应用内自动安装更新，请前往 GitHub Releases 手动下载"
-      ),
-      Self::Network(m) => write!(f, "下载更新失败：{m}"),
-      Self::Integrity(m) => write!(f, "安装包完整性校验失败（已自动删除，未执行）：{m}"),
-      Self::Io(m) => write!(f, "安装程序启动失败：{m}"),
+      )),
+      Self::Network(m) => f.write_str(&tf!(
+        "下载更新失败：{m}",
+        "Could not download the update: {m}"
+      )),
+      Self::Integrity(m) => f.write_str(&tf!(
+        "安装包完整性校验失败（已自动删除，未执行）：{m}",
+        "The installer failed its integrity check and was deleted without running: {m}"
+      )),
+      Self::Io(m) => f.write_str(&tf!(
+        "安装程序启动失败：{m}",
+        "Could not start the installer: {m}"
+      )),
     }
   }
 }
@@ -100,8 +109,12 @@ pub fn parse_github_release_json(
   body: &str,
   current_version: &str,
 ) -> Result<Option<UpdateInfo>, String> {
-  let val: serde_json::Value =
-    serde_json::from_str(body).map_err(|e| format!("无法解析 GitHub Release 响应：{e}"))?;
+  let val: serde_json::Value = serde_json::from_str(body).map_err(|e| {
+    tf!(
+      "无法解析 GitHub Release 响应：{e}",
+      "Could not read the GitHub release: {e}"
+    )
+  })?;
   let tag = val
     .get("tag_name")
     .and_then(|v| v.as_str())
@@ -236,26 +249,28 @@ pub fn verify_installer_bytes(
   use sha2::{Digest, Sha256};
 
   if bytes.is_empty() {
-    return Err(UpdateError::Integrity("安装包为空".to_string()));
+    return Err(UpdateError::Integrity(t!("安装包为空").to_string()));
   }
   if let Some(size) = expected_size
     && bytes.len() as u64 != size
   {
-    return Err(UpdateError::Integrity(format!(
+    return Err(UpdateError::Integrity(tf!(
       "文件大小不匹配（期望 {size} B，实际 {} B）",
+      "Wrong file size (expected {size} B, got {} B)",
       bytes.len()
     )));
   }
   let Some(expected) = expected_sha256.filter(|h| is_valid_sha256_hex(h)) else {
     return Err(UpdateError::Integrity(
-      "发布元数据缺少 SHA-256 校验值，已拒绝执行未校验安装包".to_string(),
+      t!("发布元数据缺少 SHA-256 校验值，已拒绝执行未校验安装包").to_string(),
     ));
   };
   let digest = Sha256::digest(bytes);
   let actual: String = digest.iter().map(|b| format!("{b:02x}")).collect();
   if actual != expected.to_ascii_lowercase() {
-    return Err(UpdateError::Integrity(format!(
-      "SHA-256 不匹配（期望 {expected}，实际 {actual}）"
+    return Err(UpdateError::Integrity(tf!(
+      "SHA-256 不匹配（期望 {expected}，实际 {actual}）",
+      "SHA-256 doesn't match (expected {expected}, got {actual})"
     )));
   }
   Ok(())
@@ -276,15 +291,25 @@ pub fn check_for_update_blocking(current_version: &str) -> Result<Option<UpdateI
     .header("Accept", "application/vnd.github+json")
     .header("User-Agent", &format!("Mica/{current_version}"))
     .call()
-    .map_err(|e| format!("无法连接 GitHub 检查更新：{e}"))?;
+    .map_err(|e| {
+      tf!(
+        "无法连接 GitHub 检查更新：{e}",
+        "Could not reach GitHub to check for updates: {e}"
+      )
+    })?;
 
   let status = resp.status().as_u16();
-  let body = resp
-    .body_mut()
-    .read_to_string()
-    .map_err(|e| format!("读取更新响应失败：{e}"))?;
+  let body = resp.body_mut().read_to_string().map_err(|e| {
+    tf!(
+      "读取更新响应失败：{e}",
+      "Could not read the update response: {e}"
+    )
+  })?;
   if status != 200 {
-    return Err(format!("GitHub Releases 返回 HTTP {status}"));
+    return Err(tf!(
+      "GitHub Releases 返回 HTTP {status}",
+      "GitHub Releases returned HTTP {status}"
+    ));
   }
 
   let mut info = match parse_github_release_json(&body, current_version)? {

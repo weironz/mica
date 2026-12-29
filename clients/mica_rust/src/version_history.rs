@@ -10,6 +10,7 @@
 //!   grouped timeline (`今天` / `更早`), and bottom `恢复` action with 2-step
 //!   inline confirmation.
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 
 use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeZone, Timelike};
@@ -136,14 +137,14 @@ fn block_display_text(block: &Block) -> String {
       .and_then(Value::as_str)
       .filter(|s| !s.is_empty())
       .or_else(|| block.data.get("url").and_then(Value::as_str))
-      .map(|s| format!("[图片: {s}]"))
-      .unwrap_or_else(|| "[图片]".to_string()),
+      .map(|s| tf!("[图片: {s}]", "[Image: {s}]"))
+      .unwrap_or_else(|| t!("[图片]").to_string()),
     "table" => {
       if let Some(rows) = block.data.get("rows").and_then(Value::as_array) {
         let count = rows.len();
-        format!("[表格 · {count} 行]")
+        tf!("[表格 · {count} 行]", "[Table · {count} rows]")
       } else {
-        "[表格]".to_string()
+        t!("[表格]").to_string()
       }
     }
     _ => String::new(),
@@ -325,11 +326,14 @@ pub fn format_version_stamp(
   if delta_days <= 0 {
     (VersionGroup::Today, hhmm)
   } else if delta_days == 1 {
-    (VersionGroup::Earlier, format!("昨天 {hhmm}"))
+    (
+      VersionGroup::Earlier,
+      tf!("昨天 {hhmm}", "Yesterday {hhmm}"),
+    )
   } else {
     (
       VersionGroup::Earlier,
-      format!("{} 月 {} 日", when.month(), when.day()),
+      tf!("{} 月 {} 日", "{}/{}", when.month(), when.day()),
     )
   }
 }
@@ -364,9 +368,9 @@ pub fn group_version_items(
 
 fn display_version_name(item: &VersionHistoryItem) -> String {
   if item.is_named && !item.label.trim().is_empty() {
-    item.label.trim().to_string()
+    crate::i18n::stored_label(item.label.trim())
   } else {
-    "自动保存".to_string()
+    t!("自动保存").to_string()
   }
 }
 
@@ -434,7 +438,7 @@ pub fn version_history_dialog(
         .child(
           button()
             .test_id("version-history-backdrop-dismiss")
-            .accessibility_label("关闭版本历史")
+            .accessibility_label(ui("关闭版本历史"))
             .absolute()
             .inset_0()
             .on_press(move || {
@@ -539,7 +543,7 @@ fn preview_pane(state: VersionHistoryState, dark_mode: Signal<bool>) -> View {
           .justify_center()
           .p_6()
           .child(
-            text(format!("加载失败: {err}"))
+            text(tf!("加载失败: {err}", "Could not load: {err}"))
               .text_size(px(13.0))
               .text_color(p.danger),
           )
@@ -816,7 +820,7 @@ fn timeline_pane(
             .child(
               button()
                 .test_id("version-save-checkpoint-btn")
-                .accessibility_label("保存检查点")
+                .accessibility_label(ui("保存检查点"))
                 .px_2()
                 .h(px(26.0))
                 .flex_row()
@@ -843,7 +847,7 @@ fn timeline_pane(
             .child(
               button()
                 .test_id("version-history-close-btn")
-                .accessibility_label("关闭")
+                .accessibility_label(ui("关闭"))
                 .w(px(26.0))
                 .h(px(26.0))
                 .items_center()
@@ -880,7 +884,7 @@ fn timeline_pane(
               .test_id("version-checkpoint-name-input")
               .auto_focus(true)
               .submit_behavior(SubmitBehavior::Submit)
-              .placeholder("给这个版本起个名字,如「改版前」")
+              .placeholder(ui("给这个版本起个名字,如「改版前」"))
               .w_full()
               .px_2()
               .py(px(6.0))
@@ -991,8 +995,8 @@ fn timeline_pane(
 
         for (group, section_items) in sections {
           let heading = match group {
-            VersionGroup::Today => "今天",
-            VersionGroup::Earlier => "更早",
+            VersionGroup::Today => t!("今天"),
+            VersionGroup::Earlier => t!("更早"),
           };
           list = list.child(
             view().pl(px(6.0)).pt(px(10.0)).pb(px(4.0)).child(
@@ -1073,7 +1077,11 @@ fn timeline_pane(
 
             let mut row_btn = button()
               .test_id(&format!("version-row-{}", item.id))
-              .accessibility_label(format!("预览版本 {}", display_version_name(&item)))
+              .accessibility_label(tf!(
+                "预览版本 {}",
+                "Preview version {}",
+                display_version_name(&item)
+              ))
               .w_full()
               .mb(px(6.0))
               .px(px(10.0))
@@ -1129,7 +1137,7 @@ fn timeline_pane(
               .iter()
               .find(|v| v.id == confirm_id)
               .map(display_version_name)
-              .unwrap_or_else(|| "所选版本".to_string());
+              .unwrap_or_else(|| t!("所选版本").to_string());
             let on_restore = st_footer.on_restore.clone();
             let on_close = st_footer.on_close.clone();
 
@@ -1138,9 +1146,12 @@ fn timeline_pane(
               .w_full()
               .gap_2()
               .child(
-                text(format!("把当前页恢复到「{name}」？"))
-                  .text_size(px(12.5))
-                  .text_color(p.text_primary),
+                text(tf!(
+                  "把当前页恢复到「{name}」？",
+                  "Restore this page to “{name}”?"
+                ))
+                .text_size(px(12.5))
+                .text_color(p.text_primary),
               )
               .child(
                 view()
@@ -1197,7 +1208,7 @@ fn timeline_pane(
             .child(
               button()
                 .test_id("version-copy-btn")
-                .accessibility_label("复制所选版本的全文")
+                .accessibility_label(ui("复制所选版本的全文"))
                 .disabled(!can_copy)
                 .px_4()
                 .py(px(6.0))
@@ -1222,7 +1233,7 @@ fn timeline_pane(
             .child(
               button()
                 .test_id("version-restore-btn")
-                .accessibility_label("恢复所选版本")
+                .accessibility_label(ui("恢复所选版本"))
                 .disabled(!can_restore)
                 .px_4()
                 .py(px(6.0))

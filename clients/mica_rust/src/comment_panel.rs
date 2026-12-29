@@ -1,6 +1,7 @@
 //! 「添加评论」 composer modal (the thread list itself is the right sidebar's
 //! 评论 tab; loading and mutations live in `comments.rs`).
 
+use crate::i18n::{text, ui};
 use std::rc::Rc;
 
 use nsh_base::{button, input};
@@ -44,7 +45,7 @@ pub fn add_comment_modal(
         .child(
           button()
             .test_id("add-comment-backdrop-dismiss")
-            .accessibility_label("关闭添加评论弹窗")
+            .accessibility_label(ui("关闭添加评论弹窗"))
             .absolute()
             .inset_0()
             .on_press(move || {
@@ -82,7 +83,7 @@ pub fn add_comment_modal(
                 .child(
                   button()
                     .test_id("add-comment-close-btn")
-                    .accessibility_label("关闭")
+                    .accessibility_label(ui("关闭"))
                     .w(px(26.0))
                     .h(px(26.0))
                     .items_center()
@@ -127,7 +128,7 @@ pub fn add_comment_modal(
                     .test_id("add-comment-body-input")
                     .auto_focus(true)
                     .multiline(true)
-                    .placeholder("写下评论… 输入 @ 可提及成员")
+                    .placeholder(ui("写下评论… 输入 @ 可提及成员"))
                     .w_full()
                     .h(px(96.0))
                     .px_3()

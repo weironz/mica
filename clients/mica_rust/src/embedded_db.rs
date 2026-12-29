@@ -10,6 +10,7 @@
 //!   (`count` / `done_percent` / numeric `sum`) calculations live here once and
 //!   power both embedded `mica-db` blocks and folder-level `database_view.rs`.
 
+use crate::i18n::{t, text, tf};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use mica_client::PageTreeModel;
@@ -24,7 +25,7 @@ use crate::{
   block_views::BlockRenderEnv,
   database_view::{
     CANONICAL_STATUSES, DatabaseRecord, extract_database_record, next_status_value,
-    status_badge_colors,
+    status_badge_colors, value_label,
   },
   mica_theme::palette,
   tags::split_front_matter_and_body,
@@ -100,7 +101,7 @@ impl RelationRollupSummary {
     }
     let spec = rollup_spec.trim();
     if spec.eq_ignore_ascii_case("count") {
-      return format!("{} 关联", self.targets.len());
+      return tf!("{} 关联", "{} related", self.targets.len());
     }
     if let Some(field) = spec
       .strip_prefix("sum:")
@@ -131,10 +132,11 @@ impl RelationRollupSummary {
           crate::property_panel::format_property_number(*v)
         );
       }
-      return format!("{} 关联", self.targets.len());
+      return tf!("{} 关联", "{} related", self.targets.len());
     }
-    format!(
+    tf!(
       "{}/{} 完成 ({}%)",
+      "{}/{} done ({}%)",
       self.done_count,
       self.targets.len(),
       self.done_percent()
@@ -283,7 +285,7 @@ pub fn compute_relations_and_rollups(
       RelationTarget {
         doc_id: *doc_id,
         title: if clean_title.is_empty() {
-          "未命名".to_string()
+          t!("未命名").to_string()
         } else {
           clean_title
         },
@@ -344,7 +346,7 @@ pub struct EmbeddedDbConfig {
 }
 
 fn default_db_title() -> String {
-  "内嵌数据库".to_string()
+  t!("内嵌数据库").to_string()
 }
 
 fn default_db_view() -> String {
@@ -567,9 +569,9 @@ pub(crate) fn render_embedded_db_block_view(
     };
 
     let scope_label = if cfg.source.eq_ignore_ascii_case("folder") {
-      "当前文件夹"
+      t!("当前文件夹")
     } else {
-      cfg.source.strip_prefix("tag:").unwrap_or("整个工作区")
+      cfg.source.strip_prefix("tag:").unwrap_or(t!("整个工作区"))
     };
     let next_scope_cfg = {
       let mut c = cfg.clone();
@@ -582,9 +584,9 @@ pub(crate) fn render_embedded_db_block_view(
     };
 
     let rollup_label = match cfg.rollup.to_lowercase().as_str() {
-      "count" => "汇总: 关联数",
-      "sum" => "汇总: 数值和",
-      _ => "汇总: 完成率",
+      "count" => t!("汇总: 关联数"),
+      "sum" => t!("汇总: 数值和"),
+      _ => t!("汇总: 完成率"),
     };
     let next_rollup_cfg = {
       let mut c = cfg.clone();
@@ -633,7 +635,7 @@ pub(crate) fn render_embedded_db_block_view(
               .items_center()
               .justify_center()
               .child(
-                text(format!("{} 条", records.len()))
+                text(tf!("{} 条", "{} items", records.len()))
                   .text_size(px(10.5))
                   .text_color(p.text_muted),
               ),
@@ -645,9 +647,9 @@ pub(crate) fn render_embedded_db_block_view(
           .items_center()
           .gap(px(5.0))
           .flex_wrap()
-          .child(mode_btn("embedded-db-mode-table", "表格", "table"))
-          .child(mode_btn("embedded-db-mode-board", "看板", "board"))
-          .child(mode_btn("embedded-db-mode-gallery", "画廊", "gallery"))
+          .child(mode_btn("embedded-db-mode-table", t!("表格"), "table"))
+          .child(mode_btn("embedded-db-mode-board", t!("看板"), "board"))
+          .child(mode_btn("embedded-db-mode-gallery", t!("画廊"), "gallery"))
           .child(
             button()
               .test_id("embedded-db-scope-btn")
@@ -661,7 +663,7 @@ pub(crate) fn render_embedded_db_block_view(
               .justify_center()
               .on_press(move || save_scope(next_scope_cfg.clone()))
               .child(
-                text(format!("范围: {scope_label}"))
+                text(tf!("范围: {scope_label}", "Scope: {scope_label}"))
                   .text_size(px(10.5))
                   .text_color(p.text_muted),
               ),
@@ -716,7 +718,7 @@ pub(crate) fn render_embedded_db_block_view(
           .bg(p.surface_sunken)
           .gap(px(6.0))
           .child(
-            text((*st_name).to_string())
+            text(value_label(st_name))
               .text_size(px(11.5))
               .font_weight(FontWeight::SEMIBOLD)
               .text_color(p.text_primary),
@@ -826,9 +828,9 @@ pub(crate) fn render_embedded_db_block_view(
                         .justify_center()
                         .child(
                           text(if rec.status.is_empty() {
-                            "未分类".to_string()
+                            t!("未分类").to_string()
                           } else {
-                            rec.status.clone()
+                            value_label(&rec.status)
                           })
                           .text_size(px(10.5))
                           .text_color(st_fg),
@@ -1001,9 +1003,9 @@ pub(crate) fn render_embedded_db_block_view(
                 })
                 .child(
                   text(if rec.status.is_empty() {
-                    "未分类".to_string()
+                    t!("未分类").to_string()
                   } else {
-                    rec.status.clone()
+                    value_label(&rec.status)
                   })
                   .text_size(px(11.0))
                   .text_color(st_fg)

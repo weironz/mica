@@ -4,6 +4,7 @@
 //! These copies are for display only. They never enter the vault or
 //! `docs_store`, so they cannot replace an edit that has yet to be synced.
 
+use crate::i18n::tf;
 use std::{
   cell::RefCell,
   collections::{HashMap, HashSet},
@@ -267,7 +268,10 @@ impl CloudSessionHandles {
             if is_session_expired_error(&err) {
               h.mark_cloud_session_expired(&h.server_url.get_untracked(), false);
             }
-            h.toast.show(format!("有些页面的属性没有加载出来：{err}"));
+            h.toast.show(tf!(
+              "有些页面的属性没有加载出来：{err}",
+              "Some pages' properties could not be loaded: {err}"
+            ));
           }
         }
       }

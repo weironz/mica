@@ -4,6 +4,7 @@
 //! - Multi-column directory list view (`标题` | `修改时间` | `创建时间` | `最近访问` | `⋯`)
 //! - Friendly local-time formatting (`今天 HH:MM`, `昨天 HH:MM`, `M月D日 HH:MM`, `YYYY/MM/DD`)
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
@@ -55,12 +56,23 @@ pub fn format_overview_datetime(dt: DateTime<Utc>, now_utc: DateTime<Utc>) -> St
   let days_diff = today.signed_duration_since(date).num_days();
 
   if days_diff == 0 {
-    format!("今天 {:02}:{:02}", local_dt.hour(), local_dt.minute())
+    tf!(
+      "今天 {:02}:{:02}",
+      "Today {:02}:{:02}",
+      local_dt.hour(),
+      local_dt.minute()
+    )
   } else if days_diff == 1 {
-    format!("昨天 {:02}:{:02}", local_dt.hour(), local_dt.minute())
+    tf!(
+      "昨天 {:02}:{:02}",
+      "Yesterday {:02}:{:02}",
+      local_dt.hour(),
+      local_dt.minute()
+    )
   } else if local_dt.year() == local_now.year() {
-    format!(
+    tf!(
       "{}月{}日 {:02}:{:02}",
+      "{}/{} {:02}:{:02}",
       local_dt.month(),
       local_dt.day(),
       local_dt.hour(),
@@ -101,7 +113,7 @@ pub fn sort_trigger_button(
   crate::tooltip::with_tooltip(
     button()
       .test_id(tid)
-      .accessibility_label("排序方式")
+      .accessibility_label(ui("排序方式"))
       .w(px(26.0))
       .h(px(26.0))
       .items_center()
@@ -214,7 +226,7 @@ pub fn sort_menu_popover(
         card = card.child(
           button()
             .test_id(&tid)
-            .accessibility_label(mode.label_zh())
+            .accessibility_label(ui(mode.label_zh()))
             .w_full()
             .h(px(32.0))
             .px(px(10.0))
@@ -714,7 +726,7 @@ fn ov_menu_item(
   _p: MicaPalette,
   on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-  crate::floating_menu::menu_item(tid, label, danger, dark_mode, on_press)
+  crate::floating_menu::menu_item(tid, t!(label), danger, dark_mode, on_press)
 }
 
 // ============================================================================
@@ -813,9 +825,9 @@ pub fn overview_multi_column_list(
     let is_folder = item.is_folder;
     let display_name = if item.name.trim().is_empty() {
       if is_folder {
-        "未命名文件夹".to_string()
+        t!("未命名文件夹").to_string()
       } else {
-        "新页面".to_string()
+        t!("新页面").to_string()
       }
     } else {
       item.name.clone()
@@ -853,7 +865,7 @@ pub fn overview_multi_column_list(
           .child(when(
             move || is_folder,
             move || {
-              text(format!("{} 项", item.child_count))
+              text(tf!("{} 项", "{} items", item.child_count))
                 .flex_shrink_0()
                 .text_size(px(11.5))
                 .text_color(p.text_ghost)
@@ -915,7 +927,7 @@ pub fn overview_multi_column_list(
         view()
           .test_id(&format!("overview-row-menu-{i}"))
           .role(AccessibilityRole::Button)
-          .label("更多操作")
+          .label(ui("更多操作"))
           .w(px(30.0))
           .h(px(28.0))
           .flex_shrink_0()
@@ -951,6 +963,7 @@ fn list_col_header(
   p: MicaPalette,
   on_change_sort: Rc<dyn Fn(TreeSortOrder)>,
 ) -> impl IntoElement {
+  let label = t!(label);
   let active = cur.mode == mode;
   let next = cur.select_mode(mode);
   let suffix = if active {
@@ -960,7 +973,7 @@ fn list_col_header(
   };
   let mut btn = button()
     .test_id(tid)
-    .accessibility_label(format!("按{label}排序"))
+    .accessibility_label(tf!("按{label}排序", "Sort by {label}"))
     .h(px(26.0))
     .px(px(4.0))
     .flex_row()

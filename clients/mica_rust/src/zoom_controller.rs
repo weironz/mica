@@ -3,6 +3,7 @@
 //! Clamps zoom in `[0.75, 1.50]` (75%..=150%) with `5%` discrete steps, persists
 //! to `VaultStore` (`uiZoomPercent`), and drives a transient percentage pill.
 
+use crate::i18n::text;
 use std::rc::Rc;
 use std::time::Duration;
 

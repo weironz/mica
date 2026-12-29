@@ -1,5 +1,6 @@
 //! Non-interactive room presence, projected onto a mounted editor block.
 
+use crate::i18n::text;
 use crate::mica_theme::palette;
 use nsh_core::{geometry::px, prelude::*};
 

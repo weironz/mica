@@ -16,6 +16,7 @@
 //!   with `overlay()` column menu, per-row left anchor pill with `overlay()` row menu, and
 //!   right/bottom expand (`+`) bars hugging the outside of the grid.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   borrow::Cow,
   cell::{Cell, RefCell},
@@ -33,7 +34,7 @@ use nsh_core::{
   color::Rgba,
   element::{
     Align, Composition, ElementRef, Placement, PointerEvents, Selection, element_ref, input,
-    overlay, scroll, set_clipboard_text, text, text_measurer, view,
+    overlay, scroll, set_clipboard_text, text_measurer, view,
   },
   geometry::{Axis, Bounds, Point, Points, px},
   keymap::When,
@@ -698,7 +699,7 @@ pub(crate) fn render_table_block_view(
         button()
           .element_ref(&corner_ref)
           .test_id("table-corner-handle")
-          .accessibility_label("表格操作菜单")
+          .accessibility_label(ui("表格操作菜单"))
           .w(px(14.0))
           .h(px(12.0))
           .rounded(px(3.0))
@@ -747,7 +748,7 @@ pub(crate) fn render_table_block_view(
           button()
             .element_ref(col_handle_ref)
             .test_id(&format!("table-col-handle-{c}"))
-            .accessibility_label(format!("第 {} 列操作", c + 1))
+            .accessibility_label(tf!("第 {} 列操作", "Column {} actions", c + 1))
             .w(px(28.0))
             .h(px(10.0))
             .rounded(px(3.0))
@@ -885,7 +886,7 @@ pub(crate) fn render_table_block_view(
             button()
               .element_ref(row_handle_ref)
               .test_id(&format!("table-row-handle-{r}"))
-              .accessibility_label(format!("第 {} 行操作", r + 1))
+              .accessibility_label(tf!("第 {} 行操作", "Row {} actions", r + 1))
               .w(px(12.0))
               .h(px(26.0))
               .rounded(px(4.0))
@@ -1087,7 +1088,7 @@ pub(crate) fn render_table_block_view(
   let add_col_hovered = signal(false);
   let right_add_bar = button()
     .test_id("table-add-col-bar")
-    .accessibility_label("右侧新增一列")
+    .accessibility_label(ui("右侧新增一列"))
     .w(px(RIGHT_ADD_BAR_W_PX))
     .ml(px(RIGHT_ADD_GAP_PX))
     .flex_shrink_0()
@@ -1172,7 +1173,7 @@ pub(crate) fn render_table_block_view(
     .child(
       button()
         .test_id("table-add-row-bar")
-        .accessibility_label("底部新增一行")
+        .accessibility_label(ui("底部新增一行"))
         .w(move || px(grid_w.get()))
         .h(px(BOTTOM_ADD_H_PX))
         .flex_shrink_0()
@@ -1424,7 +1425,7 @@ pub(crate) fn render_table_block_view(
               .border_color(move || palette(dark_mode.get()).border_normal)
               .child(table_menu_item(
                 "table-align-left",
-                "整表左对齐",
+                t!("整表左对齐"),
                 false,
                 dark_mode,
                 move || {
@@ -1439,7 +1440,7 @@ pub(crate) fn render_table_block_view(
               ))
               .child(table_menu_item(
                 "table-align-center",
-                "整表居中",
+                t!("整表居中"),
                 false,
                 dark_mode,
                 move || {
@@ -1454,7 +1455,7 @@ pub(crate) fn render_table_block_view(
               ))
               .child(table_menu_item(
                 "table-align-right",
-                "整表右对齐",
+                t!("整表右对齐"),
                 false,
                 dark_mode,
                 move || {
@@ -1470,7 +1471,7 @@ pub(crate) fn render_table_block_view(
               .child(menu_divider(dark_mode))
               .child(table_menu_item(
                 "table-autofit",
-                "自适应列宽",
+                t!("自适应列宽"),
                 false,
                 dark_mode,
                 move || {
@@ -1486,7 +1487,7 @@ pub(crate) fn render_table_block_view(
               ))
               .child(table_menu_item(
                 "table-copy-all",
-                "复制表格",
+                t!("复制表格"),
                 false,
                 dark_mode,
                 move || {
@@ -1510,7 +1511,7 @@ pub(crate) fn render_table_block_view(
               .child(menu_divider(dark_mode))
               .child(table_menu_item(
                 "table-delete",
-                "删除表格",
+                t!("删除表格"),
                 true,
                 dark_mode,
                 move || {
@@ -1549,7 +1550,7 @@ pub(crate) fn render_table_block_view(
             if r > 0 {
               menu = menu.child(table_menu_item(
                 "table-row-move-up",
-                "向上移动一行",
+                t!("向上移动一行"),
                 false,
                 dark_mode,
                 move || {
@@ -1562,7 +1563,7 @@ pub(crate) fn render_table_block_view(
             if r + 1 < row_count {
               menu = menu.child(table_menu_item(
                 "table-row-move-down",
-                "向下移动一行",
+                t!("向下移动一行"),
                 false,
                 dark_mode,
                 move || {
@@ -1575,7 +1576,7 @@ pub(crate) fn render_table_block_view(
             menu = menu
               .child(table_menu_item(
                 "table-row-insert-above",
-                "上方插入行",
+                t!("上方插入行"),
                 false,
                 dark_mode,
                 move || {
@@ -1586,7 +1587,7 @@ pub(crate) fn render_table_block_view(
               ))
               .child(table_menu_item(
                 "table-row-insert-below",
-                "下方插入行",
+                t!("下方插入行"),
                 false,
                 dark_mode,
                 move || {
@@ -1598,7 +1599,7 @@ pub(crate) fn render_table_block_view(
               .child(menu_divider(dark_mode))
               .child(table_menu_item(
                 "table-row-clear",
-                "清空整行内容",
+                t!("清空整行内容"),
                 false,
                 dark_mode,
                 move || {
@@ -1618,7 +1619,7 @@ pub(crate) fn render_table_block_view(
             if row_count > 1 {
               menu = menu.child(table_menu_item(
                 "table-row-delete",
-                "删除此行",
+                t!("删除此行"),
                 true,
                 dark_mode,
                 move || {
@@ -1661,7 +1662,7 @@ pub(crate) fn render_table_block_view(
             if c > 0 {
               menu = menu.child(table_menu_item(
                 "table-col-move-left",
-                "向左移动一列",
+                t!("向左移动一列"),
                 false,
                 dark_mode,
                 move || {
@@ -1674,7 +1675,7 @@ pub(crate) fn render_table_block_view(
             if c + 1 < col_count {
               menu = menu.child(table_menu_item(
                 "table-col-move-right",
-                "向右移动一列",
+                t!("向右移动一列"),
                 false,
                 dark_mode,
                 move || {
@@ -1687,7 +1688,7 @@ pub(crate) fn render_table_block_view(
             menu = menu
               .child(table_menu_item(
                 "table-col-insert-left",
-                "左侧插入列",
+                t!("左侧插入列"),
                 false,
                 dark_mode,
                 move || {
@@ -1698,7 +1699,7 @@ pub(crate) fn render_table_block_view(
               ))
               .child(table_menu_item(
                 "table-col-insert-right",
-                "右侧插入列",
+                t!("右侧插入列"),
                 false,
                 dark_mode,
                 move || {
@@ -1710,7 +1711,7 @@ pub(crate) fn render_table_block_view(
               .child(menu_divider(dark_mode))
               .child(table_menu_item(
                 "table-col-align-left",
-                "列左对齐",
+                t!("列左对齐"),
                 false,
                 dark_mode,
                 move || {
@@ -1726,7 +1727,7 @@ pub(crate) fn render_table_block_view(
               ))
               .child(table_menu_item(
                 "table-col-align-center",
-                "列居中对齐",
+                t!("列居中对齐"),
                 false,
                 dark_mode,
                 move || {
@@ -1742,7 +1743,7 @@ pub(crate) fn render_table_block_view(
               ))
               .child(table_menu_item(
                 "table-col-align-right",
-                "列右对齐",
+                t!("列右对齐"),
                 false,
                 dark_mode,
                 move || {
@@ -1759,7 +1760,7 @@ pub(crate) fn render_table_block_view(
               .child(menu_divider(dark_mode))
               .child(table_menu_item(
                 "table-col-clear",
-                "清空整列内容",
+                t!("清空整列内容"),
                 false,
                 dark_mode,
                 move || {
@@ -1779,7 +1780,7 @@ pub(crate) fn render_table_block_view(
             if col_count > 1 {
               menu = menu.child(table_menu_item(
                 "table-col-delete",
-                "删除此列",
+                t!("删除此列"),
                 true,
                 dark_mode,
                 move || {

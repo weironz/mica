@@ -5,6 +5,7 @@
 //! Kept in a dedicated module so `lib.rs` stays concise and well below the
 //! 4,000-line file-size ceiling.
 
+use crate::i18n::{t, tf};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use chrono::{DateTime, Local, Utc};
@@ -351,7 +352,7 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
       let orig = active_origin.get_untracked();
       let ws_id = active_workspace_id.get_untracked();
       let label = if name.trim().is_empty() {
-        "检查点"
+        t!("检查点")
       } else {
         name.trim()
       };
@@ -399,17 +400,23 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
         Ok(()) => {
           ref_snaps(doc_id);
           let count = snapshot_count.get_untracked();
-          export_preview.set(format!("版本快照已保存（共 {count} 个）"));
-          br.set_status_flash("已保存检查点");
+          export_preview.set(tf!(
+            "版本快照已保存（共 {count} 个）",
+            "Snapshot saved ({count} in total)"
+          ));
+          br.set_status_flash(t!("已保存检查点"));
         }
-        Err(err) => cs.toast.show(format!("保存检查点失败：{err}")),
+        Err(err) => cs.toast.show(tf!(
+          "保存检查点失败：{err}",
+          "Could not save the checkpoint: {err}"
+        )),
       }
     })
   };
 
   let on_save_snapshot: Rc<dyn Fn()> = {
     let create = on_create_named_checkpoint.clone();
-    Rc::new(move || create("手动快照".to_string()))
+    Rc::new(move || create(t!("手动快照").to_string()))
   };
 
   let on_restore_version_by_id: Rc<dyn Fn(String)> = {
@@ -421,7 +428,7 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
     let e2 = e2ee;
     Rc::new(move |ver_id: String| {
       if reading_mode.get_untracked() {
-        br.set_status_flash("请先退出阅读模式再恢复版本");
+        br.set_status_flash(t!("请先退出阅读模式再恢复版本"));
         return;
       }
       if cloud.restore(&ver_id) {
@@ -442,9 +449,9 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
             br.load_markdown(&md);
           }
           version_modal_open.set(false);
-          br.set_status_flash("🔒 已恢复加密历史版本");
+          br.set_status_flash(t!("🔒 已恢复加密历史版本"));
         } else {
-          br.set_status_flash("未找到该加密版本内容");
+          br.set_status_flash(t!("未找到该加密版本内容"));
         }
         return;
       }
@@ -454,9 +461,9 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
           br.load_markdown(&md);
           ref_snaps(doc_id);
           version_modal_open.set(false);
-          br.set_status_flash("已恢复历史版本");
+          br.set_status_flash(t!("已恢复历史版本"));
         }
-        Err(e) => br.set_status_flash(format!("恢复失败：{e}")),
+        Err(e) => br.set_status_flash(tf!("恢复失败：{e}", "Could not restore: {e}")),
       }
     })
   };
@@ -527,7 +534,7 @@ pub(crate) fn refresh_e2ee_cloud_versions(
         let dt_local: DateTime<Local> = DateTime::from(entry.created_at);
         let is_today = dt_local.date_naive() == Local::now().date_naive();
         let stamp = dt_local.format("%Y-%m-%d %H:%M").to_string();
-        let label = label_opt.unwrap_or_else(|| "🔒 加密检查点".to_string());
+        let label = label_opt.unwrap_or_else(|| t!("🔒 加密检查点").to_string());
         cache.insert(id_str.clone(), md);
         ids.push(id_str.clone());
         snaps.push(SnapshotEntry {
@@ -588,7 +595,7 @@ pub(crate) fn create_e2ee_checkpoint(
     &doc,
     Some(&label),
   ) else {
-    bridge.set_status_flash("加密工作区已锁定，无法创建加密快照");
+    bridge.set_status_flash(t!("加密工作区已锁定，无法创建加密快照"));
     return false;
   };
   if is_cloud_origin(&origin) && cs.is_cloud_signed_in.get_untracked() {
@@ -604,10 +611,13 @@ pub(crate) fn create_e2ee_checkpoint(
         match res {
           Ok(_) => {
             on_done();
-            br_a.set_status_flash("🔒 已保存端到端加密检查点");
+            br_a.set_status_flash(t!("🔒 已保存端到端加密检查点"));
           }
           Err(err) => {
-            br_a.set_status_flash(format!("保存加密检查点失败：{err}"));
+            br_a.set_status_flash(tf!(
+              "保存加密检查点失败：{err}",
+              "Could not save the encrypted checkpoint: {err}"
+            ));
           }
         }
       });
@@ -615,7 +625,7 @@ pub(crate) fn create_e2ee_checkpoint(
     true
   } else {
     let _ = Utc::now();
-    bridge.set_status_flash("🔒 本地加密文档已更新密文缓存");
+    bridge.set_status_flash(t!("🔒 本地加密文档已更新密文缓存"));
     true
   }
 }
@@ -685,7 +695,10 @@ pub(crate) fn save_page_property_to_cloud(
       return;
     }
     if let Err(err) = res {
-      toast_host.show(format!("云端属性同步失败：{err}"));
+      toast_host.show(tf!(
+        "云端属性同步失败：{err}",
+        "Could not sync properties to the cloud: {err}"
+      ));
     }
   });
 }
@@ -704,16 +717,16 @@ pub(crate) fn seal_cached_page_change(
   const OPEN_FIRST: &str = "这台设备还没有该加密页面的内容，请先打开页面再修改";
   let km = &e2ee.key_manager;
   let mut doc = E2eeVaultBridge::load_doc_decrypted(vault, origin, ws_id, doc_id, km)
-    .map_err(|_| LOCKED)?
+    .map_err(|_| t!(LOCKED))?
     .filter(|doc| doc.has_block(&doc.root_block_id()))
-    .ok_or(OPEN_FIRST)?;
+    .ok_or(t!(OPEN_FIRST))?;
   let Some(update) = change(&mut doc) else {
     return Ok(None);
   };
   let client_op_id = Uuid::new_v4();
   let (key_epoch, ciphertext_b64) = km
     .encrypt_doc_update_b64(origin, ws_id, doc_id, client_op_id, &update)
-    .map_err(|_| LOCKED)?;
+    .map_err(|_| t!(LOCKED))?;
   // Same CRDT lineage plus our own update. If the push fails, the next time the
   // page opens the sync engine finds this edit missing upstream and sends it.
   let _ = E2eeVaultBridge::save_doc_ciphertext(vault, origin, ws_id, doc_id, &doc, km);

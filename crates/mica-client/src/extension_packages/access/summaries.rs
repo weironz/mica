@@ -1,6 +1,7 @@
 //! Scoped metadata reads. Guest code cannot supply an account, grant root or credentials.
 use super::{AccessTarget, Account, FolderScope, Permission, SessionAccess};
 use crate::extension_packages::PackageStore;
+use crate::t;
 use crate::{cloud_cache_origin, net::CloudConnector, normalize_server_url, storage::VaultStore};
 use mica_api_types::page_summaries::{Filter, Page, Query, Request};
 use serde::{Deserialize, Serialize};
@@ -95,7 +96,7 @@ impl SessionAccess {
       .page
       .items
       .first()
-      .ok_or("页面已移出授权范围或已删除")?
+      .ok_or(t!("页面已移出授权范围或已删除"))?
       .id;
     target.folders.extend(listed_folder);
     let accepted = self.accept_all(store, [listing, nav], &target).await?;
@@ -144,14 +145,14 @@ impl SessionAccess {
       }
       SummarySource::Online(connector) => {
         let Account::Cloud { server, user } = &ctx.account else {
-          return Err("本地库没有云端连接".into());
+          return Err(t!("本地库没有云端连接").into());
         };
         if connector.user_id() != Some(user.as_str())
           || normalize_server_url(connector.server_url()).as_ref() != Ok(server)
         {
-          return Err("账号或服务器已切换".into());
+          return Err(t!("账号或服务器已切换").into());
         }
-        let expected_user = Uuid::parse_str(user).map_err(|_| "云端账号标识无效")?;
+        let expected_user = Uuid::parse_str(user).map_err(|_| t!("云端账号标识无效"))?;
         (
           connector
             .page_summaries(

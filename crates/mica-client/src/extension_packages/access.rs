@@ -4,6 +4,7 @@ pub mod creation;
 pub mod guest;
 #[path = "access/summaries.rs"]
 pub mod summaries;
+use crate::t;
 use std::future::{Future, poll_fn};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{Poll, Waker};
@@ -91,14 +92,14 @@ impl AccessTarget {
     let mut folders = Vec::new();
     let mut next = Some(view_id);
     while let Some(id) = next {
-      let view = tree.get(id).ok_or("目标或上级目录不存在")?;
+      let view = tree.get(id).ok_or(t!("目标或上级目录不存在"))?;
       if view.is_deleted || view.workspace_id != workspace || !visited.insert(id) {
-        return Err("目标目录已删除、跨工作区或存在循环".into());
+        return Err(t!("目标目录已删除、跨工作区或存在循环").into());
       }
       if view.object_type == "folder" {
         folders.push(id);
       } else if id != view_id {
-        return Err("页面不能作为上级目录".into());
+        return Err(t!("页面不能作为上级目录").into());
       }
       next = view.parent_view_id;
     }
@@ -194,7 +195,7 @@ impl Cancellation {
   }
   fn check(&self) -> Result<(), String> {
     if self.0.lock().unwrap_or_else(|e| e.into_inner()).revoked {
-      Err("插件调用已取消".into())
+      Err(t!("插件调用已取消").into())
     } else {
       Ok(())
     }
@@ -233,7 +234,10 @@ impl Session {
   }
 
   fn owner(&self) -> Result<&Owner, String> {
-    self.owner.as_ref().ok_or_else(|| "插件会话已关闭".into())
+    self
+      .owner
+      .as_ref()
+      .ok_or_else(|| t!("插件会话已关闭").into())
   }
 }
 
@@ -294,7 +298,7 @@ impl SessionAccess {
   pub fn switch(&self, context: AccessContext, claim: SessionClaim) -> Result<(), String> {
     if !context.matches(&claim) {
       self.invalidate();
-      return Err("账号或工作区与插件会话不匹配".into());
+      return Err(t!("账号或工作区与插件会话不匹配").into());
     }
     let mut live = self.lock();
     if live
@@ -363,7 +367,7 @@ impl SessionAccess {
   }
   fn ensure(&self, owner: &Owner) -> Result<(), String> {
     if self.lock().owner()? != owner {
-      return Err("插件调用所属会话已切换".into());
+      return Err(t!("插件调用所属会话已切换").into());
     }
     Ok(())
   }
@@ -379,7 +383,7 @@ impl SessionAccess {
     let grants = store
       .backend
       .transact(false, move |reg| {
-        let record = reg.packages.get(&pkg).ok_or("扩展不存在")?;
+        let record = reg.packages.get(&pkg).ok_or(t!("扩展不存在"))?;
         Ok(
           record
             .grants
@@ -414,21 +418,21 @@ impl SessionAccess {
       .transact(true, move |reg| {
         let live = guard.lock();
         if live.owner()? != &owner {
-          return Err("授权会话已切换".into());
+          return Err(t!("授权会话已切换").into());
         }
-        let record = reg.packages.get_mut(&op.package).ok_or("扩展不存在")?;
+        let record = reg.packages.get_mut(&op.package).ok_or(t!("扩展不存在"))?;
         if record.summary.installation_id != installation_id {
-          return Err("扩展已被替换，请重新查看其权限".into());
+          return Err(t!("扩展已被替换，请重新查看其权限").into());
         }
         if !record.summary.enabled {
-          return Err("扩展未启用".into());
+          return Err(t!("扩展未启用").into());
         }
         let manifest = bundle::read_manifest(&record.envelope)?;
         let declared = manifest
           .available_on(super::current_platform())
           .any(|c| c.id == op.contribution && c.permissions.contains(&permission));
         if !declared {
-          return Err("该贡献未声明此权限或在本平台不可用".into());
+          return Err(t!("该贡献未声明此权限或在本平台不可用").into());
         }
         record.grants.retain(|g| !op.matches(g, &owner.context));
         record.grants.push(StoredGrant {
@@ -464,7 +468,7 @@ impl SessionAccess {
       .transact(true, move |reg| {
         let live = guard.lock();
         if live.owner()? != &owner {
-          return Err("授权会话已切换".into());
+          return Err(t!("授权会话已切换").into());
         }
         if let Some(record) = reg.packages.get_mut(&op.package) {
           record.grants.retain(|g| !op.matches(g, &owner.context));
@@ -490,7 +494,7 @@ impl SessionAccess {
       let mut live = self.lock();
       let owner = live.owner()?.clone();
       if view.is_some_and(|id| !live.views.contains(&id)) {
-        return Err("插件视图已关闭".into());
+        return Err(t!("插件视图已关闭").into());
       }
       live.pending.retain(|p| p.cancel.strong_count() != 0);
       live.pending.push(Pending {
@@ -548,12 +552,12 @@ impl SessionAccess {
         let live = guard.lock();
         for call in &calls {
           if live.owner()? != &call.owner || workspace != call.owner.context.workspace {
-            return Err("插件调用的会话或目标工作区已变更".into());
+            return Err(t!("插件调用的会话或目标工作区已变更").into());
           }
           call.cancel.check()?;
           let grant = grant_for(reg.active(&call.op.package)?, &call.op, &call.owner.context)?;
           if grant.revision != call.grant_revision || !grant.info.scope.permits(&ancestors) {
-            return Err("插件授权已更新或目标超出授权目录".into());
+            return Err(t!("插件授权已更新或目标超出授权目录").into());
           }
         }
         Ok(calls)
@@ -579,7 +583,7 @@ impl SessionAccess {
     if accepted.0.owner.context.workspace != target.workspace
       || !accepted.0.scope.permits(&target.folders)
     {
-      return Err("目标已移出授权范围".into());
+      return Err(t!("目标已移出授权范围").into());
     }
     self.consume(accepted)
   }
@@ -588,7 +592,7 @@ impl SessionAccess {
     let live = self.lock();
     for call in accepted {
       if live.owner()? != &call.0.owner {
-        return Err("插件调用所属会话已切换".into());
+        return Err(t!("插件调用所属会话已切换").into());
       }
       call.0.cancel.check()?;
     }
@@ -605,5 +609,5 @@ fn grant_for<'a>(
     .grants
     .iter()
     .find(|g| op.matches(g, ctx))
-    .ok_or_else(|| "该贡献在当前工作区尚未得到此权限".into())
+    .ok_or_else(|| t!("该贡献在当前工作区尚未得到此权限").into())
 }

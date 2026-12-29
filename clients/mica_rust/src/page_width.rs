@@ -6,6 +6,7 @@
 //! switch presets/custom width in Settings or toggle Full Width directly from the page `⋯` menu.
 
 /// Minimum selectable custom editor column width in logical px.
+use crate::i18n::{t, tf};
 pub const PAGE_WIDTH_MIN: f32 = 560.0;
 /// Compact preset width in logical px.
 pub const PAGE_WIDTH_COMPACT: u32 = 680;
@@ -81,11 +82,17 @@ pub fn parse_custom_page_width(raw: &str) -> Option<u32> {
 /// Format a concise semantic + numeric label for Settings and the live preview card.
 pub fn format_page_width_label(width_px: u32) -> String {
   match PageWidthPreset::from_px(width_px) {
-    PageWidthPreset::Compact => format!("紧凑 · {PAGE_WIDTH_COMPACT} px"),
-    PageWidthPreset::Standard => format!("标准 · {PAGE_WIDTH_STANDARD} px"),
-    PageWidthPreset::Wide => format!("宽 · {PAGE_WIDTH_WIDE} px"),
-    PageWidthPreset::Full => "全宽".to_string(),
-    PageWidthPreset::Custom(px) => format!("自定义 · {px} px"),
+    PageWidthPreset::Compact => tf!(
+      "紧凑 · {PAGE_WIDTH_COMPACT} px",
+      "Compact · {PAGE_WIDTH_COMPACT} px"
+    ),
+    PageWidthPreset::Standard => tf!(
+      "标准 · {PAGE_WIDTH_STANDARD} px",
+      "Standard · {PAGE_WIDTH_STANDARD} px"
+    ),
+    PageWidthPreset::Wide => tf!("宽 · {PAGE_WIDTH_WIDE} px", "Wide · {PAGE_WIDTH_WIDE} px"),
+    PageWidthPreset::Full => t!("全宽").to_string(),
+    PageWidthPreset::Custom(px) => tf!("自定义 · {px} px", "Custom · {px} px"),
   }
 }
 
@@ -109,8 +116,9 @@ pub fn page_width_clamp_hint(stored_px: u32, avail_px: u32) -> Option<String> {
     return None;
   }
   if stored_px > avail_px {
-    Some(format!(
-      "当前编辑区可用约 {avail_px} px（现按 {avail_px} px 显示），收起侧栏或拉宽窗口后将按 {stored_px} px 展开"
+    Some(tf!(
+      "当前编辑区可用约 {avail_px} px（现按 {avail_px} px 显示），收起侧栏或拉宽窗口后将按 {stored_px} px 展开",
+      "About {avail_px} px is available now, so the page is {avail_px} px wide. Collapse the sidebar or widen the window for {stored_px} px"
     ))
   } else {
     None

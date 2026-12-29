@@ -1,4 +1,5 @@
 //! Mount the extension host in the same account and document as the editor.
+use crate::i18n::text;
 use mica_client::{
   SessionClaim, WorldOrigin, cloud_cache_origin,
   extension_packages::{

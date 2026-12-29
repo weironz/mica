@@ -75,6 +75,7 @@ mod focus_utils;
 pub mod folder_card_grid;
 mod folder_overview;
 pub mod graph_dialog;
+pub mod i18n;
 pub mod image_blocks;
 pub mod import_progress;
 pub mod inline_math;
@@ -124,6 +125,7 @@ pub mod workspace_views;
 pub mod world_switcher;
 pub mod zoom_controller;
 // Re-export pure L2 client modules (zero `nsh-*` dependencies, owned by `crates/mica-client`).
+use crate::i18n::{t, tf};
 pub use mica_client::{net, storage, web_idb, web_runtime, ws_transport};
 #[cfg(target_arch = "wasm32")]
 pub mod web;
@@ -228,7 +230,11 @@ impl Component for MicaApp {
       android::system_frame(
         match android::profile_dir().and_then(|dir| android::open_vault(&dir)) {
           Ok(vault) => render_mica_app(vault, false).into_element(),
-          Err(reason) => text(format!("无法打开本地笔记库：{reason}")).into_element(),
+          Err(reason) => text(tf!(
+            "无法打开本地笔记库：{reason}",
+            "Could not open the local library: {reason}"
+          ))
+          .into_element(),
         },
       )
     }
@@ -253,6 +259,9 @@ impl Component for MicaAppInMemory {
 }
 
 fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement {
+  // The language comes first: everything below may put text on the screen.
+  let locale_zh = signal(vault.bool_pref("localeZh", true));
+  i18n::install(locale_zh, !in_memory_test);
   local_clipper_runtime::init_for_app(vault.clone(), in_memory_test);
   let vault = Rc::new(vault);
   let allow_local = !web_runtime::is_web();
@@ -286,11 +295,11 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     ws_id = Uuid::new_v4();
     let folder_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
-    let folder_view = make_view(ws_id, folder_id, "知识库", "folder", None, "0000000010");
+    let folder_view = make_view(ws_id, folder_id, t!("知识库"), "folder", None, "0000000010");
     let doc_view = make_view(
       ws_id,
       doc_id,
-      "欢迎使用 Mica",
+      t!("欢迎使用 Mica"),
       "page",
       Some(folder_id),
       "0000000010",
@@ -298,12 +307,12 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     let _ = vault.save_view(&initial_origin, &folder_view);
     let _ = vault.save_view(&initial_origin, &doc_view);
     let _ = vault.save_markdown(&initial_origin, doc_id, STARTER_MARKDOWN);
-    let _ = vault.create_version_snapshot(&initial_origin, doc_id, Some("初始版本"));
+    let _ = vault.create_version_snapshot(&initial_origin, doc_id, Some(t!("初始版本")));
     views = vec![folder_view, doc_view];
     default_folder_id = folder_id;
     initial_doc_id = Some(doc_id);
-    initial_title = "欢迎使用 Mica".to_string();
-    initial_folder_name = "知识库".to_string();
+    initial_title = t!("欢迎使用 Mica").to_string();
+    initial_folder_name = t!("知识库").to_string();
     initial_tabs = vec![OpenTab::single(doc_id, initial_title.clone())];
   } else {
     let remembered_ws = startup_prefs::load_last_workspace(&vault, &initial_origin)
@@ -344,7 +353,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let doc_view = make_view(
         ws_id,
         doc_id,
-        "新页面",
+        t!("新页面"),
         "page",
         Some(default_folder_id),
         "0000000010",
@@ -353,7 +362,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let _ = vault.save_markdown(&initial_origin, doc_id, "");
       views.push(doc_view);
       initial_doc_id = Some(doc_id);
-      initial_title = "新页面".to_string();
+      initial_title = t!("新页面").to_string();
       initial_folder_name = fallback_folder_name;
       initial_tabs = vec![OpenTab::single(doc_id, initial_title.clone())];
     }
@@ -388,7 +397,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       .iter()
       .find(|(id, _)| *id == ws_id)
       .map(|(_, n)| n.clone())
-      .unwrap_or_else(|| "Mica 本地工作区".to_string());
+      .unwrap_or_else(|| t!("Mica 本地工作区").to_string());
     let mut entries: Vec<WorkspaceEntry> = saved_local_ws
       .into_iter()
       .map(|(id, name)| WorkspaceEntry {
@@ -404,7 +413,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     if !entries.iter().any(|w| w.id == ws_id) {
       #[cfg(not(target_arch = "wasm32"))]
       if let Err(error) = vault.ensure_local_workspace_for_views(ws_id, &ws_name) {
-        startup_notice = Some(format!("保存本地工作区失败：{error}"));
+        startup_notice = Some(tf!(
+          "保存本地工作区失败：{error}",
+          "Could not save the local workspace: {error}"
+        ));
       }
       entries.insert(
         0,
@@ -433,7 +445,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     .sidebar_width()
     .clamp(sidebar::SIDEBAR_MIN_WIDTH, sidebar::SIDEBAR_MAX_WIDTH);
   let init_dark = vault.bool_pref("darkMode", false);
-  let init_locale_zh = vault.bool_pref("localeZh", true);
   let init_show_format_bar = vault.bool_pref("showFormatBar", true);
   let init_show_page_title = vault.bool_pref("showPageTitle", true);
 
@@ -602,7 +613,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     init_show_format_bar,
     init_show_page_title,
     init_dark,
-    init_locale_zh,
+    locale_zh,
     viewport_width,
     is_narrow,
     sidebar_open,
@@ -845,11 +856,13 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   provide_context(OpenBoardWithBlockCallback(Rc::new(
     move |pos: usize, json: String| {
       let initial = if json.trim().is_empty() {
-        mica_board::starter_board_json("whiteboard")
+        i18n::starter_board_json("whiteboard")
       } else {
         json
       };
-      let sess = Rc::new(RefCell::new(BoardSession::from_json(&initial)));
+      let mut sess = BoardSession::from_json(&initial);
+      sess.new_text = mica_client::i18n::translate;
+      let sess = Rc::new(RefCell::new(sess));
       embedded_board_edit.set(Some(EmbeddedBoardEdit {
         block_pos: pos,
         base_json: initial,
@@ -860,9 +873,9 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   provide_context(CodeAiCallback(Rc::new(
     move |action: CodeAiAction, _pos: usize, code: String| {
       let prompt = match action {
-        CodeAiAction::Explain => "请用中文简明解释下面这段代码的作用与关键逻辑。".to_string(),
-        CodeAiAction::Improve => "请优化下面这段代码的可读性与性能，并说明改动点。".to_string(),
-        CodeAiAction::Fix => "请排查下面这段代码中可能存在的 Bug 或边界问题。".to_string(),
+        CodeAiAction::Explain => t!("请用中文简明解释下面这段代码的作用与关键逻辑。").to_string(),
+        CodeAiAction::Improve => t!("请优化下面这段代码的可读性与性能，并说明改动点。").to_string(),
+        CodeAiAction::Fix => t!("请排查下面这段代码中可能存在的 Bug 或边界问题。").to_string(),
         CodeAiAction::Custom => String::new(),
       };
       inline_ai_context.set(format!("```\n{code}\n```"));
@@ -918,6 +931,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       }
     });
   }
+  doc_sync.follow_language(locale_zh);
   let views_watcher = doc_sync_session::ViewsWsWatcher::new(cloud_connector.clone());
   type CloudExpiredSlot = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
   let on_cloud_expired_slot: CloudExpiredSlot = Rc::new(RefCell::new(None));
@@ -984,7 +998,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
                 return;
               }
               if let Err(err) = res {
-                cloud_status.set(format!("云端保存失败：{err}"));
+                cloud_status.set(tf!(
+                  "云端保存失败：{err}",
+                  "Could not save to the cloud: {err}"
+                ));
               }
             });
           });
@@ -1257,7 +1274,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         doc_loading.set(needs_remote_load);
         if is_cloud_orig && !is_cloud_signed && cached_md.is_none() {
           doc_load_error.set(Some(
-            "云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。"
+            t!("云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。")
               .to_string(),
           ));
         } else {
@@ -1418,14 +1435,14 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
                   }
                   if needs_remote_load {
                     doc_load_error.set(Some(
-                      "云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。"
+                      t!("云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。")
                         .to_string(),
                     ));
                   }
                 } else if needs_remote_load && !ds_a.is_ready_for(&orig, ws_id, doc_id) {
-                  doc_load_error.set(Some(format!("无法从云端加载页面：{err}")));
+                  doc_load_error.set(Some(tf!("无法从云端加载页面：{err}", "Could not load pages from the cloud: {err}")));
                 } else {
-                  cloud_status.set(format!("加载云端页面失败：{err}"));
+                  cloud_status.set(tf!("加载云端页面失败：{err}", "Could not load the cloud page: {err}"));
                 }
               }
             }
@@ -1793,7 +1810,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   let on_new_page: Rc<dyn Fn()> = {
     let create = create_page_with_content.clone();
     Rc::new(move || {
-      create("新页面".to_string(), String::new());
+      create(t!("新页面").to_string(), String::new());
     })
   };
 
@@ -1807,7 +1824,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         let orig = active_origin.get_untracked();
         let cur_ws = active_workspace_id.get_untracked();
         let is_interactive_folder = custom_name.is_none();
-        let name = custom_name.unwrap_or_else(|| "新文件夹".to_string());
+        let name = custom_name.unwrap_or_else(|| t!("新文件夹").to_string());
         let valid_parent = placement.parent_id.filter(|&pid| {
           tree_ref
             .borrow()
@@ -1976,7 +1993,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
       if let Err(err) = v.trash_view_subtree(&orig, vid) {
-        cs.bridge.set_status_flash(format!("移入回收站失败：{err}"));
+        cs.bridge.set_status_flash(tf!(
+          "移入回收站失败：{err}",
+          "Could not move to trash: {err}"
+        ));
         return;
       }
       split_pane.close_if_doc(vid);
@@ -2113,8 +2133,8 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let base_name = tree_ref
         .borrow()
         .get(vid)
-        .map(|r| format!("{} (副本)", r.name))
-        .unwrap_or_else(|| "未命名副本".to_string());
+        .map(|r| tf!("{} (副本)", "{} (copy)", r.name))
+        .unwrap_or_else(|| t!("未命名副本").to_string());
       if cloud_sync::is_cloud_origin(&orig) {
         cs.clone_cloud_view(orig, cur_ws, vid, base_name);
         return;
@@ -2124,7 +2144,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         tree_ref.borrow_mut().reveal(cloned.id);
         root_focused.set(false);
         focused_nav_id.set(Some(cloned.id));
-        b.set_status_flash(format!("已创建副本：{}", cloned.name));
+        b.set_status_flash(tf!("已创建副本：{}", "Duplicated: {}", cloned.name));
       }
     })
   };
@@ -2156,8 +2176,15 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       if ws_views.is_empty() {
         let fid = Uuid::new_v4();
         let did = Uuid::new_v4();
-        let f = make_view(entry.id, fid, "知识库", "folder", None, "0000000010");
-        let p = make_view(entry.id, did, "工作区首页", "page", Some(fid), "0000000010");
+        let f = make_view(entry.id, fid, t!("知识库"), "folder", None, "0000000010");
+        let p = make_view(
+          entry.id,
+          did,
+          t!("工作区首页"),
+          "page",
+          Some(fid),
+          "0000000010",
+        );
         e2ee_runtime::save_local_view_for_workspace(
           &v,
           &cs.e2ee_state,
@@ -2178,7 +2205,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
           &entry.origin,
           entry.id,
           did,
-          "# 工作区首页\n\n在此开始记录。",
+          t!("# 工作区首页\n\n在此开始记录。"),
           false,
         );
         ws_views = vec![f, p];
@@ -2191,7 +2218,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
           .find(|r| r.object_type == "folder" && !r.is_deleted)
           .map(|r| r.id);
         let did = Uuid::new_v4();
-        let p = make_view(entry.id, did, "新页面", "page", fid, "0000000010");
+        let p = make_view(entry.id, did, t!("新页面"), "page", fid, "0000000010");
         e2ee_runtime::save_local_view_for_workspace(
           &v,
           &cs.e2ee_state,
@@ -2241,7 +2268,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       };
       let trimmed = next_name.trim();
       let wire_name = if trimmed.is_empty() {
-        "新页面".to_string()
+        t!("新页面").to_string()
       } else {
         trimmed.to_string()
       };
@@ -2285,7 +2312,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         return;
       };
       let persisted_name = if next_name.trim().is_empty() {
-        "新页面".to_string()
+        t!("新页面").to_string()
       } else {
         next_name.clone()
       };
@@ -2379,9 +2406,9 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         active_is_favorite.set(now_fav);
         ref_favs();
         br.set_status_flash(if now_fav {
-          "已加入收藏"
+          t!("已加入收藏")
         } else {
-          "已取消收藏"
+          t!("已取消收藏")
         });
       }
     })
@@ -2721,7 +2748,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
           root_focused.get_untracked(),
           active_doc.get_untracked(),
         );
-        create(p, "新页面".to_string(), String::new(), false);
+        create(p, t!("新页面").to_string(), String::new(), false);
       })
     },
     on_new_child_folder: {
@@ -2792,7 +2819,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         let cur_ws = active_workspace_id.get_untracked();
         for &id in &unique_ids {
           if let Err(err) = v.trash_view_subtree(&orig, id) {
-            cs.bridge.set_status_flash(format!("移入回收站失败：{err}"));
+            cs.bridge.set_status_flash(tf!(
+              "移入回收站失败：{err}",
+              "Could not move to trash: {err}"
+            ));
           }
         }
         reload(true);
@@ -2832,9 +2862,9 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         }
         drop(set_clipboard_text(path));
         let label = match target_view_id.and_then(|id| t.get(id)) {
-          Some(v) if v.object_type == "folder" => "已复制文件夹路径",
-          Some(_) => "已复制页面路径",
-          None => "已复制工作区路径",
+          Some(v) if v.object_type == "folder" => t!("已复制文件夹路径"),
+          Some(_) => t!("已复制页面路径"),
+          None => t!("已复制工作区路径"),
         };
         br_cp.set_status_flash(label);
       })
@@ -2882,7 +2912,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
             .into_iter()
             .find(|r| !r.is_folder && r.object_id == doc_id)
             .map(|r| r.name)
-            .unwrap_or_else(|| "新页面".to_string());
+            .unwrap_or_else(|| t!("新页面").to_string());
           sel_c(doc_id, title);
         }),
       )
@@ -2900,7 +2930,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       if let Some((doc_id, title)) = target {
         sel(doc_id, title);
       } else {
-        toast_host.show("当前工作区中找不到链接的页面");
+        toast_host.show(t!("当前工作区中找不到链接的页面"));
       }
     })));
   }
@@ -2941,7 +2971,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
             .updated_at
             .with_timezone(&chrono::Local)
             .format("%Y-%m-%d %H:%M");
-          format!("创建于 {created} · 更新于 {updated}")
+          tf!(
+            "创建于 {created} · 更新于 {updated}",
+            "Created {created} · Updated {updated}"
+          )
         })
         .unwrap_or_default();
       doc_info_label.set(label);
@@ -3042,7 +3075,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let br = bridge.clone();
       Rc::new(move || {
         exp_html();
-        br.set_status_flash("已导出可打印 HTML/PDF 版本");
+        br.set_status_flash(t!("已导出可打印 HTML/PDF 版本"));
       })
     },
     on_import_markdown_picker: {
@@ -3081,7 +3114,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     page_title: active_title,
     active_doc,
     outline_items: bridge.outline_signal(),
-    word_count_text: bridge.word_count_signal(),
+    word_count: bridge.word_count_signal(),
     block_count: bridge.block_count_signal(),
     snapshot_count,
     snapshots: snapshots_sig,

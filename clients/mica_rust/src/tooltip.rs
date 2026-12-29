@@ -5,6 +5,7 @@
 //! containers (such as the breadcrumb row or editor viewport) and automatically
 //! clamp inside the viewport bounds.
 
+use crate::i18n::text;
 use nsh_core::{
   color::{rgb, rgba, white},
   geometry::{Bounds, Points, px},
@@ -89,7 +90,7 @@ pub fn compute_tooltip_pos(
 
 /// Wrap any icon button element with a static hover tooltip label.
 pub fn with_tooltip<E: IntoElement + 'static>(el: E, label: &'static str) -> impl IntoElement {
-  with_dynamic_tooltip(el, move || label)
+  with_dynamic_tooltip(el, move || crate::i18n::t!(label))
 }
 
 /// Wrap any icon button element with a dynamic hover tooltip label (e.g., `"收藏"` / `"取消收藏"`).

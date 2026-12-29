@@ -5,6 +5,7 @@
 //! `mica_client::net::run_blocking`) and chunked writes, while surfacing live
 //! progress bars, current file name, cancel button, and completion summary.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use nsh_base::button;
@@ -217,8 +218,8 @@ pub fn import_progress_overlay(
       ImportPhase::Idle => unreachable!(),
       ImportPhase::Scanning { label } => (
         "📂",
-        format!("正在扫描「{label}」…"),
-        "后台解析 Markdown 与附件，界面保持可交互".to_string(),
+        tf!("正在扫描「{label}」…", "Scanning “{label}”…"),
+        t!("后台解析 Markdown 与附件，界面保持可交互").to_string(),
         p.accent,
       ),
       ImportPhase::Importing {
@@ -229,14 +230,22 @@ pub fn import_progress_overlay(
         failed,
       } => {
         let mut d = if current_item.trim().is_empty() {
-          format!("正在写入（{completed}/{total}）…")
+          tf!(
+            "正在写入（{completed}/{total}）…",
+            "Writing ({completed}/{total})…"
+          )
         } else {
           format!("({completed}/{total}) {current_item}")
         };
         if *failed > 0 {
-          d.push_str(&format!(" · {failed} 失败"));
+          d.push_str(&tf!(" · {failed} 失败", " · {failed} failed"));
         }
-        ("⏳", format!("正在导入「{label}」"), d, p.accent)
+        (
+          "⏳",
+          tf!("正在导入「{label}」", "Importing “{label}”"),
+          d,
+          p.accent,
+        )
       }
       ImportPhase::Done {
         label,
@@ -244,12 +253,12 @@ pub fn import_progress_overlay(
         failed,
         cancelled,
       } => {
-        let mut d = format!("已导入 {imported} 篇页面");
+        let mut d = tf!("已导入 {imported} 篇页面", "Imported {imported} pages");
         if *failed > 0 {
-          d.push_str(&format!("，{failed} 篇失败"));
+          d.push_str(&tf!("，{failed} 篇失败", ", {failed} failed"));
         }
         if *cancelled {
-          d.push_str("（已中止剩余项）");
+          d.push_str(t!("（已中止剩余项）"));
         }
         (
           if *failed > 0 || *cancelled {
@@ -257,9 +266,14 @@ pub fn import_progress_overlay(
           } else {
             "✅"
           },
-          format!(
+          tf!(
             "导入「{label}」{}",
-            if *cancelled { "已取消" } else { "完成" }
+            "Import “{label}”: {}",
+            if *cancelled {
+              t!("已取消")
+            } else {
+              t!("完成")
+            }
           ),
           d,
           if *failed > 0 || *cancelled {
@@ -271,7 +285,7 @@ pub fn import_progress_overlay(
       }
       ImportPhase::Error { label, message } => (
         "❌",
-        format!("导入「{label}」失败"),
+        tf!("导入「{label}」失败", "Could not import “{label}”"),
         message.clone(),
         p.danger,
       ),
@@ -280,8 +294,8 @@ pub fn import_progress_overlay(
     let st_cancel = state.clone();
     let st_close = state.clone();
     let pct_text = match &phase {
-      ImportPhase::Scanning { .. } => "扫描中".to_string(),
-      ImportPhase::Error { .. } => "失败".to_string(),
+      ImportPhase::Scanning { .. } => t!("扫描中").to_string(),
+      ImportPhase::Error { .. } => t!("失败").to_string(),
       _ => format!("{pct}%"),
     };
 
@@ -342,7 +356,7 @@ pub fn import_progress_overlay(
               .child(if active {
                 button()
                   .test_id("import-progress-cancel-btn")
-                  .accessibility_label("取消导入")
+                  .accessibility_label(ui("取消导入"))
                   .px(px(7.0))
                   .h(px(22.0))
                   .rounded(px(5.0))
@@ -356,7 +370,7 @@ pub fn import_progress_overlay(
               } else {
                 button()
                   .test_id("import-progress-close-btn")
-                  .accessibility_label("关闭导入提示")
+                  .accessibility_label(ui("关闭导入提示"))
                   .w(px(22.0))
                   .h(px(22.0))
                   .rounded(px(5.0))

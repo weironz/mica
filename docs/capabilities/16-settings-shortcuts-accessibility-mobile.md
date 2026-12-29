@@ -24,6 +24,7 @@
   - 支持语言（跟随系统 / 中文 / English）、主题（跟随系统 / 浅色 / 深色）、界面字号（小 / 标准 / 大）、页面宽度 4 档预设 + 自定义像素、正文字号（`13..22px`）、正文字体（系统默认 / 随主题 / Serif / Mono）、**行高（紧凑 1.45 / 标准 1.65 / 宽松 1.85）**、**段间距（紧凑 / 标准 / 宽松）**、**文档大纲位置（左侧 / 右侧 / 关闭）**、格式工具栏开关、页面标题开关与**文档信息栏开关（标题下方显示创建时间与更新时间）**。
   - 支持「启动时」（`继续之前的操作` 默认 / `我的默认页面`）与「默认页面」（`上次访问的页面` 默认 / `侧边栏中的第一页` / `工作区首页`）偏好设置，按来源与工作区持久化上次工作区、已打开标签页及上次访问页面，跨重启与工作区切换一致生效。
   - 提供实时 `MicaAppearancePreview` 预览卡直观反馈排版变化。
+- **`CAP-16-08` 界面语言全局生效**：在设置里切换「中文 / English」后，主界面、侧栏、菜单、弹窗、提示、读屏名称和网页登录页立即跟随，无需重启。用户自己写的内容保持原样；Mica 自动生成的默认名称和数据库标准状态值（如「待办」）只在显示时翻译，存储值不变。译文在 `crates/mica-client/src/i18n/en.tsv`，带变量的句子用 `tf!` 就地写两种语言。
 - **`CAP-16-03` 统一主题色板**：浅色纸感底色与深色护眼色板（如 `surface_overlay=#252525`、`code_bg=#202020`、`accent=#4C8DF6`、`favorite_amber=#F5B400`、`copy_done=#16A34A`、5 色 Callout 与 6 色代码高亮 Token）在主界面、白板、Mermaid、公式、灯箱之间保持高度一致。
   - 在「设置 → 扩展」导入并启用主题包，再到「外观 → 扩展主题」试用。试用即时改变界面，取消或离开外观页恢复原主题。点「应用主题」才保存选择，重启后继续使用。停用、卸载正在使用的包或点击「恢复内置主题」都会回到内置外观。
   - 缺少的变体、颜色沿用对应浅色或深色默认值。编辑器字体选「跟随主题」才使用主题的字体建议。用户已设的字体、字号、缩放和白板对象颜色继续生效。纸感和高对比样例共用一个可导入包。[示例主题包](../../examples/extensions/paper.micaext) · [可导入的主题样页](../../examples/extensions/paper-preview.md)
@@ -60,11 +61,13 @@
 | `CAP-16-05` 移动端 `<768px` 抽屉、`<640px` 溢出菜单与 `<720px` 横滑工具栏 | P1 | 移动端/窄屏 | ✅ | `responsive_shell.rs` + `app_flows::regression_narrow_viewport_drawers_and_touch_bar` + `app_flows::regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_more_menu` |
 | `CAP-16-06` 触摸选区、水滴手柄、操作栏与复制后自动收起 | P1 | 移动端/Web | ✅ | `touch_selection::tests` + `app_flows::regression_narrow_viewport_drawers_and_touch_bar` + `on_long_press` / `touch-handle-start` / `touch-handle-end` |
 | `CAP-16-07` 移动端流畅阅读与灯箱缩放 | P1 | 移动 Web ✅ / 原生实机 🟡 | 移动 Web 真实触屏 Chromium 已全绿，原生手机系统键盘表现待实机复验 | `e2e/web_e2e.mjs` `[9]`（`mobile_editor_gestures.mjs` 390×844 触屏正文/分割线/表格滑动不聚焦 IME）+ `[10]`（`responsive_graphics.mjs` 390×844 触屏灯箱双指捏合缩放与重置）+ `touch_selection::tests`（`LightboxGesture` / `should_focus_keyboard_after_touch`） |
+| `CAP-16-08` 界面语言全局生效 | P1 | 全端 | ✅ | `app_flows::english_reaches_every_part_of_the_app_and_switches_live` + `app_flows::every_chinese_string_in_the_source_has_english` |
 
 ---
 
 ## 演进记录
 
+- **2026-12-29**（#218，`CAP-16-08`）：语言设置原先只被设置页和少数控件读取，其余界面写死中文。现在所有固定文案经同一份词表显示并随设置实时切换；源码扫描测试拒绝没有英文的新文案，界面测试逐个打开主要面板检查。服务端返回的错误信息仍按服务端原文显示。
 - **2026-12-07**（#206，`CAP-16-02`）：新增 `startup_prefs.rs` 并在设置页「外观」提供「启动时」（继续之前的操作 / 我的默认页面）与「默认页面」（上次访问的页面 / 侧边栏中的第一页 / 工作区首页）选项，按来源和工作区持久化上次工作区、标签页及上次访问页面，修复每次重启都固定落回侧栏第一页的问题；新增跨进程重启无头回归测试 `startup_preferences_remember_last_page_and_respect_default_page_settings` 与 3 项单元测试。
 - **2026-12-03 · ARM64 启动**：原生端从 Android 应用上下文读取私有目录，沿用原有笔记库路径。升级测试记录实际运行的 ABI，并在 ARM64 程序上验证笔记能够写入并在重启后读回。
 

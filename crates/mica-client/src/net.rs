@@ -9,6 +9,7 @@
 //! async `window.fetch` with `AbortController` timeouts via [`crate::web_runtime::fetch_request`].
 
 use crate::protocol::{decode_auth, decode_views, decode_workspaces};
+use crate::t;
 use crate::{ApiEndpoints, ClaimTracker, WorldOrigin};
 use mica_api_types::{View, Workspace};
 use mica_sync::{
@@ -1621,7 +1622,7 @@ impl CloudConnector {
     req: &TransferViewsRequest,
   ) -> Result<TransferViewsReport, String> {
     if req.view_ids.is_empty() {
-      return Err("未选择要转移的页面或文件夹".to_string());
+      return Err(t!("未选择要转移的页面或文件夹").to_string());
     }
     let timeout = if req.dry_run {
       API_TIMEOUT_SECS

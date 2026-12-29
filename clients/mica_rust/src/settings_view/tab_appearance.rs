@@ -1,6 +1,7 @@
 //! Settings Tab 0: Appearance (theme, language, fonts, page width, preview).
 
 use super::*;
+use crate::i18n::{text, tf, ui};
 
 // ── Tab 0: 外观 ──────────────────────────────────────────────────────────────
 
@@ -78,7 +79,7 @@ pub(super) fn appearance_tab(
         .child(
           button()
             .test_id("settings-toggle-locale")
-            .accessibility_label("切换界面语言")
+            .accessibility_label(ui("切换界面语言"))
             .px_3()
             .py_1()
             .rounded(px(6.0))
@@ -151,7 +152,7 @@ pub(super) fn appearance_tab(
         .child(
           button()
             .test_id("settings-toggle-theme")
-            .accessibility_label("切换浅色或深色主题")
+            .accessibility_label(ui("切换浅色或深色主题"))
             .px_3()
             .py_1()
             .rounded(px(6.0))
@@ -679,9 +680,15 @@ fn page_width_control_row(
             .into_element()
         } else if avail > 0 {
           let caption = if crate::page_width::is_full_width(stored as f32) {
-            format!("当前编辑区可用约 {avail} px · 已全宽铺满")
+            tf!(
+              "当前编辑区可用约 {avail} px · 已全宽铺满",
+              "About {avail} px is available · filled"
+            )
           } else {
-            format!("当前编辑区可用约 {avail} px")
+            tf!(
+              "当前编辑区可用约 {avail} px",
+              "About {avail} px is available"
+            )
           };
           text(caption)
             .test_id("settings-page-width-avail-info")
@@ -702,11 +709,13 @@ fn editor_font_size_row(font_px: Signal<u32>, dm: Signal<bool>) -> impl IntoElem
     track = track.child(
       button()
         .test_id(&format!("settings-font-px-{sz}"))
-        .accessibility_label(if is_default_stop {
-          format!("正文字号 {sz} px（标准）")
-        } else {
-          format!("正文字号 {sz} px")
-        })
+        .accessibility_label(ui(move || {
+          if is_default_stop {
+            tf!("正文字号 {sz} px（标准）", "Text size {sz} px (standard)")
+          } else {
+            tf!("正文字号 {sz} px", "Text size {sz} px")
+          }
+        }))
         .flex_1()
         .h(px(22.0))
         .items_center()
@@ -807,7 +816,7 @@ fn appearance_preview_card(
     .gap_4()
     .child(
       text(move || {
-        format!("排版预览 · {} · {} px", format_page_width_label(page_width.get()), font_px.get())
+        tf!("排版预览 · {} · {} px", "Preview · {} · {} px", format_page_width_label(page_width.get()), font_px.get())
       })
       .text_size(px(12.0))
       .text_color(move || palette(dm.get()).text_muted),

@@ -8,6 +8,7 @@
 //! atomic block kind is one arm here plus its view module — never another branch
 //! in `editor_view.rs` / `block_views.rs`.
 
+use crate::i18n::{t, ui};
 use std::rc::Rc;
 
 use nsh_base::button;
@@ -108,7 +109,7 @@ pub(crate) fn render_atomic_block(
     move |test_id: &'static str, label: &'static str, bridge: std::rc::Rc<MicaDocumentBridge>| {
       button()
         .test_id(test_id)
-        .accessibility_label(label)
+        .accessibility_label(ui(label))
         .w_full()
         .h(px(10.0))
         .cursor(Cursor::Text)
@@ -138,7 +139,7 @@ pub(crate) fn render_atomic_block(
       move || {
         make_gap_btn(
           "insert-between-code-blocks",
-          "在代码块之间插入段落",
+          t!("在代码块之间插入段落"),
           insert_bridge_code.clone(),
         )
       },
@@ -148,7 +149,7 @@ pub(crate) fn render_atomic_block(
       move || {
         make_gap_btn(
           "insert-between-blocks",
-          "在相邻块之间插入段落",
+          t!("在相邻块之间插入段落"),
           insert_bridge_other.clone(),
         )
       },

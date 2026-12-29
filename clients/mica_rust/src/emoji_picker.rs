@@ -9,6 +9,7 @@
 //! - Scrollable 8-column grid of `38×38px` emoji cells (`3px` gap), highlighting `current_icon`.
 //! - Calm empty state (`没有匹配的表情`).
 
+use crate::i18n::{text, tf, ui};
 use std::rc::Rc;
 
 use nsh_base::{button, input};
@@ -130,7 +131,7 @@ pub fn emoji_picker_modal(
         .child(
           button()
             .test_id("emoji-picker-dismiss")
-            .accessibility_label("关闭图标选择器")
+            .accessibility_label(ui("关闭图标选择器"))
             .absolute()
             .inset_0()
             .on_press(move || close_backdrop()),
@@ -165,7 +166,7 @@ pub fn emoji_picker_modal(
                 .child(
                   button()
                     .test_id("emoji-picker-remove")
-                    .accessibility_label("移除图标")
+                    .accessibility_label(ui("移除图标"))
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded(px(8.0))
@@ -204,7 +205,7 @@ pub fn emoji_picker_modal(
                       .test_id("emoji-picker-search")
                       .auto_focus(true)
                       .submit_behavior(SubmitBehavior::Submit)
-                      .placeholder("搜索表情…")
+                      .placeholder(ui("搜索表情…"))
                       .flex_1()
                       .min_w(px(0.0))
                       .text_size(px(13.0))
@@ -300,7 +301,7 @@ pub fn emoji_picker_modal(
                     grid_row = grid_row.child(
                       button()
                         .test_id(&format!("emoji-cell-{glyph}"))
-                        .accessibility_label(format!("选择图标 {glyph}"))
+                        .accessibility_label(tf!("选择图标 {glyph}", "Choose icon {glyph}"))
                         .w(px(CELL_SIZE))
                         .h(px(CELL_SIZE))
                         .items_center()

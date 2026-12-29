@@ -29,7 +29,7 @@ fn regression_recycle_bin_hidden_copy_path_appearance_and_board_click_edit() {
   app.press("id:lang-en").unwrap();
   app.press("id:ui-font-large").unwrap();
   app.wait_for("Appearance").unwrap();
-  app.wait_for("UI Size").unwrap();
+  app.wait_for("Interface size").unwrap();
   app.wait_for("Pages").unwrap();
   app.press("id:lang-zh").unwrap();
   app.press("id:ui-font-standard").unwrap();

@@ -14,6 +14,7 @@
 //!   22-item `/` slash menu, floating selection bubble menu, `Ctrl+F` find bar,
 //!   and floating bottom-right word count badge.
 
+use crate::i18n::{t, text, ui};
 use std::{
   cell::{Cell, RefCell},
   rc::Rc,
@@ -855,7 +856,7 @@ pub fn editor_view(
           },
           move |_| {
             if crate::editor_keys::copy_selection_to_clipboard(&b_cp, &images) {
-              b_cp.set_status_flash("已复制");
+              b_cp.set_status_flash(t!("已复制"));
             }
           },
         );
@@ -1937,7 +1938,7 @@ pub fn editor_view(
             .element_ref(&sink_ref)
             .test_id("mica-editor-ime-sink")
             .disabled(move || reading_mode.get())
-            .label("文档正文输入代理")
+            .label(ui("文档正文输入代理"))
             .absolute()
             .left(move || px(ime_sink_pos.get().0))
             .top(move || px(ime_sink_pos.get().1))
@@ -2184,7 +2185,7 @@ pub fn editor_view(
                             .element_ref(&title_ref)
                             .test_id("page-title-input")
                             .readonly(move || reading_mode.get())
-                            .placeholder("新页面")
+                            .placeholder(ui("新页面"))
                             .multiline(true)
                             .scrollbar(false)
                             .submit_behavior(SubmitBehavior::Submit)
@@ -2443,7 +2444,7 @@ pub fn editor_view(
           m_overlay, dark_mode,
         ))
         .child(when(
-          move || !word_count.get().starts_with("0 词 · 0 字"),
+          move || word_count.get() != mica_core::WordCount::default(),
           move || {
             // 3. Floating bottom-right word count badge (leaves clear room for window-edge scrollbar)
             view()
@@ -2459,7 +2460,7 @@ pub fn editor_view(
               .border_color(move || palette(dark_mode.get()).border_subtle)
               .bg(move || palette(dark_mode.get()).surface_raised)
               .child(
-                text(move || word_count.get())
+                text(move || crate::editor_bridge::format_word_count_label(word_count.get()))
                   .text_size(px(12.0))
                   .text_color(move || palette(dark_mode.get()).text_faint),
               )
@@ -2503,10 +2504,9 @@ pub fn editor_view(
 pub(crate) fn is_default_untitled_title(name: &str) -> bool {
   let trimmed = name.trim();
   trimmed.is_empty()
-    || trimmed == "新页面"
-    || trimmed == "未命名页面"
-    || trimmed == "无标题"
-    || trimmed == "Untitled"
+    || ["新页面", "未命名页面", "无标题"]
+      .iter()
+      .any(|zh| crate::i18n::is_message(trimmed, zh))
 }
 
 /// Value bound to the page title `<input>`: untitled sentinels map to `""` so

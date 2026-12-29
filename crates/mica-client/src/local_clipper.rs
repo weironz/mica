@@ -12,6 +12,7 @@
 //! - Mirrors the exact REST contract of `crates/api-server` so the browser
 //!   extension needs zero special-case branching to talk to desktop offline mode.
 
+use crate::tf;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -111,8 +112,12 @@ impl LocalClipperBridge {
     if token.trim().is_empty() {
       return Err("local clipper token must not be empty".to_string());
     }
-    let listener = TcpListener::bind(("127.0.0.1", port))
-      .map_err(|e| format!("无法监听 127.0.0.1:{port}: {e}"))?;
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+      tf!(
+        "无法监听 127.0.0.1:{port}: {e}",
+        "Could not listen on 127.0.0.1:{port}: {e}"
+      )
+    })?;
     let addr = listener
       .local_addr()
       .map_err(|e| format!("failed to read local_addr: {e}"))?;

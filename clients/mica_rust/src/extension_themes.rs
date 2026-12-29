@@ -1,6 +1,8 @@
 //! Device themes are data-only extensions. The saved choice is a stable contribution
 //! id. Theme data is always loaded from the active, verified package on this device.
 
+use crate::i18n::stored_label;
+use crate::i18n::{t, text, ui};
 use std::rc::Rc;
 
 use mica_client::{
@@ -575,7 +577,7 @@ async fn load_choices() -> Result<(Vec<Rc<Choice>>, Vec<String>), String> {
           .unwrap_or_else(|| "#2563EB".into());
         choices.push(Rc::new(Choice {
           label: format!("{} · {}", pkg.name, c.id),
-          subtitle: "扩展主题包".to_string(),
+          subtitle: t!("扩展主题包").to_string(),
           builtin: false,
           swatch_bg,
           swatch_accent,
@@ -694,17 +696,17 @@ pub(crate) fn panel(dm: Signal<bool>) -> impl IntoElement {
       let is_preview = preview.as_ref() == Some(&key);
       let is_applied = saved == key;
       let label = if is_preview {
-        format!("{} · {}", c.label, tr("试用中", "Preview"))
+        format!("{} · {}", stored_label(&c.label), tr("试用中", "Preview"))
       } else if is_applied {
-        format!("{} · {}", c.label, tr("已应用", "Applied"))
+        format!("{} · {}", stored_label(&c.label), tr("已应用", "Applied"))
       } else {
-        c.label.clone()
+        stored_label(&c.label)
       };
       // IDs stay unique when two packages use the same local contribution ID.
       content = content.child(theme_preset_row(
         format!("theme-preview-{key}"),
         label,
-        c.subtitle.clone(),
+        stored_label(&c.subtitle),
         c.swatch_bg.clone(),
         c.swatch_accent.clone(),
         is_preview || is_applied,
@@ -763,7 +765,7 @@ fn theme_preset_row(
   let accent_rgba: Rgba = swatch_accent.parse().unwrap_or(light_palette().accent);
   nsh_base::button()
     .test_id(&id)
-    .accessibility_label(label.clone())
+    .accessibility_label(ui(label.clone()))
     .w_full()
     .px(nsh_core::geometry::px(10.0))
     .py(nsh_core::geometry::px(8.0))

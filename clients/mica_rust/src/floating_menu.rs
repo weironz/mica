@@ -2,6 +2,7 @@
 //! cards, images): the overlay measures the menu and keeps it inside the window,
 //! and a menu taller than the window scrolls, so every row stays reachable.
 
+use crate::i18n::{text, ui};
 use nsh_base::button;
 use nsh_core::{
   element::{Align, Placement, overlay, window},
@@ -27,7 +28,7 @@ pub(crate) fn menu_item(
   let label_str = label.into();
   button()
     .test_id(tid)
-    .accessibility_label(label_str.clone())
+    .accessibility_label(ui(label_str.clone()))
     .w_full()
     .min_h(px(28.0))
     .px(px(10.0))

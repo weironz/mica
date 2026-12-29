@@ -9,6 +9,7 @@
 //!    URL fragments (`https://...#anchor`, `](url#sec)`), and hex colors
 //!    (`#fff`, `#3B82F6`, `#11223344`).
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   collections::{HashMap, HashSet},
   rc::Rc,
@@ -287,7 +288,7 @@ fn build_folder_path(view_id: Uuid, views_by_id: &HashMap<Uuid, &View>) -> Strin
   }
   parts.reverse();
   if parts.is_empty() {
-    "根目录".to_string()
+    t!("根目录").to_string()
   } else {
     parts.join(" / ")
   }
@@ -347,7 +348,7 @@ pub fn build_global_tag_index(
       doc_id: v.object_id,
       view_id: v.id,
       title: if v.name.trim().is_empty() {
-        "未命名".to_string()
+        t!("未命名").to_string()
       } else {
         v.name.clone()
       },
@@ -412,7 +413,7 @@ pub fn tag_aggregate_view(
           let p = palette(dark_mode.get());
           let sel = selected_tags.get();
           let heading = if sel.is_empty() {
-            "# 全部标签".to_string()
+            t!("# 全部标签").to_string()
           } else {
             sel
               .iter()
@@ -456,7 +457,7 @@ pub fn tag_aggregate_view(
             .child(
               input()
                 .test_id("tag-search-input")
-                .placeholder("过滤标题或摘要…")
+                .placeholder(ui("过滤标题或摘要…"))
                 .w(px(200.0))
                 .h(px(30.0))
                 .px(px(10.0))
@@ -516,14 +517,14 @@ pub fn tag_aggregate_view(
                       let filtered = idx.filter_docs(&sel, &q);
                       let doc_ids: Vec<Uuid> = filtered.iter().map(|d| d.doc_id).collect();
                       let label = if sel.is_empty() {
-                        format!("全部标签 ({} 篇)", doc_ids.len())
+                        tf!("全部标签 ({} 篇)", "All tags ({} pages)", doc_ids.len())
                       } else {
                         let tags_txt = sel
                           .iter()
                           .map(|t| format!("#{t}"))
                           .collect::<Vec<_>>()
                           .join(" + ");
-                        format!("{tags_txt} ({} 篇)", doc_ids.len())
+                        tf!("{tags_txt} ({} 篇)", "{tags_txt} ({} pages)", doc_ids.len())
                       };
                       cb(label, doc_ids);
                     }
@@ -626,7 +627,7 @@ pub fn tag_aggregate_view(
                 return col;
               }
               col = col.child(
-                text(format!("共 {} 篇匹配页面", matched.len()))
+                text(tf!("共 {} 篇匹配页面", "{} matching pages", matched.len()))
                   .text_size(px(12.0))
                   .text_color(p.text_faint),
               );

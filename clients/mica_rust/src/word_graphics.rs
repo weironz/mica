@@ -1,6 +1,7 @@
 //! Offline PNGs for Word, rendered by the same engines as the editor previews.
 //! Logical dimensions are CSS pixels. Raster resolution is independent of Word layout.
 
+use crate::i18n::t;
 use mica_docx::{GraphicKey, GraphicKind, WordGraphic};
 
 const MATH_COLOR: &str = "#18181b";
@@ -14,7 +15,7 @@ pub async fn render_word_graphic(key: &GraphicKey) -> Result<WordGraphic, String
   let (svg, metrics) = match key.kind {
     GraphicKind::Mermaid => {
       if source.is_empty() {
-        return Err("Mermaid 源码为空".into());
+        return Err(t!("Mermaid 源码为空").into());
       }
       #[cfg(not(target_arch = "wasm32"))]
       let svg = crate::preview_render::render_mermaid_cached(source, false);
@@ -24,12 +25,12 @@ pub async fn render_word_graphic(key: &GraphicKey) -> Result<WordGraphic, String
           .map_err(|e| e.to_string())?;
         crate::preview_render::call_js_preview_mermaid(source, &theme).await
       };
-      (svg.ok_or("无法绘制 Mermaid 图")?, None)
+      (svg.ok_or(t!("无法绘制 Mermaid 图"))?, None)
     }
     GraphicKind::Board => {
       let theme = crate::atomic_blocks::board_svg_theme(false);
       (
-        mica_board::render_board_json_svg(source, Some(&theme)).ok_or("无法绘制画板")?,
+        mica_board::render_board_json_svg(source, Some(&theme)).ok_or(t!("无法绘制画板"))?,
         None,
       )
     }
@@ -41,7 +42,7 @@ pub async fn render_word_graphic(key: &GraphicKey) -> Result<WordGraphic, String
       let math = crate::preview_render::call_js_preview_math(source, display, MATH_COLOR)
         .await
         .and_then(|s| crate::preview_render::decode_math_svg_json(&s));
-      let math = math.ok_or("无法排版公式")?;
+      let math = math.ok_or(t!("无法排版公式"))?;
       (
         math.svg,
         Some((
@@ -51,17 +52,18 @@ pub async fn render_word_graphic(key: &GraphicKey) -> Result<WordGraphic, String
         )),
       )
     }
-    GraphicKind::Image => return Err("普通图片需要先读取文件内容".into()),
+    GraphicKind::Image => return Err(t!("普通图片需要先读取文件内容").into()),
   };
   let (width, height, baseline) = match metrics {
     Some(metrics) => metrics,
     None => {
-      let (w, h) = crate::block_atomic_views::svg_view_box_size(&svg).ok_or("图形缺少有效边界")?;
+      let (w, h) =
+        crate::block_atomic_views::svg_view_box_size(&svg).ok_or(t!("图形缺少有效边界"))?;
       (f64::from(w), f64::from(h), None)
     }
   };
   if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-    return Err("图形尺寸无效".into());
+    return Err(t!("图形尺寸无效").into());
   }
   let scale = (MAX_RASTER_SIDE / width.max(height)).min(3.0);
   let pixels = (
@@ -95,6 +97,7 @@ pub async fn word_image_from_bytes(bytes: &[u8], mime: &str) -> Result<WordGraph
 
 #[cfg(not(target_arch = "wasm32"))]
 mod platform {
+  use crate::i18n::{t, tf};
   use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
   use std::io::Cursor;
 
@@ -112,7 +115,7 @@ mod platform {
           Some((w, h)) => nsh_core::svg::rasterize(&bytes, w.max(h)),
           None => nsh_core::svg::rasterize_scaled(&bytes, 1.0),
         }
-        .map_err(|e| format!("SVG 光栅化失败：{e:?}"))?;
+        .map_err(|e| tf!("SVG 光栅化失败：{e:?}", "Could not render the SVG: {e:?}"))?;
         // NSH pixels are premultiplied; PNG stores straight RGBA.
         for rgba in raster.pixels.as_chunks_mut::<4>().0 {
           let a = u32::from(rgba[3]);
@@ -124,7 +127,7 @@ mod platform {
         }
         DynamicImage::ImageRgba8(
           RgbaImage::from_raw(raster.width, raster.height, raster.pixels)
-            .ok_or("无效的 RGBA 图像")?,
+            .ok_or(t!("无效的 RGBA 图像"))?,
         )
       } else {
         let mut decoder = ImageReader::new(Cursor::new(&bytes))
@@ -249,6 +252,7 @@ mod tests {
 
 #[cfg(target_arch = "wasm32")]
 mod platform {
+  use crate::i18n::{t, tf};
   use js_sys::{Array, Promise, Uint8Array};
   use wasm_bindgen::{JsCast, JsValue};
   use wasm_bindgen_futures::JsFuture;
@@ -268,9 +272,12 @@ mod platform {
     mime: &str,
     size: Option<(u32, u32)>,
   ) -> Result<(Vec<u8>, u32, u32), String> {
-    rasterize_in_browser(bytes, mime, size)
-      .await
-      .map_err(|e| format!("浏览器无法转换图片：{e:?}"))
+    rasterize_in_browser(bytes, mime, size).await.map_err(|e| {
+      tf!(
+        "浏览器无法转换图片：{e:?}",
+        "The browser could not convert the image: {e:?}"
+      )
+    })
   }
 
   async fn rasterize_in_browser(
@@ -280,20 +287,20 @@ mod platform {
   ) -> Result<(Vec<u8>, u32, u32), JsValue> {
     let document = web_sys::window()
       .and_then(|w| w.document())
-      .ok_or("缺少浏览器文档")?;
+      .ok_or(t!("缺少浏览器文档"))?;
     // Keep uploaded SVGs in the browser's isolated image decoder. Only the
     // SVGs produced by Mica's own renderers are opened as XML below.
     let external_svg = size.is_none() && (mime == "image/svg+xml" || nsh_core::svg::sniff(bytes));
     if external_svg && bytes.len() > 16 << 20 {
-      return Err("SVG 超过 16 MiB 解码上限".into());
+      return Err(t!("SVG 超过 16 MiB 解码上限").into());
     }
     let parts = if let Some((w, h)) = size {
       // Percentage-sized Mermaid roots and pt-sized RaTeX roots otherwise acquire
       // browser-dependent intrinsic dimensions. Size the SVG itself before decoding.
-      let svg = std::str::from_utf8(bytes).map_err(|_| JsValue::from_str("无效 SVG 编码"))?;
+      let svg = std::str::from_utf8(bytes).map_err(|_| JsValue::from_str(t!("无效 SVG 编码")))?;
       let doc =
         web_sys::DomParser::new()?.parse_from_string(svg, web_sys::SupportedType::ImageSvgXml)?;
-      let root = doc.document_element().ok_or("缺少 SVG 根元素")?;
+      let root = doc.document_element().ok_or(t!("缺少 SVG 根元素"))?;
       root.set_attribute("width", &w.to_string())?;
       root.set_attribute("height", &h.to_string())?;
       let xml = web_sys::XmlSerializer::new()?.serialize_to_string(&root)?;
@@ -310,7 +317,7 @@ mod platform {
     JsFuture::from(image.decode()).await?;
     let (w, h) = (image.natural_width(), image.natural_height());
     if w == 0 || h == 0 {
-      return Err("图像解码后的尺寸为零".into());
+      return Err(t!("图像解码后的尺寸为零").into());
     }
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
       return Ok((bytes.to_vec(), w, h));
@@ -329,7 +336,7 @@ mod platform {
     canvas.set_height(ch);
     let ctx: CanvasRenderingContext2d = canvas
       .get_context("2d")?
-      .ok_or("没有 Canvas 2D 上下文")?
+      .ok_or(t!("没有 Canvas 2D 上下文"))?
       .dyn_into()?;
     ctx.draw_image_with_html_image_element_and_dw_and_dh(
       &image,

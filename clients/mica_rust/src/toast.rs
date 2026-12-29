@@ -6,6 +6,7 @@
 //! layout, and auto-dismiss via the app-root `Owner` even after closing transient
 //! context menus or popovers.
 
+use crate::i18n::text;
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use nsh_core::{PointerEvents, geometry::px, prelude::*};

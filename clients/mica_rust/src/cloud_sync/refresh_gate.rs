@@ -4,6 +4,7 @@
 //! rotated token pair across peer tasks without triggering server-side
 //! refresh-token reuse revocation.
 
+use crate::i18n::{is_message, t};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
@@ -385,7 +386,7 @@ pub async fn refresh_shared_connector(
 ) -> Result<(String, String), String> {
   let mut conn = cloud_connector.borrow().clone();
   if legacy_access_only(&conn) {
-    return Err(ACCESS_ONLY_SESSION_EXPIRED.to_string());
+    return Err(t!(ACCESS_ONLY_SESSION_EXPIRED).to_string());
   }
   refresh_session_single_flight(&mut conn).await
 }
@@ -398,7 +399,7 @@ fn legacy_access_only(conn: &CloudConnector) -> bool {
 
 /// A resource's own 401 after a successful rotation does not invalidate the login.
 pub(crate) fn is_session_expired_error(err: &str) -> bool {
-  err == ACCESS_ONLY_SESSION_EXPIRED
+  is_message(err, ACCESS_ONLY_SESSION_EXPIRED)
     || err
       .strip_prefix("token refresh failed: ")
       .is_some_and(|e| CloudConnector::error_http_status(e) == Some(401))
@@ -429,7 +430,7 @@ where
     Err(err)
       if legacy_access_only(conn) && CloudConnector::error_http_status(&err) == Some(401) =>
     {
-      Err(ACCESS_ONLY_SESSION_EXPIRED.to_string())
+      Err(t!(ACCESS_ONLY_SESSION_EXPIRED).to_string())
     }
     Err(err) => Err(err),
   }

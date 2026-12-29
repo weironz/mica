@@ -9,6 +9,7 @@
 //! - On Web (`wasm32`), opens the document in a new browser tab (`#doc=<uuid>`)
 //!   without mounting desktop windows inline.
 
+use crate::i18n::{t, text};
 use std::rc::Rc;
 
 use nsh_base::button;
@@ -161,7 +162,7 @@ pub fn render_popout_windows_host(
             .title(move || {
               let t = title_sig.get();
               if t.trim().is_empty() {
-                "Mica · 未命名".to_string()
+                t!("Mica · 未命名").to_string()
               } else {
                 format!("{t} — Mica")
               }
@@ -208,7 +209,7 @@ pub fn render_popout_windows_host(
                           text(move || {
                             let t = title_sig.get();
                             if t.trim().is_empty() {
-                              "未命名".to_string()
+                              t!("未命名").to_string()
                             } else {
                               t
                             }

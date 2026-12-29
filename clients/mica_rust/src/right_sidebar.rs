@@ -11,6 +11,7 @@
 //! - `backlinks_below_editor_view`: quiet hairline + `N 个反向链接` list mounted below
 //!   `RichEditor` (hidden when empty).
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 
 use nsh_base::{HandleEdge, ResizeHandleState, button, input, resize_handle};
@@ -74,7 +75,7 @@ pub struct RightSidebarProps {
   pub page_title: Signal<String>,
   pub active_doc: Signal<Option<Uuid>>,
   pub outline_items: Signal<Vec<OutlineItem>>,
-  pub word_count_text: Signal<String>,
+  pub word_count: Signal<mica_core::WordCount>,
   pub block_count: Signal<usize>,
   pub snapshot_count: Signal<usize>,
   pub snapshots: Signal<Vec<SnapshotEntry>>,
@@ -217,7 +218,7 @@ pub fn right_sidebar_view_with_extras(
                   let cb = open_vh.clone();
                   button()
                     .test_id("open-version-history-btn")
-                    .accessibility_label("打开版本历史与对比")
+                    .accessibility_label(ui("打开版本历史与对比"))
                     .w(px(24.0))
                     .h(px(24.0))
                     .items_center()
@@ -238,7 +239,7 @@ pub fn right_sidebar_view_with_extras(
             .child(
               button()
                 .test_id("right-sidebar-close")
-                .accessibility_label("关闭右侧边栏")
+                .accessibility_label(ui("关闭右侧边栏"))
                 .w(px(24.0))
                 .h(px(24.0))
                 .items_center()
@@ -316,7 +317,7 @@ pub fn backlinks_below_editor_view(
                 .gap(px(6.0))
                 .child(mica_icons::link_icon(p.text_muted_hex))
                 .child(
-                  text(format!("{count} 个反向链接"))
+                  text(tf!("{count} 个反向链接", "{count} backlinks"))
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text_muted),
@@ -327,14 +328,14 @@ pub fn backlinks_below_editor_view(
             let open = open_outer.clone();
             let doc_id = link.doc_id;
             let title = if link.title.trim().is_empty() {
-              "未命名".to_string()
+              t!("未命名").to_string()
             } else {
               link.title
             };
             col = col.child(
               button()
                 .test_id(&format!("editor-backlink-{i}"))
-                .accessibility_label(format!("打开反向链接 {title}"))
+                .accessibility_label(tf!("打开反向链接 {title}", "Open backlink {title}"))
                 .w_full()
                 .px(px(8.0))
                 .py(px(7.0))
@@ -397,7 +398,7 @@ fn tools_tab_btn(
 
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_2()
     .py(px(5.0))
     .rounded(px(6.0))
@@ -418,7 +419,7 @@ fn right_sidebar_resize_handle(width: Signal<f32>, dark_mode: Signal<bool>) -> i
   resize_handle()
     .axis(Axis::Horizontal)
     .edge(HandleEdge::Leading)
-    .accessibility_label("拖拽调整右侧边栏宽度")
+    .accessibility_label(ui("拖拽调整右侧边栏宽度"))
     .on_drag_start(move || {
       drag_start_w.set(width.get_untracked());
     })
@@ -483,14 +484,14 @@ fn outline_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
 
       let mut list = view().w_full().gap_1();
       let display_title = if title.trim().is_empty() {
-        "新页面".to_string()
+        t!("新页面").to_string()
       } else {
         title
       };
       list = list.child(
         button()
           .test_id("outline-title-item")
-          .accessibility_label("跳转到页面标题")
+          .accessibility_label(ui("跳转到页面标题"))
           .w_full()
           .px_2()
           .py_1()
@@ -523,7 +524,7 @@ fn outline_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
           list = list.child(
             button()
               .test_id(&format!("outline-item-{i}"))
-              .accessibility_label(format!("跳转到标题 {lbl}"))
+              .accessibility_label(tf!("跳转到标题 {lbl}", "Go to heading {lbl}"))
               .w_full()
               .pl(px(8.0 + indent))
               .pr_2()
@@ -582,7 +583,7 @@ fn page_info_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
             .text_color(move || palette(dark_mode.get()).text_muted),
         )
         .child(
-          text(move || p_words.word_count_text.get())
+          text(move || crate::editor_bridge::format_word_count_label(p_words.word_count.get()))
             .text_size(px(12.5))
             .text_color(move || palette(dark_mode.get()).text_primary),
         ),
@@ -598,7 +599,7 @@ fn page_info_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
             .text_color(move || palette(dark_mode.get()).text_muted),
         )
         .child(
-          text(move || format!("{} 块", p_blocks.block_count.get()))
+          text(move || tf!("{} 块", "{} blocks", p_blocks.block_count.get()))
             .text_size(px(12.5))
             .text_color(move || palette(dark_mode.get()).text_primary),
         ),
@@ -629,7 +630,7 @@ fn version_history_section(
             .text_color(move || palette(dark_mode.get()).text_faint),
         )
         .child(
-          text(move || format!("{} 个", p_count.snapshot_count.get()))
+          text(move || tf!("{} 个", "{}", p_count.snapshot_count.get()))
             .text_size(px(12.0))
             .text_color(move || palette(dark_mode.get()).text_muted),
         ),
@@ -637,7 +638,7 @@ fn version_history_section(
     .child(
       button()
         .test_id("right-save-snapshot-btn")
-        .accessibility_label("保存当前页面版本快照")
+        .accessibility_label(ui("保存当前页面版本快照"))
         .w_full()
         .py_1()
         .px_2()
@@ -666,7 +667,7 @@ fn version_history_section(
         let cb = open_vh.clone();
         button()
           .test_id("right-open-full-history-btn")
-          .accessibility_label("打开完整版本历史与对比")
+          .accessibility_label(ui("打开完整版本历史与对比"))
           .w_full()
           .py_1()
           .px_2()
@@ -701,9 +702,9 @@ fn version_history_section(
         let restore = p_list.on_restore_snapshot.clone();
         let snap_id = entry.id;
         let display_label = if entry.label.trim().is_empty() {
-          format!("快照 #{snap_id}")
+          tf!("快照 #{snap_id}", "Snapshot #{snap_id}")
         } else {
-          entry.label
+          crate::i18n::stored_label(&entry.label)
         };
         let created_at = entry.created_at;
         list = list.child(
@@ -740,7 +741,10 @@ fn version_history_section(
             .child(
               button()
                 .test_id(&format!("restore-snapshot-{i}"))
-                .accessibility_label(format!("恢复版本快照 {display_label}"))
+                .accessibility_label(tf!(
+                  "恢复版本快照 {display_label}",
+                  "Restore snapshot {display_label}"
+                ))
                 .px_2()
                 .py_1()
                 .flex_shrink_0()
@@ -791,7 +795,7 @@ fn backlinks_section(props: Rc<RightSidebarProps>) -> impl IntoElement {
           box_el = box_el.child(
             button()
               .test_id(&format!("backlink-{i}"))
-              .accessibility_label(format!("打开反向链接 {name}"))
+              .accessibility_label(tf!("打开反向链接 {name}", "Open backlink {name}"))
               .w_full()
               .px_2()
               .py_1()
@@ -878,7 +882,7 @@ fn comments_tab_view(
           .child(
             button()
               .test_id(&format!("comment-quote-{i}"))
-              .accessibility_label("定位到被评论的文字")
+              .accessibility_label(ui("定位到被评论的文字"))
               .w_full()
               .px_2()
               .py(px(6.0))
@@ -949,7 +953,7 @@ fn comments_tab_view(
                 .text_size(px(12.5))
                 .text_color(p.text_primary)
                 .auto_focus(true)
-                .placeholder("回复… 输入 @ 可提及成员")
+                .placeholder(ui("回复… 输入 @ 可提及成员"))
                 .value(move || reply_draft.get())
                 .on_change(move |v: &str| reply_draft.set(v.to_owned()))
                 .on_submit(move |v: &str| {
@@ -1043,7 +1047,7 @@ fn comments_tab_view(
           actions = actions.child(
             button()
               .test_id(&format!("comment-delete-{i}"))
-              .accessibility_label("删除该评论")
+              .accessibility_label(ui("删除该评论"))
               .w(px(24.0))
               .h(px(24.0))
               .items_center()

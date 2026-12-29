@@ -1,6 +1,7 @@
 //! Sends edits made on a Markdown copy of a cloud page (split pane, popout
 //! window) to the page itself: one request at a time per page, in order.
 
+use crate::i18n::{t, tf};
 use std::{collections::HashMap, time::Duration};
 
 use mica_client::page_edit::PageEdit;
@@ -116,7 +117,7 @@ impl CloudSessionHandles {
       return;
     }
     if !self.is_cloud_signed_in.get_untracked() {
-      toast.show("云端登录已过期，修改没有保存到云端，请重新登录");
+      toast.show(t!("云端登录已过期，修改没有保存到云端，请重新登录"));
       return;
     }
     let login = self.active_auth_epoch.get_untracked();
@@ -160,7 +161,7 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&server, false);
           }
-          toast.show(format!("修改没有保存到云端，下次编辑此页时会重试：{err}"));
+          toast.show(tf!("修改没有保存到云端，下次编辑此页时会重试：{err}", "This change was not saved to the cloud. It will be retried the next time you edit the page: {err}"));
           return;
         }
         timer(SEND_INTERVAL).await;

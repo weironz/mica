@@ -1,48 +1,13 @@
 //! Shared Settings UI Controls & Primitives.
 
 use super::*;
+use crate::i18n::{text, ui};
 
 // ── Shared Controls & Primitives ─────────────────────────────────────────────
 
-pub(super) fn tr_setting(zh: &'static str) -> &'static str {
-  if crate::mica_theme::is_locale_zh() {
-    return zh;
-  }
-  match zh {
-    "界面" => "Interface",
-    "语言" => "Language",
-    "跟随系统" => "System",
-    "主题" => "Theme",
-    "浅色" => "Light",
-    "深色" => "Dark",
-    "界面字号" => "UI Size",
-    "小" => "Small",
-    "标准" => "Standard",
-    "大" => "Large",
-    "正文编辑" => "Editor",
-    "页宽" => "Page Width",
-    "字号" => "Font Size",
-    "字体" => "Font",
-    "系统" => "System",
-    "格式工具栏" => "Format Toolbar",
-    "页面标题" => "Page Title",
-    "粘贴与图片" => "Paste & Images",
-    "转存网络图片" => "Rehost Remote Images",
-    "启动时" => "On Startup",
-    "继续之前的操作" => "Continue where you left off",
-    "我的默认页面" => "My default page",
-    "默认页面" => "Default Page",
-    "上次访问的页面" => "Last visited page",
-    "侧边栏中的第一页" => "First page in sidebar",
-    "工作区首页" => "Workspace home",
-    "关闭窗口时" => "When Closing Window",
-    _ => zh,
-  }
-}
-
 pub(super) fn pref_group_heading(label: &'static str, dm: Signal<bool>) -> impl IntoElement {
   view().pt_2().child(
-    text(move || tr_setting(label))
+    text(label)
       .text_size(move || px((14.0 * crate::mica_theme::ui_scale_factor()).round()))
       .font_weight(FontWeight::MEDIUM)
       .text_color(move || palette(dm.get()).text_primary),
@@ -62,7 +27,7 @@ pub(super) fn pref_row(
       .items_stretch()
       .gap_2()
       .child(
-        text(move || tr_setting(label))
+        text(label)
           .text_size(move || px((13.0 * crate::mica_theme::ui_scale_factor()).round()))
           .text_color(move || palette(dm.get()).text_primary),
       )
@@ -74,7 +39,7 @@ pub(super) fn pref_row(
       .gap_4()
       .child(
         view().w(px(112.0)).flex_shrink_0().child(
-          text(move || tr_setting(label))
+          text(label)
             .text_size(move || px((13.0 * crate::mica_theme::ui_scale_factor()).round()))
             .text_color(move || palette(dm.get()).text_primary),
         ),
@@ -92,7 +57,7 @@ pub(super) fn labeled_box(
     .w_full()
     .gap_1()
     .child(
-      text(move || tr_setting(label))
+      text(label)
         .text_size(move || px((12.0 * crate::mica_theme::ui_scale_factor()).round()))
         .text_color(move || palette(dm.get()).text_muted),
     )
@@ -118,7 +83,7 @@ pub(super) fn segment_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_3()
     .py_1()
     .rounded(px(6.0))
@@ -132,7 +97,7 @@ pub(super) fn segment_btn(
     })
     .on_press(on_press)
     .child(
-      text(move || tr_setting(label))
+      text(label)
         .text_size(move || px((12.5 * crate::mica_theme::ui_scale_factor()).round()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(move || {
@@ -155,7 +120,7 @@ pub(super) fn step_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(a11y)
+    .accessibility_label(ui(a11y))
     .w(px(26.0))
     .h(px(26.0))
     .items_center()
@@ -181,7 +146,7 @@ pub(super) fn switch_row(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(title)
+    .accessibility_label(ui(title))
     .w_full()
     .py_2()
     .flex_row()
@@ -194,7 +159,7 @@ pub(super) fn switch_row(
         .flex_1()
         .gap_1()
         .child(
-          text(move || tr_setting(title))
+          text(title)
             .text_size(move || px((13.5 * crate::mica_theme::ui_scale_factor()).round()))
             .font_weight(FontWeight::MEDIUM)
             .text_color(move || palette(dm.get()).text_primary),
@@ -244,7 +209,7 @@ pub(super) fn radio_row(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(title)
+    .accessibility_label(ui(title))
     .w_full()
     .p_3()
     .rounded(px(8.0))
@@ -372,7 +337,7 @@ pub(super) fn action_pill(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_3()
     .py_1()
     .rounded(px(6.0))
@@ -396,7 +361,7 @@ pub(super) fn primary_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_4()
     .py_2()
     .rounded(px(6.0))
@@ -418,7 +383,7 @@ pub(super) fn danger_outline_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_3()
     .py_1()
     .rounded(px(6.0))
@@ -441,7 +406,7 @@ pub(super) fn danger_solid_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_3()
     .py_1()
     .rounded(px(6.0))

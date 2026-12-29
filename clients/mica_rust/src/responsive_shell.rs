@@ -4,6 +4,7 @@
 //! - Replaces the desktop multi-tab strip with a compact tab switcher pill +
 //!   dropdown list (`narrow-tab-switcher` / `narrow-tab-popover`).
 
+use crate::i18n::{t, text, ui};
 use std::rc::Rc;
 
 use nsh_base::button;
@@ -33,7 +34,7 @@ pub fn narrow_tab_switcher_button(
 ) -> impl IntoElement {
   button()
     .test_id("narrow-tab-switcher")
-    .accessibility_label("切换打开的标签页")
+    .accessibility_label(ui("切换打开的标签页"))
     .h(px(26.0))
     .max_w(px(210.0))
     .min_w(px(0.0))
@@ -52,7 +53,7 @@ pub fn narrow_tab_switcher_button(
       text(move || {
         let t = active_title.get();
         if t.trim().is_empty() {
-          "新页面".to_string()
+          t!("新页面").to_string()
         } else {
           t
         }
@@ -114,7 +115,7 @@ pub fn narrow_tab_popover_view(
         let idx = item.idx;
         let doc_id = item.doc_id;
         let title = if item.title.trim().is_empty() {
-          "新页面".to_string()
+          t!("新页面").to_string()
         } else {
           item.title.clone()
         };
@@ -167,7 +168,7 @@ pub fn narrow_tab_popover_view(
           row = row.child(
             button()
               .test_id(&format!("narrow-tab-close-{idx}"))
-              .accessibility_label("关闭标签页")
+              .accessibility_label(ui("关闭标签页"))
               .w(px(22.0))
               .h(px(22.0))
               .items_center()
@@ -228,7 +229,7 @@ pub fn mobile_drawer_overlay<C: IntoElement + 'static>(
 ) -> impl IntoElement {
   let backdrop = button()
     .test_id(&format!("{drawer_test_id}-backdrop"))
-    .accessibility_label("关闭抽屉")
+    .accessibility_label(ui("关闭抽屉"))
     .flex_1()
     .h_full()
     .bg(Rgba {

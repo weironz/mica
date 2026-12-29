@@ -18,6 +18,7 @@
 //!   drop-into-folder receive bounce (`dip` spring) wired through `TreeDropPlanner`
 //!   and `on_reorder_views`.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   collections::HashSet,
   hash::{Hash, Hasher},
@@ -1264,11 +1265,11 @@ fn render_folder_card(
   });
 
   let name_label = if item.name.trim().is_empty() {
-    "未命名文件夹".to_string()
+    t!("未命名文件夹").to_string()
   } else {
     item.name.clone()
   };
-  let count_label = format!("{} 项", item.child_count);
+  let count_label = tf!("{} 项", "{} items", item.child_count);
   let papers = item.preview_children.clone();
   let front_child = papers.first().cloned();
   let folder_icon = item.icon.clone();
@@ -1369,7 +1370,7 @@ fn render_folder_card(
             return view().into_element();
           };
           let title_s = if child.name.trim().is_empty() {
-            "新页面".to_string()
+            t!("新页面").to_string()
           } else {
             child.name
           };
@@ -1514,7 +1515,7 @@ fn render_doc_card(
   let item_for_ctx = item.clone();
   let menu_cb_ctx = on_open_item_menu;
   let name_label = if item.name.trim().is_empty() {
-    "新页面".to_string()
+    t!("新页面").to_string()
   } else {
     item.name.clone()
   };
@@ -1660,7 +1661,7 @@ fn card_more_button(
   view()
     .test_id(&format!("overview-card-menu-{idx}"))
     .role(AccessibilityRole::Button)
-    .label("更多操作")
+    .label(ui("更多操作"))
     .absolute()
     .top(px(top_px))
     .right(px(right_px))
@@ -1919,7 +1920,7 @@ fn mini_paper_drag_ghost(p: MicaPalette, dark: bool) -> impl IntoElement {
 /// Compact elevated folder pill carried while dragging a folder card.
 fn folder_drag_pill(active: &ActiveCardDrag, p: MicaPalette) -> impl IntoElement {
   let title = if active.name.trim().is_empty() {
-    "未命名文件夹".to_string()
+    t!("未命名文件夹").to_string()
   } else {
     active.name.clone()
   };

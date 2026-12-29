@@ -1,4 +1,5 @@
 use super::Registry;
+use crate::{t, tf};
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,7 @@ impl Backend {
     let dir = match std::env::var_os("MICA_DATA_DIR").filter(|value| !value.is_empty()) {
       Some(path) => PathBuf::from(path),
       None => dirs_next::data_local_dir()
-        .ok_or("无法定位应用数据目录")?
+        .ok_or(t!("无法定位应用数据目录"))?
         .join("mica"),
     };
     crate::net::run_blocking(move || Self::open_at(&dir)).await
@@ -98,7 +99,7 @@ fn read_registry(tx: &rusqlite::Transaction<'_>) -> Result<Registry, String> {
       .as_deref()
       .map(serde_json::from_str)
       .transpose()
-      .map_err(|e| format!("扩展库损坏：{e}"))?
+      .map_err(|e| tf!("扩展库损坏：{e}", "The extension library is damaged: {e}"))?
       .unwrap_or_default(),
   )
 }

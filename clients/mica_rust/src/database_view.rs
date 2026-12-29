@@ -3,6 +3,7 @@
 //! (`mica_md::properties`) and inline `#tags` so Markdown round-trip remains an
 //! exact invariant.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::{Cell, RefCell},
   collections::{HashMap, HashSet},
@@ -30,6 +31,19 @@ use crate::{
 pub const CANONICAL_STATUSES: [&str; 4] = ["待办", "进行中", "已完成", "已归档"];
 pub const UNCLASSIFIED_STATUS: &str = "未分类";
 pub const CANONICAL_PRIORITIES: [&str; 3] = ["高", "中", "低"];
+
+/// How a stored status or priority is shown: our own values in the interface
+/// language, the user's own as written.
+pub(crate) fn value_label(value: &str) -> String {
+  let ours = value == UNCLASSIFIED_STATUS
+    || CANONICAL_STATUSES.contains(&value)
+    || CANONICAL_PRIORITIES.contains(&value);
+  if ours {
+    crate::i18n::stored_label(value)
+  } else {
+    value.to_string()
+  }
+}
 
 /// Which structured database layout is active inside Folder Overview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +116,7 @@ fn prop_val_to_string(v: &PropertyValue) -> String {
     PropertyValue::Text(s) => s.trim().to_string(),
     PropertyValue::Date(d) => d.trim().to_string(),
     PropertyValue::Number(n) => crate::property_panel::format_property_number(*n),
-    PropertyValue::Checkbox(b) => if *b { "是" } else { "否" }.to_string(),
+    PropertyValue::Checkbox(b) => if *b { t!("是") } else { t!("否") }.to_string(),
     PropertyValue::List(items) => items.join(", "),
   }
 }
@@ -167,7 +181,7 @@ pub fn extract_database_record(item: &OverviewItem, md: &str) -> DatabaseRecord 
     view_id: item.view_id,
     doc_id: item.object_id,
     title: if item.name.trim().is_empty() {
-      "未命名".to_string()
+      t!("未命名").to_string()
     } else {
       item.name.clone()
     },
@@ -207,9 +221,9 @@ pub fn new_database_record_markdown(initial_status: &str) -> String {
   } else {
     initial_status.trim()
   };
-  format!(
-    "---\nstatus: {status}\npriority: 中\ndate: {today}\ntags:\n  - 任务\n---\n\n## 概要\n\n- [ ] 待办事项\n"
-  )
+  // The property values are data and stay the canonical ones in every language.
+  let body = t!("## 概要\n\n- [ ] 待办事项\n");
+  format!("---\nstatus: {status}\npriority: 中\ndate: {today}\ntags:\n  - 任务\n---\n\n{body}")
 }
 
 pub fn next_status_value(current: &str) -> &'static str {
@@ -470,7 +484,7 @@ pub(crate) fn build_database_callbacks(
           parent_id: overview_folder.get_untracked(),
           after_view_id: None,
         },
-        "新记录".to_string(),
+        t!("新记录").to_string(),
         new_database_record_markdown(&st),
         false,
       );
@@ -506,12 +520,16 @@ pub(crate) fn build_database_callbacks(
       let folder_label = fid
         .and_then(|f| t.get(f).map(|v| v.name.clone()))
         .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "全部页面".to_string());
+        .unwrap_or_else(|| t!("全部页面").to_string());
       drop(t);
       workspace_ai_qa.open_summary_for_docs(
-        format!("{folder_label} ({} 篇)", doc_ids.len()),
+        tf!(
+          "{folder_label} ({} 篇)",
+          "{folder_label} ({} pages)",
+          doc_ids.len()
+        ),
         doc_ids,
-        crate::workspace_ai_qa::K_WEEKLY_SUMMARY_PROMPT.to_string(),
+        t!(crate::workspace_ai_qa::K_WEEKLY_SUMMARY_PROMPT).to_string(),
       );
     })),
   }
@@ -658,7 +676,7 @@ pub fn database_pane_view(
       let mut status_row = view().flex_row().flex_wrap().items_center().gap(px(5.0));
       status_row = status_row.child(filter_chip(
         "db-filter-status-all",
-        "全部状态",
+        t!("全部状态"),
         cur_filter.status.is_none(),
         p,
         dark_mode,
@@ -671,7 +689,7 @@ pub fn database_pane_view(
         let st_c = st.clone();
         status_row = status_row.child(filter_chip(
           &format!("db-filter-status-{i}"),
-          st,
+          &value_label(st),
           active,
           p,
           dark_mode,
@@ -690,7 +708,7 @@ pub fn database_pane_view(
         let active = cur_filter.priority.as_deref() == Some(pr);
         status_row = status_row.child(filter_chip(
           &format!("db-filter-priority-{pr}"),
-          &format!("优先级:{pr}"),
+          &tf!("优先级:{}", "Priority: {}", value_label(pr)),
           active,
           p,
           dark_mode,
@@ -758,7 +776,7 @@ pub fn database_pane_view(
                 .child(
                   input()
                     .test_id("db-search-input")
-                    .placeholder("筛选标题、状态、标签或自定义字段…")
+                    .placeholder(ui("筛选标题、状态、标签或自定义字段…"))
                     .w(px(240.0))
                     .h(px(28.0))
                     .px(px(10.0))
@@ -775,10 +793,13 @@ pub fn database_pane_view(
                     }),
                 )
                 .child(
-                  text(format!("显示 {shown_count} / {total_count} 条"))
-                    .test_id("db-record-count")
-                    .text_size(px(11.5))
-                    .text_color(p.text_muted),
+                  text(tf!(
+                    "显示 {shown_count} / {total_count} 条",
+                    "Showing {shown_count} of {total_count}"
+                  ))
+                  .test_id("db-record-count")
+                  .text_size(px(11.5))
+                  .text_color(p.text_muted),
                 )
                 .child(when(
                   {
@@ -812,7 +833,7 @@ pub fn database_pane_view(
                 .gap(px(4.0))
                 .child(sort_pill(
                   "db-sort-title",
-                  "标题",
+                  t!("标题"),
                   DbSortField::Title,
                   &cur_filter,
                   filter,
@@ -820,7 +841,7 @@ pub fn database_pane_view(
                 ))
                 .child(sort_pill(
                   "db-sort-status",
-                  "状态",
+                  t!("状态"),
                   DbSortField::Status,
                   &cur_filter,
                   filter,
@@ -828,7 +849,7 @@ pub fn database_pane_view(
                 ))
                 .child(sort_pill(
                   "db-sort-priority",
-                  "优先级",
+                  t!("优先级"),
                   DbSortField::Priority,
                   &cur_filter,
                   filter,
@@ -836,7 +857,7 @@ pub fn database_pane_view(
                 ))
                 .child(sort_pill(
                   "db-sort-date",
-                  "日期",
+                  t!("日期"),
                   DbSortField::Date,
                   &cur_filter,
                   filter,
@@ -1215,7 +1236,7 @@ fn render_table_view(
         .test_id("db-inline-cell-input")
         .auto_focus(true)
         .submit_behavior(SubmitBehavior::Submit)
-        .placeholder("标签1, 标签2")
+        .placeholder(ui("标签1, 标签2"))
         .w(px(150.0))
         .h(px(24.0))
         .px(px(6.0))
@@ -1340,7 +1361,7 @@ fn render_table_view(
               );
             })
             .child(
-              text(rec.status.clone())
+              text(value_label(&rec.status))
                 .text_size(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(st_fg),
@@ -1373,7 +1394,7 @@ fn render_table_view(
               text(if rec.priority.is_empty() {
                 "—".to_string()
               } else {
-                rec.priority.clone()
+                value_label(&rec.priority)
               })
               .text_size(px(11.0))
               .font_weight(FontWeight::MEDIUM)
@@ -1618,7 +1639,7 @@ fn render_board_view(
                   .rounded(px(999.0))
                   .bg(st_bg)
                   .child(
-                    text(col_status.clone())
+                    text(value_label(&col_status))
                       .text_size(px(12.0))
                       .font_weight(FontWeight::SEMIBOLD)
                       .text_color(st_fg),
@@ -1669,10 +1690,14 @@ fn render_board_view(
               .items_center()
               .justify_center()
               .child(
-                text(format!("松手移入「{cst}」"))
-                  .text_size(px(11.0))
-                  .font_weight(FontWeight::MEDIUM)
-                  .text_color(p_in.accent),
+                text(tf!(
+                  "松手移入「{cst}」",
+                  "Drop to move to “{cst}”",
+                  cst = value_label(&cst)
+                ))
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p_in.accent),
               )
           }
         },
@@ -1693,7 +1718,7 @@ fn render_board_view(
             .rounded(px(4.0))
             .bg(pr_bg)
             .child(
-              text(format!("优先级:{}", rec.priority))
+              text(tf!("优先级:{}", "Priority: {}", value_label(&rec.priority)))
                 .text_size(px(10.5))
                 .text_color(pr_fg),
             ),
@@ -1985,7 +2010,7 @@ fn render_gallery_view(
             .border_color(p.border_subtle)
             .child(
               text(if rec.preview_text.is_empty() {
-                "暂无正文摘要".to_string()
+                t!("暂无正文摘要").to_string()
               } else {
                 rec.preview_text.clone()
               })
@@ -2019,9 +2044,9 @@ fn render_gallery_view(
                 ),
             )
             .child({
-              let pr_text = rec.priority.clone();
+              let pr_text = value_label(&rec.priority);
               let date_text = rec.date.clone();
-              let st_text = rec.status.clone();
+              let st_text = value_label(&rec.status);
               let has_pr = !pr_text.is_empty();
               let has_date = !date_text.is_empty();
               view()
@@ -2063,7 +2088,7 @@ fn render_gallery_view(
                       .rounded(px(4.0))
                       .bg(pr_bg)
                       .child(
-                        text(format!("优先级:{pr_text}"))
+                        text(tf!("优先级:{pr_text}", "Priority: {pr_text}"))
                           .text_size(px(10.5))
                           .text_color(pr_fg),
                       )

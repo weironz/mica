@@ -10,6 +10,7 @@
 //! - World-anchored inline node editor, edge label modal, Markdown outline import modal,
 //!   unified `BoardCommand::KeyDown` + `UiEffect` loop, and 3-way semantic merge helper.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::RefCell,
   collections::{HashMap, HashSet},
@@ -224,7 +225,7 @@ pub fn board_view_with_rev_and_close(
     show_import_menu: signal(false),
     show_export_menu: signal(false),
     show_md_import_modal: signal(false),
-    md_import_draft: signal(DEFAULT_MD_OUTLINE.to_string()),
+    md_import_draft: signal(t!(DEFAULT_MD_OUTLINE).to_string()),
     active_shape_kind: signal("rounded".to_string()),
     active_icon_id: signal("server".to_string()),
     toast_host: use_context::<crate::toast::ToastHost>(),
@@ -924,17 +925,20 @@ impl BoardCtx {
     content: String,
     label: &'static str,
   ) {
-    let ctx = self.clone();
+    let (ctx, label, dialog_title) = (self.clone(), t!(label), t!(dialog_title));
     spawn(async move {
       #[cfg(target_arch = "wasm32")]
       {
         let _ = (filter_name, dialog_title);
         let mime = crate::transfer::infer_mime_type(&file_name, &[ext]);
         match crate::web_runtime::web_download_bytes(&file_name, mime, content.as_bytes()) {
-          Ok(()) => ctx.show_toast(format!("已下载 {label}：{file_name}")),
+          Ok(()) => ctx.show_toast(tf!(
+            "已下载 {label}：{file_name}",
+            "Downloaded {label}: {file_name}"
+          )),
           Err(_) => {
             drop(set_clipboard_text(content));
-            ctx.show_toast(format!("已复制 {label} 到剪贴板"));
+            ctx.show_toast(tf!("已复制 {label} 到剪贴板", "{label} copied"));
           }
         }
       }
@@ -949,16 +953,23 @@ impl BoardCtx {
         .await;
         match answer {
           Ok(Some(path)) => match std::fs::write(&path, content.as_bytes()) {
-            Ok(()) => ctx.show_toast(format!("已导出 {label}：{}", path.display())),
+            Ok(()) => ctx.show_toast(tf!(
+              "已导出 {label}：{}",
+              "Exported {label}: {}",
+              path.display()
+            )),
             Err(e) => {
               drop(set_clipboard_text(content));
-              ctx.show_toast(format!("写入失败 ({e})，已复制 {label} 到剪贴板"));
+              ctx.show_toast(tf!(
+                "写入失败 ({e})，已复制 {label} 到剪贴板",
+                "Could not write the file ({e}). {label} was copied instead"
+              ));
             }
           },
           Ok(None) => {}
           Err(_) => {
             drop(set_clipboard_text(content));
-            ctx.show_toast(format!("已复制 {label} 到剪贴板"));
+            ctx.show_toast(tf!("已复制 {label} 到剪贴板", "{label} copied"));
           }
         }
       }
@@ -990,11 +1001,11 @@ impl BoardCtx {
     self.close_popups();
     let md = mica_board::mindmap_to_markdown(self.session.borrow().snapshot());
     if md.trim().is_empty() {
-      self.show_toast("没有可导出的节点文本");
+      self.show_toast(t!("没有可导出的节点文本"));
       return;
     }
     drop(set_clipboard_text(md));
-    self.show_toast("已复制 Markdown 大纲到剪贴板");
+    self.show_toast(t!("已复制 Markdown 大纲到剪贴板"));
   }
 
   fn export_json(&self) {
@@ -1043,11 +1054,12 @@ impl BoardCtx {
         String::from_utf8(file.bytes)
           .ok()
           .and_then(|s| BoardSnapshot::parse_json(&s).ok())
-          .ok_or_else(|| "JSON 格式无法识别为 Mica 画板".to_string())
+          .ok_or_else(|| t!("JSON 格式无法识别为 Mica 画板").to_string())
       } else if let Some(snap) = mica_board::extract_board_snapshot_from_svg(&file.bytes) {
         Ok(snap)
       } else {
-        mica_board::import_drawio_bytes(&file.bytes).map_err(|e| format!("导入 draw.io 失败：{e}"))
+        mica_board::import_drawio_bytes(&file.bytes)
+          .map_err(|e| tf!("导入 draw.io 失败：{e}", "Could not import draw.io: {e}"))
       };
       match imported {
         Ok(snap) => {
@@ -1057,7 +1069,10 @@ impl BoardCtx {
             record_undo: true,
           });
           ctx.fit_to_content();
-          ctx.show_toast(format!("已导入画板（{n} 个图形，{e} 条连线）"));
+          ctx.show_toast(tf!(
+            "已导入画板（{n} 个图形，{e} 条连线）",
+            "Board imported ({n} shapes, {e} connectors)"
+          ));
         }
         Err(msg) => ctx.show_toast(msg),
       }
@@ -1079,7 +1094,10 @@ impl BoardCtx {
       record_undo: true,
     });
     self.fit_to_content();
-    self.show_toast(format!("已由 Markdown 大纲生成思维导图（{n} 节点）"));
+    self.show_toast(tf!(
+      "已由 Markdown 大纲生成思维导图（{n} 节点）",
+      "Mind map created from the outline ({n} nodes)"
+    ));
   }
 }
 
@@ -1096,7 +1114,7 @@ fn sanitize_filename(raw: &str) -> String {
     })
     .collect();
   if cleaned.is_empty() {
-    "未命名画板".to_string()
+    t!("未命名画板").to_string()
   } else {
     cleaned
   }
@@ -1249,7 +1267,7 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
         .text_size(px(14.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(move || bc::ink(dm.get()))
-        .placeholder("未命名画板")
+        .placeholder(ui("未命名画板"))
         .value(move || title_draft.get())
         .on_change(move |v: &str| title_draft.set(v.to_owned()))
         .on_submit(move |v: &str| {
@@ -1261,7 +1279,7 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-undo")
-        .accessibility_label("撤销 (Ctrl+Z)")
+        .accessibility_label(ui("撤销 (Ctrl+Z)"))
         .w(px(30.0))
         .h(px(30.0))
         .items_center()
@@ -1282,7 +1300,7 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-redo")
-        .accessibility_label("重做 (Ctrl+Shift+Z)")
+        .accessibility_label(ui("重做 (Ctrl+Shift+Z)"))
         .w(px(30.0))
         .h(px(30.0))
         .items_center()
@@ -1303,7 +1321,7 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-layout")
-        .accessibility_label("整理导图 Auto Layout")
+        .accessibility_label(ui("整理导图 Auto Layout"))
         .px_2()
         .h(px(30.0))
         .flex_row()
@@ -1325,7 +1343,7 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-import-btn")
-        .accessibility_label("导入画板或 Markdown 大纲")
+        .accessibility_label(ui("导入画板或 Markdown 大纲"))
         .px_2()
         .h(px(30.0))
         .flex_row()
@@ -1350,7 +1368,7 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-export-btn")
-        .accessibility_label("导出画板")
+        .accessibility_label(ui("导出画板"))
         .px_2()
         .h(px(30.0))
         .flex_row()
@@ -1375,7 +1393,7 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-export-svg")
-        .accessibility_label("导出高清矢量 SVG")
+        .accessibility_label(ui("导出高清矢量 SVG"))
         .px_2()
         .h(px(28.0))
         .items_center()
@@ -1395,7 +1413,10 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       text(move || {
         let (nodes, edges) = counts_sig.get();
-        format!("{nodes} 图形 · {edges} 连线")
+        tf!(
+          "{nodes} 图形 · {edges} 连线",
+          "{nodes} shapes · {edges} connectors"
+        )
       })
       .text_size(px(12.0))
       .text_color(move || bc::muted(dm.get())),
@@ -1403,7 +1424,7 @@ fn build_top_bar(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-done-btn")
-        .accessibility_label("完成并保存画板")
+        .accessibility_label(ui("完成并保存画板"))
         .px(px(16.0))
         .py(px(6.0))
         .rounded(px(6.0))
@@ -1430,14 +1451,14 @@ fn build_import_menu(ctx: &BoardCtx) -> impl IntoElement + use<> {
     .gap_1()
     .child(crate::floating_menu::menu_item(
       "board-import-drawio",
-      "导入 draw.io (.drawio/.xml/.svg/.png) 或 JSON",
+      t!("导入 draw.io (.drawio/.xml/.svg/.png) 或 JSON"),
       false,
       dm,
       move || c_drawio.import_drawio_or_json(),
     ))
     .child(crate::floating_menu::menu_item(
       "board-import-md",
-      "从 Markdown 大纲生成思维导图",
+      t!("从 Markdown 大纲生成思维导图"),
       false,
       dm,
       move || {
@@ -1459,21 +1480,21 @@ fn build_export_menu(ctx: &BoardCtx) -> impl IntoElement + use<> {
     .gap_1()
     .child(crate::floating_menu::menu_item(
       "board-export-svg-item",
-      "导出高清矢量 SVG",
+      t!("导出高清矢量 SVG"),
       false,
       dm,
       move || c_svg.export_svg(),
     ))
     .child(crate::floating_menu::menu_item(
       "board-export-md",
-      "复制为 Markdown 大纲",
+      t!("复制为 Markdown 大纲"),
       false,
       dm,
       move || c_md.export_markdown_outline(),
     ))
     .child(crate::floating_menu::menu_item(
       "board-export-json",
-      "导出 .mica-board.json",
+      t!("导出 .mica-board.json"),
       false,
       dm,
       move || c_json.export_json(),
@@ -1571,7 +1592,7 @@ fn build_left_dock(ctx: &BoardCtx) -> impl IntoElement {
           |t, _, _| t == BoardTool::Sticky,
           move || {
             c_sticky.close_popups();
-            c_sticky.add_node_in_view("sticky", "便签", Some("#FFF7CC"), Some("#E0B422"));
+            c_sticky.add_node_in_view("sticky", t!("便签"), Some("#FFF7CC"), Some("#E0B422"));
           },
         ))
         .child(dock_tool_btn(
@@ -1641,7 +1662,12 @@ fn build_left_dock(ctx: &BoardCtx) -> impl IntoElement {
           |t, _, _| t == BoardTool::Mindmap,
           move || {
             c_mind.close_popups();
-            c_mind.add_node_in_view("mind_root", "中心主题", Some("#3370FF"), Some("#245BDB"));
+            c_mind.add_node_in_view(
+              "mind_root",
+              t!("中心主题"),
+              Some("#3370FF"),
+              Some("#245BDB"),
+            );
           },
         )),
     )
@@ -1671,7 +1697,7 @@ fn dock_tool_btn(
   );
   button()
     .test_id(tid)
-    .accessibility_label(tooltip_text)
+    .accessibility_label(ui(tooltip_text))
     .w(px(36.0))
     .h(px(36.0))
     .items_center()
@@ -1706,7 +1732,7 @@ fn build_shape_flyout(ctx: &BoardCtx) -> impl IntoElement + use<> {
       grid = grid.child(
         button()
           .test_id(&tid)
-          .accessibility_label(label)
+          .accessibility_label(ui(label))
           .w(px(80.0))
           .py(px(7.0))
           .px(px(4.0))
@@ -1775,7 +1801,7 @@ fn build_tech_icon_flyout(ctx: &BoardCtx) -> impl IntoElement + use<> {
     grid = grid.child(
       button()
         .test_id(&tid)
-        .accessibility_label(label)
+        .accessibility_label(ui(label))
         .w(px(68.0))
         .py(px(7.0))
         .px(px(4.0))
@@ -2065,7 +2091,7 @@ fn build_edge_inspector_row(
     row = row.child(
       button()
         .test_id(tid)
-        .accessibility_label(rlabel)
+        .accessibility_label(ui(rlabel))
         .px_2()
         .py(px(4.0))
         .rounded(px(6.0))
@@ -2165,7 +2191,7 @@ fn color_dot_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(a11y)
+    .accessibility_label(ui(a11y))
     .w(px(18.0))
     .h(px(18.0))
     .rounded_full()
@@ -2208,7 +2234,7 @@ fn insp_chip(
   };
   button()
     .test_id(tid)
-    .accessibility_label(a11y)
+    .accessibility_label(ui(a11y))
     .px(px(6.0))
     .h(px(26.0))
     .items_center()
@@ -2476,7 +2502,7 @@ fn build_edge_label_modal(ctx: &BoardCtx) -> impl IntoElement + use<> {
     .bg(move || bc::canvas(dm.get()))
     .text_size(px(13.0))
     .text_color(move || bc::ink(dm.get()))
-    .placeholder("例如：是 / 否 / HTTP 请求")
+    .placeholder(ui("例如：是 / 否 / HTTP 请求"))
     .auto_focus(true)
     .value(move || draft.get())
     .on_change(move |v: &str| draft.set(v.to_owned()))
@@ -2513,7 +2539,7 @@ fn build_md_import_modal(ctx: &BoardCtx) -> impl IntoElement + use<> {
     .bg(move || bc::canvas(dm.get()))
     .text_size(px(13.0))
     .text_color(move || bc::ink(dm.get()))
-    .placeholder("粘贴 # 标题 或 - 缩进列表...")
+    .placeholder(ui("粘贴 # 标题 或 - 缩进列表..."))
     .auto_focus(true)
     .value(move || draft.get())
     .on_change(move |v: &str| draft.set(v.to_owned()));
@@ -2556,7 +2582,7 @@ fn build_zoom_pill(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-zoom-reset")
-        .accessibility_label("重置缩放为 100%")
+        .accessibility_label(ui("重置缩放为 100%"))
         .px(px(6.0))
         .h(px(28.0))
         .items_center()
@@ -2577,7 +2603,7 @@ fn build_zoom_pill(ctx: &BoardCtx) -> impl IntoElement {
     .child(
       button()
         .test_id("board-fit")
-        .accessibility_label("自适应视图")
+        .accessibility_label(ui("自适应视图"))
         .px(px(6.0))
         .h(px(28.0))
         .items_center()
@@ -2603,7 +2629,7 @@ fn zoom_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(a11y)
+    .accessibility_label(ui(a11y))
     .w(px(28.0))
     .h(px(28.0))
     .items_center()

@@ -4,6 +4,7 @@
 //! - `Ctrl+F` find bar
 //! - Selection formatting bubble menu & icon helpers
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 
 use mica_editor::{EditorCommand, FindMatch};
@@ -71,7 +72,7 @@ pub(crate) fn caret_slash_menu_view(
             list = list.child(
               button()
                 .test_id(item_copy.id)
-                .accessibility_label(format!("插入 {}", item_copy.label))
+                .accessibility_label(tf!("插入 {}", "Insert {}", t!(item_copy.label)))
                 .w_full()
                 .px(px(12.0))
                 .py(px(7.0))
@@ -241,7 +242,7 @@ pub(crate) fn page_more_menu_view(
             return;
           };
           drop(set_clipboard_text(format!("mica://page/{id}")));
-          br_link.set_status_flash("已复制链接");
+          br_link.set_status_flash(t!("已复制链接"));
           page_menu_open.set(false);
         },
       ))
@@ -258,7 +259,7 @@ pub(crate) fn page_more_menu_view(
           );
           if !path.is_empty() {
             drop(set_clipboard_text(path));
-            br_path.set_status_flash("已复制页面路径");
+            br_path.set_status_flash(t!("已复制页面路径"));
           }
           page_menu_open.set(false);
         },
@@ -276,7 +277,7 @@ pub(crate) fn page_more_menu_view(
           );
           if !path.is_empty() {
             drop(set_clipboard_text(path));
-            br_full_path.set_status_flash("已复制完整路径");
+            br_full_path.set_status_flash(t!("已复制完整路径"));
           }
           page_menu_open.set(false);
         },
@@ -343,7 +344,7 @@ pub(crate) fn page_more_menu_view(
             let br = bridge.clone();
             move || {
               drop(set_clipboard_text(br.export_markdown()));
-              br.set_status_flash("已复制页面内容");
+              br.set_status_flash(t!("已复制页面内容"));
               page_menu_open.set(false);
             }
           },
@@ -359,8 +360,11 @@ pub(crate) fn page_more_menu_view(
               let title = title_sig.get_untracked();
               let md = br.export_markdown();
               match crate::publish_copy::copy_publish_html_to_clipboard(&title, &md, None, None) {
-                Ok(_) => br.set_status_flash("已复制带排版富文本（可直贴公众号 / 知乎）"),
-                Err(e) => br.set_status_flash(format!("复制排版失败：{e}")),
+                Ok(_) => br.set_status_flash(t!("已复制带排版富文本（可直贴公众号 / 知乎）")),
+                Err(e) => br.set_status_flash(tf!(
+                  "复制排版失败：{e}",
+                  "Could not copy the formatted text: {e}"
+                )),
               }
               page_menu_open.set(false);
             }
@@ -509,7 +513,7 @@ pub(crate) fn link_editor_popover(
     .child(
       button()
         .test_id("link-apply-btn")
-        .accessibility_label("应用链接")
+        .accessibility_label(ui("应用链接"))
         .px_2()
         .py_1()
         .rounded(px(5.0))
@@ -528,7 +532,7 @@ pub(crate) fn link_editor_popover(
     .child(
       button()
         .test_id("link-remove-btn")
-        .accessibility_label("移除链接")
+        .accessibility_label(ui("移除链接"))
         .px_2()
         .py_1()
         .rounded(px(5.0))
@@ -547,7 +551,7 @@ pub(crate) fn link_editor_popover(
     .child(
       button()
         .test_id("link-close-btn")
-        .accessibility_label("关闭链接编辑")
+        .accessibility_label(ui("关闭链接编辑"))
         .w(px(22.0))
         .h(px(22.0))
         .items_center()
@@ -617,7 +621,7 @@ pub(crate) fn find_bar_view(
         .test_id("editor-find-input")
         .auto_focus(true)
         .submit_behavior(SubmitBehavior::Submit)
-        .placeholder("页内查找")
+        .placeholder(ui("页内查找"))
         .w(px(172.0))
         .px_1()
         .py_1()
@@ -658,7 +662,7 @@ pub(crate) fn find_bar_view(
             } else {
               let total = find_matches.get().len();
               if total == 0 {
-                "无结果".to_string()
+                t!("无结果").to_string()
               } else {
                 format!("{}/{}", find_index.get().min(total - 1) + 1, total)
               }
@@ -671,7 +675,7 @@ pub(crate) fn find_bar_view(
     .child(
       button()
         .test_id("editor-find-prev")
-        .accessibility_label("上一个 (Shift+Enter)")
+        .accessibility_label(ui("上一个 (Shift+Enter)"))
         .w(px(24.0))
         .h(px(24.0))
         .items_center()
@@ -686,7 +690,7 @@ pub(crate) fn find_bar_view(
     .child(
       button()
         .test_id("editor-find-next")
-        .accessibility_label("下一个 (Enter)")
+        .accessibility_label(ui("下一个 (Enter)"))
         .w(px(24.0))
         .h(px(24.0))
         .items_center()
@@ -701,7 +705,7 @@ pub(crate) fn find_bar_view(
     .child(
       button()
         .test_id("editor-find-close")
-        .accessibility_label("关闭 (Esc)")
+        .accessibility_label(ui("关闭 (Esc)"))
         .w(px(24.0))
         .h(px(24.0))
         .items_center()
@@ -937,7 +941,7 @@ pub(crate) fn bubble_menu_view(
               .child(
                 button()
                   .test_id("bubble-ai")
-                  .accessibility_label("用 AI 改写所选")
+                  .accessibility_label(ui("用 AI 改写所选"))
                   .h(px(26.0))
                   .px_2()
                   .flex_row()
@@ -976,7 +980,7 @@ where
   crate::tooltip::with_tooltip(
     button()
       .test_id(tid)
-      .accessibility_label(a11y)
+      .accessibility_label(ui(a11y))
       .w(px(28.0))
       .h(px(28.0))
       .items_center()
@@ -1145,7 +1149,7 @@ where
 {
   let mut btn = button()
     .test_id(tid)
-    .accessibility_label(a11y)
+    .accessibility_label(ui(a11y))
     .flex_shrink_0()
     .w(px(size_px))
     .h(px(size_px))
@@ -1187,7 +1191,7 @@ where
   crate::tooltip::with_tooltip(
     button()
       .test_id(tid)
-      .accessibility_label(a11y)
+      .accessibility_label(ui(a11y))
       .flex_shrink_0()
       .w(px(FORMAT_BTN_SIZE))
       .h(px(FORMAT_BTN_SIZE))
@@ -1227,7 +1231,7 @@ where
   crate::tooltip::with_tooltip(
     button()
       .test_id(tid)
-      .accessibility_label(a11y)
+      .accessibility_label(ui(a11y))
       .flex_shrink_0()
       .w(px(FORMAT_BTN_SIZE))
       .h(px(FORMAT_BTN_SIZE))
@@ -1283,7 +1287,7 @@ fn menu_row(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .w_full()
     .px_3()
     .py_1()
@@ -1316,7 +1320,7 @@ fn menu_check_row_cond(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .w_full()
     .px_3()
     .py_1()
@@ -1328,6 +1332,7 @@ fn menu_check_row_cond(
     .on_press(on_click)
     .child(
       text(move || {
+        let label = t!(label);
         if checked() {
           format!("✓ {label}")
         } else {
@@ -1374,7 +1379,7 @@ pub(crate) fn editor_context_menu_overlay(
         move |tid: &'static str, label: &'static str, enabled: bool, on_act: Rc<dyn Fn()>| {
           button()
             .test_id(tid)
-            .accessibility_label(label)
+            .accessibility_label(ui(label))
             .w_full()
             .px_3()
             .py_1()
@@ -1414,11 +1419,11 @@ pub(crate) fn editor_context_menu_overlay(
         .shadow_md()
         .child(ctx_btn(
           "ed-ctx-copy",
-          "复制",
+          t!("复制"),
           has_sel || includes_title,
           Rc::new(move || {
             if crate::editor_keys::copy_selection_to_clipboard(&b_cp, &img_cp) {
-              b_cp.set_status_flash("已复制");
+              b_cp.set_status_flash(t!("已复制"));
             }
             menu_pos.set(None);
             b_cp.request_focus();
@@ -1426,11 +1431,11 @@ pub(crate) fn editor_context_menu_overlay(
         ))
         .child(ctx_btn(
           "ed-ctx-cut",
-          "剪切",
+          t!("剪切"),
           !is_reading && has_sel && !includes_title,
           Rc::new(move || {
             if crate::editor_keys::cut_selection_to_clipboard(&b_ct, &img_ct) {
-              b_ct.set_status_flash("已剪切");
+              b_ct.set_status_flash(t!("已剪切"));
             }
             menu_pos.set(None);
             b_ct.request_focus();
@@ -1457,7 +1462,7 @@ pub(crate) fn editor_context_menu_overlay(
       if show_comment {
         card = card.child(ctx_btn(
           "ed-ctx-comment",
-          "添加评论",
+          t!("添加评论"),
           true,
           Rc::new(move || {
             menu_pos.set(None);
@@ -1469,7 +1474,7 @@ pub(crate) fn editor_context_menu_overlay(
         .child(menu_sep(dark_mode))
         .child(ctx_btn(
           "ed-ctx-paste",
-          "粘贴",
+          t!("粘贴"),
           !is_reading,
           Rc::new(move || {
             menu_pos.set(None);
@@ -1486,7 +1491,7 @@ pub(crate) fn editor_context_menu_overlay(
         ))
         .child(ctx_btn(
           "ed-ctx-paste-plain",
-          "粘贴为纯文本",
+          t!("粘贴为纯文本"),
           !is_reading,
           Rc::new(move || {
             menu_pos.set(None);
@@ -1503,7 +1508,7 @@ pub(crate) fn editor_context_menu_overlay(
         .child(menu_sep(dark_mode))
         .child(ctx_btn(
           "ed-ctx-select-all",
-          "全选",
+          t!("全选"),
           true,
           Rc::new(move || {
             menu_pos.set(None);

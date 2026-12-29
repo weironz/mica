@@ -1,4 +1,5 @@
 use super::{Id, Views};
+use crate::i18n::t;
 use mica_client::{
   extension_packages::{
     PackageStore,
@@ -15,7 +16,7 @@ impl Views {
     let page = tree
       .resolve_page_link(ws, document)
       .filter(|view| view.is_note_page())
-      .ok_or("目标页面或工作区已失效")?;
+      .ok_or(t!("目标页面或工作区已失效"))?;
     AccessTarget::from_tree(&tree, ws, page.id)
   }
 
@@ -36,7 +37,9 @@ impl Views {
     let ws = self.workspace.get_untracked();
     let (doc, title) = {
       let tree = self.tree.borrow();
-      let v = tree.resolve_page_link(ws, id).ok_or("页面已移动或删除")?;
+      let v = tree
+        .resolve_page_link(ws, id)
+        .ok_or(t!("页面已移动或删除"))?;
       (v.object_id, v.name.clone())
     };
     session.consume_at(accepted, &self.command_target(id)?)?;
@@ -54,7 +57,7 @@ impl Views {
       .get_untracked()
       .into_iter()
       .find(|item| item.id == id)
-      .ok_or("插件视图不可用")?;
+      .ok_or(t!("插件视图不可用"))?;
     self.activate(id, entry.placement);
     Ok(())
   }
@@ -128,7 +131,7 @@ impl Views {
       || self.workspace.try_get() != Some(ws)
       || self.origin.try_get().as_deref() != Some(origin.as_str())
     {
-      return Err("创建所属会话已切换".into());
+      return Err(t!("创建所属会话已切换").into());
     }
     self.tree.borrow_mut().upsert_view(view);
     revision.update(|r| *r = r.wrapping_add(1));

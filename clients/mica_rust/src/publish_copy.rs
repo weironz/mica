@@ -6,6 +6,7 @@
 //! BOTH rich HTML (`CF_HTML`) and Markdown fallback (`text/plain`) onto the
 //! clipboard without mutating the source document.
 
+use crate::i18n::t;
 use uuid::Uuid;
 
 use crate::clipboard_platform;
@@ -74,7 +75,7 @@ pub fn copy_publish_html_to_clipboard(
   let html = build_publish_html(title, markdown, cloud_origin, workspace_id)?;
   let len = html.len();
   if !clipboard_platform::copy_html_and_text_to_clipboard(&html, markdown) {
-    return Err("写入系统剪贴板失败".to_string());
+    return Err(t!("写入系统剪贴板失败").to_string());
   }
   Ok(len)
 }

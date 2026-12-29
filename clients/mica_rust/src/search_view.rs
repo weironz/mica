@@ -8,6 +8,7 @@
 //! - Wrapping `↑` / `↓` navigation across workspace + page/folder hits
 //! - `Enter` opens selected hit, `Ctrl/Cmd+Enter` opens selected page in a new tab
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::{Cell, RefCell},
   collections::{HashMap, HashSet},
@@ -624,7 +625,7 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
     .child(
       button()
         .test_id("search-backdrop-dismiss")
-        .accessibility_label("关闭搜索弹窗")
+        .accessibility_label(ui("关闭搜索弹窗"))
         .absolute()
         .inset_0()
         .on_press(move || close_bg()),
@@ -661,7 +662,7 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                 .test_id("search-query-input")
                 .auto_focus(true)
                 .submit_behavior(SubmitBehavior::Submit)
-                .placeholder("搜索标题和内容…")
+                .placeholder(ui("搜索标题和内容…"))
                 .flex_1()
                 .text_size(px(14.0))
                 .text_color(move || palette(dark_mode.get()).text_primary)
@@ -698,7 +699,7 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
             .child(
               button()
                 .test_id("search-close-btn")
-                .accessibility_label("关闭搜索")
+                .accessibility_label(ui("关闭搜索"))
                 .w(px(26.0))
                 .h(px(26.0))
                 .items_center()
@@ -734,20 +735,20 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                 let all_ws = search_all_workspaces.get();
                 if raw_q.trim().is_empty() {
                   if all_ws {
-                    "输入关键词实时检索全部工作区文档".to_string()
+                    t!("输入关键词实时检索全部工作区文档").to_string()
                   } else {
-                    "输入关键词实时检索当前工作区全部文档".to_string()
+                    t!("输入关键词实时检索当前工作区全部文档").to_string()
                   }
                 } else if raw_q.trim() != exec_q.trim() || (searching_local && count == 0) {
-                  format!("正在搜索与 \"{}\" 相关的结果…", raw_q.trim())
+                  tf!("正在搜索与 \"{}\" 相关的结果…", "Searching for \"{}\"…", raw_q.trim())
                 } else if searching && count == 0 {
-                  format!("正在搜索与 \"{exec_q}\" 相关的云端内容…")
+                  tf!("正在搜索与 \"{exec_q}\" 相关的云端内容…", "Searching the cloud for \"{exec_q}\"…")
                 } else if err.is_some() {
-                  format!(
-                    "找到 {count} 条与 \"{exec_q}\" 相关的结果（云端搜索暂不可用，仅显示本地缓存）"
+                  tf!(
+                    "找到 {count} 条与 \"{exec_q}\" 相关的结果（云端搜索暂不可用，仅显示本地缓存）", "{count} results for \"{exec_q}\" (cloud search isn't available, so only the local cache was searched)"
                   )
                 } else {
-                  format!("找到 {count} 条与 \"{exec_q}\" 相关的结果")
+                  tf!("找到 {count} 条与 \"{exec_q}\" 相关的结果", "{count} results for \"{exec_q}\"")
                 }
               })
               .flex_1()
@@ -767,7 +768,7 @@ pub fn search_modal_view_with_props(props: Rc<SearchViewProps>) -> impl IntoElem
                   let sched_click = sched_scope.clone();
                   button()
                     .test_id("search-scope-global-toggle")
-                    .accessibility_label("切换全局所有工作区搜索")
+                    .accessibility_label(ui("切换全局所有工作区搜索"))
                     .flex_shrink_0()
                     .h(px(22.0))
                     .px_2()
@@ -1061,7 +1062,7 @@ fn render_search_body(
               chips = chips.child(
                 button()
                   .test_id(&format!("search-ws-chip-{}", w.id))
-                  .accessibility_label(format!("切换到工作区 {}", w.name))
+                  .accessibility_label(tf!("切换到工作区 {}", "Switch to workspace {}", crate::i18n::workspace_label(&w.name)))
                   .px_3()
                   .py_1()
                   .rounded(px(6.0))
@@ -1076,7 +1077,7 @@ fn render_search_body(
                     on_close();
                   })
                   .child(
-                    text(w.name.clone())
+                    text(crate::i18n::workspace_label(&w.name))
                       .text_size(px(12.5))
                       .text_color(p.text_primary),
                   ),
@@ -1106,7 +1107,7 @@ fn render_search_body(
               rec_col = rec_col.child(
                 button()
                   .test_id(&format!("search-recent-{i}"))
-                  .accessibility_label(format!("打开最近编辑 {}", item.title))
+                  .accessibility_label(tf!("打开最近编辑 {}", "Open recently edited {}", item.title))
                   .w_full()
                   .h(px(36.0))
                   .px_2()
@@ -1167,7 +1168,7 @@ fn render_search_body(
           .items_center()
           .justify_center()
           .child(
-            text(move || format!("正在搜索“{}”…", query.get().trim()))
+            text(move || tf!("正在搜索“{}”…", "Searching for “{}”…", query.get().trim()))
               .text_size(px(13.0))
               .text_color(move || palette(dark_mode.get()).text_ghost),
           )
@@ -1208,7 +1209,7 @@ fn render_search_body(
                       col = col.child(
                         button()
                           .test_id(&format!("search-ws-hit-{wi}"))
-                          .accessibility_label(format!("切换到工作区 {}", ws.name))
+                          .accessibility_label(tf!("切换到工作区 {}", "Switch to workspace {}", crate::i18n::workspace_label(&ws.name)))
                           .w_full()
                           .h(px(36.0))
                           .px_2()
@@ -1241,7 +1242,7 @@ fn render_search_body(
                               .gap_2()
                               .child(mica_icons::folder(p.text_muted_hex))
                               .child(
-                                text(ws.name.clone())
+                                text(crate::i18n::workspace_label(&ws.name))
                                   .flex_1()
                                   .text_size(px(13.0))
                                   .font_weight(FontWeight::MEDIUM)
@@ -1271,16 +1272,16 @@ fn render_search_body(
                     text(move || {
                       let q = executed_query.get();
                       if local_searching.get() {
-                        format!("正在搜索“{}”…", q.trim())
+                        tf!("正在搜索“{}”…", "Searching for “{}”…", q.trim())
                       } else if remote_searching.get() {
-                        format!("正在云端搜索“{}”…", q.trim())
+                        tf!("正在云端搜索“{}”…", "Searching the cloud for “{}”…", q.trim())
                       } else if remote_error.get().is_some() {
-                        format!(
-                          "云端搜索暂不可用，本地缓存中未找到与“{}”匹配的内容。",
+                        tf!(
+                          "云端搜索暂不可用，本地缓存中未找到与“{}”匹配的内容。", "Cloud search isn't available, and nothing in the local cache matches “{}”.",
                           q.trim()
                         )
                       } else {
-                        format!("没有找到与“{}”匹配的内容。", q.trim())
+                        tf!("没有找到与“{}”匹配的内容。", "Nothing matches “{}”.", q.trim())
                       }
                     })
                     .text_size(px(13.0))
@@ -1315,7 +1316,7 @@ fn render_search_body(
                       .child(
                         button()
                           .test_id(&format!("search-hit-{idx}"))
-                          .accessibility_label(format!("打开搜索结果 {}", hit.title))
+                          .accessibility_label(tf!("打开搜索结果 {}", "Open search result {}", hit.title))
                           .w_full()
                           .h(px(SEARCH_ROW_HEIGHT))
                           .px_2()
@@ -1381,7 +1382,7 @@ fn render_search_body(
                                   .child(
                                     // Line 2: Full ancestor path (Workspace / Folder A / Folder B)
                                     text(if path_str.is_empty() {
-                                      "工作区根目录".to_string()
+                                      t!("工作区根目录").to_string()
                                     } else {
                                       path_str
                                     })
@@ -1450,9 +1451,9 @@ fn render_match_line(hit: &RichSearchHit, query: &str, dark_mode: Signal<bool>) 
   }
 
   let fallback = if hit.is_folder {
-    "文件夹 —— 在侧栏中定位"
+    t!("文件夹 —— 在侧栏中定位")
   } else if hit.title_match {
-    "标题匹配"
+    t!("标题匹配")
   } else {
     ""
   };

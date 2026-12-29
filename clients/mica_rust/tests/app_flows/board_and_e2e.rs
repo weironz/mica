@@ -191,6 +191,8 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.wait_for("当前：深色模式").unwrap();
   app.press("id:settings-toggle-locale").unwrap();
   app.wait_for("Language: English").unwrap();
+  app.press("id:settings-toggle-locale").unwrap();
+  app.wait_for("语言：简体中文").unwrap();
   app.press("id:settings-tab-account").unwrap();
   app.wait_for("登录 Mica 云端账号").unwrap();
   app.press("id:settings-tab-data").unwrap();

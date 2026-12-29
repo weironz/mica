@@ -1,6 +1,7 @@
 //! Cloud view CRUD (rename, create page/folder, clone, create workspace) and
 //! bulk Markdown/ZIP/Folder import orchestration for [`CloudSessionHandles`].
 
+use crate::i18n::{t, tf};
 use std::collections::HashMap;
 
 use mica_api_types::View;
@@ -17,9 +18,9 @@ use super::{
 /// Why the server did not do what was asked, in words the user can act on.
 fn failure_reason(err: &str) -> String {
   match CloudConnector::error_http_status(err) {
-    Some(403) => "没有编辑权限".to_string(),
-    Some(code) => format!("服务器返回错误 {code}"),
-    None => "没有收到服务器的回应，请检查网络后重试".to_string(),
+    Some(403) => t!("没有编辑权限").to_string(),
+    Some(code) => tf!("服务器返回错误 {code}", "The server returned error {code}"),
+    None => t!("没有收到服务器的回应，请检查网络后重试").to_string(),
   }
 }
 
@@ -63,7 +64,7 @@ impl CloudSessionHandles {
         async move {
           if is_e2ee {
             let meta =
-              e2ee_meta_opt.ok_or_else(|| "加密工作区已锁定，无法加密视图标题".to_string())?;
+              e2ee_meta_opt.ok_or_else(|| t!("加密工作区已锁定，无法加密视图标题").to_string())?;
             c.update_e2ee_view(ws_id, view_id, &meta).await.map(|_| ())
           } else {
             c.update_view(ws_id, view_id, &rename_req, None)
@@ -115,8 +116,12 @@ impl CloudSessionHandles {
   /// goes to `cloud_status`, which only the account settings show; the editor's
   /// own flash needs an open page, so the reason is a window-level toast.
   fn report_failure(&self, action: &str, reason: &str, err: &str) {
-    self.cloud_status.set(format!("{action}失败：{err}"));
-    self.toast.show(format!("{action}失败：{reason}"));
+    self
+      .cloud_status
+      .set(tf!("{action}失败：{err}", "{action} failed: {err}"));
+    self
+      .toast
+      .show(tf!("{action}失败：{reason}", "{action} failed: {reason}"));
   }
 
   /// Create a cloud page via `POST /api/workspaces/{ws}/documents` so its `id`
@@ -152,14 +157,18 @@ impl CloudSessionHandles {
       {
         Ok(meta) => Some((vid, meta)),
         Err(err) => {
-          self.report_failure("新建页面", "请先解锁这个加密工作区", &err.to_string());
+          self.report_failure(
+            t!("新建页面"),
+            t!("请先解锁这个加密工作区"),
+            &err.to_string(),
+          );
           return;
         }
       }
     } else {
       None
     };
-    let pending = self.toast.pending("正在新建页面…");
+    let pending = self.toast.pending(t!("正在新建页面…"));
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
@@ -255,7 +264,10 @@ impl CloudSessionHandles {
                 if is_session_expired_error(&err) {
                   h.mark_cloud_session_expired(&srv_url, false);
                 } else {
-                  let msg = format!("云端新建页面定位排序失败：{err}");
+                  let msg = tf!(
+                    "云端新建页面定位排序失败：{err}",
+                    "The page was created, but could not be moved into place: {err}"
+                  );
                   h.cloud_status.set(msg.clone());
                   h.bridge.set_status_flash(msg);
                   h.pending_view_ops
@@ -270,7 +282,7 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
-            h.report_failure("新建页面", &failure_reason(&err), &err);
+            h.report_failure(t!("新建页面"), &failure_reason(&err), &err);
           }
         }
       }
@@ -301,14 +313,18 @@ impl CloudSessionHandles {
       {
         Ok(meta) => Some((vid, meta)),
         Err(err) => {
-          self.report_failure("新建文件夹", "请先解锁这个加密工作区", &err.to_string());
+          self.report_failure(
+            t!("新建文件夹"),
+            t!("请先解锁这个加密工作区"),
+            &err.to_string(),
+          );
           return;
         }
       }
     } else {
       None
     };
-    let pending = self.toast.pending("正在新建文件夹…");
+    let pending = self.toast.pending(t!("正在新建文件夹…"));
     let guard = ViewOpGuard::enter(self.clone());
     self.spawn_on_app(async move {
       let _guard = guard;
@@ -390,7 +406,10 @@ impl CloudSessionHandles {
                 if is_session_expired_error(&err) {
                   h.mark_cloud_session_expired(&srv_url, false);
                 } else {
-                  let msg = format!("云端新建文件夹定位排序失败：{err}");
+                  let msg = tf!(
+                    "云端新建文件夹定位排序失败：{err}",
+                    "The folder was created, but could not be moved into place: {err}"
+                  );
                   h.cloud_status.set(msg.clone());
                   h.bridge.set_status_flash(msg);
                   h.pending_view_ops
@@ -405,7 +424,7 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
-            h.report_failure("新建文件夹", &failure_reason(&err), &err);
+            h.report_failure(t!("新建文件夹"), &failure_reason(&err), &err);
           }
         }
       }
@@ -492,14 +511,17 @@ impl CloudSessionHandles {
           (h.sync_tree_snapshots)();
           if !report.new_name.is_empty() {
             h.bridge
-              .set_status_flash(format!("已创建副本：{}", report.new_name));
+              .set_status_flash(tf!("已创建副本：{}", "Duplicated: {}", report.new_name));
           }
         }
         Err(err) => {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
-            let msg = format!("云端创建副本失败：{err}");
+            let msg = tf!(
+              "云端创建副本失败：{err}",
+              "Could not duplicate the page: {err}"
+            );
             h.cloud_status.set(msg.clone());
             h.bridge.set_status_flash(msg);
           }
@@ -545,7 +567,7 @@ impl CloudSessionHandles {
           );
           h.refresh_workspace(origin, ws.id, ws.name, None);
         }
-        Err(err) => h.report_failure("新建工作区", &failure_reason(&err), &err),
+        Err(err) => h.report_failure(t!("新建工作区"), &failure_reason(&err), &err),
       }
     });
   }
@@ -575,15 +597,16 @@ impl CloudSessionHandles {
     if let Some((ref prog, gen_id, ref label)) = progress {
       prog.start_importing(gen_id, label.clone(), total);
     }
-    self
-      .cloud_status
-      .set(format!("正在导入 {total} 篇页面到云端…"));
+    self.cloud_status.set(tf!(
+      "正在导入 {total} 篇页面到云端…",
+      "Importing {total} pages to the cloud…"
+    ));
     let mut conn = self.cloud_connector.borrow().clone();
     let h = self.clone();
     self.spawn_on_app(async move {
       let is_e2ee = h.is_workspace_e2ee(ws_id);
       if is_e2ee && h.e2ee_state.is_workspace_locked(&origin, ws_id) {
-        let msg = "加密工作区已锁定，请先解锁后再导入页面".to_string();
+        let msg = t!("加密工作区已锁定，请先解锁后再导入页面").to_string();
         h.cloud_status.set(msg.clone());
         h.bridge.set_status_flash(msg.clone());
         if let Some((prog, gen_id, label)) = progress {
@@ -957,18 +980,31 @@ impl CloudSessionHandles {
       if count == 0
         && let Some(err) = last_err
       {
-        h.cloud_status.set(format!("云端导入失败：{err}"));
-        h.bridge.set_status_flash(format!("导入失败：{err}"));
+        h.cloud_status.set(tf!(
+          "云端导入失败：{err}",
+          "Could not import to the cloud: {err}"
+        ));
+        h.bridge
+          .set_status_flash(tf!("导入失败：{err}", "Import failed: {err}"));
         if let Some((prog, gen_id, label)) = progress {
           prog.fail(gen_id, label, err);
         }
       } else {
         let msg = if cancelled {
-          format!("已取消导入，已完成 {count} 篇页面")
+          tf!(
+            "已取消导入，已完成 {count} 篇页面",
+            "Import cancelled. {count} pages were imported"
+          )
         } else if failed_count > 0 {
-          format!("已导入 {count} 篇页面到云端（{failed_count} 篇失败）")
+          tf!(
+            "已导入 {count} 篇页面到云端（{failed_count} 篇失败）",
+            "Imported {count} pages to the cloud ({failed_count} failed)"
+          )
         } else {
-          format!("已导入 {count} 篇页面到云端")
+          tf!(
+            "已导入 {count} 篇页面到云端",
+            "Imported {count} pages to the cloud"
+          )
         };
         h.cloud_status.set(msg.clone());
         h.bridge.set_status_flash(msg);

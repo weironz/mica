@@ -1,4 +1,5 @@
 use super::{Command, Commands};
+use crate::i18n::t;
 use crate::{
   editor_bridge::MicaDocumentBridge, extension_settings::open_store, extension_views::Views,
 };
@@ -72,7 +73,7 @@ pub(super) fn start(
           .map(|payload| payload.markdown)
       });
       if text.is_none() {
-        bridge.set_status_flash("无法读取当前选区");
+        bridge.set_status_flash(t!("无法读取当前选区"));
         return;
       }
       text
@@ -99,7 +100,7 @@ pub(super) fn start(
     selection
   };
   let Some(target) = bridge.with_blocks(|body| TextTarget::capture(body, &range)) else {
-    bridge.set_status_flash("此选区无法用于插件命令");
+    bridge.set_status_flash(t!("此选区无法用于插件命令"));
     return;
   };
   let folder = registry.access.folder.get_untracked();
@@ -140,7 +141,7 @@ pub(super) fn start(
 
 impl Snapshot {
   fn live(&self, commands: Commands, br: &MicaDocumentBridge) -> Result<(), String> {
-    let r = commands.registry.ok_or("编辑器已关闭")?;
+    let r = commands.registry.ok_or(t!("编辑器已关闭"))?;
     if commands.generation.try_get() != Some(self.generation)
       || r.writable.try_get() != Some(true)
       || r.modal_open.try_get() != Some(false)
@@ -149,7 +150,7 @@ impl Snapshot {
       || r.workspace.try_get() != Some(self.workspace)
       || br.reading_mode().try_get() != Some(false)
     {
-      return Err("命令所属页面已更改".into());
+      return Err(t!("命令所属页面已更改").into());
     }
     if !self.command.editor_scopes.is_empty() {
       let target = self.host.command_target(self.document)?;
@@ -159,7 +160,7 @@ impl Snapshot {
         .iter()
         .all(|scope| target.includes_scope(*scope))
       {
-        return Err("页面已移出命令的授权目录".into());
+        return Err(t!("页面已移出命令的授权目录").into());
       }
     }
     Ok(())
@@ -175,7 +176,7 @@ impl Snapshot {
     if !store.list().await?.iter().any(|p| {
       p.id == self.command.package && p.installation_id == self.command.install && p.enabled
     }) {
-      return Err("插件已更新或停用".into());
+      return Err(t!("插件已更新或停用").into());
     }
     self.live(commands, br)?;
     let reply = self
@@ -193,7 +194,7 @@ impl Snapshot {
       .await?;
     self.live(commands, br)?;
     let GuestOutput::Command(result) = self.session.take_guest_result(reply)? else {
-      return Err("需要命令结果".into());
+      return Err(t!("需要命令结果").into());
     };
     let (handle, markdown, permission, mode) = match result {
       CommandResult::Cancelled => return Ok(()),
@@ -206,7 +207,7 @@ impl Snapshot {
             &store,
             &self.command.package,
             &self.command.id,
-            page_id.parse().map_err(|_| "页面 ID 无效")?,
+            page_id.parse().map_err(|_| t!("页面 ID 无效"))?,
           )
           .await;
       }
@@ -219,7 +220,7 @@ impl Snapshot {
         markdown,
       } => {
         if self.folder.is_none() || self.folder_handle.as_ref() != Some(&folder) {
-          return Err("请先选择目标文件夹".into());
+          return Err(t!("请先选择目标文件夹").into());
         }
         use mica_client::extension_packages::access::creation::NewPage;
         self
@@ -243,7 +244,7 @@ impl Snapshot {
           .submit_created_page(&store, &self.session, self.operation, self.tree_revision)
           .await?;
         if self.live(commands, br).is_ok() {
-          br.set_status_flash("已创建页面");
+          br.set_status_flash(t!("已创建页面"));
         }
         return Ok(());
       }
@@ -271,7 +272,7 @@ impl Snapshot {
       ),
     };
     if handle != self.handle {
-      return Err("插件返回了其他调用的目标".into());
+      return Err(t!("插件返回了其他调用的目标").into());
     }
     let call = self
       .session

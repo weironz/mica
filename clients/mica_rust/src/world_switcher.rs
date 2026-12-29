@@ -15,6 +15,7 @@
 //!   page on the warm paper backdrop — no dark hero poster, no local mode, and
 //!   no multi-server dropdown.
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 
 use nsh_base::{button, input};
@@ -129,11 +130,11 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
 
   let trimmed = raw.trim();
   if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
-    return Err(INVALID_ERR.to_string());
+    return Err(t!(INVALID_ERR).to_string());
   }
 
   let Some(scheme_end) = trimmed.find("://") else {
-    return Err(INVALID_ERR.to_string());
+    return Err(t!(INVALID_ERR).to_string());
   };
   let scheme_raw = &trimmed[..scheme_end];
   let scheme = if scheme_raw.eq_ignore_ascii_case("http") {
@@ -141,12 +142,12 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
   } else if scheme_raw.eq_ignore_ascii_case("https") {
     "https"
   } else {
-    return Err(INVALID_ERR.to_string());
+    return Err(t!(INVALID_ERR).to_string());
   };
 
   let rest = &trimmed[scheme_end + 3..];
   if rest.is_empty() {
-    return Err(INVALID_ERR.to_string());
+    return Err(t!(INVALID_ERR).to_string());
   }
   let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
   let authority = &rest[..authority_end];
@@ -155,16 +156,16 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
   // Reject userinfo or query/fragment in base server origins.
   if authority.is_empty() || authority.contains('@') || suffix.contains('?') || suffix.contains('#')
   {
-    return Err(INVALID_ERR.to_string());
+    return Err(t!(INVALID_ERR).to_string());
   }
 
   let (host_lower, port): (String, Option<u16>) = if let Some(inner) = authority.strip_prefix('[') {
     let Some(close) = inner.find(']') else {
-      return Err(INVALID_ERR.to_string());
+      return Err(t!(INVALID_ERR).to_string());
     };
     let ipv6 = &inner[..close];
     if ipv6.is_empty() {
-      return Err(INVALID_ERR.to_string());
+      return Err(t!(INVALID_ERR).to_string());
     }
     let after = &inner[close + 1..];
     let parsed_port = if after.is_empty() {
@@ -174,21 +175,21 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
         .parse::<u16>()
         .ok()
         .filter(|&n| n > 0)
-        .ok_or_else(|| INVALID_ERR.to_string())?;
+        .ok_or_else(|| t!(INVALID_ERR).to_string())?;
       Some(p)
     } else {
-      return Err(INVALID_ERR.to_string());
+      return Err(t!(INVALID_ERR).to_string());
     };
     (format!("[{}]", ipv6.to_ascii_lowercase()), parsed_port)
   } else if let Some((h, p_str)) = authority.split_once(':') {
     if h.is_empty() || p_str.contains(':') {
-      return Err(INVALID_ERR.to_string());
+      return Err(t!(INVALID_ERR).to_string());
     }
     let p = p_str
       .parse::<u16>()
       .ok()
       .filter(|&n| n > 0)
-      .ok_or_else(|| INVALID_ERR.to_string())?;
+      .ok_or_else(|| t!(INVALID_ERR).to_string())?;
     (h.to_ascii_lowercase(), Some(p))
   } else {
     (authority.to_ascii_lowercase(), None)
@@ -199,7 +200,7 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
       .chars()
       .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':')))
   {
-    return Err(INVALID_ERR.to_string());
+    return Err(t!(INVALID_ERR).to_string());
   }
 
   let is_default_port = matches!((scheme, port), ("http", Some(80)) | ("https", Some(443)));
@@ -385,8 +386,9 @@ fn web_sign_in_page(
             .border_color(move || palette(dark_mode.get()).border_subtle)
             .items_center()
             .child(
-              text(format!(
-                "Mica Web v{app_version} · 安全会话（365 天滑动续期）"
+              text(tf!(
+                "Mica Web v{app_version} · 安全会话（365 天滑动续期）",
+                "Mica Web v{app_version} · secure session (renewed for 365 days)"
               ))
               .text_size(px(11.0))
               .text_color(move || palette(dark_mode.get()).text_faint),
@@ -426,7 +428,7 @@ fn desktop_switcher_modal(
     .child(
       button()
         .test_id("world-switcher-backdrop")
-        .accessibility_label("关闭切换弹窗")
+        .accessibility_label(ui("关闭切换弹窗"))
         .absolute()
         .inset_0()
         .on_press({
@@ -555,7 +557,7 @@ fn desktop_env_list_view(
           // 1. On-device Local Vault row
           button()
             .test_id("world-enter-local-btn")
-            .accessibility_label("本地离线库")
+            .accessibility_label(ui("本地离线库"))
             .w_full()
             .px(px(12.0))
             .py(px(10.0))
@@ -699,7 +701,7 @@ fn desktop_env_list_view(
                       .justify_between()
                       .gap(px(8.0))
                       .child(
-                        text(format!("移除 {host} 及其凭据？"))
+                        text(tf!("移除 {host} 及其凭据？", "Remove {host} and its saved sign-in?"))
                           .truncate()
                           .text_size(px(12.5))
                           .font_weight(FontWeight::MEDIUM)
@@ -754,9 +756,9 @@ fn desktop_env_list_view(
                 } else {
                   let subtitle = match &signed_email {
                     Some(email) if !email.trim().is_empty() => email.clone(),
-                    Some(_) => "已登录".to_string(),
-                    None if is_active => "登录已过期 · 点击重新登录".to_string(),
-                    None => "未登录 · 点击登录".to_string(),
+                    Some(_) => t!("已登录").to_string(),
+                    None if is_active => t!("登录已过期 · 点击重新登录").to_string(),
+                    None => t!("未登录 · 点击登录").to_string(),
                   };
 
                   let on_select = on_select_server.clone();
@@ -790,7 +792,7 @@ fn desktop_env_list_view(
                     .child(
                       button()
                         .test_id(&format!("world-server-enter-{idx}"))
-                        .accessibility_label(format!("切换到服务器 {host}"))
+                        .accessibility_label(tf!("切换到服务器 {host}", "Switch to server {host}"))
                         .flex_1()
                         .min_w(px(0.0))
                         .px(px(12.0))
@@ -922,7 +924,7 @@ fn desktop_env_list_view(
                     row = row.child(
                       button()
                         .test_id(&format!("world-server-remove-{idx}"))
-                        .accessibility_label(format!("移除服务器 {host}"))
+                        .accessibility_label(tf!("移除服务器 {host}", "Remove server {host}"))
                         .w(px(26.0))
                         .h(px(26.0))
                         .rounded(px(6.0))
@@ -981,7 +983,7 @@ fn desktop_env_list_view(
               if !adding_server.get() {
                 button()
                   .test_id("world-add-server-btn")
-                  .accessibility_label("添加自托管服务器")
+                  .accessibility_label(ui("添加自托管服务器"))
                   .w_full()
                   .h(px(38.0))
                   .px(px(12.0))
@@ -1140,8 +1142,8 @@ fn desktop_env_list_view(
         .border_color(move || palette(dark_mode.get()).border_subtle)
         .bg(move || palette(dark_mode.get()).surface_raised)
         .child(
-          text(format!(
-            "各服务器与本地库的数据和凭据严格隔离 · Mica v{app_version}"
+          text(tf!(
+            "各服务器与本地库的数据和凭据严格隔离 · Mica v{app_version}", "Each server and the local library keep their data and sign-ins separate · Mica v{app_version}"
           ))
           .text_size(px(11.0))
           .text_color(move || palette(dark_mode.get()).text_faint),
@@ -1188,7 +1190,7 @@ fn desktop_auth_view(
             .child(
               button()
                 .test_id("world-auth-back-btn")
-                .accessibility_label("返回环境列表")
+                .accessibility_label(ui("返回环境列表"))
                 .w(px(28.0))
                 .h(px(28.0))
                 .rounded(px(7.0))
@@ -1212,14 +1214,14 @@ fn desktop_auth_view(
                 move || {
                   let host = server_label(&effective_cloud_origin(&st));
                   let host_disp = if host.is_empty() {
-                    "Mica 云端".to_string()
+                    t!("Mica 云端").to_string()
                   } else {
                     host
                   };
                   if auth_mode.get() == AUTH_MODE_REGISTER {
-                    format!("注册账号 · {host_disp}")
+                    tf!("注册账号 · {host_disp}", "Create an account · {host_disp}")
                   } else {
-                    format!("登录到 {host_disp}")
+                    tf!("登录到 {host_disp}", "Sign in to {host_disp}")
                   }
                 }
               })
@@ -1298,7 +1300,7 @@ fn server_status_chip(state: WorldSwitcherState) -> impl IntoElement {
             move || {
               let host = server_label(&effective_cloud_origin(&st));
               if host.is_empty() {
-                "未选择服务器".to_string()
+                t!("未选择服务器").to_string()
               } else {
                 host
               }
@@ -1330,7 +1332,7 @@ fn server_status_chip(state: WorldSwitcherState) -> impl IntoElement {
     .child(
       button()
         .test_id("world-server-refresh-btn")
-        .accessibility_label("重新检测服务器连接")
+        .accessibility_label(ui("重新检测服务器连接"))
         .w(px(26.0))
         .h(px(26.0))
         .rounded(px(6.0))
@@ -1378,18 +1380,18 @@ fn auth_form(
       }
       let origin = effective_cloud_origin_untracked(&st);
       if origin.is_empty() {
-        local_err.set("请先选择或添加一台服务器".to_string());
+        local_err.set(t!("请先选择或添加一台服务器").to_string());
         return;
       }
       let email = email_draft.get_untracked().trim().to_string();
       let password = password_draft.get_untracked();
       if email.is_empty() || !email.contains('@') {
-        local_err.set("请输入有效的邮箱地址".to_string());
+        local_err.set(t!("请输入有效的邮箱地址").to_string());
         return;
       }
       if auth_mode.get_untracked() == AUTH_MODE_REGISTER {
         if password.len() < 8 {
-          local_err.set("密码至少需要 8 位字符".to_string());
+          local_err.set(t!("密码至少需要 8 位字符").to_string());
           return;
         }
         local_err.set(String::new());
@@ -1397,7 +1399,7 @@ fn auth_form(
         on_register(origin, email, name, password);
       } else {
         if password.is_empty() {
-          local_err.set("请输入密码".to_string());
+          local_err.set(t!("请输入密码").to_string());
           return;
         }
         local_err.set(String::new());
@@ -1416,11 +1418,11 @@ fn auth_form(
       let origin = effective_cloud_origin_untracked(&st);
       let email = email_draft.get_untracked().trim().to_string();
       if origin.is_empty() {
-        local_err.set("请先选择一台服务器".to_string());
+        local_err.set(t!("请先选择一台服务器").to_string());
         return;
       }
       if email.is_empty() || !email.contains('@') {
-        local_err.set("请先在上方填写您的邮箱地址，再点击忘记密码".to_string());
+        local_err.set(t!("请先在上方填写您的邮箱地址，再点击忘记密码").to_string());
         return;
       }
       local_err.set(String::new());
@@ -1482,7 +1484,7 @@ fn auth_form(
           input()
             .test_id("world-auth-display-name")
             .value(move || display_name_draft.get())
-            .placeholder("怎么称呼你")
+            .placeholder(ui("怎么称呼你"))
             .readonly(move || busy.get())
             .submit_behavior(SubmitBehavior::Submit)
             .on_change(move |v: &str| display_name_draft.set(v.to_owned()))
@@ -1510,13 +1512,13 @@ fn auth_form(
         input()
           .test_id("world-auth-password")
           .value(move || password_draft.get())
-          .placeholder(move || {
+          .placeholder(ui(move || {
             if auth_mode.get() == AUTH_MODE_REGISTER {
               "设置密码（至少 8 位）"
             } else {
               "输入密码"
             }
-          })
+          }))
           .masked(true)
           .readonly(move || busy.get())
           .submit_behavior(SubmitBehavior::Submit)
@@ -1593,7 +1595,7 @@ fn auth_form(
       // Primary submit CTA
       button()
         .test_id("world-auth-submit")
-        .accessibility_label("提交登录或注册")
+        .accessibility_label(ui("提交登录或注册"))
         .w_full()
         .h(px(40.0))
         .mt(px(2.0))
@@ -1635,7 +1637,7 @@ fn auth_form(
             if auth_mode.get() == AUTH_MODE_LOGIN {
               button()
                 .test_id("world-auth-forgot")
-                .accessibility_label("忘记密码")
+                .accessibility_label(ui("忘记密码"))
                 .py(px(4.0))
                 .px(px(2.0))
                 .on_press({
@@ -1657,7 +1659,7 @@ fn auth_form(
           if auth_mode.get() == AUTH_MODE_LOGIN {
             button()
               .test_id("world-auth-mode-register")
-              .accessibility_label("切换到注册账号")
+              .accessibility_label(ui("切换到注册账号"))
               .py(px(4.0))
               .px(px(2.0))
               .on_press(move || {
@@ -1676,7 +1678,7 @@ fn auth_form(
           } else {
             button()
               .test_id("world-auth-mode-login")
-              .accessibility_label("返回登录")
+              .accessibility_label(ui("返回登录"))
               .py(px(4.0))
               .px(px(2.0))
               .on_press(move || {
@@ -1717,7 +1719,7 @@ fn form_field(
 fn close_icon_button(dark_mode: Signal<bool>, on_close: Rc<dyn Fn()>) -> impl IntoElement {
   button()
     .test_id("world-switcher-close")
-    .accessibility_label("关闭")
+    .accessibility_label(ui("关闭"))
     .w(px(28.0))
     .h(px(28.0))
     .rounded(px(7.0))

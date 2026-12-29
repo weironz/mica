@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::floating_menu::MENU_EDGE;
+use crate::i18n::{t, text, tf, ui};
 
 /// Where the popover starts, below the switcher button.
 const SWITCHER_TOP: f32 = 78.0;
@@ -84,7 +85,7 @@ pub fn workspace_switcher_popover(
               .child(
                 button()
                   .test_id("workspace-switcher-backdrop")
-                  .accessibility_label("关闭工作区切换菜单")
+                  .accessibility_label(ui("关闭工作区切换菜单"))
                   .absolute()
                   .inset_0()
                   .on_press(move || (cb_dismiss.on_close)()),
@@ -119,7 +120,7 @@ pub fn workspace_switcher_popover(
                       .child(
                         button()
                           .test_id("workspace-menu-close")
-                          .accessibility_label("关闭工作区菜单")
+                          .accessibility_label(ui("关闭工作区菜单"))
                           .w(px(22.0))
                           .h(px(22.0))
                           .items_center()
@@ -155,7 +156,7 @@ pub fn workspace_switcher_popover(
                               .test_id("workspace-filter-input")
                               .auto_focus(true)
                               .submit_behavior(SubmitBehavior::Submit)
-                              .placeholder("筛选工作区…")
+                              .placeholder(ui("筛选工作区…"))
                               .flex_1()
                               .min_w(px(0.0))
                               .text_size(px(13.0))
@@ -208,7 +209,7 @@ pub fn workspace_switcher_popover(
                         let mut col = view().w_full();
                         for (idx, ws) in filtered.into_iter().enumerate() {
                           let ws_id = ws.id;
-                          let ws_name = ws.name.clone();
+                          let ws_name = crate::i18n::workspace_label(&ws.name);
                           let is_cur = ws_id == cur_id;
                           let cb_sel = cb_list.clone();
                           let cb_close_sel = cb_list.clone();
@@ -222,7 +223,10 @@ pub fn workspace_switcher_popover(
                             .child(
                               button()
                                 .test_id(&format!("workspace-item-{idx}"))
-                                .accessibility_label(format!("切换到工作区 {ws_name}"))
+                                .accessibility_label(tf!(
+                                  "切换到工作区 {ws_name}",
+                                  "Switch to workspace {ws_name}"
+                                ))
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .px_2()
@@ -255,9 +259,9 @@ pub fn workspace_switcher_popover(
                                     .min_w(px(0.0))
                                     .child(
                                       text(if ws.is_encrypted {
-                                        format!("🔒 {}", ws.name)
+                                        format!("🔒 {ws_name}")
                                       } else {
-                                        ws.name.clone()
+                                        ws_name.clone()
                                       })
                                       .text_size(px(14.0))
                                       .font_weight(if is_cur {
@@ -270,7 +274,7 @@ pub fn workspace_switcher_popover(
                                     )
                                     .child(if ws.page_count > 0 {
                                       view().pt(px(2.0)).child(
-                                        text(format!("{} 个页面", ws.page_count))
+                                        text(tf!("{} 个页面", "{} pages", ws.page_count))
                                           .text_size(px(12.0))
                                           .text_color(p.text_faint),
                                       )
@@ -283,7 +287,10 @@ pub fn workspace_switcher_popover(
                               button()
                                 .element_ref(&menu_btn_ref)
                                 .test_id(&format!("ws-row-menu-{idx}"))
-                                .accessibility_label(format!("工作区 {ws_name} 菜单"))
+                                .accessibility_label(tf!(
+                                  "工作区 {ws_name} 菜单",
+                                  "Workspace menu for {ws_name}"
+                                ))
                                 .w(px(28.0))
                                 .h(px(28.0))
                                 .flex_shrink_0()
@@ -346,7 +353,7 @@ pub fn workspace_switcher_popover(
                         .shadow_md()
                         .child(menu_item_row(
                           "ws-action-rename",
-                          "重命名",
+                          t!("重命名"),
                           dark_mode,
                           false,
                           move || {
@@ -358,7 +365,7 @@ pub fn workspace_switcher_popover(
                         ))
                         .child(menu_item_row(
                           "ws-action-export-backup",
-                          "导出：备份(Mica 格式)",
+                          t!("导出：备份(Mica 格式)"),
                           dark_mode,
                           false,
                           move || {
@@ -369,7 +376,7 @@ pub fn workspace_switcher_popover(
                         ))
                         .child(menu_item_row(
                           "ws-action-export-md",
-                          "导出：Markdown",
+                          t!("导出：Markdown"),
                           dark_mode,
                           false,
                           move || {
@@ -380,7 +387,7 @@ pub fn workspace_switcher_popover(
                         ))
                         .child(menu_item_row(
                           "ws-action-import-files",
-                          "导入：文件(.md/.zip)",
+                          t!("导入：文件(.md/.zip)"),
                           dark_mode,
                           false,
                           move || {
@@ -392,7 +399,7 @@ pub fn workspace_switcher_popover(
                       if !crate::web_runtime::is_web() {
                         menu = menu.child(menu_item_row(
                           "ws-action-import-folder",
-                          "导入：文件夹",
+                          t!("导入：文件夹"),
                           dark_mode,
                           false,
                           move || {
@@ -404,7 +411,7 @@ pub fn workspace_switcher_popover(
                       }
                       menu = menu.child(menu_divider(dark_mode)).child(menu_item_row(
                         "ws-action-delete",
-                        "删除",
+                        t!("删除"),
                         dark_mode,
                         true,
                         move || {
@@ -432,7 +439,7 @@ pub fn workspace_switcher_popover(
                     move || {
                       button()
                         .test_id("ws-create-trigger")
-                        .accessibility_label("新建工作区")
+                        .accessibility_label(ui("新建工作区"))
                         .w_full()
                         .h(px(36.0))
                         .px_3()
@@ -478,7 +485,7 @@ pub fn workspace_switcher_popover(
                                 .test_id("ws-create-input")
                                 .auto_focus(true)
                                 .submit_behavior(SubmitBehavior::Submit)
-                                .placeholder("新工作区名称…")
+                                .placeholder(ui("新工作区名称…"))
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .h(px(30.0))
@@ -507,7 +514,7 @@ pub fn workspace_switcher_popover(
                             .child(
                               button()
                                 .test_id("ws-create-confirm")
-                                .accessibility_label("确认新建工作区")
+                                .accessibility_label(ui("确认新建工作区"))
                                 .px_2()
                                 .h(px(30.0))
                                 .items_center()
@@ -544,7 +551,7 @@ pub fn workspace_switcher_popover(
                         .child(
                           button()
                             .test_id("ws-create-e2ee-toggle")
-                            .accessibility_label("启用端到端加密")
+                            .accessibility_label(ui("启用端到端加密"))
                             .w_full()
                             .py(px(4.0))
                             .px(px(2.0))
@@ -615,7 +622,7 @@ pub fn workspace_switcher_popover(
                       .child(
                         button()
                           .test_id("ws-import-toggle")
-                          .accessibility_label("导入工作区")
+                          .accessibility_label(ui("导入工作区"))
                           .w_full()
                           .h(px(36.0))
                           .px_3()
@@ -720,7 +727,7 @@ fn workspace_import_option_row(
 ) -> impl IntoElement {
   button()
     .test_id(test_id)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .w_full()
     .h(px(32.0))
     .pl(px(28.0))
@@ -813,7 +820,7 @@ pub fn rename_dialog_modal(
         .child(
           button()
             .test_id("rename-dialog-dismiss")
-            .accessibility_label("关闭重命名弹窗")
+            .accessibility_label(ui("关闭重命名弹窗"))
             .absolute()
             .inset_0()
             .on_press(move || close_bg()),
@@ -851,7 +858,7 @@ pub fn rename_dialog_modal(
                     .test_id("rename-dialog-input")
                     .auto_focus(true)
                     .submit_behavior(SubmitBehavior::Submit)
-                    .placeholder("输入名称…")
+                    .placeholder(ui("输入名称…"))
                     .w_full()
                     .h(px(36.0))
                     .px_3()
@@ -888,7 +895,7 @@ pub fn rename_dialog_modal(
                 .child(
                   button()
                     .test_id("rename-dialog-cancel")
-                    .accessibility_label("取消")
+                    .accessibility_label(ui("取消"))
                     .h(px(32.0))
                     .px_3()
                     .items_center()
@@ -905,7 +912,7 @@ pub fn rename_dialog_modal(
                 .child(
                   button()
                     .test_id("rename-dialog-save")
-                    .accessibility_label("保存")
+                    .accessibility_label(ui("保存"))
                     .h(px(32.0))
                     .px_4()
                     .items_center()

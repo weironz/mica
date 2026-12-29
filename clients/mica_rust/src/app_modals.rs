@@ -2,6 +2,7 @@
 //! helpers (`ShareDialogState`, AI dialogs, workspace switcher callbacks, version
 //! formatting, backlinks computation, and startup helpers) keeping `lib.rs` concise.
 
+use crate::i18n::{t, tf};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use chrono::{DateTime, Local, Utc};
@@ -92,14 +93,14 @@ pub(crate) fn format_version_rows(
     let (group, stamp) = if ts_ms > 0 {
       format_version_stamp_now(&dt_iso)
     } else {
-      (VersionGroup::Today, "刚刚".to_string())
+      (VersionGroup::Today, t!("刚刚").to_string())
     };
     let created_short = if ts_ms > 0 {
       DateTime::from_timestamp_millis(ts_ms)
         .map(|dt| dt.with_timezone(&Local).format("%m/%d %H:%M").to_string())
-        .unwrap_or_else(|| "刚刚".to_string())
+        .unwrap_or_else(|| t!("刚刚").to_string())
     } else {
-      "刚刚".to_string()
+      t!("刚刚").to_string()
     };
     let is_named = !label.is_empty() && label != AUTO_VERSION_LABEL;
     entries.push(SnapshotEntry {
@@ -193,7 +194,7 @@ pub(crate) fn resolve_ancestor_folders(tree: &PageTreeModel, doc_id: Uuid) -> Ve
     };
     if !folder.is_deleted && folder.object_type == "folder" {
       let label = if folder.name.trim().is_empty() {
-        "未命名文件夹".to_string()
+        t!("未命名文件夹").to_string()
       } else {
         folder.name.trim().to_string()
       };
@@ -302,7 +303,7 @@ pub(crate) fn open_share_dialog_for(
   if e2ee_state.is_workspace_encrypted(active_workspace_id.get_untracked()) {
     loading.set(false);
     error.set(Some(
-      "端到端加密工作区不支持公开分享，以保护您的数据隐私。".to_string(),
+      t!("端到端加密工作区不支持公开分享，以保护您的数据隐私。").to_string(),
     ));
     return;
   }
@@ -310,7 +311,7 @@ pub(crate) fn open_share_dialog_for(
   if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
     loading.set(false);
     error.set(Some(
-      "公开分享仅支持云端工作区，请先登录云端账号。".to_string(),
+      t!("公开分享仅支持云端工作区，请先登录云端账号。").to_string(),
     ));
     return;
   }
@@ -396,7 +397,7 @@ pub(crate) fn build_share_dialog_state(ctx: ShareModalCtx) -> ShareDialogState {
         let orig = active_origin.get_untracked();
         if !cloud_sync::is_cloud_origin(&orig) || !is_cloud_signed_in.get_untracked() {
           error.set(Some(
-            "公开分享仅支持云端工作区，请先登录云端账号。".to_string(),
+            t!("公开分享仅支持云端工作区，请先登录云端账号。").to_string(),
           ));
           return;
         }
@@ -568,7 +569,10 @@ pub(crate) fn build_inline_ai_state(ctx: AiDialogsCtx) -> InlineAiState {
         let full = if ctx_text.is_empty() {
           prompt
         } else {
-          format!("{prompt}\n\n原文：\n{ctx_text}")
+          tf!(
+            "{prompt}\n\n原文：\n{ctx_text}",
+            "{prompt}\n\nText:\n{ctx_text}"
+          )
         };
         let conn = cc.borrow().clone();
         app_owner.run(move || {
@@ -948,7 +952,7 @@ pub(crate) fn build_world_and_account_states(
       Rc::new(move |url: String| {
         let mut list = known_servers_sig.get_untracked();
         if list.iter().any(|s| s == &url) {
-          return Err("这台服务器已经在列表里了".to_string());
+          return Err(t!("这台服务器已经在列表里了").to_string());
         }
         list.push(url);
         let _ = v.set_known_servers(&list);
@@ -998,7 +1002,7 @@ pub(crate) fn build_world_and_account_states(
             return;
           }
           match outcome {
-            Ok(()) => world_info.set("重置密码邮件已发送，请检查收件箱。".to_string()),
+            Ok(()) => world_info.set(t!("重置密码邮件已发送，请检查收件箱。").to_string()),
             Err(e) => world_error.set(e),
           }
           world_busy.set(false);

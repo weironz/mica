@@ -1,5 +1,6 @@
 //! Single-page export from the live editor and its current workspace.
 
+use crate::i18n::{t, tf};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use mica_client::{download_url_bytes, net::CloudConnector, parse_mica_blob_link};
@@ -53,7 +54,7 @@ pub(crate) fn action(
     };
     let cloud = is_cloud_origin(&active_origin.get_untracked());
     let br = bridge.clone();
-    br.set_status_flash("正在导出 Word…");
+    br.set_status_flash(t!("正在导出 Word…"));
     owner.run(move || {
       spawn(async move {
         let result = async {
@@ -82,15 +83,17 @@ pub(crate) fn action(
           if !current() {
             return Ok(None);
           }
-          let name = format!("{}.docx", sanitize_filename(&title, "未命名"));
-          save_bytes_with_dialog(&name, "Word 文档", &["docx"], &bytes).await
+          let name = format!("{}.docx", sanitize_filename(&title, t!("未命名")));
+          save_bytes_with_dialog(&name, t!("Word 文档"), &["docx"], &bytes).await
         }
         .await;
         if current() {
           match result {
-            Ok(Some(_)) => br.set_status_flash("已导出 Word"),
+            Ok(Some(_)) => br.set_status_flash(t!("已导出 Word")),
             Ok(None) => {}
-            Err(err) => br.set_status_flash(format!("导出 Word 失败：{err}")),
+            Err(err) => {
+              br.set_status_flash(tf!("导出 Word 失败：{err}", "Could not export Word: {err}"))
+            }
           }
         }
       });
@@ -122,16 +125,16 @@ fn image_source<'a>(
     return Ok(ImageSource::LocalHash(source));
   }
   if source.is_empty() || source.contains('\\') {
-    return Err("图片地址为空或不是可导出的 URL".into());
+    return Err(t!("图片地址为空或不是可导出的 URL").into());
   }
   let url = Url::parse(source)
     .or_else(|_| Url::parse(base.ok_or(url::ParseError::RelativeUrlWithoutBase)?)?.join(source))
-    .map_err(|_| "无法定位相对图片，请先将图片导入当前页面")?;
+    .map_err(|_| t!("无法定位相对图片，请先将图片导入当前页面"))?;
   if !matches!(url.scheme(), "http" | "https")
     || !url.username().is_empty()
     || url.password().is_some()
   {
-    return Err("仅可导出附在页面上的本地图片或 HTTP(S) 图片".into());
+    return Err(t!("仅可导出附在页面上的本地图片或 HTTP(S) 图片").into());
   }
   if let Some(base) = base
     && let Ok(server) = Url::parse(base)
@@ -139,12 +142,12 @@ fn image_source<'a>(
     && url.path().starts_with("/api/")
   {
     let (owner, id, _) = parse_mica_blob_link(url.as_str(), base.trim_end_matches('/'))
-      .ok_or("此 API 地址不是可导出的附件")?;
+      .ok_or(t!("此 API 地址不是可导出的附件"))?;
     if owner != workspace {
-      return Err("图片属于其他工作区".into());
+      return Err(t!("图片属于其他工作区").into());
     }
     return Ok(ImageSource::Attachment(
-      Uuid::parse_str(&id).map_err(|_| "无效的附件 ID")?,
+      Uuid::parse_str(&id).map_err(|_| t!("无效的附件 ID"))?,
     ));
   }
   Ok(ImageSource::Http(url))
@@ -160,22 +163,22 @@ async fn load_image(
   let base = cloud.then(|| conn.base_url());
   let (bytes, mime) = match image_source(source, base, workspace)? {
     ImageSource::Data(uri) => {
-      let (mime, bytes) = decode_data_uri(uri).ok_or("嵌入图片的数据无效")?;
+      let (mime, bytes) = decode_data_uri(uri).ok_or(t!("嵌入图片的数据无效"))?;
       (bytes, mime)
     }
     ImageSource::LocalHash(key) => {
       let key_owned = key.to_owned();
       let bytes = mica_client::net::run_blocking(move || cas_read_blob(&key_owned))
         .await
-        .ok_or("未找到已导入的本地图片")?;
+        .ok_or(t!("未找到已导入的本地图片"))?;
       (bytes, String::new())
     }
     ImageSource::Http(url) => download_url_bytes(url.as_str(), 25)
       .await
-      .map_err(|_| "无法下载图片，请检查链接、网络或跨域权限")?,
+      .map_err(|_| t!("无法下载图片，请检查链接、网络或跨域权限"))?,
     ImageSource::Attachment(id) => {
       if !cloud || workspace.is_nil() {
-        return Err("当前页面未连接该附件所属的工作区".into());
+        return Err(t!("当前页面未连接该附件所属的工作区").into());
       }
       let ids = [id.to_string()];
       let mut urls = conn.resolve_files(workspace, &ids).await;
@@ -187,17 +190,19 @@ async fn load_image(
       {
         refresh_session_single_flight(conn).await?;
         if !current() {
-          return Err("导出已取消".into());
+          return Err(t!("导出已取消").into());
         }
         urls = conn.resolve_files(workspace, &ids).await;
       }
       if !current() {
-        return Err("导出已取消".into());
+        return Err(t!("导出已取消").into());
       }
-      let url = urls?.remove(&ids[0]).ok_or("当前工作区中未找到图片附件")?;
+      let url = urls?
+        .remove(&ids[0])
+        .ok_or(t!("当前工作区中未找到图片附件"))?;
       download_url_bytes(&url, 25)
         .await
-        .map_err(|_| "无法下载工作区图片附件")?
+        .map_err(|_| t!("无法下载工作区图片附件"))?
     }
   };
   let mime = mime.split(';').next().unwrap_or_default().trim();

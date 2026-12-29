@@ -1,5 +1,6 @@
 use super::*;
 use crate::extension_components::{self, Action};
+use crate::i18n::{t, text};
 use mica_api_types::page_summaries::{Cursor, Query};
 use mica_client::{
   extension_packages::access::{
@@ -30,7 +31,7 @@ struct Pane {
 impl Pane {
   fn live(&self, serial: u64) -> Result<(), String> {
     if self.revision.try_get() != Some(serial) {
-      return Err("视图调用已结束".into());
+      return Err(t!("视图调用已结束").into());
     }
     Ok(())
   }
@@ -117,7 +118,7 @@ impl Pane {
         filter.until = Some(local_day_start(day)?);
       }
       let cursor = if next {
-        Some(self.cursor.borrow().clone().ok_or("没有下一页")?)
+        Some(self.cursor.borrow().clone().ok_or(t!("没有下一页"))?)
       } else {
         None
       };
@@ -149,7 +150,7 @@ impl Pane {
         &output,
         GuestOutput::View(_) | GuestOutput::ViewDirective(ViewDirective::Present { .. })
       ) {
-        return Err("视图读取页面后须返回组件".into());
+        return Err(t!("视图读取页面后须返回组件").into());
       }
       *self.cursor.borrow_mut() = cursor;
     }
@@ -165,7 +166,7 @@ impl Pane {
       }
       GuestOutput::ViewDirective(ViewDirective::OpenPage { page_id }) => {
         if !user_action {
-          return Err("打开笔记需要用户操作".into());
+          return Err(t!("打开笔记需要用户操作").into());
         }
         let view_id = self
           .session
@@ -181,12 +182,12 @@ impl Pane {
         self.live(serial)?;
         let (doc, title) = {
           let tree = self.host.tree.borrow();
-          let row = tree.get(view_id).ok_or("页面尚未载入当前导航树")?;
+          let row = tree.get(view_id).ok_or(t!("页面尚未载入当前导航树"))?;
           if row.workspace_id != self.host.workspace.get_untracked()
             || row.is_deleted
             || !row.is_note_page()
           {
-            return Err("页面已不可用".into());
+            return Err(t!("页面已不可用").into());
           }
           (row.object_id, row.name.clone())
         };
@@ -198,7 +199,7 @@ impl Pane {
       }
       GuestOutput::ViewDirective(ViewDirective::RunCommand { command }) => {
         if !user_action {
-          return Err("运行命令需要用户操作".into());
+          return Err(t!("运行命令需要用户操作").into());
         }
         let editor_visible = self.entry.placement == Placement::Sidebar
           && self.host.mode.get_untracked() == crate::MODE_DOC;
@@ -211,7 +212,7 @@ impl Pane {
         }
         return Ok(());
       }
-      _ => return Err("视图响应类型无效".into()),
+      _ => return Err(t!("视图响应类型无效").into()),
     }
     self.message.set(String::new());
     Ok(())
@@ -238,12 +239,12 @@ fn local_day_start(day: chrono::NaiveDate) -> Result<chrono::DateTime<chrono::Ut
   for minute in 0..1440 {
     let t = day
       .and_hms_opt(minute / 60, minute % 60, 0)
-      .ok_or("无效本地日期")?;
+      .ok_or(t!("无效本地日期"))?;
     if let Some(start) = chrono::Local.from_local_datetime(&t).earliest() {
       return Ok(start.to_utc());
     }
   }
-  Err("本地时区中没有此日期".into())
+  Err(t!("本地时区中没有此日期").into())
 }
 
 pub(super) fn render(host: Views, entry: Entry, dm: Signal<bool>) -> AnyElement {

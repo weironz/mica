@@ -1,5 +1,6 @@
 //! Root overlay / modal mounting and desktop updater wiring extracted from `lib.rs`.
 
+use crate::i18n::{t, tf};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use mica_client::PageTreeModel;
@@ -45,9 +46,15 @@ pub(crate) struct UpdaterBundle {
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn platform_update_message() -> String {
   if cfg!(target_os = "android") {
-    format!("Android 版请安装新版 Mica APK 更新（v{APP_VERSION}）")
+    tf!(
+      "Android 版请安装新版 Mica APK 更新（v{APP_VERSION}）",
+      "On Android, install the new Mica APK to update (v{APP_VERSION})"
+    )
   } else {
-    format!("Web 版随服务器自动更新（v{APP_VERSION}）")
+    tf!(
+      "Web 版随服务器自动更新（v{APP_VERSION}）",
+      "The web app updates with the server (v{APP_VERSION})"
+    )
   }
 }
 
@@ -84,7 +91,7 @@ pub(crate) fn init_desktop_updater(
       let epoch = update_check_gen.get_untracked().wrapping_add(1);
       update_check_gen.set(epoch);
       update_busy.set(true);
-      update_status.set("正在检查更新…".to_string());
+      update_status.set(t!("正在检查更新…").to_string());
       app_owner.run(move || {
         spawn(async move {
           let res = net::run_blocking(|| updater::check_for_update_blocking(APP_VERSION)).await;
@@ -96,13 +103,22 @@ pub(crate) fn init_desktop_updater(
             Ok(Some(info)) => {
               let ver = info.version.clone();
               available_update.set(Some(info));
-              update_status.set(format!("发现新版本 v{ver}（当前 v{APP_VERSION}）"));
+              update_status.set(tf!(
+                "发现新版本 v{ver}（当前 v{APP_VERSION}）",
+                "Version {ver} is available (you have v{APP_VERSION})"
+              ));
             }
             Ok(None) => {
               available_update.set(None);
-              update_status.set(format!("已是最新版本（v{APP_VERSION}）"));
+              update_status.set(tf!(
+                "已是最新版本（v{APP_VERSION}）",
+                "Mica is up to date (v{APP_VERSION})"
+              ));
             }
-            Err(err) => update_status.set(format!("检查更新失败：{err}")),
+            Err(err) => update_status.set(tf!(
+              "检查更新失败：{err}",
+              "Could not check for updates: {err}"
+            )),
           }
         });
       });
@@ -132,7 +148,10 @@ pub(crate) fn init_desktop_updater(
         br_upd.flush_pending_persist();
         update_busy.set(true);
         let ver = info.version.clone();
-        update_status.set(format!("正在下载并校验 v{ver} 安装包…"));
+        update_status.set(tf!(
+          "正在下载并校验 v{ver} 安装包…",
+          "Downloading and checking v{ver}…"
+        ));
         let pid = std::process::id();
         app_owner.run(move || {
           spawn(async move {
@@ -142,7 +161,10 @@ pub(crate) fn init_desktop_updater(
             .await;
             match res {
               Ok(_) => {
-                update_status.set(format!("正在启动 v{ver} 安装程序并重启…"));
+                update_status.set(tf!(
+                  "正在启动 v{ver} 安装程序并重启…",
+                  "Starting the v{ver} installer and restarting…"
+                ));
                 std::process::exit(0);
               }
               Err(err) => {
@@ -180,7 +202,7 @@ pub(crate) fn init_desktop_updater(
         {
           let ver = info.version.clone();
           available_update.set(Some(info));
-          update_status.set(format!("发现新版本 v{ver}"));
+          update_status.set(tf!("发现新版本 v{ver}", "Version {ver} is available"));
         }
       });
     });
@@ -367,7 +389,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
             .into_iter()
             .find(|r| !r.is_folder && r.object_id == doc_id)
             .map(|r| r.name)
-            .unwrap_or_else(|| "新页面".to_string());
+            .unwrap_or_else(|| t!("新页面").to_string());
           graph_modal_open.set(false);
           sel(doc_id, title);
         })

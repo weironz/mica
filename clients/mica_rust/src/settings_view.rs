@@ -7,6 +7,7 @@
 //! - [`SettingsViewProps`] + [`settings_modal_view_with_props`] entrypoint; legacy
 //!   [`SettingsCallbacks`] wrap into props via [`SettingsViewProps::from_legacy`].
 
+use crate::i18n::{t, text, tf, ui};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -533,9 +534,12 @@ pub fn format_page_width_label(width_px: u32) -> String {
 
 pub fn format_editor_font_size_label(font_px: u32) -> String {
   match font_px {
-    14 => "14 px · 紧凑".to_string(),
-    EDITOR_FONT_PX_DEFAULT => format!("{EDITOR_FONT_PX_DEFAULT} px · 标准"),
-    18 => "18 px · 大".to_string(),
+    14 => t!("14 px · 紧凑").to_string(),
+    EDITOR_FONT_PX_DEFAULT => tf!(
+      "{EDITOR_FONT_PX_DEFAULT} px · 标准",
+      "{EDITOR_FONT_PX_DEFAULT} px · Standard"
+    ),
+    18 => t!("18 px · 大").to_string(),
     other => format!("{other} px"),
   }
 }
@@ -569,13 +573,13 @@ pub fn format_bytes_human(bytes: u64) -> String {
 pub fn format_relative_time(ts: DateTime<Utc>, now: DateTime<Utc>) -> String {
   let secs = (now - ts).num_seconds().max(0);
   if secs < 60 {
-    "刚刚".to_string()
+    t!("刚刚").to_string()
   } else if secs < 3600 {
-    format!("{} 分钟前", secs / 60)
+    tf!("{} 分钟前", "{} min ago", secs / 60)
   } else if secs < 86_400 {
-    format!("{} 小时前", secs / 3600)
+    tf!("{} 小时前", "{} h ago", secs / 3600)
   } else {
-    format!("{} 天前", secs / 86_400)
+    tf!("{} 天前", "{} days ago", secs / 86_400)
   }
 }
 
@@ -772,7 +776,7 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
     .child(
       button()
         .test_id("settings-backdrop-dismiss")
-        .accessibility_label("关闭设置弹窗")
+        .accessibility_label(ui("关闭设置弹窗"))
         .absolute()
         .inset_0()
         .on_press(move || close_bg()),
@@ -826,7 +830,7 @@ pub fn settings_modal_view_with_props(props: Rc<SettingsViewProps>) -> impl Into
             .child(
               button()
                 .test_id("settings-close-btn")
-                .accessibility_label("关闭设置")
+                .accessibility_label(ui("关闭设置"))
                 .w(px(30.0))
                 .h(px(30.0))
                 .items_center()
@@ -1081,7 +1085,7 @@ fn mobile_nav_tabs(
     strip = strip.child(
       button()
         .test_id(tid)
-        .accessibility_label(zh)
+        .accessibility_label(ui(zh))
         .px_3()
         .py_1()
         .rounded(px(999.0))
@@ -1121,7 +1125,7 @@ fn mobile_nav_tabs(
   strip = strip.child(
     button()
       .test_id("settings-about-footer")
-      .accessibility_label("关于 Mica")
+      .accessibility_label(ui("关于 Mica"))
       .px_3()
       .py_1()
       .rounded(px(999.0))
@@ -1239,7 +1243,7 @@ fn left_nav_rail(
             let on_ref = on_refresh_stats.clone();
             button()
               .test_id("settings-tab-usage-stats")
-              .accessibility_label("使用统计")
+              .accessibility_label(ui("使用统计"))
               .w_full()
               .h(px(34.0))
               .px_2()
@@ -1327,7 +1331,7 @@ fn left_nav_rail(
         .child(
           button()
             .test_id("settings-about-footer")
-            .accessibility_label("关于 Mica")
+            .accessibility_label(ui("关于 Mica"))
             .w_full()
             .h(px(34.0))
             .px_2()
@@ -1367,7 +1371,7 @@ fn left_nav_rail(
 }
 
 fn tab_title(tab: u8) -> &'static str {
-  let zh = crate::mica_theme::is_locale_zh();
+  let zh = crate::i18n::is_zh();
   match (tab, zh) {
     (TAB_EXTENSIONS, true) => "扩展",
     (TAB_EXTENSIONS, false) => "Extensions",
@@ -1395,7 +1399,7 @@ fn tab_title(tab: u8) -> &'static str {
 }
 
 fn tab_description(tab: u8) -> &'static str {
-  let zh = crate::mica_theme::is_locale_zh();
+  let zh = crate::i18n::is_zh();
   match (tab, zh) {
     (TAB_EXTENSIONS, true) => "管理安装在此设备上的扩展包。",
     (TAB_EXTENSIONS, false) => "Manage extension packages installed on this device.",
@@ -1458,7 +1462,7 @@ where
 {
   button()
     .test_id(tid)
-    .accessibility_label(zh)
+    .accessibility_label(ui(zh))
     .w_full()
     .h(px(34.0))
     .px_2()

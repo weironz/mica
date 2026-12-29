@@ -1,6 +1,7 @@
 //! Cloud workspace view-tree hydration, switching, live refresh, cross-workspace
 //! search, and workspace settings loaders for [`CloudSessionHandles`].
 
+use crate::i18n::{t, tf};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -229,7 +230,7 @@ impl CloudSessionHandles {
         .set(!opening_already_synced && is_cloud_signed && cached_md.is_none());
       if is_cloud && !is_cloud_signed && cached_md.is_none() {
         self.doc_load_error.set(Some(
-          "云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。"
+          t!("云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。")
             .to_string(),
         ));
       } else {
@@ -300,8 +301,10 @@ impl CloudSessionHandles {
                 } else if !h.doc_sync.is_ready_for(&orig_req, ws_id, doc_id)
                   && h.bridge.is_effectively_empty()
                 {
-                  h.doc_load_error
-                    .set(Some(format!("无法从云端加载页面：{err}")));
+                  h.doc_load_error.set(Some(tf!(
+                    "无法从云端加载页面：{err}",
+                    "Could not load pages from the cloud: {err}"
+                  )));
                 }
               }
             }
@@ -392,7 +395,7 @@ impl CloudSessionHandles {
     self.doc_load_error.set(None);
     self.active_doc.set(None);
     self.page_link_view_id.set(None);
-    self.active_title.set("暂无页面".to_string());
+    self.active_title.set(t!("暂无页面").to_string());
     self.active_is_favorite.set(false);
     self.bridge.load_markdown("");
     self.open_tabs.set(Vec::new());
@@ -531,7 +534,9 @@ impl CloudSessionHandles {
     self.focused_nav_id.set(None);
     self.active_doc.set(None);
     self.page_link_view_id.set(None);
-    self.active_title.set(format!("正在加载 {ws_name}…"));
+    self
+      .active_title
+      .set(tf!("正在加载 {ws_name}…", "Loading {ws_name}…"));
     self.active_is_favorite.set(false);
     self.doc_load_error.set(None);
     self.doc_loading.set(true);
@@ -573,9 +578,10 @@ impl CloudSessionHandles {
     let epoch = self.cloud_load_gen.get_untracked().wrapping_add(1);
     self.cloud_load_gen.set(epoch);
     self.doc_load_error.set(None);
-    self
-      .cloud_status
-      .set(format!("正在同步云端工作区：{ws_name}…"));
+    self.cloud_status.set(tf!(
+      "正在同步云端工作区：{ws_name}…",
+      "Syncing cloud workspace: {ws_name}…"
+    ));
     let srv_url = self.server_url.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
     let auth_epoch = self.active_auth_epoch.get_untracked();
@@ -670,14 +676,20 @@ impl CloudSessionHandles {
             h.tree.borrow_mut().set_expanded(fid, true);
             (h.sync_tree_snapshots)();
           }
-          h.cloud_status.set(format!("已同步云端工作区：{ws_name}"));
+          h.cloud_status.set(tf!(
+            "已同步云端工作区：{ws_name}",
+            "Cloud workspace synced: {ws_name}"
+          ));
         }
         Err(err) => {
           h.doc_loading.set(false);
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
-            let msg = format!("同步云端工作区「{ws_name}」失败：{err}");
+            let msg = tf!(
+              "同步云端工作区「{ws_name}」失败：{err}",
+              "Could not sync cloud workspace “{ws_name}”: {err}"
+            );
             h.cloud_status.set(msg.clone());
             // Preserve an already-readable cached/synced document on transient
             // network/DNS failures instead of covering it with a full-pane error
@@ -690,7 +702,7 @@ impl CloudSessionHandles {
             if !has_readable_doc {
               h.doc_load_error.set(Some(msg));
             }
-            h.bridge.set_status_flash("同步云端工作区失败");
+            h.bridge.set_status_flash(t!("同步云端工作区失败"));
           }
         }
       }

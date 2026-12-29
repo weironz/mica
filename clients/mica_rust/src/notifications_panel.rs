@@ -2,6 +2,7 @@
 //! workspace activity feed UI, plus `@member` mention autocomplete helpers
 //! shared with the comment composer in `right_sidebar.rs`.
 
+use crate::i18n::{t, text, tf};
 use std::{cell::Cell, rc::Rc};
 
 use mica_client::net::{NotificationItem, WorkspaceActivityItem};
@@ -145,15 +146,15 @@ impl NotificationsController {
           id: r.view_id,
           action: "local_page".into(),
           actor_id: Uuid::nil(),
-          actor_name: "本机".into(),
+          actor_name: t!("本机").into(),
           target_type: "page".into(),
           target_id: Some(r.object_id),
           target_title: if r.name.trim().is_empty() {
-            "未命名".into()
+            t!("未命名").into()
           } else {
             r.name
           },
-          detail: "本地离线知识库页面".into(),
+          detail: t!("本地离线知识库页面").into(),
           created_at: String::new(),
         })
         .collect();
@@ -248,14 +249,14 @@ impl NotificationsController {
 
 fn action_badge_label(action: &str) -> (&'static str, &'static str) {
   match action {
-    "create_page" => ("📄", "新建了页面"),
-    "create_folder" => ("📁", "新建了文件夹"),
-    "comment" => ("💬", "发表了评论"),
-    "share" => ("🔗", "开启了公开分享"),
-    "rename" => ("✏️", "重命名了"),
-    "trash" => ("🗑", "移入了回收站"),
-    "local_page" => ("📝", "本地文档"),
-    _ => ("✨", "更新了内容"),
+    "create_page" => ("📄", t!("新建了页面")),
+    "create_folder" => ("📁", t!("新建了文件夹")),
+    "comment" => ("💬", t!("发表了评论")),
+    "share" => ("🔗", t!("开启了公开分享")),
+    "rename" => ("✏️", t!("重命名了")),
+    "trash" => ("🗑", t!("移入了回收站")),
+    "local_page" => ("📝", t!("本地文档")),
+    _ => ("✨", t!("更新了内容")),
   }
 }
 
@@ -342,9 +343,9 @@ pub fn notifications_panel_modal(
                         .on_press(move || c1.tab.set(NotificationsTab::Inbox))
                         .child(
                           text(if unread > 0 {
-                            format!("🔔 通知提醒 ({unread})")
+                            tf!("🔔 通知提醒 ({unread})", "🔔 Notifications ({unread})")
                           } else {
-                            "🔔 通知提醒".to_string()
+                            t!("🔔 通知提醒").to_string()
                           })
                           .text_size(px(12.0))
                           .font_weight(FontWeight::MEDIUM)
@@ -566,7 +567,7 @@ pub fn notifications_panel_modal(
                           let headline = if a.target_title.trim().is_empty() {
                             format!("{icon} {} {verb}", a.actor_name)
                           } else {
-                            format!("{icon} {} {verb}「{}」", a.actor_name, a.target_title)
+                            tf!("{icon} {} {verb}「{}」", "{icon} {} {verb} “{}”", a.actor_name, a.target_title)
                           };
                           col = col.child(
                             button()

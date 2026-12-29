@@ -11,6 +11,7 @@ mod extension_catalog;
 mod extension_views;
 mod images;
 mod input_keys;
+mod language;
 mod settings_and_cloud;
 mod short_windows;
 mod sidebar_and_shell;

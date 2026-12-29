@@ -1,5 +1,6 @@
 //! Installed views share the workspace's account identity, document navigator and UI lifetime.
 mod command_navigation;
+use crate::i18n::{text, tf};
 pub(crate) use command_navigation::{CreationTreeRevision, mount_creation_replay};
 mod pane;
 use crate::{
@@ -324,7 +325,7 @@ pub(crate) fn tab_strip(dm: Signal<bool>) -> impl IntoElement {
           }))
           .child(
             nsh_base::button()
-              .accessibility_label(format!("关闭 {}", id.contribution))
+              .accessibility_label(tf!("关闭 {}", "Close {}", id.contribution))
               .on_press(move || close.close(&id))
               .child(text("×")),
           ),

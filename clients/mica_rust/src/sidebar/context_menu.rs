@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::floating_menu::{menu_at_pointer, menu_rows};
+use crate::i18n::{t, tf};
 
 // ── Floating Context Menu Overlay ─────────────────────────────────────────────
 
@@ -52,7 +53,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             .into_iter()
             .find(|r| !r.is_folder && (r.object_id == doc_id || r.view_id == doc_id))
             .map(|r| r.name)
-            .unwrap_or_else(|| "新页面".to_string());
+            .unwrap_or_else(|| t!("新页面").to_string());
           let cb_split = ctx_in.cb.clone();
           let cb_win = ctx_in.cb.clone();
           let fav_title_split = fav_title.clone();
@@ -60,7 +61,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
           panel = panel
             .child(menu_item_row(
               "ctx-favorite-open-new-tab",
-              "在新标签页打开",
+              t!("在新标签页打开"),
               dark_mode,
               false,
               move || {
@@ -70,7 +71,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             ))
             .child(menu_item_row(
               "ctx-favorite-open-split-pane",
-              "在右侧打开",
+              t!("在右侧打开"),
               dark_mode,
               false,
               move || {
@@ -80,7 +81,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             ))
             .child(menu_item_row(
               "ctx-favorite-open-new-window",
-              "在新窗口中打开",
+              t!("在新窗口中打开"),
               dark_mode,
               false,
               move || {
@@ -91,7 +92,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             .child(menu_divider(dark_mode))
             .child(menu_item_row(
               "ctx-favorite-remove",
-              "取消收藏",
+              t!("取消收藏"),
               dark_mode,
               false,
               move || {
@@ -108,7 +109,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
           panel = panel
             .child(menu_item_row(
               "ctx-batch-move",
-              format!("移动 {n} 项到工作区…"),
+              tf!("移动 {n} 项到工作区…", "Move {n} items to workspace…"),
               dark_mode,
               false,
               move || {
@@ -118,7 +119,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             ))
             .child(menu_item_row(
               "ctx-batch-copy",
-              format!("复制 {n} 项到工作区…"),
+              tf!("复制 {n} 项到工作区…", "Copy {n} items to workspace…"),
               dark_mode,
               false,
               move || {
@@ -129,7 +130,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             .child(menu_divider(dark_mode))
             .child(menu_item_row(
               "ctx-batch-delete",
-              format!("删除 {n} 项"),
+              tf!("删除 {n} 项", "Delete {n} items"),
               dark_mode,
               true,
               move || {
@@ -181,7 +182,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             panel = panel
               .child(menu_item_row(
                 "ctx-open-new-tab",
-                "在新标签页打开",
+                t!("在新标签页打开"),
                 dark_mode,
                 false,
                 move || {
@@ -191,7 +192,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-open-split-pane",
-                "在右侧打开",
+                t!("在右侧打开"),
                 dark_mode,
                 false,
                 move || {
@@ -201,7 +202,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-open-new-window",
-                "在新窗口中打开",
+                t!("在新窗口中打开"),
                 dark_mode,
                 false,
                 move || {
@@ -211,7 +212,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-save-template",
-                "存为模板",
+                t!("存为模板"),
                 dark_mode,
                 false,
                 move || {
@@ -224,7 +225,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             panel = panel
               .child(menu_item_row(
                 "ctx-new-child-page",
-                "新建子页面",
+                t!("新建子页面"),
                 dark_mode,
                 false,
                 move || {
@@ -234,7 +235,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-new-child-from-template",
-                "从模板新建子页面…",
+                t!("从模板新建子页面…"),
                 dark_mode,
                 false,
                 move || {
@@ -244,7 +245,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-new-child-folder",
-                "新建子文件夹",
+                t!("新建子文件夹"),
                 dark_mode,
                 false,
                 move || {
@@ -255,7 +256,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             if let Some(share_fn) = ctx_in.cb.on_share_folder.clone() {
               panel = panel.child(menu_item_row(
                 "ctx-share-folder",
-                "公开分享文件夹…",
+                t!("公开分享文件夹…"),
                 dark_mode,
                 false,
                 move || {
@@ -270,7 +271,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
           panel = panel
             .child(menu_item_row(
               "ctx-copy-path",
-              "复制路径",
+              t!("复制路径"),
               dark_mode,
               false,
               move || {
@@ -280,7 +281,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             ))
             .child(menu_item_row(
               "ctx-rename",
-              "重命名",
+              t!("重命名"),
               dark_mode,
               false,
               move || {
@@ -296,7 +297,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             ))
             .child(menu_item_row(
               "ctx-set-icon",
-              "设置图标",
+              t!("设置图标"),
               dark_mode,
               false,
               move || {
@@ -312,7 +313,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             ))
             .child(menu_item_row(
               "ctx-duplicate",
-              "创建副本",
+              t!("创建副本"),
               dark_mode,
               false,
               move || {
@@ -320,20 +321,32 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
                 (cb_dup.on_duplicate_view)(view_id);
               },
             ))
-            .child(menu_item_row("ctx-move-up", "上移", dark_mode, false, {
-              let mv = ctx_in.cb.on_move_view.clone();
-              move || {
-                context_menu.set(None);
-                mv(view_id, -1);
-              }
-            }))
-            .child(menu_item_row("ctx-move-down", "下移", dark_mode, false, {
-              let mv = ctx_in.cb.on_move_view.clone();
-              move || {
-                context_menu.set(None);
-                mv(view_id, 1);
-              }
-            }));
+            .child(menu_item_row(
+              "ctx-move-up",
+              t!("上移"),
+              dark_mode,
+              false,
+              {
+                let mv = ctx_in.cb.on_move_view.clone();
+                move || {
+                  context_menu.set(None);
+                  mv(view_id, -1);
+                }
+              },
+            ))
+            .child(menu_item_row(
+              "ctx-move-down",
+              t!("下移"),
+              dark_mode,
+              false,
+              {
+                let mv = ctx_in.cb.on_move_view.clone();
+                move || {
+                  context_menu.set(None);
+                  mv(view_id, 1);
+                }
+              },
+            ));
 
           if is_folder {
             let (tree_tog, rev_tog) = (ctx_in.tree.clone(), ctx_in.tree_rev);
@@ -347,9 +360,9 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               .child(menu_item_row(
                 "ctx-toggle-children",
                 if expanded {
-                  "收起子项"
+                  t!("收起子项")
                 } else {
-                  "展开子项"
+                  t!("展开子项")
                 },
                 dark_mode,
                 false,
@@ -362,7 +375,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               .child(menu_divider(dark_mode))
               .child(menu_item_row(
                 "ctx-export-backup",
-                "备份(Mica 格式)",
+                t!("备份(Mica 格式)"),
                 dark_mode,
                 false,
                 move || {
@@ -372,7 +385,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-export-markdown",
-                "导出为 Markdown",
+                t!("导出为 Markdown"),
                 dark_mode,
                 false,
                 move || {
@@ -382,7 +395,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-import-files",
-                "导入文件(.md/.zip)",
+                t!("导入文件(.md/.zip)"),
                 dark_mode,
                 false,
                 move || {
@@ -392,7 +405,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-import-folder",
-                "导入文件夹",
+                t!("导入文件夹"),
                 dark_mode,
                 false,
                 move || {
@@ -406,7 +419,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               .child(menu_divider(dark_mode))
               .child(menu_item_row(
                 "ctx-export-page-md",
-                "导出为 Markdown",
+                t!("导出为 Markdown"),
                 dark_mode,
                 false,
                 move || {
@@ -416,7 +429,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
               ))
               .child(menu_item_row(
                 "ctx-export-page-html",
-                "导出为 HTML",
+                t!("导出为 HTML"),
                 dark_mode,
                 false,
                 move || {
@@ -430,7 +443,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             .child(menu_divider(dark_mode))
             .child(menu_item_row(
               "ctx-transfer-move",
-              "移动到工作区",
+              t!("移动到工作区"),
               dark_mode,
               false,
               move || {
@@ -440,7 +453,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             ))
             .child(menu_item_row(
               "ctx-transfer-copy",
-              "复制到工作区",
+              t!("复制到工作区"),
               dark_mode,
               false,
               move || {
@@ -451,7 +464,7 @@ pub(super) fn context_menu_overlay(ctx: Rc<TreeRowContext>) -> impl IntoElement 
             .child(menu_divider(dark_mode))
             .child(menu_item_row(
               "ctx-delete",
-              "删除",
+              t!("删除"),
               dark_mode,
               true,
               move || {

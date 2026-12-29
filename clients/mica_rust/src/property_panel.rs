@@ -5,6 +5,7 @@
 //! `mica_md::properties::{upsert_property, remove_property, infer_value}` so
 //! untouched keys, comments, and quoting remain byte-exact.
 
+use crate::i18n::{text, tf, ui};
 use std::rc::Rc;
 
 use mica_md::properties::{
@@ -138,11 +139,11 @@ pub fn property_panel_view(
             container = container.child(
               button()
                 .test_id("property-panel-collapse-toggle")
-                .accessibility_label(if is_collapsed {
+                .accessibility_label(ui(if is_collapsed {
                   "展开页面属性"
                 } else {
                   "折叠页面属性"
-                })
+                }))
                 .w_full()
                 .py(px(2.0))
                 .px(px(2.0))
@@ -195,7 +196,7 @@ pub fn property_panel_view(
                       .test_id("property-key-input")
                       .auto_focus(true)
                       .submit_behavior(SubmitBehavior::Submit)
-                      .placeholder("属性名")
+                      .placeholder(ui("属性名"))
                       .w(px(160.0))
                       .py(px(4.0))
                       .text_size(px(12.5))
@@ -245,7 +246,7 @@ pub fn property_panel_view(
                 view().pt(px(1.0)).flex_row().child(
                   button()
                     .test_id("property-add-btn")
-                    .accessibility_label("添加属性")
+                    .accessibility_label(ui("添加属性"))
                     .py(px(3.0))
                     .px(px(4.0))
                     .rounded(px(4.0))
@@ -322,7 +323,7 @@ fn property_row_view(
       view().w(px(22.0)).h(px(22.0)).flex_shrink_0().child(
         button()
           .test_id(&format!("property-delete-{}", prop.key))
-          .accessibility_label(format!("删除属性 {}", prop.key))
+          .accessibility_label(tf!("删除属性 {}", "Delete property {}", prop.key))
           .w(px(22.0))
           .h(px(22.0))
           .items_center()
@@ -362,7 +363,7 @@ fn property_value_editor(
         .child(
           button()
             .test_id(&format!("property-checkbox-{key}"))
-            .accessibility_label(format!("切换属性 {key}"))
+            .accessibility_label(tf!("切换属性 {key}", "Toggle property {key}"))
             .w(px(24.0))
             .h(px(24.0))
             .items_center()
@@ -417,7 +418,7 @@ fn property_value_editor(
             .child(
               button()
                 .test_id(&format!("property-tag-open-{key}-{idx}"))
-                .accessibility_label(format!("搜索标签 {tag}"))
+                .accessibility_label(tf!("搜索标签 {tag}", "Search tag {tag}"))
                 .cursor_pointer()
                 .on_press(move || on_tag(tag_open.clone()))
                 .child(
@@ -429,7 +430,7 @@ fn property_value_editor(
             .child(
               button()
                 .test_id(&format!("property-tag-remove-{key}-{idx}"))
-                .accessibility_label(format!("移除标签 {tag}"))
+                .accessibility_label(tf!("移除标签 {tag}", "Remove tag {tag}"))
                 .w(px(16.0))
                 .h(px(16.0))
                 .items_center()
@@ -461,7 +462,7 @@ fn property_value_editor(
         input()
           .test_id(&format!("property-tag-add-{key}"))
           .submit_behavior(SubmitBehavior::Submit)
-          .placeholder("添加标签")
+          .placeholder(ui("添加标签"))
           .w(px(88.0))
           .py(px(3.0))
           .text_size(px(12.0))

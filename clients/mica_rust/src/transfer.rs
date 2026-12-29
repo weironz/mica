@@ -5,6 +5,7 @@
 //! with fallback to `<Downloads | Desktop | temp>/mica-exports/`) and
 //! WebAssembly (`#[cfg(target_arch = "wasm32")]`, returning structured summaries).
 
+use crate::i18n::{t, tf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -867,7 +868,12 @@ pub fn build_subtree_zip_bytes(
   let target = views
     .iter()
     .find(|v| !v.is_deleted && (v.id == root_id || v.object_id == root_id))
-    .ok_or_else(|| format!("未找到要导出的节点：{root_id}"))?;
+    .ok_or_else(|| {
+      tf!(
+        "未找到要导出的节点：{root_id}",
+        "The item to export was not found: {root_id}"
+      )
+    })?;
 
   let payloads = docs_to_payloads(views, docs);
   let images = HashMap::new();
@@ -966,31 +972,45 @@ pub fn parse_zip_archive_to_pages(
   bytes: &[u8],
   notion_mode: bool,
 ) -> Result<Vec<ImportedPageSpec>, String> {
-  let raw = read_zip(bytes).map_err(|e| format!("读取 ZIP 归档失败：{e}"))?;
+  let raw = read_zip(bytes).map_err(|e| {
+    tf!(
+      "读取 ZIP 归档失败：{e}",
+      "Could not read the ZIP archive: {e}"
+    )
+  })?;
   if notion_mode {
-    let plan =
-      plan_import(raw, true, ImportMode::AsIs).map_err(|e| format!("解析 Notion 归档失败：{e}"))?;
+    let plan = plan_import(raw, true, ImportMode::AsIs).map_err(|e| {
+      tf!(
+        "解析 Notion 归档失败：{e}",
+        "Could not read the Notion archive: {e}"
+      )
+    })?;
     let pages = plan_to_imported_pages(&plan);
     if pages.is_empty() {
       return Err(
-        "导入失败：压缩包里没有 Markdown 文件。如果是从 Notion 导出的，请选「Markdown & CSV」而不是「HTML」。"
+        t!("导入失败：压缩包里没有 Markdown 文件。如果是从 Notion 导出的，请选「Markdown & CSV」而不是「HTML」。")
           .to_string(),
       );
     }
     return Ok(pages);
   }
 
-  let archive = normalize_archive(raw).map_err(|e| format!("解析 ZIP 归档失败：{e}"))?;
+  let archive = normalize_archive(raw).map_err(|e| {
+    tf!(
+      "解析 ZIP 归档失败：{e}",
+      "Could not read the ZIP archive: {e}"
+    )
+  })?;
   if archive.markdown_count() == 0 {
     return Err(
-      "导入失败：压缩包里没有 Markdown 文件。如果是从 Notion 导出的，请选「Markdown & CSV」而不是「HTML」。"
+      t!("导入失败：压缩包里没有 Markdown 文件。如果是从 Notion 导出的，请选「Markdown & CSV」而不是「HTML」。")
         .to_string(),
     );
   }
   let plan = plan_vault_import(archive.entries);
   let pages = plan_to_imported_pages(&plan);
   if pages.is_empty() {
-    return Err("归档中没有可导入的页面".to_string());
+    return Err(t!("归档中没有可导入的页面").to_string());
   }
   Ok(pages)
 }
@@ -1007,10 +1027,18 @@ pub fn import_folder_from_disk(
   #[cfg(not(target_arch = "wasm32"))]
   {
     if !dir.exists() {
-      return Err(format!("目录不存在：{}", dir.display()));
+      return Err(tf!(
+        "目录不存在：{}",
+        "The folder doesn't exist: {}",
+        dir.display()
+      ));
     }
     if !dir.is_dir() {
-      return Err(format!("目标不是文件夹：{}", dir.display()));
+      return Err(tf!(
+        "目标不是文件夹：{}",
+        "This isn't a folder: {}",
+        dir.display()
+      ));
     }
 
     let mut entries: Vec<ZipFileEntry> = Vec::new();
@@ -1019,13 +1047,17 @@ pub fn import_folder_from_disk(
       .iter()
       .any(|e| e.name.to_ascii_lowercase().ends_with(".md"));
     if !has_markdown {
-      return Err(format!("文件夹中没有找到 Markdown 文件：{}", dir.display()));
+      return Err(tf!(
+        "文件夹中没有找到 Markdown 文件：{}",
+        "No Markdown files in this folder: {}",
+        dir.display()
+      ));
     }
 
     let plan = plan_vault_import(entries);
     let mut pages = plan_to_imported_pages(&plan);
     if pages.is_empty() {
-      return Err("文件夹中没有可导入的页面".to_string());
+      return Err(t!("文件夹中没有可导入的页面").to_string());
     }
 
     if wrap_root_folder {
@@ -1034,7 +1066,7 @@ pub fn import_folder_from_disk(
         .and_then(|s| s.to_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("导入文件夹")
+        .unwrap_or(t!("导入文件夹"))
         .to_string();
       for page in &mut pages {
         page.folder_path.insert(0, root_name.clone());
@@ -1046,7 +1078,7 @@ pub fn import_folder_from_disk(
   #[cfg(target_arch = "wasm32")]
   {
     let _ = (dir, wrap_root_folder);
-    Err("Web 端暂不支持直接读取本地文件夹".to_string())
+    Err(t!("Web 端暂不支持直接读取本地文件夹").to_string())
   }
 }
 
@@ -1061,11 +1093,22 @@ fn walk_markdown_dir(
   current: &Path,
   out: &mut Vec<ZipFileEntry>,
 ) -> Result<(), String> {
-  let read =
-    std::fs::read_dir(current).map_err(|e| format!("读取目录失败 {}：{e}", current.display()))?;
+  let read = std::fs::read_dir(current).map_err(|e| {
+    tf!(
+      "读取目录失败 {}：{e}",
+      "Could not read folder {}: {e}",
+      current.display()
+    )
+  })?;
   let mut children: Vec<PathBuf> = Vec::new();
   for entry in read {
-    let entry = entry.map_err(|e| format!("遍历目录失败 {}：{e}", current.display()))?;
+    let entry = entry.map_err(|e| {
+      tf!(
+        "遍历目录失败 {}：{e}",
+        "Could not go through folder {}: {e}",
+        current.display()
+      )
+    })?;
     let path = entry.path();
     let name = entry.file_name();
     let name_str = name.to_string_lossy();
@@ -1095,9 +1138,13 @@ fn walk_markdown_dir(
       {
         continue;
       }
-      let rel = path
-        .strip_prefix(root)
-        .map_err(|e| format!("计算相对路径失败 {}：{e}", path.display()))?;
+      let rel = path.strip_prefix(root).map_err(|e| {
+        tf!(
+          "计算相对路径失败 {}：{e}",
+          "Could not work out the relative path {}: {e}",
+          path.display()
+        )
+      })?;
       let mut archive_name = rel
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -1108,8 +1155,13 @@ fn walk_markdown_dir(
         archive_name.truncate(trim_len);
         archive_name.push_str(".md");
       }
-      let bytes =
-        std::fs::read(&path).map_err(|e| format!("读取文件失败 {}：{e}", path.display()))?;
+      let bytes = std::fs::read(&path).map_err(|e| {
+        tf!(
+          "读取文件失败 {}：{e}",
+          "Could not read file {}: {e}",
+          path.display()
+        )
+      })?;
       out.push(ZipFileEntry {
         name: archive_name,
         bytes,
@@ -1226,21 +1278,41 @@ pub async fn save_bytes_with_dialog(
         if let Some(parent) = path.parent()
           && !parent.as_os_str().is_empty()
         {
-          std::fs::create_dir_all(parent)
-            .map_err(|e| format!("创建目录失败 {}：{e}", parent.display()))?;
+          std::fs::create_dir_all(parent).map_err(|e| {
+            tf!(
+              "创建目录失败 {}：{e}",
+              "Could not create folder {}: {e}",
+              parent.display()
+            )
+          })?;
         }
-        std::fs::write(&path, bytes)
-          .map_err(|e| format!("写入文件失败 {}：{e}", path.display()))?;
+        std::fs::write(&path, bytes).map_err(|e| {
+          tf!(
+            "写入文件失败 {}：{e}",
+            "Could not write file {}: {e}",
+            path.display()
+          )
+        })?;
         Ok(Some(path))
       }
       Ok(None) => Ok(None),
       Err(_unavailable) => {
         let dir = default_export_dir();
-        std::fs::create_dir_all(&dir)
-          .map_err(|e| format!("创建导出目录失败 {}：{e}", dir.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|e| {
+          tf!(
+            "创建导出目录失败 {}：{e}",
+            "Could not create export folder {}: {e}",
+            dir.display()
+          )
+        })?;
         let target = dir.join(suggested_name);
-        std::fs::write(&target, bytes)
-          .map_err(|e| format!("写入导出文件失败 {}：{e}", target.display()))?;
+        std::fs::write(&target, bytes).map_err(|e| {
+          tf!(
+            "写入导出文件失败 {}：{e}",
+            "Could not write export file {}: {e}",
+            target.display()
+          )
+        })?;
         Ok(Some(target))
       }
     }
@@ -1266,8 +1338,13 @@ pub async fn pick_import_file_bytes(
     let paths = pick_import_files(filter_name, exts, multiple).await?;
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
-      let bytes =
-        std::fs::read(&path).map_err(|e| format!("读取文件失败 {}：{e}", path.display()))?;
+      let bytes = std::fs::read(&path).map_err(|e| {
+        tf!(
+          "读取文件失败 {}：{e}",
+          "Could not read file {}: {e}",
+          path.display()
+        )
+      })?;
       let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -1320,7 +1397,7 @@ pub fn parse_picked_file_bytes(
     .unwrap_or(filename)
     .trim();
   let title = if stem.is_empty() {
-    "导入文档".to_string()
+    t!("导入文档").to_string()
   } else {
     stem.to_string()
   };
@@ -1341,11 +1418,15 @@ pub fn parse_picked_file_bytes(
         assets: Vec::new(),
       }]);
     }
-    return Err("该 SVG 不包含可编辑的 Mica 画板元数据".to_string());
+    return Err(t!("该 SVG 不包含可编辑的 Mica 画板元数据").to_string());
   }
 
-  let raw = String::from_utf8(bytes.to_vec())
-    .map_err(|e| format!("文件不是有效的 UTF-8 编码 {filename}：{e}"))?;
+  let raw = String::from_utf8(bytes.to_vec()).map_err(|e| {
+    tf!(
+      "文件不是有效的 UTF-8 编码 {filename}：{e}",
+      "The file isn't valid UTF-8 {filename}: {e}"
+    )
+  })?;
   let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
   Ok(vec![ImportedPageSpec {
     title,
@@ -1375,13 +1456,16 @@ pub async fn pick_import_files(
     match pick_paths(dialog).await {
       Ok(Some(paths)) => Ok(paths),
       Ok(None) => Ok(Vec::new()),
-      Err(err) => Err(format!("打开文件选择器失败：{err}")),
+      Err(err) => Err(tf!(
+        "打开文件选择器失败：{err}",
+        "Could not open the file picker: {err}"
+      )),
     }
   }
   #[cfg(target_arch = "wasm32")]
   {
     let _ = (filter_name, exts, multiple);
-    Err("Web 端暂不支持原生文件选择器".to_string())
+    Err(t!("Web 端暂不支持原生文件选择器").to_string())
   }
 }
 
@@ -1398,12 +1482,15 @@ pub async fn pick_import_folder() -> Result<Option<PathBuf>, String> {
     match pick_paths(dialog).await {
       Ok(Some(mut paths)) => Ok(paths.drain(..).next()),
       Ok(None) => Ok(None),
-      Err(err) => Err(format!("打开文件夹选择器失败：{err}")),
+      Err(err) => Err(tf!(
+        "打开文件夹选择器失败：{err}",
+        "Could not open the folder picker: {err}"
+      )),
     }
   }
   #[cfg(target_arch = "wasm32")]
   {
-    Err("Web 端暂不支持原生文件夹选择器".to_string())
+    Err(t!("Web 端暂不支持原生文件夹选择器").to_string())
   }
 }
 
@@ -1422,22 +1509,40 @@ pub fn default_export_dir() -> PathBuf {
 pub fn import_markdown_from_path(path: &str) -> Result<(String, String), String> {
   let trimmed = strip_surrounding_quotes(path.trim());
   if trimmed.is_empty() {
-    return Err("文件路径不能为空".to_string());
+    return Err(t!("文件路径不能为空").to_string());
   }
 
   #[cfg(not(target_arch = "wasm32"))]
   {
     let file_path = Path::new(trimmed);
     if !file_path.exists() {
-      return Err(format!("文件不存在：{}", file_path.display()));
+      return Err(tf!(
+        "文件不存在：{}",
+        "The file doesn't exist: {}",
+        file_path.display()
+      ));
     }
     if !file_path.is_file() {
-      return Err(format!("目标不是文件：{}", file_path.display()));
+      return Err(tf!(
+        "目标不是文件：{}",
+        "This isn't a file: {}",
+        file_path.display()
+      ));
     }
-    let bytes =
-      std::fs::read(file_path).map_err(|e| format!("读取文件失败 {}：{e}", file_path.display()))?;
-    let raw = String::from_utf8(bytes)
-      .map_err(|e| format!("文件不是有效的 UTF-8 编码 {}：{e}", file_path.display()))?;
+    let bytes = std::fs::read(file_path).map_err(|e| {
+      tf!(
+        "读取文件失败 {}：{e}",
+        "Could not read file {}: {e}",
+        file_path.display()
+      )
+    })?;
+    let raw = String::from_utf8(bytes).map_err(|e| {
+      tf!(
+        "文件不是有效的 UTF-8 编码 {}：{e}",
+        "The file isn't valid UTF-8 {}: {e}",
+        file_path.display()
+      )
+    })?;
     let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     let content = match file_path.parent() {
       Some(base_dir) => restore_embedded_boards_in_markdown(stripped, |dest| {
@@ -1450,14 +1555,14 @@ pub fn import_markdown_from_path(path: &str) -> Result<(String, String), String>
       .and_then(|s| s.to_str())
       .map(str::trim)
       .filter(|s| !s.is_empty())
-      .unwrap_or("导入文档")
+      .unwrap_or(t!("导入文档"))
       .to_string();
     Ok((title, content))
   }
   #[cfg(target_arch = "wasm32")]
   {
     let _ = trimmed;
-    Err("Web 端暂不支持直接读取本地文件路径".to_string())
+    Err(t!("Web 端暂不支持直接读取本地文件路径").to_string())
   }
 }
 

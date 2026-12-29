@@ -4,6 +4,7 @@
 //! 1:1 parity with `main:clients/mica_flutter/lib/ui/page_graph_view.dart` and
 //! `main:clients/mica_flutter/lib/ui/graph_dialog.dart`.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::RefCell,
   collections::{HashMap, HashSet},
@@ -443,7 +444,7 @@ pub fn graph_dialog_modal_with_tag_filter(
         .child(
           button()
             .test_id("graph-backdrop-dismiss")
-            .accessibility_label("关闭关系图弹窗")
+            .accessibility_label(ui("关闭关系图弹窗"))
             .absolute()
             .inset_0()
             .on_press(move || close_bg()),
@@ -540,7 +541,7 @@ pub fn graph_dialog_modal_with_tag_filter(
                     .child(
                       button()
                         .test_id("graph-dialog-close")
-                        .accessibility_label("关闭关系图")
+                        .accessibility_label(ui("关闭关系图"))
                         .w(px(28.0))
                         .h(px(28.0))
                         .items_center()
@@ -680,9 +681,12 @@ pub fn graph_dialog_modal_with_tag_filter(
 
 fn empty_graph_view(unlinked: usize, dark_mode: Signal<bool>) -> impl IntoElement {
   let heading = if unlinked > 0 {
-    format!("还没有页面互相链接（{unlinked} 个页面）")
+    tf!(
+      "还没有页面互相链接（{unlinked} 个页面）",
+      "No pages link to each other yet ({unlinked} pages)"
+    )
   } else {
-    "还没有页面互相链接".to_string()
+    t!("还没有页面互相链接").to_string()
   };
 
   view()
@@ -887,9 +891,15 @@ fn interactive_graph_body(
           .rounded(px(6.0))
           .bg(move || palette(dark_mode.get()).surface_overlay)
           .child(
-            text(move || format!("另有 {} 个页面没有任何链接，未画出", graph.get().unlinked))
-              .text_size(px(12.0))
-              .text_color(move || palette(dark_mode.get()).text_faint),
+            text(move || {
+              tf!(
+                "另有 {} 个页面没有任何链接，未画出",
+                "{} more pages have no links and aren't shown",
+                graph.get().unlinked
+              )
+            })
+            .text_size(px(12.0))
+            .text_color(move || palette(dark_mode.get()).text_faint),
           )
       },
     ))
@@ -920,7 +930,7 @@ fn interactive_graph_body(
         .child(
           button()
             .test_id("graph-zoom-reset")
-            .accessibility_label("重置关系图缩放与位置")
+            .accessibility_label(ui("重置关系图缩放与位置"))
             .px_2()
             .h(px(26.0))
             .items_center()
@@ -953,7 +963,7 @@ fn zoom_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(a11y)
+    .accessibility_label(ui(a11y))
     .w(px(26.0))
     .h(px(26.0))
     .items_center()

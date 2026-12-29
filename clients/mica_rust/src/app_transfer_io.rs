@@ -4,6 +4,7 @@
 //! cross-workspace subtree transfer stay cohesive and keep `lib.rs` well below
 //! the 4,000-line soft size gate.
 
+use crate::i18n::{t, tf};
 use std::{
   cell::RefCell,
   collections::{HashMap, HashSet},
@@ -97,17 +98,21 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
       spawn(async move {
         match transfer::save_bytes_with_dialog(&suggested, filter_name, exts, &bytes).await {
           Ok(Some(path)) => {
-            export_preview.set(format!(
+            export_preview.set(tf!(
               "已导出 {label}：{}（{} 字节）",
+              "Exported {label}: {} ({} bytes)",
               path.display(),
               bytes.len()
             ));
-            br_c.set_status_flash(format!("已导出 {label}"));
+            br_c.set_status_flash(tf!("已导出 {label}", "Exported {label}"));
           }
           Ok(None) => {}
           Err(err) => {
-            export_preview.set(format!("导出 {label} 失败：{err}"));
-            br_c.set_status_flash(format!("导出失败：{err}"));
+            export_preview.set(tf!(
+              "导出 {label} 失败：{err}",
+              "Could not export {label}: {err}"
+            ));
+            br_c.set_status_flash(tf!("导出失败：{err}", "Export failed: {err}"));
           }
         }
       });
@@ -124,8 +129,8 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
       if e2.is_workspace_locked(&orig, cur_ws) {
-        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
-        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        export_preview.set(t!(LOCKED_E2EE_EXPORT_MSG).to_string());
+        br.set_status_flash(t!(LOCKED_E2EE_EXPORT_MSG));
         return;
       }
       br.flush_pending_persist();
@@ -189,8 +194,8 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
       if e2.is_workspace_locked(&orig, cur_ws) {
-        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
-        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        export_preview.set(t!(LOCKED_E2EE_EXPORT_MSG).to_string());
+        br.set_status_flash(t!(LOCKED_E2EE_EXPORT_MSG));
         return;
       }
       br.flush_pending_persist();
@@ -330,8 +335,8 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
       let cur_orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
       if e2.is_workspace_locked(&cur_orig, cur_ws) {
-        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
-        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        export_preview.set(t!(LOCKED_E2EE_EXPORT_MSG).to_string());
+        br.set_status_flash(t!(LOCKED_E2EE_EXPORT_MSG));
         return;
       }
       br.flush_pending_persist();
@@ -371,9 +376,9 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
             transfer::sanitize_filename(&ws_name, "mica-workspace")
           );
           let label = if is_e2ee {
-            "加密工作区明文备份（请妥善保管）"
+            t!("加密工作区明文备份（请妥善保管）")
           } else {
-            "工作区备份"
+            t!("工作区备份")
           };
           spawn_save_dialog(
             suggested,
@@ -385,8 +390,11 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
           );
         }
         Err(err) => {
-          export_preview.set(format!("导出备份失败：{err}"));
-          br.set_status_flash(format!("导出失败：{err}"));
+          export_preview.set(tf!(
+            "导出备份失败：{err}",
+            "Could not export the backup: {err}"
+          ));
+          br.set_status_flash(tf!("导出失败：{err}", "Export failed: {err}"));
         }
       }
     })
@@ -414,8 +422,8 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
           .unwrap_or_else(|| DEFAULT_ORIGIN.to_string())
       };
       if e2.is_workspace_locked(&want_orig, want_ws) {
-        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
-        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        export_preview.set(t!(LOCKED_E2EE_EXPORT_MSG).to_string());
+        br.set_status_flash(t!(LOCKED_E2EE_EXPORT_MSG));
         return;
       }
       br.flush_pending_persist();
@@ -451,8 +459,14 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
         ) {
           Ok((live, map)) => (name, live, map),
           Err(err) => {
-            export_preview.set(format!("解密导出失败：{err}"));
-            br.set_status_flash(format!("解密导出失败：{err}"));
+            export_preview.set(tf!(
+              "解密导出失败：{err}",
+              "Could not decrypt for export: {err}"
+            ));
+            br.set_status_flash(tf!(
+              "解密导出失败：{err}",
+              "Could not decrypt for export: {err}"
+            ));
             return;
           }
         }
@@ -487,15 +501,15 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
             transfer::sanitize_filename(&ws_name, "workspace")
           );
           let label = if is_e2ee {
-            "加密工作区明文 ZIP（请妥善保管）"
+            t!("加密工作区明文 ZIP（请妥善保管）")
           } else {
             "ZIP"
           };
           spawn_save_dialog(suggested, "ZIP Archive", &["zip"], bytes, label, br.clone());
         }
         Err(e) => {
-          export_preview.set(format!("打包 ZIP 失败：{e}"));
-          br.set_status_flash(format!("打包失败：{e}"));
+          export_preview.set(tf!("打包 ZIP 失败：{e}", "Could not create the ZIP: {e}"));
+          br.set_status_flash(tf!("打包失败：{e}", "Could not create the archive: {e}"));
         }
       }
     })
@@ -511,8 +525,8 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
       let cur_orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
       if e2.is_workspace_locked(&cur_orig, cur_ws) {
-        export_preview.set(LOCKED_E2EE_EXPORT_MSG.to_string());
-        br.set_status_flash(LOCKED_E2EE_EXPORT_MSG);
+        export_preview.set(t!(LOCKED_E2EE_EXPORT_MSG).to_string());
+        br.set_status_flash(t!(LOCKED_E2EE_EXPORT_MSG));
         return;
       }
       br.flush_pending_persist();
@@ -551,15 +565,15 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
             transfer::sanitize_filename(&folder_name, "export")
           );
           let label = if is_e2ee {
-            "加密目录明文 ZIP（请妥善保管）"
+            t!("加密目录明文 ZIP（请妥善保管）")
           } else {
             "ZIP"
           };
           spawn_save_dialog(suggested, "ZIP Archive", &["zip"], bytes, label, br.clone());
         }
         Err(e) => {
-          export_preview.set(format!("打包失败：{e}"));
-          br.set_status_flash(format!("打包失败：{e}"));
+          export_preview.set(tf!("打包失败：{e}", "Could not create the archive: {e}"));
+          br.set_status_flash(tf!("打包失败：{e}", "Could not create the archive: {e}"));
         }
       }
     })
@@ -570,10 +584,15 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     Rc::new(
       move |path: String| match transfer::import_markdown_from_path(&path) {
         Ok((title, md)) => {
-          export_preview.set(format!("已导入页面「{}」（{} 字节）", title, md.len()));
+          export_preview.set(tf!(
+            "已导入页面「{}」（{} 字节）",
+            "Imported page “{}” ({} bytes)",
+            title,
+            md.len()
+          ));
           create_page(title, md);
         }
-        Err(err) => export_preview.set(format!("导入失败：{err}")),
+        Err(err) => export_preview.set(tf!("导入失败：{err}", "Import failed: {err}")),
       },
     )
   };
@@ -753,9 +772,12 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
               (cs_loc.open_doc_internal)(did, title, true, false);
             }
             let msg = if cancelled {
-              format!("已取消导入，已完成 {imported} 篇页面")
+              tf!(
+                "已取消导入，已完成 {imported} 篇页面",
+                "Import cancelled. {imported} pages were imported"
+              )
             } else {
-              format!("已导入 {imported} 篇页面")
+              tf!("已导入 {imported} 篇页面", "Imported {imported} pages")
             };
             export_preview.set(msg.clone());
             br_loc.set_status_flash(msg);
@@ -793,16 +815,16 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
               match parsed {
                 Ok(specs) => imp_c(parent, specs, label, gen_id),
                 Err(e) => {
-                  export_preview.set(format!("解析 ZIP 失败：{e}"));
-                  br_c.set_status_flash(format!("导入失败：{e}"));
+                  export_preview.set(tf!("解析 ZIP 失败：{e}", "Could not read the ZIP: {e}"));
+                  br_c.set_status_flash(tf!("导入失败：{e}", "Import failed: {e}"));
                   prog_c.fail(gen_id, label, e);
                 }
               }
             }
             Ok(_) => {}
             Err(e) => {
-              export_preview.set(format!("选择文件失败：{e}"));
-              br_c.set_status_flash(format!("选择文件失败：{e}"));
+              export_preview.set(tf!("选择文件失败：{e}", "Could not choose a file: {e}"));
+              br_c.set_status_flash(tf!("选择文件失败：{e}", "Could not choose a file: {e}"));
             }
           }
         });
@@ -831,7 +853,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
               let label = if files.len() == 1 {
                 files[0].name.clone()
               } else {
-                format!("{} 个文件", files.len())
+                tf!("{} 个文件", "{} files", files.len())
               };
               let gen_id = prog_c.start_scanning(label.clone());
               let all_specs = mica_client::net::run_blocking(move || {
@@ -852,8 +874,8 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
             }
             Ok(_) => {}
             Err(e) => {
-              export_preview.set(format!("选择文件失败：{e}"));
-              br_c.set_status_flash(format!("选择文件失败：{e}"));
+              export_preview.set(tf!("选择文件失败：{e}", "Could not choose a file: {e}"));
+              br_c.set_status_flash(tf!("选择文件失败：{e}", "Could not choose a file: {e}"));
             }
           }
         });
@@ -878,7 +900,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
                 .and_then(|s| s.to_str())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("导入文件夹")
+                .unwrap_or(t!("导入文件夹"))
                 .to_string();
               let gen_id = prog_c.start_scanning(label.clone());
               // Offload disk walking & Markdown parsing off the UI thread so the
@@ -895,16 +917,19 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
               match scanned {
                 Ok(specs) => imp_c(parent, specs, label, gen_id),
                 Err(e) => {
-                  export_preview.set(format!("导入文件夹失败：{e}"));
-                  br_c.set_status_flash(format!("导入失败：{e}"));
+                  export_preview.set(tf!(
+                    "导入文件夹失败：{e}",
+                    "Could not import the folder: {e}"
+                  ));
+                  br_c.set_status_flash(tf!("导入失败：{e}", "Import failed: {e}"));
                   prog_c.fail(gen_id, label, e);
                 }
               }
             }
             Ok(None) => {}
             Err(e) => {
-              export_preview.set(format!("选择文件夹失败：{e}"));
-              br_c.set_status_flash(format!("选择文件夹失败：{e}"));
+              export_preview.set(tf!("选择文件夹失败：{e}", "Could not choose a folder: {e}"));
+              br_c.set_status_flash(tf!("选择文件夹失败：{e}", "Could not choose a folder: {e}"));
             }
           }
         });
@@ -1062,7 +1087,9 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
       if cloud_sync::is_cloud_origin(&src_orig) {
         if !is_cloud_signed_in.get_untracked() {
           preview_sig.set(None);
-          error_sig.set(Some("云端登录已过期，请重新登录后再转移页面。".to_string()));
+          error_sig.set(Some(
+            t!("云端登录已过期，请重新登录后再转移页面。").to_string(),
+          ));
           return;
         }
         let req = TransferViewsRequest {
@@ -1102,7 +1129,7 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
               }
               Err(err) => {
                 preview_sig.set(None);
-                error_sig.set(Some(format!("预览失败：{err}")));
+                error_sig.set(Some(tf!("预览失败：{err}", "Preview failed: {err}")));
               }
             }
           });
@@ -1135,7 +1162,9 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
 
       if cloud_sync::is_cloud_origin(&src_orig) {
         if !is_cloud_signed_in.get_untracked() {
-          error_sig.set(Some("云端登录已过期，请重新登录后再转移页面。".to_string()));
+          error_sig.set(Some(
+            t!("云端登录已过期，请重新登录后再转移页面。").to_string(),
+          ));
           return;
         }
         let epoch = confirm_gen.get_untracked().wrapping_add(1);
@@ -1183,16 +1212,23 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
                 }
                 transfer_modal_open.set(false);
                 cs.refresh_views_only(srv_req, src_orig, src_ws);
-                let verb = if copy_mode { "已复制" } else { "已移动" };
+                let verb = if copy_mode {
+                  t!("已复制")
+                } else {
+                  t!("已移动")
+                };
                 let img_note = if rep.images > 0 {
-                  format!("（含 {} 张图片）", rep.images)
+                  tf!("（含 {} 张图片）", " (with {} images)", rep.images)
                 } else {
                   String::new()
                 };
-                br.set_status_flash(format!("{verb}到目标工作区{img_note}"));
+                br.set_status_flash(tf!(
+                  "{verb}到目标工作区{img_note}",
+                  "{verb} to the target workspace{img_note}"
+                ));
               }
               Err(err) => {
-                error_sig.set(Some(format!("转移失败：{err}")));
+                error_sig.set(Some(tf!("转移失败：{err}", "Transfer failed: {err}")));
               }
             }
           });
@@ -1207,7 +1243,7 @@ pub(crate) fn build_transfer_dialog_state(ctx: CrossWorkspaceTransferCtx) -> Tra
         .find(|w| w.id == dest_ws)
         .map(|w| w.origin)
       else {
-        error_sig.set(Some("转移失败：未找到目标工作区".to_string()));
+        error_sig.set(Some(t!("转移失败：未找到目标工作区").to_string()));
         return;
       };
       let src_views = vt_conf.list_workspace_views(&src_orig, src_ws);

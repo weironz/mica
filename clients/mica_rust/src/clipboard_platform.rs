@@ -8,6 +8,7 @@
 //! - `read_windows_cf_html` stays only as a minimal fallback for context-menu
 //!   "粘贴" (which reads `clipboard_text().await` outside a `PasteEvent`).
 
+use crate::i18n::t;
 use std::path::Path;
 
 #[cfg(target_os = "windows")]
@@ -310,7 +311,7 @@ pub fn image_uri_from_pasted_file_uri(uri: &str) -> Option<(String, String)> {
     .and_then(|f| Path::new(f).file_stem())
     .and_then(|s| s.to_str())
     .filter(|s| !s.is_empty())
-    .unwrap_or("图片")
+    .unwrap_or(t!("图片"))
     .to_owned();
   let normalized = if trimmed.starts_with("file://")
     || trimmed.starts_with("http://")

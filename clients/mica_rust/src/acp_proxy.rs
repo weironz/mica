@@ -15,6 +15,7 @@
 //! - RAII `Drop` immediately stops the listener thread when the turn ends,
 //!   cancels, or the user switches workspace/account.
 
+use crate::i18n::{t, tf};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -97,28 +98,38 @@ mod desktop {
     /// Start a new ephemeral loopback MCP proxy bound to `127.0.0.1:0`.
     pub fn start(cfg: EphemeralProxyConfig) -> Result<Self, String> {
       if cfg.is_e2ee_workspace {
-        return Err("端到端加密工作区（E2EE）禁止启动本地 ACP MCP 代理".to_string());
+        return Err(t!("端到端加密工作区（E2EE）禁止启动本地 ACP MCP 代理").to_string());
       }
       let origin = cfg.upstream_origin.trim().trim_end_matches('/').to_string();
       if origin.is_empty() || (!origin.starts_with("http://") && !origin.starts_with("https://")) {
-        return Err("请先连接有效的云端 Mica 服务器后再启用工作区 MCP 代理".to_string());
+        return Err(t!("请先连接有效的云端 Mica 服务器后再启用工作区 MCP 代理").to_string());
       }
       let bearer = cfg.upstream_bearer.trim().to_string();
       if bearer.is_empty() {
         return Err(
-          "需要有效的个人 API 令牌（PAT，在「设置 → API 令牌」创建）才能通过代理访问 /mcp"
+          t!("需要有效的个人 API 令牌（PAT，在「设置 → API 令牌」创建）才能通过代理访问 /mcp")
             .to_string(),
         );
       }
 
-      let listener =
-        TcpListener::bind("127.0.0.1:0").map_err(|e| format!("无法绑定本地回环端口: {e}"))?;
-      listener
-        .set_nonblocking(true)
-        .map_err(|e| format!("配置回环监听失败: {e}"))?;
-      let addr = listener
-        .local_addr()
-        .map_err(|e| format!("获取回环端口失败: {e}"))?;
+      let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| {
+        tf!(
+          "无法绑定本地回环端口: {e}",
+          "Could not bind a loopback port: {e}"
+        )
+      })?;
+      listener.set_nonblocking(true).map_err(|e| {
+        tf!(
+          "配置回环监听失败: {e}",
+          "Could not set up the loopback listener: {e}"
+        )
+      })?;
+      let addr = listener.local_addr().map_err(|e| {
+        tf!(
+          "获取回环端口失败: {e}",
+          "Could not get the loopback port: {e}"
+        )
+      })?;
 
       let ephemeral_token = format!(
         "mica_acp_{}{}",
@@ -149,7 +160,12 @@ mod desktop {
             }
           }
         })
-        .map_err(|e| format!("启动代理线程失败: {e}"))?;
+        .map_err(|e| {
+          tf!(
+            "启动代理线程失败: {e}",
+            "Could not start the proxy thread: {e}"
+          )
+        })?;
 
       Ok(Self {
         addr,
@@ -332,7 +348,7 @@ pub struct EphemeralMcpProxy;
 #[cfg(target_arch = "wasm32")]
 impl EphemeralMcpProxy {
   pub fn start(_cfg: EphemeralProxyConfig) -> Result<Self, String> {
-    Err("Web 端不支持本地 ACP 回环代理，请使用桌面端 Mica".to_string())
+    Err(t!("Web 端不支持本地 ACP 回环代理，请使用桌面端 Mica").to_string())
   }
 }
 

@@ -9,6 +9,7 @@
 //! Zero editor/CRDT mount cost and strict `overflow_hidden` clipping so even a
 //! large folder grid stays lightweight on Desktop and Web.
 
+use crate::i18n::{t, text};
 use mica_client::{DocThumbPreview, ThumbBlock};
 use nsh_core::{PointerEvents, color::Rgba, geometry::px, prelude::*};
 
@@ -309,7 +310,7 @@ fn render_thumb_block(
     ThumbBlock::Table { headers, rows } => render_thumb_table(headers, rows, m, p),
     ThumbBlock::Image { caption, .. } => {
       let label = if caption.is_empty() {
-        "图片".to_string()
+        t!("图片").to_string()
       } else {
         caption.clone()
       };

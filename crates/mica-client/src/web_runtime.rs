@@ -763,9 +763,10 @@ pub async fn web_pick_files_with_limit(
         .filter_map(|idx| file_list.get(idx))
         .any(|file| file.size() > limit as f64)
     {
-      st_change
-        .borrow_mut()
-        .finish(Err(format!("文件超过 {limit} 字节上限")));
+      st_change.borrow_mut().finish(Err(crate::tf!(
+        "文件超过 {limit} 字节上限",
+        "The file is over the {limit}-byte limit"
+      )));
       return;
     }
 

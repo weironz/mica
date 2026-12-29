@@ -6,6 +6,8 @@
 //! - "存为模板" action exposed from page `⋯` menu, sidebar context menu, and
 //!   overview card/list `⋯` menu.
 
+use crate::i18n::{t, text, ui};
+use crate::mica_theme::tr;
 use std::rc::Rc;
 
 use mica_client::storage::VaultStore;
@@ -45,87 +47,146 @@ pub fn builtin_templates() -> Vec<PageTemplate> {
   vec![
     PageTemplate {
       id: "builtin-meeting-notes".into(),
-      name: "会议纪要".into(),
-      category: "工作协作".into(),
+      name: t!("会议纪要").into(),
+      category: t!("工作协作").into(),
       icon: "📝".into(),
-      description: "包含时间、参会人、核心议题与可勾选跟进待办".into(),
-      markdown: concat!(
-        "## 会议信息\n\n",
-        "- **时间**：2026-12-13 10:00\n",
-        "- **参会人**：@主持人、@参会成员\n",
-        "- **会议目标**：明确阶段结论与行动项\n\n",
-        "## 议题讨论\n\n",
-        "1. 背景与现状同步\n",
-        "2. 关键方案权衡与拍板结论\n\n",
-        "## 行动项（Action Items）\n\n",
-        "- [ ] 整理会议结论并同步相关方\n",
-        "- [ ] 跟进核心阻塞项并确认截止时间\n",
-        "- [ ] 预约下次复盘评审\n"
+      description: t!("包含时间、参会人、核心议题与可勾选跟进待办").into(),
+      markdown: tr(
+        concat!(
+          "## 会议信息\n\n",
+          "- **时间**：2026-12-13 10:00\n",
+          "- **参会人**：@主持人、@参会成员\n",
+          "- **会议目标**：明确阶段结论与行动项\n\n",
+          "## 议题讨论\n\n",
+          "1. 背景与现状同步\n",
+          "2. 关键方案权衡与拍板结论\n\n",
+          "## 行动项（Action Items）\n\n",
+          "- [ ] 整理会议结论并同步相关方\n",
+          "- [ ] 跟进核心阻塞项并确认截止时间\n",
+          "- [ ] 预约下次复盘评审\n"
+        ),
+        concat!(
+          "## Meeting details\n\n",
+          "- **When**: 2026-12-13 10:00\n",
+          "- **Attendees**: @host, @attendees\n",
+          "- **Goal**: Agree on conclusions and action items\n\n",
+          "## Discussion\n\n",
+          "1. Background and current state\n",
+          "2. Key trade-offs and decisions\n\n",
+          "## Action items\n\n",
+          "- [ ] Write up the conclusions and share them\n",
+          "- [ ] Follow up on the main blocker and confirm a due date\n",
+          "- [ ] Schedule the next review\n"
+        ),
       )
       .into(),
       builtin: true,
     },
     PageTemplate {
       id: "builtin-weekly-report".into(),
-      name: "工作周报".into(),
-      category: "工作协作".into(),
+      name: t!("工作周报").into(),
+      category: t!("工作协作").into(),
       icon: "📅".into(),
-      description: "按本周成果、下周计划与风险阻塞结构化沉淀".into(),
-      markdown: concat!(
-        "## 本周核心进展\n\n",
-        "- [x] 完成本周核心里程碑交付\n",
-        "- [x] 修复关键线上问题并补齐回归验证\n\n",
-        "## 下周重点计划\n\n",
-        "- [ ] 推进下一阶段核心特性开发\n",
-        "- [ ] 组织跨团队接口对齐与压测\n\n",
-        "## 风险与需要支持\n\n",
-        "> 如有资源、依赖或排期风险，请在此提前标注并明确期望支持人。\n"
+      description: t!("按本周成果、下周计划与风险阻塞结构化沉淀").into(),
+      markdown: tr(
+        concat!(
+          "## 本周核心进展\n\n",
+          "- [x] 完成本周核心里程碑交付\n",
+          "- [x] 修复关键线上问题并补齐回归验证\n\n",
+          "## 下周重点计划\n\n",
+          "- [ ] 推进下一阶段核心特性开发\n",
+          "- [ ] 组织跨团队接口对齐与压测\n\n",
+          "## 风险与需要支持\n\n",
+          "> 如有资源、依赖或排期风险，请在此提前标注并明确期望支持人。\n"
+        ),
+        concat!(
+          "## Progress this week\n\n",
+          "- [x] Delivered this week's main milestone\n",
+          "- [x] Fixed the key production issue and added regression tests\n\n",
+          "## Plans for next week\n\n",
+          "- [ ] Move the next core feature forward\n",
+          "- [ ] Align interfaces across teams and run load tests\n\n",
+          "## Risks and support needed\n\n",
+          "> Flag resource, dependency or schedule risks early, and say who can help.\n"
+        ),
       )
       .into(),
       builtin: true,
     },
     PageTemplate {
       id: "builtin-reading-notes".into(),
-      name: "读书笔记".into(),
-      category: "知识沉淀".into(),
+      name: t!("读书笔记").into(),
+      category: t!("知识沉淀").into(),
       icon: "📚".into(),
-      description: "记录书目信息、核心观点、金句摘录与个人行动启发".into(),
-      markdown: concat!(
-        "| 属性 | 内容 |\n",
-        "| --- | --- |\n",
-        "| 书名 / 作者 | 《书名》 · 作者 |\n",
-        "| 阅读状态 | 进行中 |\n",
-        "| 推荐指数 | ★★★★☆ |\n\n",
-        "## 核心观点\n\n",
-        "- 观点一：用自己的话提炼作者最关键的论证逻辑\n",
-        "- 观点二：与既有认知框架的连接或冲突\n\n",
-        "## 金句摘录\n\n",
-        "> 在此摘录值得反复回看的原文段落。\n\n",
-        "## 行动启发\n\n",
-        "- [ ] 将其中一个方法应用到下周的实际工作中\n"
+      description: t!("记录书目信息、核心观点、金句摘录与个人行动启发").into(),
+      markdown: tr(
+        concat!(
+          "| 属性 | 内容 |\n",
+          "| --- | --- |\n",
+          "| 书名 / 作者 | 《书名》 · 作者 |\n",
+          "| 阅读状态 | 进行中 |\n",
+          "| 推荐指数 | ★★★★☆ |\n\n",
+          "## 核心观点\n\n",
+          "- 观点一：用自己的话提炼作者最关键的论证逻辑\n",
+          "- 观点二：与既有认知框架的连接或冲突\n\n",
+          "## 金句摘录\n\n",
+          "> 在此摘录值得反复回看的原文段落。\n\n",
+          "## 行动启发\n\n",
+          "- [ ] 将其中一个方法应用到下周的实际工作中\n"
+        ),
+        concat!(
+          "| Property | Value |\n",
+          "| --- | --- |\n",
+          "| Title / author | Title · Author |\n",
+          "| Status | Reading |\n",
+          "| Rating | ★★★★☆ |\n\n",
+          "## Key ideas\n\n",
+          "- Idea 1: the author's central argument, in your own words\n",
+          "- Idea 2: how it connects or conflicts with what you already think\n\n",
+          "## Quotes\n\n",
+          "> Passages worth coming back to.\n\n",
+          "## What to do with it\n\n",
+          "- [ ] Apply one method from the book at work next week\n"
+        ),
       )
       .into(),
       builtin: true,
     },
     PageTemplate {
       id: "builtin-tech-spec".into(),
-      name: "技术方案 RFC".into(),
-      category: "工程研发".into(),
+      name: t!("技术方案 RFC").into(),
+      category: t!("工程研发").into(),
       icon: "🧩".into(),
-      description: "覆盖背景目标、架构设计、接口模型与回滚策略".into(),
-      markdown: concat!(
-        "## 1. 背景与目标\n\n",
-        "- **问题陈述**：说明当前痛点与量化指标\n",
-        "- **非目标（Non-Goals）**：明确本期不做边界\n\n",
-        "## 2. 方案设计\n\n",
-        "```text\n",
-        "Client -> API Gateway -> Core Service -> Storage\n",
-        "```\n\n",
-        "### 关键取舍\n\n",
-        "- 为什么选择当前方案而非备选方案\n\n",
-        "## 3. 验证与回滚计划\n\n",
-        "- [ ] 单元与集成回归测试覆盖\n",
-        "- [ ] 灰度发布观察指标与一键回滚开关\n"
+      description: t!("覆盖背景目标、架构设计、接口模型与回滚策略").into(),
+      markdown: tr(
+        concat!(
+          "## 1. 背景与目标\n\n",
+          "- **问题陈述**：说明当前痛点与量化指标\n",
+          "- **非目标（Non-Goals）**：明确本期不做边界\n\n",
+          "## 2. 方案设计\n\n",
+          "```text\n",
+          "Client -> API Gateway -> Core Service -> Storage\n",
+          "```\n\n",
+          "### 关键取舍\n\n",
+          "- 为什么选择当前方案而非备选方案\n\n",
+          "## 3. 验证与回滚计划\n\n",
+          "- [ ] 单元与集成回归测试覆盖\n",
+          "- [ ] 灰度发布观察指标与一键回滚开关\n"
+        ),
+        concat!(
+          "## 1. Background and goals\n\n",
+          "- **Problem**: the pain point today, with numbers\n",
+          "- **Non-goals**: what this work leaves out\n\n",
+          "## 2. Design\n\n",
+          "```text\n",
+          "Client -> API Gateway -> Core Service -> Storage\n",
+          "```\n\n",
+          "### Key trade-offs\n\n",
+          "- Why this design over the alternatives\n\n",
+          "## 3. Verification and rollback\n\n",
+          "- [ ] Unit and integration regression tests\n",
+          "- [ ] Metrics to watch during rollout, and a one-step rollback switch\n"
+        ),
       )
       .into(),
       builtin: true,
@@ -155,7 +216,7 @@ fn persist_user_templates(vault: &VaultStore, list: &[PageTemplate]) {
 /// already exists so re-saving a refined template stays tidy).
 pub fn save_user_template(vault: &VaultStore, title: &str, markdown: &str) -> PageTemplate {
   let clean_name = if title.trim().is_empty() {
-    "自定义模板".to_string()
+    t!("自定义模板").to_string()
   } else {
     title.trim().to_string()
   };
@@ -164,13 +225,13 @@ pub fn save_user_template(vault: &VaultStore, title: &str, markdown: &str) -> Pa
     .map(|l| l.trim().trim_start_matches('#').trim())
     .find(|l| !l.is_empty())
     .map(|s| s.chars().take(48).collect())
-    .unwrap_or_else(|| "用户自定义页面模板".to_string());
+    .unwrap_or_else(|| t!("用户自定义页面模板").to_string());
 
   let mut existing = load_user_templates(vault);
   let tpl = PageTemplate {
     id: format!("user-{}", Uuid::new_v4()),
     name: clean_name.clone(),
-    category: "我的模板".into(),
+    category: t!("我的模板").into(),
     icon: "✨".into(),
     description: preview_desc,
     markdown: markdown.to_string(),
@@ -383,7 +444,7 @@ pub fn template_picker_modal(
                     .child(
                       input()
                         .test_id("template-search-input")
-                        .placeholder("搜索模板名称或分类…")
+                        .placeholder(ui("搜索模板名称或分类…"))
                         .w_full()
                         .h(px(30.0))
                         .px(px(10.0))

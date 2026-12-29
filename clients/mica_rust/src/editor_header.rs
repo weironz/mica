@@ -4,6 +4,7 @@
 //! - Fixed-width `28×28px` sync/save status icon with dynamic hover tooltip,
 //!   share, copy link, favorite star, and more menu.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::{Cell, RefCell},
   rc::Rc,
@@ -153,7 +154,7 @@ pub(crate) fn format_page_path(
     if !t.is_empty() {
       segs.push(t.to_string());
     } else if !segs.is_empty() {
-      segs.push("新页面".to_string());
+      segs.push(t!("新页面").to_string());
     }
   }
   segs.join("/")
@@ -162,7 +163,7 @@ pub(crate) fn format_page_path(
 /// Format the dynamic hover tooltip label for the fixed-width top-right sync/save status icon.
 pub(crate) fn format_sync_status_tooltip(sync_badge: &str, last_edited: &str) -> String {
   let badge = sync_badge.trim();
-  let edited = last_edited.trim();
+  let edited = crate::i18n::stored_label(last_edited.trim());
   if !badge.is_empty() {
     if edited.is_empty() {
       badge.to_string()
@@ -170,9 +171,9 @@ pub(crate) fn format_sync_status_tooltip(sync_badge: &str, last_edited: &str) ->
       format!("{badge} · {edited}")
     }
   } else if edited.is_empty() {
-    "本地已保存".to_string()
+    t!("本地已保存").to_string()
   } else {
-    format!("本地已保存 · {edited}")
+    tf!("本地已保存 · {edited}", "Saved locally · {edited}")
   }
 }
 pub(crate) fn editor_header_view(
@@ -578,7 +579,7 @@ pub(crate) fn editor_header_view(
                   crate::tooltip::with_tooltip(
                     button()
                       .test_id("toggle-sidebar-btn")
-                      .accessibility_label("展开侧边栏")
+                      .accessibility_label(ui("展开侧边栏"))
                       .w(px(28.0))
                       .h(px(28.0))
                       .flex_shrink_0()
@@ -628,7 +629,7 @@ pub(crate) fn editor_header_view(
                       .child(
                         button()
                           .test_id("ed-breadcrumb-mobile-back")
-                          .accessibility_label("返回上级文件夹")
+                          .accessibility_label(ui("返回上级文件夹"))
                           .flex_shrink(1.0)
                           .min_w(px(26.0))
                           .max_w(px(96.0))
@@ -726,7 +727,7 @@ pub(crate) fn editor_header_view(
                             hb_root_cb(None);
                           })
                           .child(
-                            text(move || hb1.workspace_name.get())
+                            text(move || crate::i18n::workspace_label(&hb1.workspace_name.get()))
                               .text_size(move || {
                                 px((13.5 * crate::mica_theme::ui_scale_factor()).round())
                               })
@@ -858,7 +859,7 @@ pub(crate) fn editor_header_view(
                           input()
                             .element_ref(&input_ref)
                             .test_id("ed-breadcrumb-title-input")
-                            .placeholder(crate::mica_theme::tr("新页面", "New page"))
+                            .placeholder(ui(crate::mica_theme::tr("新页面", "New page")))
                             .submit_behavior(SubmitBehavior::Submit)
                             .w_full()
                             .h(px(26.0))
@@ -933,7 +934,7 @@ pub(crate) fn editor_header_view(
                     crate::tooltip::with_shrinkable_tooltip(
                       button()
                         .test_id("ed-breadcrumb-title")
-                        .accessibility_label("点击重命名页面")
+                        .accessibility_label(ui("点击重命名页面"))
                         .flex_shrink(1.0)
                         .min_w(px(36.0))
                         .max_w(px(220.0))
@@ -992,7 +993,7 @@ pub(crate) fn editor_header_view(
                         if reading_mode.get_untracked() {
                           label
                         } else {
-                          format!("点击重命名：{label}")
+                          tf!("点击重命名：{label}", "Click to rename: {label}")
                         }
                       },
                     )
@@ -1010,7 +1011,7 @@ pub(crate) fn editor_header_view(
                   view()
                     .test_id("ed-copy-path")
                     .role(AccessibilityRole::Button)
-                    .label("复制页面路径")
+                    .label(ui("复制页面路径"))
                     .element_ref(&copy_path_btn_ref)
                     .w(px(28.0))
                     .h(px(28.0))
@@ -1046,9 +1047,9 @@ pub(crate) fn editor_header_view(
                           }
                         });
                         b_copy_path.set_status_flash(if include_title {
-                          "已复制完整路径"
+                          t!("已复制完整路径")
                         } else {
-                          "已复制页面路径"
+                          t!("已复制页面路径")
                         });
                       }
                     })
@@ -1163,7 +1164,7 @@ pub(crate) fn editor_header_view(
                 crate::tooltip::with_tooltip(
                   button()
                     .test_id("exit-reading-mode")
-                    .accessibility_label("退出阅读模式")
+                    .accessibility_label(ui("退出阅读模式"))
                     .h(px(26.0))
                     .px(px(9.0))
                     .rounded(px(6.0))
@@ -1191,7 +1192,7 @@ pub(crate) fn editor_header_view(
                 crate::tooltip::with_tooltip(
                   button()
                     .test_id("ed-reading-mode-btn")
-                    .accessibility_label("进入阅读模式")
+                    .accessibility_label(ui("进入阅读模式"))
                     .h(px(26.0))
                     .px(px(7.0))
                     .rounded(px(5.0))
@@ -1224,7 +1225,7 @@ pub(crate) fn editor_header_view(
                 crate::tooltip::with_tooltip(
                   button()
                     .test_id("ed-share-btn")
-                    .accessibility_label("共享页面")
+                    .accessibility_label(ui("共享页面"))
                     .h(px(26.0))
                     .px_2()
                     .flex_row()
@@ -1260,7 +1261,7 @@ pub(crate) fn editor_header_view(
                 crate::tooltip::with_tooltip(
                   button()
                     .test_id("ed-copy-link")
-                    .accessibility_label("复制链接")
+                    .accessibility_label(ui("复制链接"))
                     .w(px(28.0))
                     .h(px(28.0))
                     .items_center()
@@ -1274,7 +1275,7 @@ pub(crate) fn editor_header_view(
                       };
                       drop(set_clipboard_text(format!("mica://page/{id}")));
                       copied_link.set(true);
-                      bl.set_status_flash("已复制链接");
+                      bl.set_status_flash(t!("已复制链接"));
                     })
                     .child(dynamic(move || {
                       let p = palette(dark_mode.get());
@@ -1291,7 +1292,7 @@ pub(crate) fn editor_header_view(
             .child(crate::tooltip::with_dynamic_tooltip(
               button()
                 .test_id("ed-star")
-                .accessibility_label("收藏或取消收藏当前页面")
+                .accessibility_label(ui("收藏或取消收藏当前页面"))
                 .w(px(28.0))
                 .h(px(28.0))
                 .items_center()
@@ -1312,9 +1313,9 @@ pub(crate) fn editor_header_view(
                 })),
               move || {
                 if is_fav.get_untracked() {
-                  "取消收藏"
+                  t!("取消收藏")
                 } else {
-                  "收藏"
+                  t!("收藏")
                 }
               },
             ))
@@ -1337,7 +1338,7 @@ pub(crate) fn editor_header_view(
                 crate::tooltip::with_dynamic_tooltip(
                   button()
                     .test_id("toggle-split-pane-btn")
-                    .accessibility_label("双栏分屏对照")
+                    .accessibility_label(ui("双栏分屏对照"))
                     .w(px(28.0))
                     .h(px(28.0))
                     .items_center()
@@ -1372,9 +1373,9 @@ pub(crate) fn editor_header_view(
                     })),
                   move || {
                     if split_open_sig.is_some_and(|s| s.get_untracked()) {
-                      "关闭右侧分屏 (Ctrl+\\)"
+                      t!("关闭右侧分屏 (Ctrl+\\)")
                     } else {
-                      "在右侧分屏打开 (Ctrl+\\)"
+                      t!("在右侧分屏打开 (Ctrl+\\)")
                     }
                   },
                 )
@@ -1390,7 +1391,7 @@ pub(crate) fn editor_header_view(
                 crate::tooltip::with_dynamic_tooltip(
                   button()
                     .test_id("toggle-right-panel-btn")
-                    .accessibility_label("页面大纲与信息")
+                    .accessibility_label(ui("页面大纲与信息"))
                     .w(px(28.0))
                     .h(px(28.0))
                     .items_center()
@@ -1426,9 +1427,9 @@ pub(crate) fn editor_header_view(
                     })),
                   move || {
                     if right_open.get_untracked() {
-                      "折叠右侧边栏"
+                      t!("折叠右侧边栏")
                     } else {
-                      "展开右侧边栏"
+                      t!("展开右侧边栏")
                     }
                   },
                 )
@@ -1533,7 +1534,7 @@ pub(crate) fn editor_header_view(
                           copied_path.set(false);
                         }
                       });
-                      b_dir.set_status_flash("已复制页面路径");
+                      b_dir.set_status_flash(t!("已复制页面路径"));
                     }
                   })
                   .child(
@@ -1580,7 +1581,7 @@ pub(crate) fn editor_header_view(
                           copied_path.set(false);
                         }
                       });
-                      b_full.set_status_flash("已复制完整路径");
+                      b_full.set_status_flash(t!("已复制完整路径"));
                     }
                   })
                   .child(

@@ -5,6 +5,7 @@
 //! Markdown upload, server health & usage stats) to `SettingsViewProps` using
 //! `cloud_sync::with_auto_refresh` and stale-generation guards.
 
+use crate::i18n::{t, tf};
 use std::{cell::RefCell, rc::Rc};
 
 use chrono::{DateTime, Local, Utc};
@@ -92,14 +93,14 @@ pub struct SettingsCloudBundle {
 
 fn format_token_expiry(expires_at: Option<&str>, now: DateTime<Utc>) -> (String, bool) {
   let Some(raw) = expires_at.map(str::trim).filter(|s| !s.is_empty()) else {
-    return ("永不".to_string(), false);
+    return (t!("永不").to_string(), false);
   };
   if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
     let utc = dt.with_timezone(&Utc);
     let expired = utc < now;
     let date = utc.format("%Y-%m-%d").to_string();
     let label = if expired {
-      format!("已过期 ({date})")
+      tf!("已过期 ({date})", "Expired ({date})")
     } else {
       date
     };
@@ -110,7 +111,7 @@ fn format_token_expiry(expires_at: Option<&str>, now: DateTime<Utc>) -> (String,
 
 fn format_last_used(last_used_at: Option<&str>, now: DateTime<Utc>) -> String {
   let Some(raw) = last_used_at.map(str::trim).filter(|s| !s.is_empty()) else {
-    return "从未".to_string();
+    return t!("从未").to_string();
   };
   if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
     return settings_view::format_relative_time(dt.with_timezone(&Utc), now);
@@ -123,18 +124,18 @@ fn format_token_workspace_scope(
   known_workspaces: &[(String, String)],
 ) -> String {
   let Some(ids) = workspace_ids else {
-    return "全部工作区".to_string();
+    return t!("全部工作区").to_string();
   };
   if ids.is_empty() {
-    return "全部工作区".to_string();
+    return t!("全部工作区").to_string();
   }
   if ids.len() == 1 {
     if let Some((_, name)) = known_workspaces.iter().find(|(id, _)| id == &ids[0]) {
-      return format!("限定: {name}");
+      return tf!("限定: {name}", "Only: {name}");
     }
-    return "限定 1 个工作区".to_string();
+    return t!("限定 1 个工作区").to_string();
   }
-  format!("限定 {} 个工作区", ids.len())
+  tf!("限定 {} 个工作区", "{} workspaces only", ids.len())
 }
 
 fn map_token_item(
@@ -196,7 +197,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
   let on_check_server: Rc<dyn Fn(String)> = Rc::new(move |url: String| {
     let epoch = check_gen.get_untracked().wrapping_add(1);
     check_gen.set(epoch);
-    cloud_status.set(format!("正在检测服务器：{url}…"));
+    cloud_status.set(tf!("正在检测服务器：{url}…", "Checking server: {url}…"));
     let url_req = url.clone();
     app_owner.run(move || {
       spawn(async move {
@@ -210,8 +211,11 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
           return;
         }
         match res {
-          Ok(ver) => cloud_status.set(format!("连接正常：{url}（{ver}）")),
-          Err(err) => cloud_status.set(format!("离线 / 无法连接：{err}")),
+          Ok(ver) => cloud_status.set(tf!("连接正常：{url}（{ver}）", "Connected: {url} ({ver})")),
+          Err(err) => cloud_status.set(tf!(
+            "离线 / 无法连接：{err}",
+            "Offline or unreachable: {err}"
+          )),
         }
       });
     });
@@ -232,7 +236,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
       check_gen.set(epoch);
       let conn = cc_sync.borrow().clone();
       let phase = conn.sync_phase_label();
-      cloud_status.set("正在检查同步连接…".to_string());
+      cloud_status.set(t!("正在检查同步连接…").to_string());
       app_owner.run(move || {
         spawn(async move {
           let res = conn.check_health().await;
@@ -240,8 +244,11 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             return;
           }
           match res {
-            Ok(ver) => cloud_status.set(format!("同步就绪（{phase} · 服务器 {ver}）")),
-            Err(err) => cloud_status.set(format!("同步检查失败：{err}")),
+            Ok(ver) => cloud_status.set(tf!(
+              "同步就绪（{phase} · 服务器 {ver}）",
+              "Sync ready ({phase} · server {ver})"
+            )),
+            Err(err) => cloud_status.set(tf!("同步检查失败：{err}", "Sync check failed: {err}")),
           }
         });
       });
@@ -348,7 +355,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let cc_a = cc.clone();
     Rc::new(move |done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("请先登录云端账号".to_string()));
+        done(Err(t!("请先登录云端账号").to_string()));
         return;
       }
       if avatar_busy.get_untracked() {
@@ -361,7 +368,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
       app_owner.run(move || {
         spawn(async move {
           let picked = transfer::pick_import_file_bytes(
-            "头像图片",
+            t!("头像图片"),
             &["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp"],
             false,
           )
@@ -380,14 +387,14 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
           };
           if file.bytes.len() > user_avatar::MAX_AVATAR_BYTES {
             avatar_busy.set(false);
-            done(Err("头像文件不能超过 4 MB".to_string()));
+            done(Err(t!("头像文件不能超过 4 MB").to_string()));
             return;
           }
           let mime = clipboard_platform::mime_for_image(&file.bytes, &file.name);
           if !user_avatar::is_supported_avatar_mime(mime) {
             avatar_busy.set(false);
             done(Err(
-              "不支持的图片格式，请使用 PNG / JPEG / GIF / WebP / AVIF / BMP".to_string(),
+              t!("不支持的图片格式，请使用 PNG / JPEG / GIF / WebP / AVIF / BMP").to_string(),
             ));
             return;
           }
@@ -421,7 +428,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let cc_a = cc.clone();
     Rc::new(move |done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("请先登录云端账号".to_string()));
+        done(Err(t!("请先登录云端账号").to_string()));
         return;
       }
       if avatar_busy.get_untracked() {
@@ -460,7 +467,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let cc_a = cc.clone();
     Rc::new(move |next_name: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("需要连接云端账号后才能修改个人资料".to_string()));
+        done(Err(t!("需要连接云端账号后才能修改个人资料").to_string()));
         return;
       }
       let auth_epoch = active_auth_epoch.get_untracked();
@@ -502,7 +509,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     Rc::new(
       move |cur_pw: String, new_pw: String, done: SettingsResultCb| {
         if !is_cloud_signed_in.get_untracked() {
-          done(Err("需要连接云端账号后才能修改密码".to_string()));
+          done(Err(t!("需要连接云端账号后才能修改密码").to_string()));
           return;
         }
         let auth_epoch = active_auth_epoch.get_untracked();
@@ -536,7 +543,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let logout = ctx.on_cloud_logout.clone();
     Rc::new(move |password: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("需要连接云端账号后才能执行注销操作".to_string()));
+        done(Err(t!("需要连接云端账号后才能执行注销操作").to_string()));
         return;
       }
       let auth_epoch = active_auth_epoch.get_untracked();
@@ -573,7 +580,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let cc_a = cc.clone();
     Rc::new(move |done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("请先登录云端账号".to_string()));
+        done(Err(t!("请先登录云端账号").to_string()));
         return;
       }
       let auth_epoch = active_auth_epoch.get_untracked();
@@ -602,7 +609,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let cc_a = cc.clone();
     Rc::new(move |code: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("请先登录云端账号".to_string()));
+        done(Err(t!("请先登录云端账号").to_string()));
         return;
       }
       let auth_epoch = active_auth_epoch.get_untracked();
@@ -636,7 +643,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     Rc::new(
       move |password: String, code: String, done: SettingsResultCb| {
         if !is_cloud_signed_in.get_untracked() {
-          done(Err("请先登录云端账号".to_string()));
+          done(Err(t!("请先登录云端账号").to_string()));
           return;
         }
         let auth_epoch = active_auth_epoch.get_untracked();
@@ -671,7 +678,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let cc_a = cc.clone();
     Rc::new(move |family_id: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("请先登录云端账号".to_string()));
+        done(Err(t!("请先登录云端账号").to_string()));
         return;
       }
       let auth_epoch = active_auth_epoch.get_untracked();
@@ -711,7 +718,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             ws_ids: Option<Vec<String>>,
             done: SettingsStringCb| {
         if !is_cloud_signed_in.get_untracked() {
-          done(Err("请先登录云端账号后创建 API 令牌".to_string()));
+          done(Err(t!("请先登录云端账号后创建 API 令牌").to_string()));
           return;
         }
         let auth_epoch = active_auth_epoch.get_untracked();
@@ -758,7 +765,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             ws_ids: Option<Vec<String>>,
             done: SettingsResultCb| {
         if !is_cloud_signed_in.get_untracked() {
-          done(Err("请先登录云端账号".to_string()));
+          done(Err(t!("请先登录云端账号").to_string()));
           return;
         }
         let auth_epoch = active_auth_epoch.get_untracked();
@@ -804,7 +811,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let cc_a = cc.clone();
     Rc::new(move |token_id: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("请先登录云端账号".to_string()));
+        done(Err(t!("请先登录云端账号").to_string()));
         return;
       }
       let auth_epoch = active_auth_epoch.get_untracked();
@@ -840,7 +847,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     Rc::new(
       move |entry: AiProviderEntry, key: Option<String>, done: SettingsResultCb| {
         if !is_cloud_signed_in.get_untracked() {
-          done(Err("请先登录云端账号后保存 AI 服务商".to_string()));
+          done(Err(t!("请先登录云端账号后保存 AI 服务商").to_string()));
           return;
         }
         let auth_epoch = active_auth_epoch.get_untracked();
@@ -885,7 +892,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
     let cc_a = cc.clone();
     Rc::new(move |provider_id: String, done: SettingsResultCb| {
       if !is_cloud_signed_in.get_untracked() {
-        done(Err("请先登录云端账号".to_string()));
+        done(Err(t!("请先登录云端账号").to_string()));
         return;
       }
       let auth_epoch = active_auth_epoch.get_untracked();
@@ -922,7 +929,7 @@ pub fn build_settings_cloud_bundle(ctx: SettingsCloudOpsCtx) -> SettingsCloudBun
             key: Option<String>,
             done: SettingsModelsCb| {
         if !is_cloud_signed_in.get_untracked() {
-          done(Err("请先连接云端服务或手动输入模型 ID".to_string()));
+          done(Err(t!("请先连接云端服务或手动输入模型 ID").to_string()));
           return;
         }
         let auth_epoch = active_auth_epoch.get_untracked();

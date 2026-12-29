@@ -2,6 +2,7 @@
 //! Workspace/Folder OverviewPane (`卡片视图` / `列表视图`), and
 //! HomeScreen empty-tab start pane (`max_w 440px`).
 
+use crate::i18n::{t, text, tf, ui};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -170,7 +171,10 @@ pub(crate) fn build_workspace_settings_state(w: WorkspaceSettingsWiring) -> Work
               ws_files_loaded.set(true);
             }
             Err(e) => {
-              ws_files_status.set(Some((format!("加载附件失败：{e}"), true)));
+              ws_files_status.set(Some((
+                tf!("加载附件失败：{e}", "Could not load attachments: {e}"),
+                true,
+              )));
             }
           }
         });
@@ -203,10 +207,10 @@ pub(crate) fn build_workspace_settings_state(w: WorkspaceSettingsWiring) -> Work
           match res {
             Ok(((), _)) => {
               ws_files.update(|list| list.retain(|f| f.id != file_id));
-              ws_files_status.set(Some(("已删除未引用附件".to_string(), false)));
+              ws_files_status.set(Some((t!("已删除未引用附件").to_string(), false)));
             }
             Err(e) => {
-              ws_files_status.set(Some((format!("无法删除：{e}"), true)));
+              ws_files_status.set(Some((tf!("无法删除：{e}", "Could not delete: {e}"), true)));
             }
           }
         });
@@ -277,7 +281,7 @@ pub(crate) fn build_workspace_settings_state(w: WorkspaceSettingsWiring) -> Work
             }
             match res {
               Ok(_) => {
-                ws_invite_status.set(Some(("邀请已发送".to_string(), false)));
+                ws_invite_status.set(Some((t!("邀请已发送").to_string(), false)));
                 cs_done.load_workspace_settings(
                   ws_settings_gen,
                   ws_storage_usage,
@@ -285,7 +289,9 @@ pub(crate) fn build_workspace_settings_state(w: WorkspaceSettingsWiring) -> Work
                   ws_pending_invitations,
                 );
               }
-              Err(e) => ws_invite_status.set(Some((format!("邀请失败：{e}"), true))),
+              Err(e) => {
+                ws_invite_status.set(Some((tf!("邀请失败：{e}", "Could not invite: {e}"), true)))
+              }
             }
           });
         });
@@ -411,7 +417,7 @@ pub fn workspace_settings_modal(
         .child(
           button()
             .test_id("workspace-settings-backdrop-dismiss")
-            .accessibility_label("关闭工作区设置")
+            .accessibility_label(ui("关闭工作区设置"))
             .absolute()
             .inset_0()
             .on_press(move || (st_bg.on_close)()),
@@ -450,7 +456,7 @@ pub fn workspace_settings_modal(
                 .child(
                   button()
                     .test_id("ws-settings-close-icon")
-                    .accessibility_label("关闭")
+                    .accessibility_label(ui("关闭"))
                     .w(px(26.0))
                     .h(px(26.0))
                     .items_center()
@@ -525,7 +531,7 @@ pub fn workspace_settings_modal(
                 .child(
                   button()
                     .test_id("ws-settings-close")
-                    .accessibility_label("关闭工作区设置")
+                    .accessibility_label(ui("关闭工作区设置"))
                     .px_3()
                     .py_1()
                     .rounded(px(6.0))
@@ -691,8 +697,9 @@ fn ws_files_section(state: WorkspaceSettingsState, dark_mode: Signal<bool>) -> i
           let unref_count = list.iter().filter(|f| f.reference_count == 0).count();
           let total_bytes: u64 = list.iter().map(|f| f.byte_size.max(0) as u64).sum();
           let mut col = view().w_full().gap(px(6.0)).child(
-            text(format!(
+            text(tf!(
               "共 {} 个附件 · {} · {} 个未引用",
+              "{} attachments · {} · {} unused",
               list.len(),
               format_bytes_binary(total_bytes),
               unref_count
@@ -704,7 +711,7 @@ fn ws_files_section(state: WorkspaceSettingsState, dark_mode: Signal<bool>) -> i
             let fid = f.id.clone();
             let on_del_row = on_del.clone();
             let ref_summary = if f.reference_count == 0 {
-              "未引用".to_string()
+              t!("未引用").to_string()
             } else {
               let titles: Vec<String> = f
                 .referenced_by
@@ -712,16 +719,26 @@ fn ws_files_section(state: WorkspaceSettingsState, dark_mode: Signal<bool>) -> i
                 .take(2)
                 .map(|r| {
                   if r.is_deleted {
-                    format!("{}（回收站）", r.title)
+                    tf!("{}（回收站）", "{} (trash)", r.title)
                   } else {
                     r.title.clone()
                   }
                 })
                 .collect();
               if f.reference_count > 2 {
-                format!("被 {} 篇引用：{} 等", f.reference_count, titles.join("、"))
+                tf!(
+                  "被 {} 篇引用：{} 等",
+                  "Used in {} pages: {} and more",
+                  f.reference_count,
+                  titles.join(t!("、"))
+                )
               } else {
-                format!("被 {} 篇引用：{}", f.reference_count, titles.join("、"))
+                tf!(
+                  "被 {} 篇引用：{}",
+                  "Used in {} pages: {}",
+                  f.reference_count,
+                  titles.join(t!("、"))
+                )
               }
             };
             col = col.child(
@@ -824,7 +841,7 @@ fn ws_rename_section(
             .bg(move || palette(dark_mode.get()).surface_base)
             .text_size(px(13.0))
             .text_color(move || palette(dark_mode.get()).text_primary)
-            .placeholder("工作区名称")
+            .placeholder(ui("工作区名称"))
             .value(move || draft.get())
             .on_change(move |v: &str| draft.set(v.to_owned()))
             .on_submit(move |v: &str| {
@@ -837,7 +854,7 @@ fn ws_rename_section(
         .child(
           button()
             .test_id("ws-settings-rename-save")
-            .accessibility_label("保存工作区名称")
+            .accessibility_label(ui("保存工作区名称"))
             .h(px(34.0))
             .px_3()
             .items_center()
@@ -923,7 +940,7 @@ fn ws_members_section(
         role_row = role_row.child(
           button()
             .test_id(&format!("ws-invite-role-{r_str}"))
-            .accessibility_label(format!("角色 {r_str}"))
+            .accessibility_label(tf!("角色 {r_str}", "Role {r_str}"))
             .px_2()
             .py_1()
             .rounded(px(6.0))
@@ -957,7 +974,7 @@ fn ws_members_section(
               .bg(p.surface_base)
               .text_size(px(13.0))
               .text_color(p.text_primary)
-              .placeholder("成员邮箱")
+              .placeholder(ui("成员邮箱"))
               .value(move || invite_email.get())
               .on_change(move |v: &str| invite_email.set(v.to_owned())),
           )
@@ -972,7 +989,7 @@ fn ws_members_section(
               .child(
                 button()
                   .test_id("ws-invite-submit-btn")
-                  .accessibility_label("邀请成员")
+                  .accessibility_label(ui("邀请成员"))
                   .h(px(30.0))
                   .px_3()
                   .items_center()
@@ -1044,7 +1061,7 @@ fn ws_members_section(
               .child(
                 button()
                   .test_id(&format!("ws-revoke-invite-{i}"))
-                  .accessibility_label("撤回邀请")
+                  .accessibility_label(ui("撤回邀请"))
                   .w(px(24.0))
                   .h(px(24.0))
                   .items_center()
@@ -1125,7 +1142,7 @@ fn ws_members_section(
             .child(
               button()
                 .test_id(&format!("ws-member-role-{i}"))
-                .accessibility_label("切换成员角色")
+                .accessibility_label(ui("切换成员角色"))
                 .px_2()
                 .py_1()
                 .rounded(px(6.0))
@@ -1137,7 +1154,7 @@ fn ws_members_section(
             .child(
               button()
                 .test_id(&format!("ws-member-remove-{i}"))
-                .accessibility_label("移除成员")
+                .accessibility_label(ui("移除成员"))
                 .w(px(24.0))
                 .h(px(24.0))
                 .items_center()
@@ -1172,11 +1189,11 @@ fn ws_delete_section(
 ) -> impl IntoElement {
   view().w_full().child(dynamic(move || {
     let p = palette(dark_mode.get());
-    let ws_name = state.workspace_name.get();
+    let ws_name = crate::i18n::workspace_label(&state.workspace_name.get());
     if !confirm_delete.get() {
       return button()
         .test_id("ws-settings-delete-btn")
-        .accessibility_label("删除工作区")
+        .accessibility_label(ui("删除工作区"))
         .w_full()
         .px_3()
         .py_2()
@@ -1210,9 +1227,12 @@ fn ws_delete_section(
       .bg(p.danger_wash)
       .gap(px(10.0))
       .child(
-        text(format!("删除“{ws_name}”及其所有页面吗？此操作不可撤销。"))
-          .text_size(px(12.5))
-          .text_color(p.danger),
+        text(tf!(
+          "删除“{ws_name}”及其所有页面吗？此操作不可撤销。",
+          "Delete “{ws_name}” and all its pages? This can't be undone."
+        ))
+        .text_size(px(12.5))
+        .text_color(p.danger),
       )
       .child(
         view()
@@ -1567,7 +1587,7 @@ fn overview_breadcrumb(
       let active_edit = editing_folder.get();
       let mut trail: Vec<(Option<Uuid>, String)> = Vec::with_capacity(raw.len() + 1);
       if raw.first().is_none_or(|(id, _)| id.is_some()) {
-        trail.push((None, crate::folder_overview::ROOT_LABEL.to_string()));
+        trail.push((None, t!(crate::folder_overview::ROOT_LABEL).to_string()));
       }
       trail.extend(raw);
 
@@ -1603,7 +1623,7 @@ fn overview_breadcrumb(
                 input()
                   .element_ref(&input_ref)
                   .test_id("overview-breadcrumb-rename-input")
-                  .placeholder("文件夹名称")
+                  .placeholder(ui("文件夹名称"))
                   .submit_behavior(SubmitBehavior::Submit)
                   .w(px(200.0))
                   .h(px(26.0))
@@ -1669,7 +1689,7 @@ fn overview_breadcrumb(
               row = row.child(crate::tooltip::with_tooltip(
                 button()
                   .test_id("overview-breadcrumb-current")
-                  .accessibility_label("点击重命名文件夹")
+                  .accessibility_label(ui("点击重命名文件夹"))
                   .px_1()
                   .py(px(2.0))
                   .rounded(px(6.0))
@@ -1702,7 +1722,7 @@ fn overview_breadcrumb(
           row = row.child(
             button()
               .test_id(&format!("overview-crumb-{i}"))
-              .accessibility_label(format!("返回 {label}"))
+              .accessibility_label(tf!("返回 {label}", "Back to {label}"))
               .px_1()
               .py(px(2.0))
               .rounded(px(6.0))
@@ -1719,7 +1739,7 @@ fn overview_breadcrumb(
       row = row.child(crate::tooltip::with_tooltip(
         button()
           .test_id("overview-copy-path-btn")
-          .accessibility_label("复制文件夹路径")
+          .accessibility_label(ui("复制文件夹路径"))
           .w(px(26.0))
           .h(px(26.0))
           .flex_shrink_0()
@@ -1901,7 +1921,7 @@ fn db_mode_pill(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px(px(8.0))
     .h(px(28.0))
     .items_center()
@@ -1945,7 +1965,7 @@ fn mode_toggle_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .w(px(32.0))
     .h(px(28.0))
     .items_center()
@@ -2004,7 +2024,7 @@ fn overview_empty_state(
     .child(
       button()
         .test_id("overview-empty-new-page")
-        .accessibility_label("新建页面")
+        .accessibility_label(ui("新建页面"))
         .mt(px(4.0))
         .px(px(14.0))
         .py(px(7.0))
@@ -2094,14 +2114,17 @@ pub fn home_screen_view(
                 for (i, (doc_id, title, meta)) in recents.into_iter().enumerate() {
                   let open = on_open_page.clone();
                   let display_title = if title.trim().is_empty() {
-                    "新页面".to_string()
+                    t!("新页面").to_string()
                   } else {
                     title
                   };
                   col = col.child(
                     button()
                       .test_id(&format!("home-recent-{i}"))
-                      .accessibility_label(format!("打开最近编辑 {display_title}"))
+                      .accessibility_label(tf!(
+                        "打开最近编辑 {display_title}",
+                        "Open recently edited {display_title}"
+                      ))
                       .w_full()
                       .px_3()
                       .py(px(10.0))
@@ -2139,7 +2162,7 @@ fn home_action_row(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .w_full()
     .px_3()
     .py(px(12.0))

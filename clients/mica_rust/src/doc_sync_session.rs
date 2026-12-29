@@ -14,6 +14,7 @@
 //!   coalesced local CRDT diffs + `SyncEvent::FlushForExit`, closes sockets, and
 //!   cancels all timers.
 
+use crate::i18n::{t, tf};
 use std::cell::RefCell;
 use std::collections::HashMap;
 #[cfg(target_arch = "wasm32")]
@@ -540,7 +541,7 @@ impl DocSyncController {
     if causal_gap {
       self
         .cloud_status
-        .set("检测到本地 CRDT 因果断层，已阻止发送异常更新".to_string());
+        .set(t!("检测到本地 CRDT 因果断层，已阻止发送异常更新").to_string());
       return;
     }
 
@@ -938,12 +939,13 @@ impl DocSyncController {
           self.update_badge(self.sync_phase.get_untracked(), peer_count);
         }
         SyncEffect::Fault { reason, .. } if reason == "push_too_large" => {
-          self.show_unsynced("一次编辑的内容太大".into());
+          self.show_unsynced(t!("一次编辑的内容太大").into());
         }
         SyncEffect::Fault { reason, count } => {
-          self
-            .cloud_status
-            .set(format!("实时同步告警（{reason} #{count}），正在自动恢复…"));
+          self.cloud_status.set(tf!(
+            "实时同步告警（{reason} #{count}），正在自动恢复…",
+            "Sync problem ({reason} #{count}). Recovering…"
+          ));
         }
         SyncEffect::MirrorIdb(ops) => {
           #[cfg(target_arch = "wasm32")]
@@ -1102,7 +1104,10 @@ impl DocSyncController {
                 match res {
                   Some(Ok(effects)) => ctrl.apply_e2ee_effects(sgen, epoch, effects),
                   Some(Err(err)) => {
-                    ctrl.cloud_status.set(format!("加密同步帧解析异常：{err}"));
+                    ctrl.cloud_status.set(tf!(
+                      "加密同步帧解析异常：{err}",
+                      "Could not read an encrypted sync message: {err}"
+                    ));
                   }
                   None => {}
                 }
@@ -1262,14 +1267,16 @@ impl DocSyncController {
           self.show_phase(phase, 0);
         }
         E2eeSyncEffect::CompactionHalted { reason } => {
-          self
-            .cloud_status
-            .set(format!("端到端加密压实已暂停：{reason}"));
+          self.cloud_status.set(tf!(
+            "端到端加密压实已暂停：{reason}",
+            "Encrypted compaction is paused: {reason}"
+          ));
         }
         E2eeSyncEffect::ServerRefused { code, message } => {
-          self
-            .cloud_status
-            .set(format!("云端未接受加密同步（{code}）：{message}"));
+          self.cloud_status.set(tf!(
+            "云端未接受加密同步（{code}）：{message}",
+            "The cloud didn't accept the encrypted sync ({code}): {message}"
+          ));
           let queued = |e: &E2eeSyncEngine| e.pending_count() > 0;
           if self.inner.borrow().e2ee_engine.as_ref().is_some_and(queued) {
             self.show_unsynced(message);
@@ -1510,6 +1517,20 @@ impl DocSyncController {
     self.show_phase(SyncPhase::Offline, 0);
   }
 
+  /// The badge is built when sync state changes, so a language switch rebuilds it.
+  pub(crate) fn follow_language(&self, locale_zh: Signal<bool>) {
+    let ctrl = self.clone();
+    nsh_core::prelude::effect(move || {
+      locale_zh.get();
+      if !ctrl.sync_badge.get_untracked().is_empty() {
+        ctrl.update_badge(
+          ctrl.sync_phase.get_untracked(),
+          ctrl.presence_users.get_untracked().len(),
+        );
+      }
+    });
+  }
+
   fn update_badge(&self, phase: SyncPhase, peer_count: usize) {
     let label = {
       let inner = self.inner.borrow();
@@ -1549,7 +1570,10 @@ pub(crate) fn format_sync_receipt_badge(
   unsynced_reason: Option<&str>,
 ) -> String {
   if let Some(reason) = unsynced_reason {
-    return format!("有改动没有同步，只保存在本机：{reason}");
+    return tf!(
+      "有改动没有同步，只保存在本机：{reason}",
+      "Some changes are not synced and exist only on this device: {reason}"
+    );
   }
   let effective_phase = if phase == SyncPhase::Synced && pending_local > 0 {
     SyncPhase::Syncing
@@ -1558,35 +1582,50 @@ pub(crate) fn format_sync_receipt_badge(
   };
   let mut label = match (is_e2ee, effective_phase) {
     (true, SyncPhase::Offline) if pending_local > 0 => {
-      format!("🔒 已存本机 · {pending_local} 条密文改动待同步")
+      tf!(
+        "🔒 已存本机 · {pending_local} 条密文改动待同步",
+        "🔒 Saved on this device · {pending_local} encrypted changes to sync"
+      )
     }
     (false, SyncPhase::Offline) if pending_local > 0 => {
-      format!("已存本机 · {pending_local} 条改动待同步")
+      tf!(
+        "已存本机 · {pending_local} 条改动待同步",
+        "Saved on this device · {pending_local} changes to sync"
+      )
     }
-    (true, SyncPhase::Offline) => "🔒 离线密文缓存".to_string(),
-    (false, SyncPhase::Offline) => "离线缓存".to_string(),
+    (true, SyncPhase::Offline) => t!("🔒 离线密文缓存").to_string(),
+    (false, SyncPhase::Offline) => t!("离线缓存").to_string(),
     (true, SyncPhase::Syncing) if pending_local > 0 => {
-      format!("🔒 加密同步中（{pending_local} 条待确认）…")
+      tf!(
+        "🔒 加密同步中（{pending_local} 条待确认）…",
+        "🔒 Syncing encrypted ({pending_local} to confirm)…"
+      )
     }
     (false, SyncPhase::Syncing) if pending_local > 0 => {
-      format!("正在同步（{pending_local} 条待确认）…")
+      tf!(
+        "正在同步（{pending_local} 条待确认）…",
+        "Syncing ({pending_local} to confirm)…"
+      )
     }
-    (true, SyncPhase::Syncing) => "🔒 加密同步中…".to_string(),
-    (false, SyncPhase::Syncing) => "正在同步…".to_string(),
-    (true, SyncPhase::Synced) => "🔒 已加密同步".to_string(),
-    (false, SyncPhase::Synced) => "已实时同步".to_string(),
+    (true, SyncPhase::Syncing) => t!("🔒 加密同步中…").to_string(),
+    (false, SyncPhase::Syncing) => t!("正在同步…").to_string(),
+    (true, SyncPhase::Synced) => t!("🔒 已加密同步").to_string(),
+    (false, SyncPhase::Synced) => t!("已实时同步").to_string(),
   };
   if effective_phase == SyncPhase::Synced
     && let Some(seq) = confirmed_seq
   {
     if let Some(hms) = confirmed_at_hms.filter(|s| !s.is_empty()) {
-      label.push_str(&format!(" · 云端已确认 #{seq} ({hms})"));
+      label.push_str(&tf!(
+        " · 云端已确认 #{seq} ({hms})",
+        " · cloud confirmed #{seq} ({hms})"
+      ));
     } else {
-      label.push_str(&format!(" · 云端已确认 #{seq}"));
+      label.push_str(&tf!(" · 云端已确认 #{seq}", " · cloud confirmed #{seq}"));
     }
   }
   if peer_count > 0 {
-    label.push_str(&format!(" · {} 人在线", peer_count + 1));
+    label.push_str(&tf!(" · {} 人在线", " · {} online", peer_count + 1));
   }
   label
 }
@@ -2319,6 +2358,16 @@ mod tests {
       ctrl.apply_e2ee_effects(1, 1, batch_effs);
 
       assert!(bridge.is_crdt_synced());
+      assert_eq!(sync_badge.get_untracked(), "🔒 已加密同步");
+
+      // Switching the language rewrites the badge without waiting for a sync.
+      let locale_zh = signal(true);
+      crate::i18n::install(locale_zh, false);
+      ctrl.follow_language(locale_zh);
+      locale_zh.set(false);
+      assert_eq!(sync_badge.get_untracked(), t!("🔒 已加密同步"));
+      assert_ne!(sync_badge.get_untracked(), "🔒 已加密同步");
+      locale_zh.set(true);
       assert_eq!(sync_badge.get_untracked(), "🔒 已加密同步");
       assert!(bridge.export_markdown().contains("远端密文段-B"));
 

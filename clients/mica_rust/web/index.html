@@ -183,7 +183,7 @@
         <path fill="url(#ms-right)" d="M 782 302 L 712 302 L 512 570 L 558 632 L 682 466 L 682 726 L 782 726 Z"/>
       </g>
     </svg>
-    <span id="mica-splash-msg">正在启动 Mica…</span>
+    <span id="mica-splash-msg" data-en="Starting Mica…">正在启动 Mica…</span>
   </div>
 
   <div id="mica-boot-auth" data-testid="world-switcher-overlay" hidden>
@@ -212,7 +212,7 @@
           </g>
         </svg>
         <div>
-          <h1 id="mica-auth-title" class="mica-auth-title">登录 Mica</h1>
+          <h1 id="mica-auth-title" class="mica-auth-title" data-en="Sign in to Mica">登录 Mica</h1>
           <p id="mica-auth-host" class="mica-auth-sub"></p>
         </div>
       </div>
@@ -220,27 +220,27 @@
       <div id="mica-auth-banner" class="mica-banner" hidden></div>
 
       <div class="mica-field" data-testid="world-auth-email">
-        <label for="mica-email-input">邮箱</label>
+        <label for="mica-email-input" data-en="Email">邮箱</label>
         <input id="mica-email-input" type="email" autocomplete="username" placeholder="you@example.com" required>
       </div>
       <div id="mica-name-wrap" class="mica-field" hidden>
-        <label for="mica-name-input">显示名称（可选）</label>
-        <input id="mica-name-input" type="text" autocomplete="name" placeholder="你的称呼">
+        <label for="mica-name-input" data-en="Display name (optional)">显示名称（可选）</label>
+        <input id="mica-name-input" type="text" autocomplete="name" placeholder="你的称呼" data-en-placeholder="Your name">
       </div>
       <div class="mica-field" data-testid="world-auth-password">
-        <label for="mica-password-input">密码</label>
-        <input id="mica-password-input" type="password" autocomplete="current-password" placeholder="输入密码" required>
+        <label for="mica-password-input" data-en="Password">密码</label>
+        <input id="mica-password-input" type="password" autocomplete="current-password" placeholder="输入密码" data-en-placeholder="Password" required>
       </div>
 
-      <button id="mica-auth-submit" class="mica-submit" type="submit" data-testid="world-auth-submit">登录</button>
+      <button id="mica-auth-submit" class="mica-submit" type="submit" data-testid="world-auth-submit" data-en="Sign in">登录</button>
 
       <div class="mica-auth-links">
-        <button id="mica-auth-forgot" class="mica-link-btn" type="button" data-testid="world-auth-forgot">忘记密码？</button>
-        <button id="mica-auth-toggle" class="mica-link-btn accent" type="button" data-testid="world-auth-mode-register">没有账号？注册</button>
+        <button id="mica-auth-forgot" class="mica-link-btn" type="button" data-testid="world-auth-forgot" data-en="Forgot password?">忘记密码？</button>
+        <button id="mica-auth-toggle" class="mica-link-btn accent" type="button" data-testid="world-auth-mode-register" data-en="No account? Sign up">没有账号？注册</button>
       </div>
 
       <div class="mica-engine-foot">
-        <span id="mica-engine-text">正在后台预热编辑器…</span>
+        <span id="mica-engine-text" data-en="Preparing the editor…">正在后台预热编辑器…</span>
         <div class="mica-mini-track"><div id="mica-engine-bar" class="mica-mini-fill"></div></div>
       </div>
     </form>
@@ -271,12 +271,30 @@
       </div>
     </main>
     <div class="mica-skel-pill">
-      <span id="mica-skel-text">正在加载工作区…</span>
+      <span id="mica-skel-text" data-en="Loading workspace…">正在加载工作区…</span>
       <div class="mica-mini-track"><div id="mica-skel-bar" class="mica-mini-fill"></div></div>
     </div>
   </div>
 </div>
 <script type="module">
+  // The language saved in Settings also applies before the app has loaded.
+  const zh = (() => {
+    try {
+      const prefs = JSON.parse(localStorage.getItem("mica_prefs_v1") || "{}");
+      return String(prefs.localeZh) !== "false";
+    } catch {
+      return true;
+    }
+  })();
+  const L = (chinese, english) => (zh ? chinese : english);
+  if (!zh) {
+    document.documentElement.lang = "en";
+    for (const el of document.querySelectorAll("[data-en]")) el.textContent = el.dataset.en;
+    for (const el of document.querySelectorAll("[data-en-placeholder]")) {
+      el.placeholder = el.dataset.enPlaceholder;
+    }
+  }
+
   const nshUrl = document.getElementById("mica-nsh-preload")?.getAttribute("href") || "./nsh.js";
   const glueUrl = document.getElementById("mica-glue-preload")?.getAttribute("href") || "./mica_rust.js";
   const wasmUrl = document.getElementById("mica-wasm-preload")?.getAttribute("href") || "./mica_rust_bg.wasm";
@@ -432,7 +450,7 @@
       try { wasmCacheCopy = resp.clone(); } catch {}
     }
     if (!resp.ok || !resp.body || typeof TransformStream === "undefined") {
-      setProgress(88, "正在编译编辑器引擎…");
+      setProgress(88, L("正在编译编辑器引擎…", "Compiling the editor…"));
       return resp;
     }
     const rawTotal = Number(resp.headers.get("content-length") || 0);
@@ -443,14 +461,14 @@
         loaded += chunk.byteLength;
         if (estTotal > 0) {
           const pct = Math.min(88, Math.round((loaded / estTotal) * 84) + 4);
-          setProgress(pct, `正在加载编辑器… ${pct}%`);
+          setProgress(pct, L(`正在加载编辑器… ${pct}%`, `Loading the editor… ${pct}%`));
         } else {
-          setProgress(Math.min(82, enginePct + 4), "正在加载编辑器…");
+          setProgress(Math.min(82, enginePct + 4), L("正在加载编辑器…", "Loading the editor…"));
         }
         controller.enqueue(chunk);
       },
       flush() {
-        setProgress(92, "正在初始化编辑器…");
+        setProgress(92, L("正在初始化编辑器…", "Starting the editor…"));
       },
     });
     const headers = new Headers(resp.headers);
@@ -477,7 +495,7 @@
     .then((player) => {
       playerInstance = player;
       engineReady = true;
-      setProgress(100, "编辑器已就绪");
+      setProgress(100, L("编辑器已就绪", "Editor ready"));
       launchRustIfReady();
       warmOfflineShell();
       return player;
@@ -532,16 +550,16 @@
   toggleBtn?.addEventListener("click", () => {
     registerMode = !registerMode;
     setBanner("", "");
-    if (authTitle) authTitle.textContent = registerMode ? "创建 Mica 账号" : "登录 Mica";
-    if (submitBtn) submitBtn.textContent = registerMode ? "注册" : "登录";
+    if (authTitle) authTitle.textContent = registerMode ? L("创建 Mica 账号", "Create a Mica account") : L("登录 Mica", "Sign in to Mica");
+    if (submitBtn) submitBtn.textContent = registerMode ? L("注册", "Sign up") : L("登录", "Sign in");
     if (nameWrap) nameWrap.hidden = !registerMode;
     if (forgotBtn) forgotBtn.hidden = registerMode;
     if (passInput) {
       passInput.autocomplete = registerMode ? "new-password" : "current-password";
-      passInput.placeholder = registerMode ? "至少 8 位密码" : "输入密码";
+      passInput.placeholder = registerMode ? L("至少 8 位密码", "At least 8 characters") : L("输入密码", "Password");
     }
     if (toggleBtn) {
-      toggleBtn.textContent = registerMode ? "已有账号？去登录" : "没有账号？注册";
+      toggleBtn.textContent = registerMode ? L("已有账号？去登录", "Have an account? Sign in") : L("没有账号？注册", "No account? Sign up");
       toggleBtn.setAttribute("data-testid", registerMode ? "world-auth-mode-login" : "world-auth-mode-register");
     }
   });
@@ -549,7 +567,7 @@
   forgotBtn?.addEventListener("click", async () => {
     const email = (emailInput?.value || "").trim();
     if (!email || !email.includes("@")) {
-      setBanner("err", "请先在上方填写您的邮箱地址，再点击忘记密码");
+      setBanner("err", L("请先在上方填写您的邮箱地址，再点击忘记密码", "Enter your email above first, then choose Forgot password"));
       emailInput?.focus();
       return;
     }
@@ -562,12 +580,12 @@
         body: JSON.stringify({ email }),
       });
       if (resp.ok || resp.status === 204) {
-        setBanner("ok", "如果该邮箱已注册，我们已发送密码重置邮件，请查收。");
+        setBanner("ok", L("如果该邮箱已注册，我们已发送密码重置邮件，请查收。", "If that email has an account, we have sent a password reset message."));
       } else {
-        setBanner("err", `发送失败（HTTP ${resp.status}）`);
+        setBanner("err", L(`发送失败（HTTP ${resp.status}）`, `Could not send (HTTP ${resp.status})`));
       }
     } catch (err) {
-      setBanner("err", "网络请求失败：" + String(err?.message ?? err));
+      setBanner("err", L("网络请求失败：", "Network request failed: ") + String(err?.message ?? err));
     }
   });
 
@@ -576,19 +594,19 @@
     const email = (emailInput?.value || "").trim();
     const password = passInput?.value || "";
     if (!email || !email.includes("@")) {
-      setBanner("err", "请输入有效的邮箱地址");
+      setBanner("err", L("请输入有效的邮箱地址", "Enter a valid email address"));
       emailInput?.focus();
       return;
     }
     if (registerMode ? password.length < 8 : !password) {
-      setBanner("err", registerMode ? "密码至少需要 8 位字符" : "请输入密码");
+      setBanner("err", registerMode ? L("密码至少需要 8 位字符", "The password needs at least 8 characters") : L("请输入密码", "Enter your password"));
       passInput?.focus();
       return;
     }
     setBanner("", "");
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = registerMode ? "正在注册…" : "正在登录…";
+      submitBtn.textContent = registerMode ? L("正在注册…", "Signing up…") : L("正在登录…", "Signing in…");
     }
     try {
       const endpoint = registerMode ? "/api/auth/register" : "/api/auth/login";
@@ -605,12 +623,12 @@
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch {}
       if (!resp.ok) {
-        const msg = data?.error || data?.message || `请求失败（HTTP ${resp.status}）`;
+        const msg = data?.error || data?.message || L(`请求失败（HTTP ${resp.status}）`, `Request failed (HTTP ${resp.status})`);
         setBanner("err", msg);
         return;
       }
       if (registerMode && data && data.verified === false && !data.access_token) {
-        setBanner("ok", "注册成功！验证邮件已发送，请完成验证后再登录。");
+        setBanner("ok", L("注册成功！验证邮件已发送，请完成验证后再登录。", "Account created. We sent a verification email; verify it, then sign in."));
         return;
       }
       if (text) window.__micaPreAuth = text;
@@ -619,11 +637,11 @@
       launchRustIfReady();
       await playerPromise;
     } catch (err) {
-      setBanner("err", "网络请求失败：" + String(err?.message ?? err));
+      setBanner("err", L("网络请求失败：", "Network request failed: ") + String(err?.message ?? err));
     } finally {
       if (submitBtn && !launched) {
         submitBtn.disabled = false;
-        submitBtn.textContent = registerMode ? "注册" : "登录";
+        submitBtn.textContent = registerMode ? L("注册", "Sign up") : L("登录", "Sign in");
       }
     }
   });

@@ -1,4 +1,5 @@
 use super::{Panel, action, open_store};
+use crate::i18n::{text, tf};
 use crate::mica_theme::tr;
 use mica_client::extension_packages::{
   InstalledPackage,
@@ -55,7 +56,7 @@ impl State {
                 .await?
                 .preview(&store, &id)
                 .await
-                .map_err(|e| format!("{id}：{e}"))?;
+                .map_err(|e| tf!("{id}：{e}", "{id}: {e}"))?;
               let _ = self.pending.try_set(Some(plan));
               return Ok(());
             }
@@ -65,7 +66,7 @@ impl State {
                 .await?
                 .apply(&store, &plan, true)
                 .await
-                .map_err(|e| format!("{id}：{e}"))?;
+                .map_err(|e| tf!("{id}：{e}", "{id}: {e}"))?;
               if let Some(host) = &host {
                 host.cancel_package(&id);
               }
@@ -83,7 +84,7 @@ impl State {
               store
                 .rollback_release(&old)
                 .await
-                .map_err(|e| format!("{}：{e}", old.id))?;
+                .map_err(|e| tf!("{}：{e}", "{}: {e}", old.id))?;
               if let Some(host) = &host {
                 host.cancel_package(&old.id);
               }

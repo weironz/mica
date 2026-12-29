@@ -15,6 +15,7 @@
 //!   alignment switcher, copy bitmap, cut, copy link, open in browser, replace,
 //!   paste-replace, download/save-as, delete).
 
+use crate::i18n::{t, text, tf, ui};
 use std::{
   cell::RefCell,
   collections::{BTreeMap, HashMap, HashSet},
@@ -1121,7 +1122,10 @@ pub fn insert_image_from_bytes(
     ) {
       Ok(pair) => pair,
       Err(err) => {
-        ctx.show_toast(format!("图片本地加密失败：{err}"));
+        ctx.show_toast(tf!(
+          "图片本地加密失败：{err}",
+          "Could not encrypt the image: {err}"
+        ));
         return;
       }
     };
@@ -1163,7 +1167,7 @@ pub fn insert_image_from_bytes(
             {
               bridge.insert_encrypted_image_block(fid_str, clean_name, &alt, &e2ee_meta);
             }
-            ctx_task.show_toast(format!("加密图片云端上传失败，已密文暂存本地：{err}"));
+            ctx_task.show_toast(tf!("加密图片云端上传失败，已密文暂存本地：{err}", "Could not upload the encrypted image. An encrypted copy was kept on this device: {err}"));
           }
         }
       });
@@ -1201,9 +1205,15 @@ pub fn insert_image_from_bytes(
             if ctx_task.active_doc.get_untracked() == doc_id {
               bridge.insert_image_block(Some(sha), None, Some(clean_name), &alt);
             }
-            ctx_task.show_toast(format!("云端上传失败，已暂存到本地：{err}"));
+            ctx_task.show_toast(tf!(
+              "云端上传失败，已暂存到本地：{err}",
+              "Could not upload the image. It was kept on this device: {err}"
+            ));
           } else {
-            ctx_task.show_toast(format!("图片上传失败：{err}"));
+            ctx_task.show_toast(tf!(
+              "图片上传失败：{err}",
+              "Could not upload the image: {err}"
+            ));
           }
         }
       }
@@ -1233,7 +1243,10 @@ pub fn pick_and_insert_image(bridge: Rc<MicaDocumentBridge>, ctx: ImageContext) 
           insert_image_from_bytes(bridge, ctx_task, f.bytes, f.name, mime, String::new());
         }
       }
-      Err(err) => ctx_task.show_toast(format!("选择图片失败：{err}")),
+      Err(err) => ctx_task.show_toast(tf!(
+        "选择图片失败：{err}",
+        "Could not choose an image: {err}"
+      )),
     }
   });
 }
@@ -1249,7 +1262,10 @@ pub fn pick_and_replace_image(bridge: Rc<MicaDocumentBridge>, ctx: ImageContext,
           replace_image_from_bytes(bridge, ctx_task, block_id, f.bytes, f.name, mime).await;
         }
       }
-      Err(err) => ctx_task.show_toast(format!("选择图片失败：{err}")),
+      Err(err) => ctx_task.show_toast(tf!(
+        "选择图片失败：{err}",
+        "Could not choose an image: {err}"
+      )),
     }
   });
 }
@@ -1283,7 +1299,10 @@ pub async fn replace_image_from_bytes(
     ) {
       Ok(pair) => pair,
       Err(err) => {
-        ctx.show_toast(format!("替换图片加密失败：{err}"));
+        ctx.show_toast(tf!(
+          "替换图片加密失败：{err}",
+          "Could not encrypt the new image: {err}"
+        ));
         return;
       }
     };
@@ -1318,14 +1337,17 @@ pub async fn replace_image_from_bytes(
               clean_name,
               &e2ee_meta,
             );
-            ctx.show_toast("🔒 已端到端加密替换图片");
+            ctx.show_toast(t!("🔒 已端到端加密替换图片"));
           }
         }
-        Err(err) => ctx.show_toast(format!("替换加密图片上传失败：{err}")),
+        Err(err) => ctx.show_toast(tf!(
+          "替换加密图片上传失败：{err}",
+          "Could not upload the new encrypted image: {err}"
+        )),
       }
     } else if ctx.active_doc.get_untracked() == doc_id {
       bridge.set_encrypted_image_source_by_id(&block_id, fid_str, clean_name, &e2ee_meta);
-      ctx.show_toast("🔒 已端到端加密替换图片");
+      ctx.show_toast(t!("🔒 已端到端加密替换图片"));
     }
     return;
   }
@@ -1352,22 +1374,25 @@ pub async fn replace_image_from_bytes(
             None,
             Some(uploaded.name),
           );
-          ctx.show_toast("已替换图片");
+          ctx.show_toast(t!("已替换图片"));
         }
       }
-      Err(err) => ctx.show_toast(format!("替换图片上传失败：{err}")),
+      Err(err) => ctx.show_toast(tf!(
+        "替换图片上传失败：{err}",
+        "Could not upload the new image: {err}"
+      )),
     }
   } else if let Some(sha) = cas_put_blob(&bytes) {
     if ctx.active_doc.get_untracked() == doc_id {
       bridge.set_image_source_by_id(&block_id, Some(sha), None, Some(clean_name));
-      ctx.show_toast("已替换图片");
+      ctx.show_toast(t!("已替换图片"));
     }
   } else if let Some(uri) =
     crate::clipboard_platform::persist_pasted_image(&bytes, &mime, &clean_name)
     && ctx.active_doc.get_untracked() == doc_id
   {
     bridge.set_image_source_by_id(&block_id, None, Some(uri), Some(clean_name));
-    ctx.show_toast("已替换图片");
+    ctx.show_toast(t!("已替换图片"));
   }
 }
 
@@ -1407,7 +1432,7 @@ pub fn rehost_external_image_block(
             None,
             Some(uploaded.name),
           );
-          ctx_task.show_toast("已转存到 Mica 存储");
+          ctx_task.show_toast(t!("已转存到 Mica 存储"));
         }
         return;
       }
@@ -1427,8 +1452,8 @@ pub fn rehost_external_image_block(
           };
           replace_image_from_bytes(bridge, ctx_task, block_id, bytes, name, mime).await;
         }
-        Ok(_) => ctx_task.show_toast("转存失败：外链返回空内容"),
-        Err(err) => ctx_task.show_toast(format!("转存失败：{err}")),
+        Ok(_) => ctx_task.show_toast(t!("转存失败：外链返回空内容")),
+        Err(err) => ctx_task.show_toast(tf!("转存失败：{err}", "Could not save the image: {err}")),
       }
       return;
     }
@@ -1448,8 +1473,8 @@ pub fn rehost_external_image_block(
         };
         replace_image_from_bytes(bridge, ctx_task, block_id, bytes, name, mime).await;
       }
-      Ok(_) => ctx_task.show_toast("转存失败：外链返回空内容"),
-      Err(err) => ctx_task.show_toast(format!("转存失败：{err}")),
+      Ok(_) => ctx_task.show_toast(t!("转存失败：外链返回空内容")),
+      Err(err) => ctx_task.show_toast(tf!("转存失败：{err}", "Could not save the image: {err}")),
     }
   });
 }
@@ -1464,7 +1489,7 @@ pub async fn load_resolved_image_bytes(
     if let Some((mime, bytes)) = decode_data_uri(resolved.display_uri.trim()) {
       return Ok((bytes, mime));
     }
-    return Err("加密图片尚未在内存中完成解密，请稍后重试".to_string());
+    return Err(t!("加密图片尚未在内存中完成解密，请稍后重试").to_string());
   }
 
   #[cfg(not(target_arch = "wasm32"))]
@@ -1487,7 +1512,7 @@ pub async fn load_resolved_image_bytes(
 
   let uri = resolved.display_uri.trim();
   if uri.is_empty() {
-    return Err("图片地址为空".to_string());
+    return Err(t!("图片地址为空").to_string());
   }
 
   if let Some((mime, bytes)) = decode_data_uri(uri) {
@@ -1512,7 +1537,7 @@ pub async fn load_resolved_image_bytes(
         // Fall through to `resolved.link_url` when a local CAS mirror disappeared
         // while a permanent cloud URL is still available.
         if !resolved.link_url.as_deref().is_some_and(is_http_url) {
-          return Err("读取本地图片失败".to_string());
+          return Err(t!("读取本地图片失败").to_string());
         }
       }
     }
@@ -1526,7 +1551,7 @@ pub async fn load_resolved_image_bytes(
   if let Some(http_uri) = fetch_url {
     let (bytes, ct) = download_url_bytes(http_uri, 25).await?;
     if bytes.is_empty() {
-      return Err("图片内容为空".to_string());
+      return Err(t!("图片内容为空").to_string());
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(fid) = resolved.file_id.as_deref() {
@@ -1546,7 +1571,7 @@ pub async fn load_resolved_image_bytes(
     return Ok((bytes, mime));
   }
 
-  Err("不支持的图片地址".to_string())
+  Err(t!("不支持的图片地址").to_string())
 }
 
 /// On WebAssembly, browser `navigator.clipboard.write(...)` requires synchronous
@@ -1569,7 +1594,7 @@ fn try_sync_web_clipboard_copy(resolved: &ResolvedImage, ctx: &ImageContext) -> 
     return false;
   }
   nsh_core::element::set_clipboard_image(uri.to_string());
-  ctx.show_toast("已复制图片");
+  ctx.show_toast(t!("已复制图片"));
   true
 }
 
@@ -1593,14 +1618,17 @@ pub async fn copy_resolved_image_bitmap(resolved: &ResolvedImage, ctx: &ImageCon
     Ok((bytes, mime)) => {
       let ok = crate::clipboard_platform::copy_image_bytes_to_clipboard_async(bytes, mime).await;
       ctx.show_toast(if ok {
-        "已复制图片"
+        t!("已复制图片")
       } else {
-        "复制图片失败"
+        t!("复制图片失败")
       });
       ok
     }
     Err(err) => {
-      ctx.show_toast(format!("读取图片失败：{err}"));
+      ctx.show_toast(tf!(
+        "读取图片失败：{err}",
+        "Could not read the image: {err}"
+      ));
       false
     }
   }
@@ -1647,12 +1675,18 @@ pub fn download_image_block(resolved: ResolvedImage, ctx: ImageContext) {
         match crate::transfer::save_bytes_with_dialog(&name, "Images", IMAGE_PICK_EXTS, &bytes)
           .await
         {
-          Ok(Some(_)) => ctx_task.show_toast(format!("已保存 {name}")),
+          Ok(Some(_)) => ctx_task.show_toast(tf!("已保存 {name}", "Saved {name}")),
           Ok(None) => {}
-          Err(err) => ctx_task.show_toast(format!("保存图片失败：{err}")),
+          Err(err) => ctx_task.show_toast(tf!(
+            "保存图片失败：{err}",
+            "Could not save the image: {err}"
+          )),
         }
       }
-      Err(err) => ctx_task.show_toast(format!("下载图片失败：{err}")),
+      Err(err) => ctx_task.show_toast(tf!(
+        "下载图片失败：{err}",
+        "Could not download the image: {err}"
+      )),
     }
   });
 }
@@ -1703,7 +1737,7 @@ pub fn paste_clipboard_image_over(
       }
     }
     let Some((bytes, name, mime)) = loaded.filter(|(b, _, _)| !b.is_empty()) else {
-      ctx_task.show_toast("剪贴板中没有图片");
+      ctx_task.show_toast(t!("剪贴板中没有图片"));
       return;
     };
     replace_image_from_bytes(bridge, ctx_task, block_id, bytes, name, mime).await;
@@ -1716,7 +1750,7 @@ pub fn paste_clipboard_image_over(
   _block_id: String,
   ctx: ImageContext,
 ) {
-  ctx.show_toast("请直接按 Ctrl+V 粘贴图片");
+  ctx.show_toast(t!("请直接按 Ctrl+V 粘贴图片"));
 }
 
 /// If the editor's current selection is a collapsed caret (or single-block selection)
@@ -2152,7 +2186,7 @@ pub fn render_image_block_view(
       let sc = sizes_cache_dec.clone();
       button()
         .test_id("image-preview-btn")
-        .accessibility_label("单击选中加密图片，双击放大查看")
+        .accessibility_label(ui("单击选中加密图片，双击放大查看"))
         .relative()
         .cursor(Cursor::Pointer)
         .on_press(move || {
@@ -2254,7 +2288,7 @@ pub fn render_image_block_view(
 
     button()
       .test_id("image-preview-btn")
-      .accessibility_label("单击选中图片，双击放大查看")
+      .accessibility_label(ui("单击选中图片，双击放大查看"))
       .relative()
       .cursor(Cursor::Pointer)
       .on_press(move || {
@@ -2322,11 +2356,14 @@ pub fn render_image_block_view(
           && !display_uri.is_empty()
           && !display_uri.starts_with("data:");
         let host_label = if is_external && !fail_host.is_empty() {
-          format!("无法加载外链图片（{fail_host}）")
+          tf!(
+            "无法加载外链图片（{fail_host}）",
+            "Could not load the external image ({fail_host})"
+          )
         } else if is_local_only {
-          "该图片仅保存在原设备本地，请在原桌面端打开此页以自动同步到云端".to_string()
+          t!("该图片仅保存在原设备本地，请在原桌面端打开此页以自动同步到云端").to_string()
         } else {
-          "图片加载失败".to_string()
+          t!("图片加载失败").to_string()
         };
         move || {
           view()
@@ -2447,9 +2484,9 @@ pub fn render_image_block_view(
             _ => "right",
           };
           let align_tip = match a_for_tip.as_str() {
-            "left" => "左对齐（点击居中）",
-            "right" => "右对齐（点击左对齐）",
-            _ => "居中对齐（点击右对齐）",
+            "left" => t!("左对齐（点击居中）"),
+            "right" => t!("右对齐（点击左对齐）"),
+            _ => t!("居中对齐（点击右对齐）"),
           };
           let more_anchor = signal((320.0_f32, 120.0_f32));
 
@@ -2508,7 +2545,7 @@ pub fn render_image_block_view(
             .child(with_dynamic_tooltip(
               button()
                 .test_id("image-copy-btn")
-                .accessibility_label("复制图片")
+                .accessibility_label(ui("复制图片"))
                 .w(px(24.0))
                 .h(px(24.0))
                 .rounded(px(4.0))
@@ -2552,9 +2589,9 @@ pub fn render_image_block_view(
                 })),
               move || {
                 if copied_flash.get() {
-                  "已复制"
+                  t!("已复制")
                 } else {
-                  "复制图片"
+                  t!("复制图片")
                 }
               },
             ))
@@ -2599,7 +2636,7 @@ pub fn render_image_block_view(
             .child(with_tooltip(
               button()
                 .test_id("image-more-btn")
-                .accessibility_label("更多")
+                .accessibility_label(ui("更多"))
                 .w(px(24.0))
                 .h(px(24.0))
                 .rounded(px(4.0))
@@ -2748,7 +2785,7 @@ fn img_toolbar_icon_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .w(px(24.0))
     .h(px(24.0))
     .rounded(px(4.0))
@@ -2781,11 +2818,11 @@ pub fn render_image_context_menu_overlay(
         return view().into_element();
       };
       let status_label = if state.resolved.is_external() {
-        format!("外链 · {}", state.resolved.external_host())
+        tf!("外链 · {}", "External · {}", state.resolved.external_host())
       } else if state.resolved.is_cloud_stored {
-        "Mica 云端公开存储".to_string()
+        t!("Mica 云端公开存储").to_string()
       } else {
-        "本地存储".to_string()
+        t!("本地存储").to_string()
       };
       let is_ext = state.resolved.is_external();
       let ext_url = state.resolved.external_url.clone();
@@ -2875,7 +2912,7 @@ pub fn render_image_context_menu_overlay(
           };
           button()
             .test_id(tid)
-            .accessibility_label(label)
+            .accessibility_label(ui(label))
             .w(px(26.0))
             .h(px(24.0))
             .rounded(px(4.0))
@@ -2915,9 +2952,9 @@ pub fn render_image_context_menu_overlay(
                 .flex_row()
                 .items_center()
                 .gap(px(2.0))
-                .child(align_btn("img-menu-align-left", "left", "左对齐"))
-                .child(align_btn("img-menu-align-center", "center", "居中对齐"))
-                .child(align_btn("img-menu-align-right", "right", "右对齐")),
+                .child(align_btn("img-menu-align-left", "left", t!("左对齐")))
+                .child(align_btn("img-menu-align-center", "center", t!("居中对齐")))
+                .child(align_btn("img-menu-align-right", "right", t!("右对齐"))),
             ),
         );
       }
@@ -3028,9 +3065,9 @@ pub fn render_image_context_menu_overlay(
             menu_sig.set(None);
             drop(set_clipboard_text(l1.clone()));
             ctx_l.show_toast(if is_ext {
-              "已复制原图链接"
+              t!("已复制原图链接")
             } else {
-              "已复制图片公开链接"
+              t!("已复制图片公开链接")
             });
           },
         ));
@@ -3107,7 +3144,7 @@ fn ctx_menu_row(
   dark_mode: Signal<bool>,
   on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-  crate::floating_menu::menu_item(tid, label, danger, dark_mode, on_press)
+  crate::floating_menu::menu_item(tid, t!(label), danger, dark_mode, on_press)
 }
 
 fn ctx_menu_divider(dark_mode: Signal<bool>) -> impl IntoElement {
@@ -3155,7 +3192,7 @@ pub fn render_image_caption_modal(
             .bg(move || palette(dark_mode.get()).backdrop)
             .child(
               button()
-                .accessibility_label("取消编辑图注")
+                .accessibility_label(ui("取消编辑图注"))
                 .absolute()
                 .inset_0()
                 .on_press(close),
@@ -3181,7 +3218,7 @@ pub fn render_image_caption_modal(
                   input()
                     .test_id("image-caption-input")
                     .auto_focus(true)
-                    .placeholder("输入图注内容（留空清除）")
+                    .placeholder(ui("输入图注内容（留空清除）"))
                     .submit_behavior(SubmitBehavior::Submit)
                     .w_full()
                     .h(px(34.0))

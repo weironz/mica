@@ -1,6 +1,7 @@
 //! Sidebar drag-and-drop engine, autoscroll, drop indicator, and ghost overlay.
 
 use super::*;
+use crate::i18n::t;
 
 // ── Drag-and-Drop Engine & Indicators ─────────────────────────────────────────
 
@@ -241,7 +242,7 @@ pub(super) fn start_active_drag(
   let lead_name = lead
     .map(|r| {
       if r.name.trim().is_empty() {
-        "新页面".to_string()
+        t!("新页面").to_string()
       } else {
         r.name.clone()
       }

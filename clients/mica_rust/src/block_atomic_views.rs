@@ -3,6 +3,7 @@
 //! - Mermaid diagram preview (`mermaid`) with host-theme SVG rendering
 //! - RaTeX math block (`math`) with click-to-edit LaTeX
 
+use crate::i18n::{text, ui};
 use std::{cell::RefCell, rc::Rc};
 
 use mica_editor::EditorBlock;
@@ -157,7 +158,7 @@ pub(crate) fn render_board_block_view(
         .child(
           button()
             .test_id("board-preview-open-btn")
-            .accessibility_label("点击画板进入编辑")
+            .accessibility_label(ui("点击画板进入编辑"))
             .w_full()
             .h_full()
             .on_press(move || open_click())
@@ -220,7 +221,7 @@ pub(crate) fn render_board_block_view(
                     let ob = ob.clone();
                     button()
                       .test_id("board-open-full-btn")
-                      .accessibility_label("编辑内嵌白板")
+                      .accessibility_label(ui("编辑内嵌白板"))
                       .px_2()
                       .py_1()
                       .rounded(px(6.0))
@@ -532,7 +533,7 @@ pub(crate) fn render_mermaid_block_view(
       // than `svg(...)`, because NSH's vector `svg()` drawing path drops `<text>` nodes.
       button()
         .test_id("mermaid-preview-btn")
-        .accessibility_label("点击放大查看 Mermaid 图表")
+        .accessibility_label(ui("点击放大查看 Mermaid 图表"))
         .w_full()
         .p_4()
         .items_center()
@@ -562,7 +563,7 @@ pub(crate) fn render_mermaid_block_view(
           .child(
             button()
               .test_id("mermaid-zoom-btn")
-              .accessibility_label("全屏缩放查看 Mermaid")
+              .accessibility_label(ui("全屏缩放查看 Mermaid"))
               .px_2()
               .h(px(24.0))
               .rounded(px(5.0))
@@ -585,7 +586,7 @@ pub(crate) fn render_mermaid_block_view(
           .child(
             button()
               .test_id("mermaid-copy-btn")
-              .accessibility_label("复制 Mermaid 源码")
+              .accessibility_label(ui("复制 Mermaid 源码"))
               .w(px(24.0))
               .h(px(24.0))
               .rounded(px(5.0))
@@ -608,7 +609,7 @@ pub(crate) fn render_mermaid_block_view(
           .child(
             button()
               .test_id("mermaid-toggle-edit")
-              .accessibility_label("切换 Mermaid 源码编辑器")
+              .accessibility_label(ui("切换 Mermaid 源码编辑器"))
               .px_2()
               .h(px(24.0))
               .rounded(px(5.0))
@@ -658,7 +659,7 @@ pub(crate) fn render_mermaid_block_view(
           .child(
             input()
               .test_id("mermaid-source-editor")
-              .label("Mermaid 源码编辑器")
+              .label(ui("Mermaid 源码编辑器"))
               .w_full()
               .h(px(140.0))
               .multiline(true)
@@ -832,14 +833,14 @@ pub(crate) fn render_math_block_view(
         .items_center()
         .justify_center()
         .on_press(move || editing.set(!editing.get_untracked()))
-        .accessibility_label("编辑 LaTeX 公式")
+        .accessibility_label(ui("编辑 LaTeX 公式"))
         .child(inline_graphic(GraphicKind::Math, source, dark_mode)),
     )
     .child(
       view().w_full().items_end().child(
         button()
           .test_id("math-zoom-btn")
-          .accessibility_label("放大查看公式")
+          .accessibility_label(ui("放大查看公式"))
           .px_2()
           .min_h(px(28.0))
           .justify_center()
@@ -865,7 +866,7 @@ pub(crate) fn render_math_block_view(
         view().w_full().pt_2().child(
           input()
             .test_id("math-latex-input")
-            .placeholder(r"输入 LaTeX 公式，例如 \sum_{i=1}^n i^2")
+            .placeholder(ui(r"输入 LaTeX 公式，例如 \sum_{i=1}^n i^2"))
             .submit_behavior(SubmitBehavior::Submit)
             .w_full()
             .h(px(32.0))

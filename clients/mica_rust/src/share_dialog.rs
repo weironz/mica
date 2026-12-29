@@ -6,6 +6,7 @@
 //! container with a one-click copy button that flashes a green check (`已复制`)
 //! for 1600ms.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{rc::Rc, time::Duration};
 
 use nsh_base::{button, input};
@@ -94,7 +95,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
         .child(
           button()
             .test_id("share-dialog-backdrop-dismiss")
-            .accessibility_label("关闭分享弹窗")
+            .accessibility_label(ui("关闭分享弹窗"))
             .absolute()
             .inset_0()
             .on_press(move || {
@@ -132,7 +133,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                 .child(
                   button()
                     .test_id("share-dialog-close-x")
-                    .accessibility_label("关闭")
+                    .accessibility_label(ui("关闭"))
                     .w(px(26.0))
                     .h(px(26.0))
                     .items_center()
@@ -177,7 +178,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                 content = content.child(
                   button()
                     .test_id("share-public-toggle")
-                    .accessibility_label("切换公开访问")
+                    .accessibility_label(ui("切换公开访问"))
                     .disabled(is_busy)
                     .w_full()
                     .py_1()
@@ -252,11 +253,11 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                       .child(
                         button()
                           .test_id("share-copy-btn")
-                          .accessibility_label(if is_copied {
+                          .accessibility_label(ui(if is_copied {
                             "已复制"
                           } else {
                             "复制链接"
-                          })
+                          }))
                           .px_2()
                           .py(px(4.0))
                           .rounded(px(5.0))
@@ -305,7 +306,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                       .child(
                         button()
                           .test_id("share-copy-md-btn")
-                          .accessibility_label("复制 .md 直链")
+                          .accessibility_label(ui("复制 .md 直链"))
                           .px_2()
                           .py(px(4.0))
                           .rounded(px(5.0))
@@ -350,7 +351,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                     .expires_at
                     .as_deref()
                     .map(|s| s.get(..10).unwrap_or(s).to_string())
-                    .unwrap_or_else(|| "永不过期".to_string());
+                    .unwrap_or_else(|| t!("永不过期").to_string());
 
                   content = content.child(
                     view()
@@ -384,11 +385,11 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                               .bg(p.surface_base)
                               .text_size(px(12.0))
                               .text_color(p.text_primary)
-                              .placeholder(if cur_slug.is_empty() {
-                                "可选，例如 my-note".to_string()
+                              .placeholder(ui(if cur_slug.is_empty() {
+                                t!("可选，例如 my-note").to_string()
                               } else {
                                 cur_slug.clone()
-                              })
+                              }))
                               .value(move || slug_draft.get())
                               .on_change(move |v: &str| slug_draft.set(v.to_owned())),
                           )
@@ -444,11 +445,11 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                               .bg(p.surface_base)
                               .text_size(px(12.0))
                               .text_color(p.text_primary)
-                              .placeholder(if meta.has_password {
+                              .placeholder(ui(if meta.has_password {
                                 "已设密码（输入新密码修改）"
                               } else {
                                 "可选（至少 4 位）"
-                              })
+                              }))
                               .value(move || password_draft.get())
                               .on_change(move |v: &str| password_draft.set(v.to_owned())),
                           )
@@ -573,7 +574,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                                   ),
                               )
                               .child(
-                                text(format!("当前: {cur_exp}"))
+                                text(tf!("当前: {cur_exp}", "Current: {cur_exp}"))
                                   .text_size(px(11.0))
                                   .text_color(p.text_faint),
                               ),
@@ -592,7 +593,7 @@ pub fn share_dialog_modal(state: ShareDialogState, dark_mode: Signal<bool>) -> i
                       .rounded(px(6.0))
                       .bg(p.danger_wash)
                       .child(
-                        text(format!("操作失败：{err}"))
+                        text(tf!("操作失败：{err}", "Could not do that: {err}"))
                           .text_size(px(12.0))
                           .text_color(p.danger),
                       ),

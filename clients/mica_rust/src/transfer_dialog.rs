@@ -7,6 +7,7 @@
 //! - Dry-run summary (`将移动/复制 {docs} 篇文档、{folders} 个文件夹、{images} 张图片`)
 //! - Dangling-link amber warning + version-history notice on move
 
+use crate::i18n::{t, text, tf, ui};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -349,7 +350,7 @@ pub fn transfer_dialog_modal(
         return;
       }
       let Some(dest_id) = selected_dest.get_untracked() else {
-        error_msg.set(Some("请先选择目标工作区".to_string()));
+        error_msg.set(Some(t!("请先选择目标工作区").to_string()));
         return;
       };
       let pick = selection.get_untracked();
@@ -360,17 +361,29 @@ pub fn transfer_dialog_modal(
 
   let title = if state.copy {
     if state.item_count > 1 {
-      format!("复制 {} 项到工作区", state.item_count)
+      tf!(
+        "复制 {} 项到工作区",
+        "Copy {} items to workspace",
+        state.item_count
+      )
     } else {
-      "复制到工作区".to_string()
+      t!("复制到工作区").to_string()
     }
   } else if state.item_count > 1 {
-    format!("移动 {} 项到工作区", state.item_count)
+    tf!(
+      "移动 {} 项到工作区",
+      "Move {} items to workspace",
+      state.item_count
+    )
   } else {
-    "移动到工作区".to_string()
+    t!("移动到工作区").to_string()
   };
 
-  let confirm_label = if state.copy { "复制" } else { "移动" };
+  let confirm_label = if state.copy {
+    t!("复制")
+  } else {
+    t!("移动")
+  };
   let is_copy = state.copy;
   let destinations = state.destinations.clone();
 
@@ -385,7 +398,7 @@ pub fn transfer_dialog_modal(
     .child(
       button()
         .test_id("transfer-backdrop-dismiss")
-        .accessibility_label("关闭转移弹窗")
+        .accessibility_label(ui("关闭转移弹窗"))
         .absolute()
         .inset_0()
         .on_press(move || close_bg()),
@@ -421,7 +434,7 @@ pub fn transfer_dialog_modal(
             .child(
               button()
                 .test_id("transfer-close-btn")
-                .accessibility_label("关闭")
+                .accessibility_label(ui("关闭"))
                 .w(px(28.0))
                 .h(px(28.0))
                 .items_center()
@@ -490,7 +503,7 @@ pub fn transfer_dialog_modal(
                         .child(
                           input()
                             .test_id("transfer-workspace-filter")
-                            .placeholder("输入名称筛选")
+                            .placeholder(ui("输入名称筛选"))
                             .flex_1()
                             .text_size(px(13.0))
                             .text_color(move || palette(dark_mode.get()).text_primary)
@@ -526,7 +539,11 @@ pub fn transfer_dialog_modal(
                             col = col.child(
                               button()
                                 .test_id(&format!("transfer-dest-ws-{}", d.id))
-                                .accessibility_label(format!("选择目标工作区 {}", d.name))
+                                .accessibility_label(tf!(
+                                  "选择目标工作区 {}",
+                                  "Choose target workspace {}",
+                                  d.name
+                                ))
                                 .w_full()
                                 .h(px(32.0))
                                 .px_2()
@@ -595,14 +612,20 @@ pub fn transfer_dialog_modal(
                   let mut block = view().w_full().gap_2();
                   if let Some(rep) = preview.get() {
                     let summary = if is_copy {
-                      format!(
+                      tf!(
                         "将复制 {} 篇文档、{} 个文件夹、{} 张图片",
-                        rep.documents, rep.folders, rep.images
+                        "{} pages, {} folders and {} images will be copied",
+                        rep.documents,
+                        rep.folders,
+                        rep.images
                       )
                     } else {
-                      format!(
+                      tf!(
                         "将移动 {} 篇文档、{} 个文件夹、{} 张图片",
-                        rep.documents, rep.folders, rep.images
+                        "{} pages, {} folders and {} images will be moved",
+                        rep.documents,
+                        rep.folders,
+                        rep.images
                       )
                     };
                     block = block.child(
@@ -627,8 +650,9 @@ pub fn transfer_dialog_modal(
                           .gap_2()
                           .child(mica_icons::link_icon(p.warning_hex))
                           .child(
-                            text(format!(
+                            text(tf!(
                               "有 {} 处指向源工作区其他页面的链接会失效",
+                              "{} links to other pages in the source workspace will stop working",
                               rep.dangling_links
                             ))
                             .flex_1()
@@ -693,7 +717,7 @@ pub fn transfer_dialog_modal(
             .child(
               button()
                 .test_id("transfer-cancel-btn")
-                .accessibility_label("取消")
+                .accessibility_label(ui("取消"))
                 .px_4()
                 .py_2()
                 .rounded(px(6.0))
@@ -708,7 +732,7 @@ pub fn transfer_dialog_modal(
             .child(
               button()
                 .test_id("transfer-confirm-btn")
-                .accessibility_label(confirm_label)
+                .accessibility_label(ui(confirm_label))
                 .px_4()
                 .py_2()
                 .rounded(px(6.0))
@@ -789,7 +813,7 @@ fn destination_tree_picker(
         .child(
           input()
             .test_id("destination-tree-filter")
-            .placeholder("输入名称筛选目录或页面")
+            .placeholder(ui("输入名称筛选目录或页面"))
             .flex_1()
             .text_size(px(12.5))
             .text_color(move || palette(dark_mode.get()).text_primary)
@@ -827,7 +851,7 @@ fn destination_tree_picker(
             list = list.child(
               button()
                 .test_id("destination-root")
-                .accessibility_label("工作区根目录")
+                .accessibility_label(ui("工作区根目录"))
                 .w_full()
                 .h(px(30.0))
                 .px_2()
@@ -896,7 +920,7 @@ fn destination_tree_picker(
               view().w(px(20.0)).items_center().justify_center().child(
                 button()
                   .test_id(&format!("destination-toggle-{node_id}"))
-                  .accessibility_label("展开或收起文件夹")
+                  .accessibility_label(ui("展开或收起文件夹"))
                   .w(px(18.0))
                   .h(px(18.0))
                   .items_center()
@@ -928,7 +952,7 @@ fn destination_tree_picker(
             row_wrap = row_wrap.child(
               button()
                 .test_id(&format!("destination-{node_id}"))
-                .accessibility_label(v.name.clone())
+                .accessibility_label(ui(v.name.clone()))
                 .w_full()
                 .h(px(30.0))
                 .pl(px(indent_px))
@@ -1135,7 +1159,7 @@ fn placement_chip(
   let p = palette(dark_mode.get_untracked());
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .flex_1()
     .h(px(28.0))
     .items_center()

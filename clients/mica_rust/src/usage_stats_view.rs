@@ -7,6 +7,7 @@
 //! themes, workspace drill-down, interactive trend bar chart, 180-day activity
 //! heatmap, knowledge health pills, and a sortable workspace breakdown table.
 
+use crate::i18n::{t, text, tf, ui};
 use std::rc::Rc;
 
 use mica_core::{
@@ -240,7 +241,7 @@ pub fn usage_stats_panel(props: UsageStatsProps) -> impl IntoElement {
             .child(
               button()
                 .test_id("usage-stats-retry-btn")
-                .accessibility_label("重试加载统计")
+                .accessibility_label(ui("重试加载统计"))
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(6.0))
@@ -299,7 +300,7 @@ fn toolbar_row(props: UsageStatsProps) -> impl IntoElement {
         row = row.child(
           button()
             .test_id("usage-stats-ws-all")
-            .accessibility_label("全部工作区")
+            .accessibility_label(ui("全部工作区"))
             .px(px(10.0))
             .py(px(5.0))
             .rounded(px(7.0))
@@ -340,7 +341,7 @@ fn toolbar_row(props: UsageStatsProps) -> impl IntoElement {
             row = row.child(
               button()
                 .test_id(&ws_tid)
-                .accessibility_label(ws.name.clone())
+                .accessibility_label(crate::i18n::workspace_label(&ws.name))
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(7.0))
@@ -357,7 +358,7 @@ fn toolbar_row(props: UsageStatsProps) -> impl IntoElement {
                 })
                 .on_press(move || on_sel(Some(ws_id.clone())))
                 .child(
-                  text(ws.name)
+                  text(crate::i18n::workspace_label(&ws.name))
                     .text_size(px(12.0))
                     .font_weight(if is_active {
                       FontWeight::SEMIBOLD
@@ -403,7 +404,7 @@ fn toolbar_row(props: UsageStatsProps) -> impl IntoElement {
         .child(
           button()
             .test_id("usage-stats-refresh-btn")
-            .accessibility_label("刷新使用统计")
+            .accessibility_label(ui("刷新使用统计"))
             .px(px(10.0))
             .py(px(5.0))
             .rounded(px(7.0))
@@ -463,7 +464,7 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
       {
         (
           ws.name.clone(),
-          format!("{} 个文件夹", format_count(ws.folders)),
+          tf!("{} 个文件夹", "{} folders", format_count(ws.folders)),
           ws.live_pages,
           ws.words,
           ws.chars,
@@ -475,7 +476,11 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
       } else {
         (
           format_count(ov.summary.workspace_count),
-          format!("{} 个文件夹", format_count(ov.summary.folder_count)),
+          tf!(
+            "{} 个文件夹",
+            "{} folders",
+            format_count(ov.summary.folder_count)
+          ),
           ov.summary.live_page_count,
           ov.summary.total_words,
           ov.summary.total_chars,
@@ -486,7 +491,7 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
         )
       }
     } else {
-      ("0".into(), "0 个文件夹".into(), 0, 0, 0, 0, 0, 0, 0)
+      ("0".into(), t!("0 个文件夹").into(), 0, 0, 0, 0, 0, 0, 0)
     };
 
     let avg_words = total_words.checked_div(live_pages).unwrap_or(0);
@@ -499,7 +504,11 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
       let pct = percent_u64(storage_bytes, quota_bytes).min(100);
       let ratio = (storage_bytes as f64 / quota_bytes as f64).clamp(0.0, 1.0) as f32;
       (
-        format!("配额 {} · 已用 {pct}%", format_bytes_human(quota_bytes)),
+        tf!(
+          "配额 {} · 已用 {pct}%",
+          "Limit {} · {pct}% used",
+          format_bytes_human(quota_bytes)
+        ),
         Some(ratio),
       )
     } else if let Some(ref ov_ref) = overview.get_untracked()
@@ -518,8 +527,9 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
       let peak_pct = percent_u64(peak_bytes, per_ws_quota).min(100);
       let ratio = (peak_bytes as f64 / per_ws_quota as f64).clamp(0.0, 1.0) as f32;
       (
-        format!(
+        tf!(
           "单区配额 {} · 峰值 {peak_pct}%",
+          "Limit {} per workspace · highest {peak_pct}%",
           format_bytes_human(per_ws_quota)
         ),
         Some(ratio),
@@ -546,7 +556,7 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
         "usage-stats-kpi-pages",
         tr("活跃页面", "Live Pages"),
         &format_count(live_pages),
-        &format!("篇均 {} 词", format_count(avg_words)),
+        &tf!("篇均 {} 词", "{} words per page", format_count(avg_words)),
         None,
         pal,
       ))
@@ -554,7 +564,11 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
         "usage-stats-kpi-words",
         tr("总字数", "Total Words"),
         &format_count(total_words),
-        &format!("{} 非空白字符", format_count(total_chars)),
+        &tf!(
+          "{} 非空白字符",
+          "{} characters without spaces",
+          format_count(total_chars)
+        ),
         None,
         pal,
       ))
@@ -562,8 +576,9 @@ fn kpi_cards_section(props: UsageStatsProps) -> impl IntoElement {
         "usage-stats-kpi-media",
         tr("图片 / 附件", "Media"),
         &format_count(image_count + attachment_count),
-        &format!(
+        &tf!(
           "{} 图 · {} 附件",
+          "{} images · {} files",
           format_count(image_count),
           format_count(attachment_count)
         ),
@@ -694,7 +709,7 @@ fn writing_trend_card(
             .child(
               button()
                 .test_id("usage-stats-include-imports")
-                .accessibility_label("包含导入与转移记录")
+                .accessibility_label(ui("包含导入与转移记录"))
                 .px(px(8.0))
                 .py(px(4.0))
                 .rounded(px(6.0))
@@ -748,8 +763,9 @@ fn writing_trend_card(
         );
       };
       let t = &act.totals;
-      let summary_text = format!(
+      let summary_text = tf!(
         "新建 {} 篇 · 编辑 {} 篇 · 新增 +{} 词 · 净增 {} 词 · 活跃 {} 天",
+        "{} created · {} edited · +{} words added · {} words net · {} active days",
         format_count(t.pages_created),
         format_count(t.pages_edited),
         format_count(t.words_added),
@@ -775,9 +791,12 @@ fn writing_trend_card(
           since
         };
         row = row.child(
-          text(format!("编辑与字数变化自 {day_only} 起统计"))
-            .text_size(px(11.5))
-            .text_color(pal.text_faint),
+          text(tf!(
+            "编辑与字数变化自 {day_only} 起统计",
+            "Edits and words counted since {day_only}"
+          ))
+          .text_size(px(11.5))
+          .text_color(pal.text_faint),
         );
       }
       row
@@ -861,8 +880,9 @@ fn writing_trend_card(
       let last_date = act.daily.last().map(|d| d.date.clone()).unwrap_or_default();
 
       let hover_detail = hovered.and_then(|i| act.daily.get(i)).map(|d| {
-        format!(
+        tf!(
           "{} · 新建 {} 篇 · 编辑 {} 篇 · 新增 +{} 词 · 净增 {} 词",
+          "{} · {} created · {} edited · +{} words added · {} words net",
           d.date,
           format_count(d.pages_created),
           format_count(d.pages_edited),
@@ -936,7 +956,7 @@ fn range_pills(
     row = row.child(
       button()
         .test_id(&tid)
-        .accessibility_label(zh)
+        .accessibility_label(ui(zh))
         .px(px(7.0))
         .py(px(3.0))
         .rounded(px(5.0))
@@ -1000,7 +1020,7 @@ fn metric_pills(dm: Signal<bool>, trend_metric: Signal<TrendMetric>) -> impl Int
     row = row.child(
       button()
         .test_id(tid)
-        .accessibility_label(zh)
+        .accessibility_label(ui(zh))
         .px(px(7.0))
         .py(px(3.0))
         .rounded(px(5.0))
@@ -1063,14 +1083,15 @@ fn heatmap_card(
           text(move || {
             if let Some(act) = activity.get() {
               let active_180 = act.heatmap.iter().filter(|d| d.score > 0).count() as u64;
-              format!(
+              tf!(
                 "活跃 {} 天 · 当前连续 {} 天 · 最长连续 {} 天",
+                "{} active days · current streak {} days · longest {} days",
                 format_count(active_180),
                 format_count(act.totals.current_streak),
                 format_count(act.totals.longest_streak),
               )
             } else {
-              "活跃 0 天 · 最长连续 0 天".to_string()
+              t!("活跃 0 天 · 最长连续 0 天").to_string()
             }
           })
           .text_size(px(12.0))
@@ -1133,8 +1154,9 @@ fn heatmap_card(
           .child(
             text(move || {
               if let Some(pt) = hovered_heat.get() {
-                format!(
+                tf!(
                   "{} · 新建 {} 篇 · 编辑 {} 篇 · 新增 +{} 词",
+                  "{} · {} created · {} edited · +{} words added",
                   pt.date,
                   format_count(pt.pages_created),
                   format_count(pt.pages_edited),
@@ -1223,32 +1245,36 @@ fn health_card(props: UsageStatsProps) -> impl IntoElement {
           .gap(px(8.0))
           .child(health_pill(
             tr("双向链接", "Links"),
-            &format!("{} 条", format_count(link_edges)),
+            &tf!("{} 条", "{} items", format_count(link_edges)),
             pal,
           ))
           .child(health_pill(
             tr("孤岛页面", "Orphan Pages"),
-            &format!("{} 篇 ({orphan_pct}%)", format_count(orphan_pages)),
+            &tf!(
+              "{} 篇 ({orphan_pct}%)",
+              "{} pages ({orphan_pct}%)",
+              format_count(orphan_pages)
+            ),
             pal,
           ))
           .child(health_pill(
             tr("空页面", "Empty Pages"),
-            &format!("{} 篇", format_count(empty_pages)),
+            &tf!("{} 篇", "{} pages", format_count(empty_pages)),
             pal,
           ))
           .child(health_pill(
             tr("回收站", "Trash"),
-            &format!("{} 篇", format_count(trashed_pages)),
+            &tf!("{} 篇", "{} pages", format_count(trashed_pages)),
             pal,
           ))
           .child(health_pill(
             tr("公开分享", "Public Shares"),
-            &format!("{} 个", format_count(public_shares)),
+            &tf!("{} 个", "{}", format_count(public_shares)),
             pal,
           ))
           .child(health_pill(
             tr("未解决评论", "Open Comments"),
-            &format!("{} 条", format_count(unresolved_comments)),
+            &tf!("{} 条", "{} items", format_count(unresolved_comments)),
             pal,
           )),
       )
@@ -1406,7 +1432,7 @@ fn workspaces_table_card(
         list = list.child(
           button()
             .test_id(&row_tid)
-            .accessibility_label(ws.name.clone())
+            .accessibility_label(crate::i18n::workspace_label(&ws.name))
             .w_full()
             .px(px(10.0))
             .py(px(8.0))
@@ -1441,14 +1467,14 @@ fn workspaces_table_card(
                 .items_center()
                 .gap(px(6.0))
                 .child(
-                  text(ws.name)
+                  text(crate::i18n::workspace_label(&ws.name))
                     .truncate()
                     .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.text_primary),
                 )
                 .child(
-                  text(format!("({} 文件夹)", ws.folders))
+                  text(tf!("({} 文件夹)", "({} folders)", ws.folders))
                     .text_size(px(11.0))
                     .text_color(pal.text_faint),
                 ),
@@ -1495,7 +1521,7 @@ fn sort_header_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(zh)
+    .accessibility_label(ui(zh))
     .w(px(width))
     .items_end()
     .on_press(move || sort_key.set(key))

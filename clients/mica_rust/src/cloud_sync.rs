@@ -4,6 +4,7 @@
 //! retry logic out of `lib.rs` so the UI shell stays concise and every
 //! cross-await cloud round-trip returns a single atomic payload.
 
+use crate::i18n::{t, tf};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -727,10 +728,12 @@ impl CloudSessionHandles {
     self.views_watcher.stop();
     self.is_cloud_signed_in.set(false);
     self.doc_loading.set(false);
-    self.world_error.set("登录已过期，请重新登录".to_string());
+    self
+      .world_error
+      .set(t!("登录已过期，请重新登录").to_string());
     self
       .cloud_status
-      .set("云端登录已过期，请重新登录".to_string());
+      .set(t!("云端登录已过期，请重新登录").to_string());
 
     // Never leave an uncached cloud page looking like a blank empty document.
     if is_cloud_origin(&self.active_origin.get_untracked())
@@ -743,7 +746,7 @@ impl CloudSessionHandles {
           .is_some();
       if !has_local_body {
         self.doc_load_error.set(Some(
-          "云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。"
+          t!("云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。")
             .to_string(),
         ));
       }
@@ -811,7 +814,8 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&srv_url, false);
           } else {
-            let msg = format!("{label}失败：{err}");
+            let label = t!(label);
+            let msg = tf!("{label}失败：{err}", "{label} failed: {err}");
             h.cloud_status.set(msg.clone());
             h.bridge.set_status_flash(msg);
             if !cur_ws.is_nil() {
@@ -843,10 +847,10 @@ impl CloudSessionHandles {
     let Ok(cache_origin) = mica_client::cloud_cache_origin(&server_url, &payload.account_id) else {
       self
         .cloud_status
-        .set("云端账户标识无效，无法建立隔离缓存".to_string());
+        .set(t!("云端账户标识无效，无法建立隔离缓存").to_string());
       self
         .world_error
-        .set("云端账户标识无效，请重新登录".to_string());
+        .set(t!("云端账户标识无效，请重新登录").to_string());
       return;
     };
 
@@ -963,7 +967,7 @@ impl CloudSessionHandles {
         .iter()
         .find(|w| w.id == ws_id)
         .map(|w| w.name.clone())
-        .unwrap_or_else(|| "云端工作区".to_string());
+        .unwrap_or_else(|| t!("云端工作区").to_string());
       let outdated = self.pending_view_ops.borrow().changed_since(views_mark);
       // The cached tree is on screen while this loads. If the user already
       // created something there, the list predates it: keep what they see.
@@ -985,8 +989,9 @@ impl CloudSessionHandles {
       if outdated {
         self.refresh_views_only(server_url.clone(), cache_origin, ws_id);
       }
-      self.cloud_status.set(format!(
+      self.cloud_status.set(tf!(
         "已连接云端：{}（{} 个工作区）",
+        "Connected: {} ({} workspaces)",
         world_switcher::server_label(&server_url),
         ws_count
       ));
@@ -994,13 +999,14 @@ impl CloudSessionHandles {
       self.apply_workspace_views(
         cache_origin,
         Uuid::nil(),
-        "暂无云端工作区".to_string(),
+        t!("暂无云端工作区").to_string(),
         Vec::new(),
         None,
         false,
       );
-      self.cloud_status.set(format!(
+      self.cloud_status.set(tf!(
         "已登录云端：{}（暂无工作区，可在左上角新建）",
+        "Signed in: {} (no workspaces yet; create one at the top left)",
         world_switcher::server_label(&server_url)
       ));
     }
@@ -1019,7 +1025,7 @@ impl CloudSessionHandles {
     self.world_info.set(String::new());
     self
       .cloud_status
-      .set("正在登录并加载云端工作区…".to_string());
+      .set(t!("正在登录并加载云端工作区…").to_string());
 
     let views_mark = self.pending_view_ops.borrow().mark();
     let h = self.clone();
@@ -1046,7 +1052,8 @@ impl CloudSessionHandles {
           h.apply_bootstrap(url, logged_email, conn, boot, false, views_mark)
         }
         Err(err) => {
-          h.cloud_status.set(format!("登录失败：{err}"));
+          h.cloud_status
+            .set(tf!("登录失败：{err}", "Could not sign in: {err}"));
           h.world_error.set(err);
         }
       }
@@ -1066,7 +1073,7 @@ impl CloudSessionHandles {
         if interactive {
           self
             .world_error
-            .set("未找到该服务器的登录凭证，请重新登录".to_string());
+            .set(t!("未找到该服务器的登录凭证，请重新登录").to_string());
         }
         if !self.allow_local {
           self.world_can_close.set(false);
@@ -1083,7 +1090,7 @@ impl CloudSessionHandles {
       if interactive || !self.allow_local {
         self
           .world_error
-          .set("登录凭证已失效，请重新输入密码登录".to_string());
+          .set(t!("登录凭证已失效，请重新输入密码登录").to_string());
         if !self.allow_local {
           self.world_can_close.set(false);
         }
@@ -1100,8 +1107,9 @@ impl CloudSessionHandles {
       self.world_busy.set(true);
       self.world_error.set(String::new());
     }
-    self.cloud_status.set(format!(
+    self.cloud_status.set(tf!(
       "正在连接云端：{}…",
+      "Connecting: {}…",
       world_switcher::server_label(&origin)
     ));
 
@@ -1203,7 +1211,8 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&origin, interactive);
           } else {
-            h.cloud_status.set(format!("连接云端失败：{err}"));
+            h.cloud_status
+              .set(tf!("连接云端失败：{err}", "Could not connect: {err}"));
             if interactive || (!h.allow_local && !h.is_cloud_signed_in.get_untracked()) {
               h.world_error.set(err);
               if !h.allow_local {
@@ -1265,8 +1274,8 @@ impl CloudSessionHandles {
         }
         Ok(None) => {
           h.world_info
-            .set("注册成功，请查收验证邮件完成激活后再登录".to_string());
-          h.cloud_status.set("已发送注册验证邮件".to_string());
+            .set(t!("注册成功，请查收验证邮件完成激活后再登录").to_string());
+          h.cloud_status.set(t!("已发送注册验证邮件").to_string());
         }
         Err(err) => h.world_error.set(err),
       }
@@ -1297,7 +1306,7 @@ impl CloudSessionHandles {
       }
       self
         .cloud_status
-        .set("已退出登录，回到本地工作区".to_string());
+        .set(t!("已退出登录，回到本地工作区").to_string());
       return;
     }
     self.leave_cloud_session();
@@ -1342,10 +1351,10 @@ impl CloudSessionHandles {
       h.world_active_origin.set(web_origin.clone());
       h.account_id.set(String::new());
       h.account_email.set(String::new());
-      h.account_name.set("未登录".to_string());
+      h.account_name.set(t!("未登录").to_string());
       h.account_avatar_version.set(None);
       h.avatar_cache_bust_rev.set(0);
-      h.cloud_status.set("请登录云端账户".to_string());
+      h.cloud_status.set(t!("请登录云端账户").to_string());
       h.world_error.set(String::new());
       h.world_info.set(String::new());
       h.workspaces.set(Vec::new());
@@ -1399,13 +1408,13 @@ impl CloudSessionHandles {
     self.world_can_close.set(true);
     self.world_active_origin.set(LOCAL_ORIGIN.to_string());
     self.account_id.set(String::new());
-    self.account_email.set("这台设备".to_string());
+    self.account_email.set(t!("这台设备").to_string());
     self.account_name.set("本地工作区".to_string());
     self.account_avatar_version.set(None);
     self.avatar_cache_bust_rev.set(0);
     self
       .cloud_status
-      .set("已切换回本地离线 SQLite Vault".to_string());
+      .set(t!("已切换回本地离线 SQLite Vault").to_string());
 
     let local_all = self.vault.list_views(DEFAULT_ORIGIN);
     let mut saved_ws = self.vault.list_workspaces(DEFAULT_ORIGIN);
@@ -1414,7 +1423,7 @@ impl CloudSessionHandles {
         .first()
         .map(|v| v.workspace_id)
         .unwrap_or_else(Uuid::new_v4);
-      saved_ws.push((fallback_id, "Mica 本地工作区".to_string()));
+      saved_ws.push((fallback_id, t!("Mica 本地工作区").to_string()));
     }
     let entries: Vec<WorkspaceEntry> = saved_ws
       .into_iter()
@@ -1454,7 +1463,7 @@ impl CloudSessionHandles {
     self.cloud_load_gen.set(load_epoch);
     self.world_busy.set(true);
     self.world_error.set(String::new());
-    self.cloud_status.set("正在恢复云端会话…".to_string());
+    self.cloud_status.set(t!("正在恢复云端会话…").to_string());
 
     let views_mark = self.pending_view_ops.borrow().mark();
     let h = self.clone();
@@ -1487,7 +1496,7 @@ impl CloudSessionHandles {
         Ok((conn, email, boot)) => h.apply_bootstrap(origin, email, conn, boot, true, views_mark),
         Err(_) => {
           h.is_cloud_signed_in.set(false);
-          h.cloud_status.set("请登录云端账户".to_string());
+          h.cloud_status.set(t!("请登录云端账户").to_string());
           h.world_error.set(String::new());
           h.world_can_close.set(false);
           h.world_switcher_open.set(true);

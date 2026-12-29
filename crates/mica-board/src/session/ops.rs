@@ -1082,13 +1082,13 @@ impl BoardSession {
       _ => meta.default_h,
     });
     let max_z = self.snapshot.nodes.iter().map(|n| n.z).max().unwrap_or(0);
-    let default_text = match kind {
+    let default_text = (self.new_text)(match kind {
       "frame" => "分区 Frame",
       "text" => "输入文字",
       "sticky" => "便签内容",
       "mind_root" => "中心主题",
       _ => meta.label,
-    };
+    });
     let default_fill = match kind {
       "text" | "icon_card" => "transparent",
       "frame" => "#F7F8FA",
@@ -1225,7 +1225,7 @@ impl BoardSession {
       parent_id: Some(parent_id.to_string()),
       rank: next_rank,
       collapsed: false,
-      text: "子主题".to_string(),
+      text: (self.new_text)("子主题").to_string(),
       icon: None,
       style: NodeStyle {
         fill,

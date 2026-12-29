@@ -2,6 +2,7 @@
 //! keys in step with the server: on sign-in, after an unlock, and when an open
 //! page meets a key it does not have.
 
+use crate::i18n::{t, tf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -320,7 +321,7 @@ impl CloudSessionHandles {
           .decrypt_workspace_name(origin, ws_id, &meta.encrypted_name_b64)
           .ok()
       })
-      .unwrap_or_else(|| "加密工作区".to_string());
+      .unwrap_or_else(|| t!("加密工作区").to_string());
     self.workspaces.update(|list| {
       if let Some(entry) = list.iter_mut().find(|e| e.id == ws_id) {
         entry.name = name.clone();
@@ -403,7 +404,7 @@ impl CloudSessionHandles {
       h.doc_sync.report_missing_e2ee_key(
         origin,
         ws_id,
-        &format!("缺少第 {epoch} 版工作区密钥，部分加密内容暂时无法解密或上传"),
+        &tf!("缺少第 {epoch} 版工作区密钥，部分加密内容暂时无法解密或上传", "Version {epoch} of the workspace key is missing, so some encrypted content can't be decrypted or uploaded for now"),
       );
     });
   }
@@ -422,7 +423,7 @@ impl CloudSessionHandles {
         .and_then(|meta| meta.key_info)
     };
     let Some(mut task) = E2eeTask::begin(self, origin.to_string()) else {
-      return cached().ok_or_else(|| TaskError::Failed("未登录".to_string()));
+      return cached().ok_or_else(|| TaskError::Failed(t!("未登录").to_string()));
     };
     match task
       .call(move |c| async move { c.get_e2ee_key_info(ws_id).await })
@@ -510,24 +511,34 @@ impl CloudSessionHandles {
     if let IdentityAction::Backup = action {
       let (req, code) = km
         .prepare_identity_backup(&origin, user_id, &RecoveryKdfParams::standard())
-        .map_err(|e| format!("生成备份码失败：{e}"))?;
+        .map_err(|e| {
+          tf!(
+            "生成备份码失败：{e}",
+            "Could not create the backup code: {e}"
+          )
+        })?;
       put_identity(task, req).await?;
       e2.identity_backup_code
         .set(Some(code.to_formatted_string()));
-      return Ok("已创建账号加密备份码，请立即保存");
+      return Ok(t!("已创建账号加密备份码，请立即保存"));
     }
     let registered = match task.registered_identity().await {
       Ok(Some(registered)) => registered,
-      Ok(None) => return Err("服务器上没有账号加密身份".to_string()),
+      Ok(None) => return Err(t!("服务器上没有账号加密身份").to_string()),
       Err(TaskError::Stale) => return Err(String::new()),
-      Err(TaskError::Failed(err)) => return Err(format!("读取账号加密身份失败：{err}")),
+      Err(TaskError::Failed(err)) => {
+        return Err(tf!(
+          "读取账号加密身份失败：{err}",
+          "Could not read the account encryption identity: {err}"
+        ));
+      }
     };
     match action {
       IdentityAction::Restore(code) => {
         km.restore_identity_from_backup(&origin, user_id, &registered, &code)
-          .map_err(|_| "备份码错误或已被更换，请检查后重试".to_string())?;
+          .map_err(|_| t!("备份码错误或已被更换，请检查后重试").to_string())?;
         e2.identity_code_input.set(String::new());
-        Ok("已恢复账号加密身份")
+        Ok(t!("已恢复账号加密身份"))
       }
       _ => {
         let (identity, req) =
@@ -536,7 +547,9 @@ impl CloudSessionHandles {
         km.install_member_identity(&origin, user_id, identity);
         e2.identity_reset_armed.set(false);
         e2.identity_backup_code.set(None);
-        Ok("已重置账号加密身份；他人分享给你的加密工作区需要对方重新分发密钥")
+        Ok(t!(
+          "已重置账号加密身份；他人分享给你的加密工作区需要对方重新分发密钥"
+        ))
       }
     }
   }
@@ -561,9 +574,12 @@ async fn put_identity(
   match answer {
     Ok(_) => Ok(()),
     Err(err) if err.status() == Some(409) => {
-      Err("账号加密身份刚在另一台设备上改变，请刷新后重试".to_string())
+      Err(t!("账号加密身份刚在另一台设备上改变，请刷新后重试").to_string())
     }
     Err(TaskError::Stale) => Err(String::new()),
-    Err(TaskError::Failed(err)) => Err(format!("保存账号加密身份失败：{err}")),
+    Err(TaskError::Failed(err)) => Err(tf!(
+      "保存账号加密身份失败：{err}",
+      "Could not save the account encryption identity: {err}"
+    )),
   }
 }

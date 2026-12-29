@@ -1,5 +1,8 @@
 //! The Activity loads libnsh.so, then starts Mica through NSH's Native.runRust.
 
+use crate::i18n::t;
+#[cfg(target_os = "android")]
+use crate::i18n::tf;
 use std::path::{Path, PathBuf};
 
 use nsh_core::prelude::*;
@@ -29,7 +32,7 @@ pub(crate) fn system_frame(content: impl IntoElement) -> impl IntoElement {
 
 fn profile_in(files_dir: &Path) -> Result<PathBuf, String> {
   if !files_dir.is_absolute() {
-    return Err("Android 未提供应用私有目录的绝对路径".into());
+    return Err(t!("Android 未提供应用私有目录的绝对路径").into());
   }
   Ok(files_dir.join("mica-rust-v1"))
 }
@@ -67,13 +70,18 @@ pub(crate) fn profile_dir() -> Result<PathBuf, String> {
     let path: String = env.get_string(&path)?.into();
     Ok(PathBuf::from(path))
   })
-  .map_err(|e| format!("读取 Android 应用私有目录失败：{e}"))?;
+  .map_err(|e| {
+    tf!(
+      "读取 Android 应用私有目录失败：{e}",
+      "Could not read the Android app's private folder: {e}"
+    )
+  })?;
   profile_in(&files_dir)
 }
 
 pub(crate) fn open_vault(profile: &Path) -> Result<VaultStore, String> {
   let db = profile.join("store.db");
-  VaultStore::open_at(db.to_str().ok_or("Android 笔记库路径无效")?)
+  VaultStore::open_at(db.to_str().ok_or(t!("Android 笔记库路径无效"))?)
 }
 
 #[cfg(target_os = "android")]
@@ -131,12 +139,12 @@ async fn pick_document(
     return Ok(None);
   }
   if result.code != activity::RESULT_OK {
-    return Err("系统未完成文件选择".into());
+    return Err(t!("系统未完成文件选择").into());
   }
   result
     .data
     .map(Some)
-    .ok_or_else(|| "系统没有返回所选文件".into())
+    .ok_or_else(|| t!("系统没有返回所选文件").into())
 }
 
 /// Read through the OS-granted content URI; a document provider need not have a filesystem path.
@@ -175,7 +183,7 @@ pub(crate) async fn pick_extension_file() -> Result<Option<String>, String> {
     })
     .map_err(|e| e.to_string())?;
     if fd < 0 {
-      return Err("系统没有返回有效的文件描述符".into());
+      return Err(t!("系统没有返回有效的文件描述符").into());
     }
     // detachFd transfers ownership from ParcelFileDescriptor to this File.
     let file = unsafe { std::fs::File::from_raw_fd(fd) };
@@ -268,7 +276,7 @@ pub(crate) fn format_shared_text_page(subject: &str, text: &str) -> Option<(Stri
       .lines()
       .map(str::trim)
       .find(|line| !line.is_empty())
-      .unwrap_or("分享笔记")
+      .unwrap_or(t!("分享笔记"))
   };
   let title: String = raw_title
     .chars()
@@ -277,7 +285,7 @@ pub(crate) fn format_shared_text_page(subject: &str, text: &str) -> Option<(Stri
     .trim()
     .to_owned();
   let title = if title.is_empty() {
-    "分享笔记".to_string()
+    t!("分享笔记").to_string()
   } else {
     title
   };

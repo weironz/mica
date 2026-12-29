@@ -1,4 +1,5 @@
 //! Windows-only interpreter. Each invocation owns its memory, worker permit and Store.
+use crate::{t, tf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use wasmi::{
@@ -25,7 +26,7 @@ impl WorkerPermit {
         (n < MAX_WORKERS).then_some(n + 1)
       })
       .map(|_| Self)
-      .map_err(|_| super::WORKER_BUSY.into())
+      .map_err(|_| crate::t!(super::WORKER_BUSY).into())
   }
 }
 impl Drop for WorkerPermit {
@@ -43,7 +44,7 @@ impl<F: Fn() -> Result<(), String>> Budget<F> {
   fn check(&self) -> Result<(), String> {
     (self.check_call)()?;
     if Instant::now() >= self.deadline {
-      return Err("插件运行超时".into());
+      return Err(t!("插件运行超时").into());
     }
     Ok(())
   }
@@ -61,10 +62,10 @@ impl<F: Fn() -> Result<(), String>> Budget<F> {
       self.check()?;
       match result {
         TypedResumableCall::Finished(value) => return Ok(value),
-        TypedResumableCall::HostTrap(_) => return Err("插件宿主调用失败".into()),
+        TypedResumableCall::HostTrap(_) => return Err(t!("插件宿主调用失败").into()),
         TypedResumableCall::OutOfFuel(next) => {
           if next.required_fuel() > FUEL_SLICE {
-            return Err("插件指令超过单次计算限额".into());
+            return Err(t!("插件指令超过单次计算限额").into());
           }
           self.refill(store)?;
           result = next.resume(&mut *store).map_err(|e| e.to_string())?;
@@ -77,14 +78,14 @@ impl<F: Fn() -> Result<(), String>> Budget<F> {
     self.slices_left = self
       .slices_left
       .checked_sub(1)
-      .ok_or("插件计算量超过限额")?;
+      .ok_or(t!("插件计算量超过限额"))?;
     store.set_fuel(FUEL_SLICE).map_err(|e| e.to_string())
   }
 }
 
 fn compile(module: &[u8]) -> Result<(Engine, Module), String> {
   if module.len() > MAX_MODULE_BYTES {
-    return Err("插件模块过大".into());
+    return Err(t!("插件模块过大").into());
   }
   let mut config = Config::default();
   config
@@ -99,7 +100,7 @@ fn compile(module: &[u8]) -> Result<(Engine, Module), String> {
   let engine = Engine::new(&config);
   let module = Module::new(&engine, module).map_err(|e| e.to_string())?;
   if module.imports().next().is_some() {
-    return Err("插件 v1 不允许外部导入".into());
+    return Err(t!("插件 v1 不允许外部导入").into());
   }
   Ok((engine, module))
 }
@@ -130,7 +131,7 @@ fn instantiate(engine: Engine, module: Module) -> Result<Prepared, String> {
     .map_err(|e| e.to_string())?;
   let memory = instance
     .get_memory(&store, "memory")
-    .ok_or("缺少 memory 导出")?;
+    .ok_or(t!("缺少 memory 导出"))?;
   let alloc = instance
     .get_typed_func::<i32, i32>(&store, "mica_alloc")
     .map_err(|e| e.to_string())?;
@@ -162,17 +163,21 @@ pub(super) fn execute(
   };
   budget.check()?;
   if input.len() > MAX_MESSAGE_BYTES {
-    return Err("插件输入过大".into());
+    return Err(t!("插件输入过大").into());
   }
   let (engine, module) = compile(module)?;
-  budget.check().map_err(|e| format!("插件准备阶段：{e}"))?;
+  budget
+    .check()
+    .map_err(|e| tf!("插件准备阶段：{e}", "Preparing the plugin: {e}"))?;
   let Prepared {
     mut store,
     memory,
     alloc,
     call,
   } = instantiate(engine, module)?;
-  budget.check().map_err(|e| format!("插件准备阶段：{e}"))?;
+  budget
+    .check()
+    .map_err(|e| tf!("插件准备阶段：{e}", "Preparing the plugin: {e}"))?;
   // Translation belongs to bounded module preparation. All guest code, including
   // allocation, still shares the original invocation deadline and total fuel.
   budget.deadline = Instant::now() + DEADLINE;
@@ -185,7 +190,7 @@ pub(super) fn execute(
   let offset = (result >> 32) as usize;
   let bytes = result as u32 as usize;
   if bytes > MAX_MESSAGE_BYTES {
-    return Err("插件输出超过限额".into());
+    return Err(t!("插件输出超过限额").into());
   }
   let mut output = vec![0; bytes];
   memory

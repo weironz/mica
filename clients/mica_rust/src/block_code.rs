@@ -2,6 +2,7 @@
 //! language/AI/more pickers, lazy `nsh_base::editor()` focus mounting, and
 //! incremental syntax highlighting.
 
+use crate::i18n::{t, text, tf, ui};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use mica_editor::{DocPosition, DocSelection, utf16::utf16_len};
@@ -336,12 +337,12 @@ fn code_language_is_selected(opt: &CodeLanguageOption, current: &str) -> bool {
 fn code_language_badge_label(raw_badge: &str) -> &str {
   let norm = raw_badge.trim().to_ascii_lowercase();
   if norm.is_empty() || norm == "auto" {
-    return "纯文本";
+    return t!("纯文本");
   }
   CODE_LANGUAGES
     .iter()
     .find(|opt| opt.id == norm || opt.aliases.contains(&norm.as_str()))
-    .map(|opt| opt.label)
+    .map(|opt| t!(opt.label))
     .unwrap_or(raw_badge)
 }
 
@@ -611,7 +612,7 @@ pub(crate) fn render_code_block_view(
       .element_ref(&text_ref)
       .test_id("code-block-editor")
       .role(AccessibilityRole::Button)
-      .label("代码块编辑器")
+      .label(ui("代码块编辑器"))
       .min_w(relative(1.0))
       .w(move || {
         if live_wrap.get() {
@@ -1352,10 +1353,16 @@ pub(crate) fn render_code_block_view(
               .bg(move || palette(dark_mode.get()).surface_hover)
               .on_press(move || collapsed.set(false))
               .child(
-                text(move || format!("展开全部 {} 行 ▾", live_line_count.get()))
-                  .text_size(px(11.5))
-                  .font_weight(FontWeight::MEDIUM)
-                  .text_color(move || palette(dark_mode.get()).accent),
+                text(move || {
+                  tf!(
+                    "展开全部 {} 行 ▾",
+                    "Show all {} lines ▾",
+                    live_line_count.get()
+                  )
+                })
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || palette(dark_mode.get()).accent),
               )
           },
         ))
@@ -1400,7 +1407,7 @@ pub(crate) fn render_code_block_view(
                       button()
                         .element_ref(&lang_btn_ref)
                         .test_id("code-lang-btn")
-                        .accessibility_label("选择代码语言")
+                        .accessibility_label(ui("选择代码语言"))
                         .h(px(20.0))
                         .px(px(6.0))
                         .rounded(px(3.0))
@@ -1455,7 +1462,7 @@ pub(crate) fn render_code_block_view(
                     move || {
                       button()
                         .test_id("code-collapse-btn")
-                        .accessibility_label("折叠或展开代码块")
+                        .accessibility_label(ui("折叠或展开代码块"))
                         .h(px(20.0))
                         .px(px(6.0))
                         .rounded(px(3.0))
@@ -1493,7 +1500,7 @@ pub(crate) fn render_code_block_view(
                       button()
                         .element_ref(&ai_btn_ref)
                         .test_id("code-ai-btn")
-                        .accessibility_label("AI 代码助手")
+                        .accessibility_label(ui("AI 代码助手"))
                         .w(px(22.0))
                         .h(px(20.0))
                         .rounded(px(3.0))
@@ -1513,7 +1520,7 @@ pub(crate) fn render_code_block_view(
                   .child(
                     button()
                       .test_id("code-copy-btn")
-                      .accessibility_label("复制代码")
+                      .accessibility_label(ui("复制代码"))
                       .w(px(22.0))
                       .h(px(20.0))
                       .rounded(px(3.0))
@@ -1536,7 +1543,7 @@ pub(crate) fn render_code_block_view(
                       button()
                         .element_ref(&more_btn_ref)
                         .test_id("code-more-btn")
-                        .accessibility_label("代码块更多操作")
+                        .accessibility_label(ui("代码块更多操作"))
                         .w(px(22.0))
                         .h(px(20.0))
                         .rounded(px(3.0))
@@ -1586,7 +1593,7 @@ pub(crate) fn render_code_block_view(
                     input()
                       .element_ref(&search_ref)
                       .test_id("code-lang-search")
-                      .placeholder("搜索语言...")
+                      .placeholder(ui("搜索语言..."))
                       .w_full()
                       .h(px(30.0))
                       .px(px(10.0))
@@ -1727,7 +1734,7 @@ pub(crate) fn render_code_block_view(
                     if let Some(c) = &cb {
                       (c.0)(action, live_index(at), live_src.get_untracked());
                     } else {
-                      ai_notice.set(Some("请先在设置中配置 AI 模型".to_string()));
+                      ai_notice.set(Some(t!("请先在设置中配置 AI 模型").to_string()));
                       let g = ai_notice_gen.get_untracked().wrapping_add(1);
                       ai_notice_gen.set(g);
                       spawn(async move {
@@ -1930,7 +1937,7 @@ pub(crate) fn render_code_block_view(
               .test_id("code-title-input")
               .auto_focus(true)
               .submit_behavior(SubmitBehavior::Submit)
-              .placeholder("输入代码块标题...")
+              .placeholder(ui("输入代码块标题..."))
               .w(px(260.0))
               .h(px(28.0))
               .px_2()

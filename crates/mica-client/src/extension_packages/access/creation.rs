@@ -2,6 +2,7 @@
 //! obtained from the current installation, session and grant on every dispatch.
 use super::{AccessContext, Account, FolderScope, Operation, Permission, SessionAccess, grant_for};
 use crate::extension_packages::PackageStore;
+use crate::t;
 use crate::{net::CloudConnector, normalize_server_url, storage::VaultStore};
 pub use mica_api_types::page_creation::{CreateOutcome, NewPage};
 use mica_api_types::{View, page_creation::CreateRequest};
@@ -48,13 +49,13 @@ impl SessionAccess {
       .transact(true, move |reg| {
         let live = host.lock();
         if live.owner()? != &call.owner {
-          return Err("创建会话已切换".into());
+          return Err(t!("创建会话已切换").into());
         }
         call.cancel.check()?;
         let record = reg.executable(&call.op.package)?;
         let grant = grant_for(record, &call.op, &context)?;
         if grant.revision != call.grant_revision {
-          return Err("创建授权已改变".into());
+          return Err(t!("创建授权已改变").into());
         }
         let intent = PendingCreation {
           context,
@@ -73,12 +74,12 @@ impl SessionAccess {
             || prior.package != intent.package
             || prior.digest != intent.digest
           {
-            return Err("操作 ID 已绑定其他工作流或内容".into());
+            return Err(t!("操作 ID 已绑定其他工作流或内容").into());
           }
           return Ok(());
         }
         if reg.creations.len() >= 256 {
-          return Err("待创建页面过多".into());
+          return Err(t!("待创建页面过多").into());
         }
         reg.creations.insert(intent.page.operation, intent);
         Ok(())
@@ -118,7 +119,7 @@ impl SessionAccess {
       .transact(true, move |reg| {
         let live = host.lock();
         if live.owner()? != &owner {
-          return Err("创建会话已变更".into());
+          return Err(t!("创建会话已变更").into());
         }
         if reg
           .creations
@@ -160,16 +161,16 @@ impl SessionAccess {
       .transact(false, move |reg| {
         let live = host.lock();
         if live.owner()? != &selected {
-          return Err("创建会话已变更".into());
+          return Err(t!("创建会话已变更").into());
         }
         let intent = reg
           .creations
           .get(&operation)
           .filter(|i| i.context == selected.context)
-          .ok_or("当前账号没有此待创建页面")?;
+          .ok_or(t!("当前账号没有此待创建页面"))?;
         let contents = serde_json::to_vec(&intent.page).map_err(|e| e.to_string())?;
         if intent.page.operation != operation || crate::sha256_hex(&contents) != intent.digest {
-          return Err("待创建页面的操作 ID 或内容摘要不匹配".into());
+          return Err(t!("待创建页面的操作 ID 或内容摘要不匹配").into());
         }
         let record = reg.executable(&intent.package)?;
         let op = Operation::new(
@@ -181,7 +182,7 @@ impl SessionAccess {
         if record.summary.installation_id != intent.installation
           || grant.revision != intent.revision
         {
-          return Err("创建授权已失效".into());
+          return Err(t!("创建授权已失效").into());
         }
         Ok(intent.clone())
       })
@@ -196,7 +197,7 @@ impl SessionAccess {
       )
       .await?;
     if invocation.owner != owner || invocation.grant_revision != intent.revision {
-      return Err("创建授权或会话已切换".into());
+      return Err(t!("创建授权或会话已切换").into());
     }
     let ws = owner.context.workspace;
     let scope = match invocation.scope() {
@@ -217,7 +218,7 @@ impl SessionAccess {
     let (receipt, views) = match source {
       CreateSource::Local(vault) => {
         if owner.context.account != Account::Local {
-          return Err("云端待创建页面需要原账号连接".into());
+          return Err(t!("云端待创建页面需要原账号连接").into());
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -237,20 +238,20 @@ impl SessionAccess {
         #[cfg(target_arch = "wasm32")]
         {
           let _ = (vault, accepted);
-          return Err("当前平台没有本地可执行工作流".into());
+          return Err(t!("当前平台没有本地可执行工作流").into());
         }
       }
       CreateSource::Online(connector) => {
         let Account::Cloud { server, user } = &owner.context.account else {
-          return Err("本地库不能创建云端页面".into());
+          return Err(t!("本地库不能创建云端页面").into());
         };
         if normalize_server_url(connector.server_url()).as_ref() != Ok(server)
           || connector.user_id() != Some(user.as_str())
         {
-          return Err("创建操作的账号或服务器已切换".into());
+          return Err(t!("创建操作的账号或服务器已切换").into());
         }
         self.consume(accepted)?;
-        let expected_user = user.parse().map_err(|_| "无效的云端账号")?;
+        let expected_user = user.parse().map_err(|_| t!("无效的云端账号"))?;
         let receipt = connector
           .create_plugin_page(
             ws,
@@ -275,7 +276,7 @@ impl SessionAccess {
           && !view.is_deleted
           && view.is_note_page()
       })
-      .ok_or("新建页面未出现在工作区")?;
+      .ok_or(t!("新建页面未出现在工作区"))?;
     self.ensure(&owner)?;
     cancellation.check()?;
     let still_permitted = store
@@ -305,7 +306,7 @@ impl SessionAccess {
     self.ensure(&owner)?;
     cancellation.check()?;
     if !still_permitted {
-      return Err("页面创建已提交，授权已变更".into());
+      return Err(t!("页面创建已提交，授权已变更").into());
     }
     Ok(view)
   }
@@ -323,12 +324,12 @@ impl SessionAccess {
       let live = self.lock();
       let call = &accepted.0;
       if live.owner()? != &call.owner {
-        return Err("创建会话已变更".into());
+        return Err(t!("创建会话已变更").into());
       }
       call.cancel.check()?;
       let record = registry.executable(&call.op.package)?;
       if grant_for(record, &call.op, &call.owner.context)?.revision != call.grant_revision {
-        return Err("创建授权已失效".into());
+        return Err(t!("创建授权已失效").into());
       }
       tx.commit().map_err(|e| e.to_string())
     })

@@ -1,6 +1,7 @@
 //! Inline mark runs, quote group edges, emoji segmentation, chips, and divider renderer.
 
 use super::*;
+use crate::i18n::text;
 
 /// Determine whether a `quote` block joins seamlessly with the previous/next
 /// `quote` block in the same group (no `qbreak`, same indent/list nesting, and

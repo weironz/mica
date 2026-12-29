@@ -16,6 +16,7 @@ mod identity;
 mod members;
 mod pairing;
 
+use crate::t;
 pub use identity::IdentityPlan;
 pub use members::RotationRecipients;
 
@@ -349,7 +350,7 @@ impl E2eeKeyManager {
 
   /// Human-readable label of the active key persistence backend.
   pub fn persistence_backend_label(&self) -> &'static str {
-    self.persistence.backend_label()
+    t!(self.persistence.backend_label())
   }
 
   /// True when an entry for `(origin, workspace_id)` is currently persisted in
@@ -803,9 +804,9 @@ impl E2eeKeyManager {
             }
             Err(_) => {
               v.name = if v.object_type == "folder" {
-                "🔒 加密文件夹".to_string()
+                t!("🔒 加密文件夹").to_string()
               } else {
-                "🔒 加密页面".to_string()
+                t!("🔒 加密页面").to_string()
               };
               v.icon = None;
             }

@@ -1,0 +1,1788 @@
+请先填写自定义 ACP Agent 可执行命令	Enter the command for your custom ACP agent first
+无法打开 ACP Agent stdin	Could not open the ACP agent's stdin
+无法打开 ACP Agent stdout	Could not open the ACP agent's stdout
+（Agent 已完成，未返回文本内容）	(The agent finished without returning any text)
+ACP Agent 在握手完成前意外退出	The ACP agent exited before the handshake finished
+本地 ACP Agent 仅支持桌面端 Mica。	Local ACP agents are only available in Mica for desktop.
+本地 ACP Agent 助手	Local ACP agent
+直连本机 CLI Agent · 单轮临时回环 MCP 代理	Runs a CLI agent on this computer · one-turn loopback MCP proxy
+配置	Configure
+✓ 启用单轮临时回环 MCP 代理（当前工作区限定）	✓ One-turn loopback MCP proxy on (this workspace only)
+○ 仅本地对话（不附加工作区 MCP）	○ Local chat only (no workspace MCP)
+用于临时 MCP 代理的个人 API 令牌（mica_pat_…）	Personal API token for the temporary MCP proxy (mica_pat_…)
+无需配置云端 API Key，直接复用你本机已安装的 Claude Code / Codex / OpenCode / Gemini CLI。	No cloud API key needed: uses the Claude Code / Codex / OpenCode / Gemini CLI already installed on this computer.
+开启「单轮临时回环 MCP 代理」后，Mica 会在每轮对话期间临时在 127.0.0.1 启动受工作区范围约束的只读/读写代理，轮次结束立即销毁。	With the one-turn loopback MCP proxy on, Mica starts a proxy on 127.0.0.1 for each turn, limited to this workspace, and shuts it down when the turn ends.
+向本地 ACP Agent 提问或下达整理任务…	Ask the local ACP agent, or give it a task…
+运行中…	Running…
+发送	Send
+端到端加密工作区（E2EE）禁止启动本地 ACP MCP 代理	End-to-end encrypted workspaces can't start the local ACP MCP proxy
+请先连接有效的云端 Mica 服务器后再启用工作区 MCP 代理	Connect to a Mica server before turning on the workspace MCP proxy
+需要有效的个人 API 令牌（PAT，在「设置 → API 令牌」创建）才能通过代理访问 /mcp	The proxy needs a valid personal API token (create one in Settings → API tokens) to reach /mcp
+Web 端不支持本地 ACP 回环代理，请使用桌面端 Mica	The local ACP loopback proxy isn't available on the web. Use Mica for desktop.
+改进写作	Improve writing
+改进这段文字的表达，使其更清晰流畅，不改变原意。	Improve the wording of this text so it is clearer and flows better, without changing its meaning.
+修正拼写语法	Fix spelling and grammar
+修正其中的拼写、标点和语法错误，不做其它改动。	Fix the spelling, punctuation and grammar mistakes. Change nothing else.
+精简	Make shorter
+在保留全部要点的前提下把这段文字写得更短。	Make this text shorter while keeping every key point.
+扩写	Make longer
+展开这段文字，补充必要的细节和说明。	Expand this text with the details and explanation it needs.
+关闭行内问 AI 弹窗	Close Ask AI
+问 AI	Ask AI
+输入改写或生成指令…	Describe what to rewrite or write…
+生成中…	Generating…
+取消	Cancel
+重新生成	Regenerate
+生成	Generate
+插到下面	Insert below
+插入	Insert
+替换所选	Replace selection
+Android 未提供应用私有目录的绝对路径	Android did not provide an absolute path for the app's private folder
+Android 笔记库路径无效	The Android note library path is invalid
+系统未完成文件选择	The system did not finish choosing a file
+系统没有返回所选文件	The system did not return the chosen file
+系统没有返回有效的文件描述符	The system did not return a valid file descriptor
+分享笔记	Share note
+应用菜单	App menu
+折叠或展开左侧边栏	Collapse or expand the left sidebar
+折叠侧边栏	Collapse sidebar
+展开侧边栏	Expand sidebar
+后退	Back
+前进	Forward
+新页面	New page
+关闭标签页	Close tab
+新建标签页	New tab
+◫ 在右侧分屏打开	◫ Open in right split
+↗ 在新窗口中打开	↗ Open in new window
+⇄ 移至右侧分屏	⇄ Move to right split
+页面大纲与信息	Page outline and info
+折叠右侧边栏	Collapse right sidebar
+展开右侧边栏	Expand right sidebar
+正在加载页面内容…	Loading page…
+云端登录已过期 — 当前仅显示本地缓存，无法同步或加载未缓存的云端页面（云端数据安全无损）	Your cloud session has expired. Only the local cache is shown, and cloud pages can't sync or load (your cloud data is safe)
+重新登录	Sign in again
+暂无法加载云端页面	Can't load this cloud page
+云端登录已过期，请重新登录后加载该页面内容。	Your cloud session has expired. Sign in again to load this page.
+重新登录云端	Sign in to the cloud again
+重试加载	Try again
+关闭新建标签页菜单	Close the new tab menu
+新建页面	New page
+打开已有页面…	Open an existing page…
+关闭应用菜单	Close app menu
+文件	File
+视图	View
+历史	History
+帮助	Help
+从模板新建页面…	New page from template…
+关闭当前标签页	Close current tab
+设置	Settings
+切换左侧栏显示	Toggle left sidebar
+收起左侧栏	Collapse left sidebar
+展开左侧栏	Expand left sidebar
+切换右侧栏显示	Toggle right sidebar
+收起右侧栏	Collapse right sidebar
+展开右侧栏	Expand right sidebar
+切换阅读模式	Toggle reading mode
+退出阅读模式	Exit reading mode
+进入阅读模式	Enter reading mode
+协作通知与动态	Notifications and activity
+标签聚合	All tags
+关于 Mica	About Mica
+检查更新	Check for updates
+关闭关于弹窗	Close About
+云优先的协作式 Markdown 工作区。	A cloud-first, collaborative Markdown workspace.
+打开 Mica 源代码仓库	Open the Mica source repository
+源代码（MIT / Apache-2.0）	Source code (MIT / Apache-2.0)
+下载并安装更新	Download and install update
+立即安装	Install now
+关闭	Close
+本	L
+本地工作区	Local workspace
+这台设备	This device
+未登录	Not signed in
+关闭账号菜单	Close account menu
+切换环境	Switch environment
+切换到本地离线库	Switch to the local library
+本地离线库	Local library
+页面模板库	Page templates
+使用统计	Usage
+管理服务器…	Manage servers…
+退出登录	Sign out
+登录云端…	Sign in to the cloud…
+自动快照	Auto snapshot
+刚刚	Just now
+未命名文件夹	Untitled folder
+端到端加密工作区不支持公开分享，以保护您的数据隐私。	End-to-end encrypted workspaces can't be shared publicly, to protect your privacy.
+公开分享仅支持云端工作区，请先登录云端账号。	Only cloud workspaces can be shared publicly. Sign in to a cloud account first.
+云端重命名工作区	Rename workspace in the cloud
+云端删除工作区	Delete workspace from the cloud
+这台服务器已经在列表里了	This server is already in the list
+重置密码邮件已发送，请检查收件箱。	Password reset email sent. Check your inbox.
+正在检查更新…	Checking for updates…
+重命名	Rename
+🔒 加密工作区已锁定，请先输入恢复码或完成设备配对解锁后再导出明文备份	🔒 This encrypted workspace is locked. Enter the recovery code or pair this device before exporting a plaintext backup
+加密工作区明文备份（请妥善保管）	Plaintext backup of an encrypted workspace (keep it safe)
+工作区备份	Workspace backup
+加密工作区明文 ZIP（请妥善保管）	Plaintext ZIP of an encrypted workspace (keep it safe)
+加密目录明文 ZIP（请妥善保管）	Plaintext ZIP of an encrypted folder (keep it safe)
+导入文件夹	Import folder
+云端登录已过期，请重新登录后再转移页面。	Your cloud session has expired. Sign in again to transfer pages.
+已复制	Copied
+已移动	Moved
+转移失败：未找到目标工作区	Transfer failed: the target workspace was not found
+在代码块之间插入段落	Insert a paragraph between code blocks
+在相邻块之间插入段落	Insert a paragraph between blocks
+点击画板进入编辑	Click the board to edit
+自适应	Fit
+编辑内嵌白板	Edit embedded whiteboard
+编辑白板	Edit whiteboard
+点击放大查看 Mermaid 图表	Click to enlarge the Mermaid diagram
+全屏缩放查看 Mermaid	View Mermaid full screen
+放大	Enlarge
+复制 Mermaid 源码	Copy Mermaid source
+切换 Mermaid 源码编辑器	Toggle Mermaid source editor
+收起源码	Hide source
+源码	Source
+Mermaid 源码编辑器	Mermaid source editor
+编辑 LaTeX 公式	Edit LaTeX formula
+放大查看公式	Enlarge formula
+输入 LaTeX 公式，例如 \\sum_{i=1}^n i^2	Enter a LaTeX formula, e.g. \\sum_{i=1}^n i^2
+纯文本	Plain text
+Log (日志)	Log
+代码块编辑器	Code block editor
+输入代码...	Enter code...
+选择代码语言	Choose code language
+折叠或展开代码块	Collapse or expand code block
+展开	Expand
+折叠	Collapse
+AI 代码助手	AI code assistant
+复制代码	Copy code
+代码块更多操作	More code block actions
+搜索语言...	Search languages...
+无匹配结果	No results
+解释代码	Explain code
+优化代码	Improve code
+查找问题	Find problems
+自定义提问	Ask a question
+请先在设置中配置 AI 模型	Set up an AI model in Settings first
+取消换行	Don't wrap lines
+自动换行	Wrap lines
+隐藏行号	Hide line numbers
+显示行号	Show line numbers
+添加标题	Add title
+编辑标题	Edit title
+删除代码块	Delete code block
+输入代码块标题...	Enter a code block title...
+保存	Save
+移除	Remove
+双指捏合 / 滚轮缩放 · 拖拽平移	Pinch or scroll to zoom · drag to pan
+缩小	Zoom out
+重置	Reset
+下载图片	Download image
+复制图片	Copy image
+删除图片	Delete image
+关闭预览	Close preview
+关闭 (Esc)	Close (Esc)
+公式预览	Formula preview
+Mermaid 图表预览	Mermaid diagram preview
+恢复适配	Fit to view
+关闭预览弹窗	Close preview dialog
+切换待办完成状态	Toggle to-do
+# 中心主题\n- 核心模块\n  - 数据模型\n  - 渲染引擎\n- 交付验收\n  - 自动化测试\n	# Central topic\n- Core modules\n  - Data model\n  - Rendering engine\n- Delivery\n  - Automated tests\n
+导出高清矢量 SVG	Export high-resolution SVG
+没有可导出的节点文本	No node text to export
+已复制 Markdown 大纲到剪贴板	Markdown outline copied
+导出 .mica-board.json	Export .mica-board.json
+JSON 格式无法识别为 Mica 画板	This JSON is not a Mica board
+未命名画板	Untitled board
+撤销 (Ctrl+Z)	Undo (Ctrl+Z)
+重做 (Ctrl+Shift+Z)	Redo (Ctrl+Shift+Z)
+整理导图 Auto Layout	Auto layout
+导入画板或 Markdown 大纲	Import a board or Markdown outline
+导入	Import
+导出画板	Export board
+导出	Export
+完成并保存画板	Finish and save board
+完成	Done
+导入 draw.io (.drawio/.xml/.svg/.png) 或 JSON	Import draw.io (.drawio/.xml/.svg/.png) or JSON
+从 Markdown 大纲生成思维导图	Create a mind map from a Markdown outline
+复制为 Markdown 大纲	Copy as Markdown outline
+选择 / 框选 (V)	Select / marquee (V)
+抓手平移 (H / 按住空格)	Hand tool (H / hold Space)
+图形库（白板 / 流程图）	Shapes (whiteboard / flowchart)
+架构图标库（20 个技术组件）	Architecture icons (20 components)
+便签 (S)	Sticky note (S)
+便签	Sticky note
+文本 (T)	Text (T)
+连线 / 箭头 (L)	Connector / arrow (L)
+自由画笔 (P)	Pen (P)
+分组容器 Frame (F)	Frame (F)
+插入思维导图 (M)	Insert mind map (M)
+中心主题	Central topic
+基础图形（选后点击画布放置）	Basic shapes (choose one, then click the canvas)
+流程图标准图形	Flowchart shapes
+技术架构图标库（选后点击画布放置）	Architecture icons (choose one, then click the canvas)
+实线	Solid line
+虚线	Dashed line
+切换虚线边框	Toggle dashed border
+缩小字号	Smaller text
+增大字号	Larger text
++子	+Child
+添加子节点 (Tab)	Add child node (Tab)
++同级	+Sibling
+添加同级节点 (Enter)	Add sibling node (Enter)
+编辑文字	Edit text
+编辑选中节点文字	Edit the selected node's text
+置顶	To front
+置于顶层	Bring to front
+置底	To back
+置于底层	Send to back
+克隆	Duplicate
+克隆 (Ctrl+D)	Duplicate (Ctrl+D)
+删除	Delete
+删除 (Delete)	Delete (Delete)
+折线	Elbow
+曲线	Curved
+直线	Straight
+切换虚线	Toggle dashed line
+隐藏箭头	Hide arrow
+显示箭头	Show arrow
+切换终点箭头	Toggle end arrow
+编辑标签	Edit label
+编辑连线标签	Edit connector label
+删除连线	Delete connector
+删除选中连线	Delete selected connector
+例如：是 / 否 / HTTP 请求	E.g. Yes / No / HTTP request
+编辑连线文字	Edit connector text
+确定	OK
+粘贴 # 标题 或 - 缩进列表...	Paste # headings or a - nested list...
+生成导图	Create mind map
+重置缩放为 100%	Reset zoom to 100%
+自适应视图	Fit to view
+双击编辑文字 · 导图 Tab 加子节点 / Enter 加同级 · 空格+拖拽平移 · 滚轮缩放	Double-click to edit text · Tab adds a child, Enter a sibling · Space+drag to pan · scroll to zoom
+图片	Image
+登录已过期，请重新登录	Your session has expired. Sign in again
+云端登录已过期，请重新登录	Your cloud session has expired. Sign in again
+云端登录已过期，暂无法拉取该页面最新内容（云端数据安全无损），请重新登录后继续。	Your cloud session has expired, so the latest version of this page can't be loaded (your cloud data is safe). Sign in again to continue.
+云端账户标识无效，无法建立隔离缓存	The cloud account ID is invalid, so a separate cache can't be created
+云端账户标识无效，请重新登录	The cloud account ID is invalid. Sign in again
+云端工作区	Cloud workspace
+暂无云端工作区	No cloud workspaces yet
+正在登录并加载云端工作区…	Signing in and loading cloud workspaces…
+未找到该服务器的登录凭证，请重新登录	No saved sign-in for this server. Sign in again
+登录凭证已失效，请重新输入密码登录	Your saved sign-in no longer works. Enter your password again
+注册成功，请查收验证邮件完成激活后再登录	Account created. Open the link in the verification email, then sign in
+已发送注册验证邮件	Verification email sent
+已退出登录，回到本地工作区	Signed out. Back to the local workspace
+请登录云端账户	Sign in to your cloud account
+已切换回本地离线 SQLite Vault	Switched back to the local library
+Mica 本地工作区	Mica local workspace
+正在恢复云端会话…	Restoring your cloud session…
+加密工作区	Encrypted workspace
+已创建账号加密备份码，请立即保存	Account encryption backup code created. Save it now
+服务器上没有账号加密身份	The server has no encryption identity for this account
+备份码错误或已被更换，请检查后重试	The backup code is wrong or has been replaced. Check it and try again
+已恢复账号加密身份	Account encryption identity restored
+已重置账号加密身份；他人分享给你的加密工作区需要对方重新分发密钥	Account encryption identity reset. Owners of encrypted workspaces shared with you need to send you the key again
+账号加密身份刚在另一台设备上改变，请刷新后重试	Your account encryption identity was just changed on another device. Refresh and try again
+云端登录已过期，修改没有保存到云端，请重新登录	Your cloud session has expired, so this change was not saved to the cloud. Sign in again
+云端拒绝了登录凭证，且此会话没有刷新凭证	The cloud rejected the sign-in, and this session has no refresh token
+没有编辑权限	You don't have permission to edit
+没有收到服务器的回应，请检查网络后重试	No response from the server. Check your connection and try again
+云端重命名	Rename in the cloud
+加密工作区已锁定，无法加密视图标题	This encrypted workspace is locked, so the title can't be encrypted
+请先解锁这个加密工作区	Unlock this encrypted workspace first
+正在新建页面…	Creating page…
+新建文件夹	New folder
+正在新建文件夹…	Creating folder…
+新建工作区	New workspace
+加密工作区已锁定，请先解锁后再导入页面	This encrypted workspace is locked. Unlock it before importing pages
+暂无页面	No pages yet
+同步云端工作区失败	Could not sync cloud workspaces
+当前页还有改动没同步到服务器	This page has changes that haven't reached the server yet
+已保存检查点	Checkpoint saved
+没能存到服务器，检查点已存在本机	Could not save to the server. The checkpoint is on this device
+已恢复历史版本	Earlier version restored
+命令	Command
+在当前工作区创建一篇空白页面	Create a blank page in this workspace
+打开页面模板库	Open page templates
+从会议纪要 / 周报 / 读书笔记 / RFC 或自定义模板新建	Start from meeting notes, a weekly report, reading notes, an RFC or your own template
+开关双栏分屏（Split View）	Toggle split view
+同窗口双栏对照 / 右栏完整富文本块编辑	Two pages side by side, with a full editor on the right
+切换阅读模式（专注只读浏览）	Toggle reading mode
+锁定页面防止误触编辑，隐藏编辑工具栏	Lock the page against accidental edits and hide the toolbar
+在新窗口中打开当前页面	Open this page in a new window
+独立操作系统窗口实时同步编辑	Edit in a separate window, synced live
+AI 知识库问答（RAG 溯源）	Ask AI about your knowledge base
+基于当前工作区或文件夹检索问答并附来源引用	Answers from this workspace or folder, with sources
+本地 ACP Agent 助手（Claude / Codex / OpenCode）	Local ACP agent (Claude / Codex / OpenCode)
+直连本机 CLI Agent 并通过单轮临时 MCP 代理操作工作区	Run a CLI agent on this computer that works on the workspace through a one-turn MCP proxy
+打开全部页面 / 结构化数据库视图	Open all pages / database view
+表格 / 看板 / 画廊多维筛选管理页面	Table, board and gallery with filters
+打开全局 #标签 聚合视图	Open all #tags
+按正文 #tag 与 YAML 标签多维交集筛选页面	Filter pages by #tags in the text and YAML tags
+打开知识关系图	Open graph view
+力导向双链图谱 · 支持按标签着色与筛选子图	A graph of linked pages, with tag colors and filters
+切换浅色 / 深色主题	Toggle light / dark theme
+实时切换界面与文档配色方案	Switch the colors of the app and your pages
+全局全文搜索	Search everything
+跨工作区检索页面标题与正文内容	Search page titles and text in all workspaces
+打开设置中心	Open Settings
+外观、快捷键、E2EE 安全、AI 服务商与扩展	Appearance, shortcuts, encryption, AI providers and extensions
+插件	Plugin
+未命名	Untitled
+页面	Page
+跳转到此页面	Go to this page
+输入命令或页面名称…（↑↓ 选择，Enter 执行，Esc 关闭）	Type a command or page name… (↑↓ to choose, Enter to run, Esc to close)
+未找到匹配的页面或命令	No matching pages or commands
+关闭添加评论弹窗	Close add comment
+添加评论	Add comment
+写下评论… 输入 @ 可提及成员	Write a comment… type @ to mention someone
+评论	Comment
+加载评论	Load comments
+请先选中要评论的文字	Select the text you want to comment on first
+回复评论	Reply to comment
+更新评论状态	Update comment
+删除评论	Delete comment
+成员	Member
+待办	To do
+进行中	In progress
+已完成	Done
+已归档	Archived
+未分类	Uncategorized
+高	High
+中	Medium
+低	Low
+是	Yes
+否	No
+状态	Status
+优先级	Priority
+日期	Date
+截止日期	Due date
+标签	Tags
+新记录	New record
+全部页面	All pages
+全部状态	All statuses
+筛选标题、状态、标签或自定义字段…	Filter by title, status, tag or custom field…
+清空筛选	Clear filter
+标题	Title
++ 新建记录	+ New record
+关联 / 汇总	Relation / rollup
+修改时间	Modified
+当前筛选下无匹配记录，点击右上角「+ 新建记录」即可创建带结构化属性的页面。	No records match the filter. Click “+ New record” at the top right to create a page with properties.
+标签1, 标签2	tag1, tag2
++ 标签	+ Tag
++ 新建	+ New
+当前筛选下暂无画廊卡片。	No gallery cards match the filter.
+暂无正文摘要	No preview text
+检测到本地 CRDT 因果断层，已阻止发送异常更新	A gap was found in the local edit history, so an invalid update was not sent
+一次编辑的内容太大	This edit is too large to send at once
+🔒 离线密文缓存	🔒 Encrypted offline cache
+离线缓存	Offline cache
+🔒 加密同步中…	🔒 Syncing encrypted…
+正在同步…	Syncing…
+🔒 已加密同步	🔒 Synced, encrypted
+已实时同步	Synced
+图表	Diagram
+白板	Whiteboard
+🪪 账号加密身份	🪪 Account encryption identity
+正在与服务器核对账号加密身份…	Checking your encryption identity with the server…
+处理中…	Working…
+你的安全码。对方给你分发密钥前，请通过电话或当面把它念给对方核对：	Your safety number. Before someone sends you a key, read it to them by phone or in person:
+已设置账号加密备份码：没有其他设备时，可以凭它在新设备上恢复。	A backup code is set. If you have no other device, you can use it to restore your identity on a new one.
+身份保存在你的设备上。再设置一个备份码，设备全部丢失时也能恢复。	Your identity is stored on your devices. Add a backup code so you can restore it if you lose them all.
+这个身份只存在于当前页面，刷新或关闭后就会失效，到时需要对方重新分发密钥。设置备份码后即可长期使用。	This identity exists only in this page. It is lost when you refresh or close it, and you'd need to be sent the key again. Create a backup code to keep it.
+账号加密备份码（只显示这一次，请立即保存；旧备份码已失效）：	Account encryption backup code (shown only once — save it now; the old code no longer works):
+复制备份码	Copy backup code
+我已保存	I've saved it
+更换备份码	Replace backup code
+创建备份码	Create backup code
+这个账号的加密身份保存在你的其他设备上，此浏览器还没有它，因此不能自动解锁分享给你的加密工作区。	This account's encryption identity is on your other devices, not in this browser, so encrypted workspaces shared with you can't unlock automatically.
+这个账号的加密身份保存在你的其他设备上。从那台设备配对，身份会一并交给这台设备。	This account's encryption identity is on your other devices. Pair from one of them and it will be passed to this device.
+输入账号加密备份码	Enter the account encryption backup code
+用备份码恢复	Restore with backup code
+在浏览器里输入备份码，等于信任服务器此刻发给你的网页代码；更稳妥的做法是在桌面端恢复。	Entering the backup code in a browser means trusting the page code the server sends you now. Restoring in the desktop app is safer.
+都找不到了，重置身份…	I can't find either. Reset identity…
+重置后旧身份和旧备份码作废，其他设备也要重新配对；别人分享给你的加密工作区需要对方重新核对安全码并分发密钥。	Resetting makes the old identity and backup code useless, and your other devices must pair again. Owners of encrypted workspaces shared with you must check your safety number and send the key again.
+确认重置	Reset
+已批准设备配对授权	Device pairing approved
+已拒绝。请在新设备上重新发起配对	Rejected. Start pairing again on the new device
+拒绝设备配对	Reject device pairing
+已信任设备拒绝了这次配对，请重新发起	The trusted device rejected this pairing. Start again
+配对请求已过期，请重新发起	The pairing request has expired. Start again
+正在拉取待授权配对请求…	Loading pairing requests…
+这次配对已失效，请在新设备上重新发起	This pairing is no longer valid. Start again on the new device
+⚠ 这次配对的内容在途中被改动，已中止。请检查网络与服务器后再重新发起	⚠ This pairing was altered on the way and has been stopped. Check the network and the server before trying again
+请先核对安全码	Compare the safety codes first
+已授权新设备 ✓	New device approved ✓
+关闭设备配对授权	Close device pairing
+设备配对授权	Device pairing
+刷新	Refresh
+当前没有待授权的设备配对请求。请先在新设备上点「发起设备配对」，再点「刷新」。	No pairing requests. On the new device, click “Start device pairing”, then click “Refresh” here.
+正在等待新设备应答…	Waiting for the new device…
+这个请求正由另一台设备核对。	Another device is checking this request.
+核对这台设备	Check this device
+请看新设备的屏幕，两边的 6 位安全码必须完全相同：	Look at the new device's screen. The 6-digit codes must be exactly the same:
+授权后，新设备会得到这个工作区的密钥和你的账号加密身份（可自动解锁你的其他加密工作区）。	The new device will get this workspace's key and your account encryption identity, which can unlock your other encrypted workspaces.
+授权后，新设备会得到这个工作区的密钥。	The new device will get this workspace's key.
+核对一致，允许授权	They match — approve
+不一致，拒绝	They don't match — reject
+网络中断，未能确认恢复码是否已更换	The connection dropped, so it's unknown whether the recovery code was replaced
+恢复码已轮换，旧恢复码已失效	Recovery code replaced. The old one no longer works
+请先粘贴恢复码再校验	Paste the recovery code first
+✓ 恢复码校验通过，备份有效	✓ The recovery code is valid
+恢复码错误或已失效，请重新核对	The recovery code is wrong or no longer valid. Check it again
+该成员尚未上传 E2EE 身份公钥	This member hasn't uploaded an encryption public key yet
+🔐 已为协作者分发加密密钥包裹	🔐 Encryption key sent to the collaborator
+对方刚更换了加密身份，安全码已改变。请按列表中的新安全码重新核对后再分发	This person just changed their encryption identity, so the safety number is different. Check the new one in the list before sending the key
+有成员的加密身份需要先核对，见下方	Some members' encryption identities need checking first. See below
+成员或密钥版本刚发生变化，请刷新成员后重试	Members or the key version just changed. Refresh the members and try again
+网络中断，未能确认工作区密钥是否已轮换	The connection dropped, so it's unknown whether the workspace key was replaced
+先核对对方的安全码	Check this person's safety number first
+请打电话或当面让对方念出「账号加密身份」里显示的安全码，与上面完全一致才分发。不要只通过 Mica 或邮件核对。	By phone or in person, ask them to read the safety number shown under “Account encryption identity”. Send the key only if it matches exactly. Don't rely on Mica or email alone.
+已核对，分发	Checked — send
+轮换前请核对这些成员的安全码	Check these members' safety numbers before replacing the key
+他们的加密身份与上次授权时不同，或还没有核对过。可能是对方换了设备，也可能是有人在冒充；请打电话或当面核对。	Their encryption identity has changed since they were last approved, or was never checked. They may have a new device, or someone may be impersonating them. Check by phone or in person.
+已核对，一并授权并轮换	Checked — approve them and replace the key
+先轮换，暂不授权他们	Replace the key, approve them later
+云端更新加密图标	Update encrypted icon in the cloud
+检查点	Checkpoint
+手动快照	Manual snapshot
+请先退出阅读模式再恢复版本	Exit reading mode before restoring a version
+🔒 已恢复加密历史版本	🔒 Earlier encrypted version restored
+未找到该加密版本内容	This encrypted version was not found
+🔒 加密检查点	🔒 Encrypted checkpoint
+加密工作区已锁定，无法创建加密快照	This encrypted workspace is locked, so a snapshot can't be created
+🔒 已保存端到端加密检查点	🔒 Encrypted checkpoint saved
+🔒 本地加密文档已更新密文缓存	🔒 Encrypted cache updated
+加密工作区已锁定，无法同步此页修改到云端	This encrypted workspace is locked, so this page can't sync to the cloud
+这台设备还没有该加密页面的内容，请先打开页面再修改	This device doesn't have this encrypted page yet. Open the page before editing it
+仅内存	Memory only
+请输入工作区名称	Enter a workspace name
+关闭新建加密工作区	Close new encrypted workspace
+🔒 新建端到端加密工作区	🔒 New end-to-end encrypted workspace
+零知识端到端加密（e2ee_v1）	Zero-knowledge end-to-end encryption (e2ee_v1)
+所有文档、标题与图片均在您的设备本地加密后上传，服务器无法解密或查看内容。目前只支持自己在多台设备上使用，不支持邀请成员、公开分享与云端 AI；请务必保存恢复码，丢失后无法找回。	Pages, titles and images are encrypted on your device before upload, so the server can't read them. For now you can use it only by yourself, on several devices: inviting members, public sharing and cloud AI are not available. Save the recovery code — it can't be recovered if lost.
+工作区名称	Workspace name
+例如：个人隐私保险库	E.g. Personal vault
+允许在浏览器中解锁	Allow unlocking in a browser
+允许在浏览器（Web）中解锁	Allow unlocking in a browser (web)
+关闭后仅允许桌面端/移动端解锁；开启时 Web 端密钥仅驻留内存，不落盘。	When off, only the desktop and mobile apps can unlock it. When on, the browser keeps the key in memory and never on disk.
+已开启	On
+已禁止	Off
+下一步：生成恢复码	Next: create recovery code
+Mica 加密工作区	Mica encrypted workspace
+请立即妥善保存您的 256-bit 恢复码	Save your 256-bit recovery code now
+此恢复码仅显示一次。若您丢失所有已授权设备且未保存恢复码，服务器无法帮您恢复数据。	This recovery code is shown only once. If you lose every approved device and don't have the code, the server can't recover your data.
+已复制恢复码 ✓	Recovery code copied ✓
+复制恢复码	Copy recovery code
+下载恢复码文本文件	Download the recovery code as a text file
+下载恢复码 (.txt)	Download recovery code (.txt)
+我已妥善保存恢复码	I've saved the recovery code
+我已将恢复码安全保存在离线介质或密码管理器中	I've saved the recovery code offline or in a password manager
+上一步	Back
+确认创建加密工作区	Create encrypted workspace
+🔒 已禁止在浏览器中解锁	🔒 Unlocking in a browser is off
+该端到端加密工作区在设置中关闭了「允许在浏览器中解锁」。请使用已签名的 Mica 桌面端或移动端客户端访问此工作区。	“Allow unlocking in a browser” is turned off for this encrypted workspace. Open it in the signed Mica desktop or mobile app.
+🔒 端到端加密工作区已锁定	🔒 This encrypted workspace is locked
+浏览器端密钥仅驻留当前页面内存，刷新或关闭标签页后自动清除。	In the browser, the key stays in this page's memory only and is cleared when you refresh or close the tab.
+请通过已信任设备配对授权，或输入 256-bit 恢复码在本地解密。	Pair with a trusted device, or enter the 256-bit recovery code to decrypt on this device.
+输入恢复码解锁	Unlock with recovery code
+从已信任设备配对	Pair with a trusted device
+输入分组恢复码，如 XXXX-XXXX-…	Enter the recovery code, e.g. XXXX-XXXX-…
+在此设备上通过系统钥匙串记住解锁状态	Keep it unlocked on this device with the system keychain
+解锁工作区	Unlock workspace
+抗量子混合设备配对（X25519 + ML-KEM-768）	Quantum-resistant device pairing (X25519 + ML-KEM-768)
+请确认已解锁设备上显示的是同一组 6 位安全码，一致才点「允许授权」：	Make sure the unlocked device shows the same 6-digit code before you approve it there:
+复制	Copy
+配对中，已自动每 2 秒等待授权回传…	Pairing. Checking for approval every 2 seconds…
+已发起配对。请在已解锁的设备上打开「工作区设置 → 设备配对授权」；那台设备应答后，两端会显示同一组 6 位安全码。	Pairing started. On an unlocked device, open “Workspace settings → Device pairing”. Once it responds, both screens show the same 6-digit code.
+发起设备配对	Start device pairing
+文档、标题与图片均在本地加密（MCEF / MCE1），暂不支持邀请成员，需要多人协作请用普通工作区；公开分享与云端 AI 已停用，搜索与导出仅在本地解密后运行。	Pages, titles and images are encrypted on this device (MCEF / MCE1). Inviting members isn't supported yet; use a regular workspace to work with others. Public sharing and cloud AI are off, and search and export run only after decrypting on this device.
+本机记住解锁状态	Keep unlocked on this device
+已记住	Remembered
+仅本次会话	This session only
+轮换恢复码	Replace recovery code
+立即锁定并清除本机密钥	Lock now and remove the key from this device
+验证已备份的恢复码（不锁定工作区）	Check your saved recovery code (doesn't lock the workspace)
+粘贴恢复码以核验备份是否有效	Paste the recovery code to check that it works
+校验	Check
+没能确认服务器是否已采用这个新恢复码。请把新旧两个都保存好，联网后用「校验」确认哪个有效：	It's unknown whether the server accepted the new recovery code. Keep both codes, and once you're online use “Check” to see which one works:
+新恢复码（请立即保存，旧恢复码已失效）：	New recovery code (save it now; the old one no longer works):
+复制新恢复码	Copy new recovery code
+刷新成员	Refresh members
+⚠ 检测到有成员退出或被移除，请立即轮换密钥（Epoch + 1）以撤销旧密钥的后续解密权限。	⚠ A member has left or was removed. Replace the key now (epoch + 1) so the old key can't decrypt anything new.
+目前只能自己使用，可在多台设备上解锁。	For now only you can use it, on several devices.
+待分发密钥包裹	Waiting to be sent the key
+尚未登录激活加密身份（无公钥）	Hasn't signed in to set up encryption (no public key)
+复制激活提醒	Copy reminder
+分发密钥	Send key
+移除并轮换	Remove and replace key
+端到端加密工作区	End-to-end encrypted workspace
+查看成员密钥	View member keys
+轮换中…	Replacing…
+此加密工作区已禁止在浏览器中解锁	This encrypted workspace can't be unlocked in a browser
+恢复码错误或校验失败，请检查后重试	The recovery code is wrong. Check it and try again
+已允许在浏览器中解锁（仅内存会话）	Unlocking in a browser is allowed (in memory only)
+已禁止在浏览器中解锁此工作区	This workspace can no longer be unlocked in a browser
+更新 Web 解锁策略	Update browser unlocking
+已从本机系统钥匙串移除，下次重启需重新解锁	Removed from the system keychain. You'll need to unlock it after the next restart
+🔒 已锁定加密工作区并清除本机密钥	🔒 Encrypted workspace locked and its key removed from this device
+上次编辑 刚刚	Edited just now
+选区跨越标题和正文，可复制。编辑请在标题或正文内重新选择。	The selection includes both the title and the text. You can copy it; to edit, select within one of them.
+列左对齐	Align column left
+列居中对齐	Center column
+列右对齐	Align column right
+本地已保存	Saved locally
+重做 (Ctrl+Y)	Redo (Ctrl+Y)
+正文段落	Paragraph
+一级标题	Heading 1
+二级标题	Heading 2
+三级标题	Heading 3
+加粗 (Ctrl+B)	Bold (Ctrl+B)
+斜体 (Ctrl+I)	Italic (Ctrl+I)
+删除线 (Ctrl+Shift+S)	Strikethrough (Ctrl+Shift+S)
+高亮 (Ctrl+Shift+H)	Highlight (Ctrl+Shift+H)
+行内代码	Inline code
+链接 (Ctrl+K)	Link (Ctrl+K)
+无序列表	Bulleted list
+有序列表	Numbered list
+待办清单	To-do list
+减少缩进 (Shift+Tab)	Decrease indent (Shift+Tab)
+增加缩进 (Tab)	Increase indent (Tab)
+引用块	Quote
+代码块	Code block
+插入分割线	Insert divider
+插入表格	Insert table
+插入图片	Insert image
+插入块菜单 (/)	Insert block (/)
+返回上级文件夹	Go to parent folder
+点击重命名页面	Click to rename the page
+复制页面路径	Copy page path
+已复制完整路径	Full path copied
+已复制页面路径	Page path copied
+复制路径（Shift+点击 / 右键复制全路径）	Copy path (Shift+click or right-click for the full path)
+阅读中 · 退出	Reading · exit
+退出阅读模式 (Ctrl+Alt+R)	Exit reading mode (Ctrl+Alt+R)
+阅读	Read
+阅读模式 (Ctrl+Alt+R)	Reading mode (Ctrl+Alt+R)
+共享页面	Share page
+共享	Share
+复制链接	Copy link
+已复制链接	Link copied
+复制页面链接	Copy page link
+收藏或取消收藏当前页面	Add or remove this page from favorites
+取消收藏	Remove from favorites
+收藏	Add to favorites
+更多操作	More actions
+双栏分屏对照	Split view
+关闭右侧分屏 (Ctrl+\\)	Close right split (Ctrl+\\)
+在右侧分屏打开 (Ctrl+\\)	Open in right split (Ctrl+\\)
+复制所在路径	Copy path
+单击	Click
+复制完整路径	Copy full path
+Shift+单击	Shift+click
+插件命令	Plugin commands
+阅读模式	Reading mode
+全宽页面	Full width
+属性	Properties
+复制页面内容	Copy page content
+已复制页面内容	Page content copied
+复制为公众号 / 博客排版	Copy formatted for WeChat / blogs
+已复制带排版富文本（可直贴公众号 / 知乎）	Formatted text copied (paste it into WeChat or Zhihu)
+导出(ZIP,含图片)	Export (ZIP with images)
+导出为 HTML	Export as HTML
+导出为 Word	Export as Word
+导出为 PDF	Export as PDF
+导入 Markdown…	Import Markdown…
+版本历史	Version history
+保存检查点	Save checkpoint
+存为页面模板	Save as page template
+移入回收站	Move to trash
+应用链接	Apply link
+应用	Apply
+移除链接	Remove link
+关闭链接编辑	Close link editor
+页内查找	Find in page
+无结果	No results
+上一个 (Shift+Enter)	Previous (Shift+Enter)
+下一个 (Enter)	Next (Enter)
+加粗	Bold
+斜体	Italic
+删除线	Strikethrough
+高亮	Highlight
+链接	Link
+正文	Text
+引用	Quote
+用 AI 改写所选	Rewrite selection with AI
+剪切	Cut
+已剪切	Cut
+粘贴	Paste
+粘贴为纯文本	Paste as plain text
+全选	Select all
+输入 LaTeX 行内公式	Enter an inline LaTeX formula
+例如: E = mc^2	E.g. E = mc^2
+标注:注意	Callout: Note
+标注:提示	Callout: Tip
+标注:重要	Callout: Important
+标注:警告	Callout: Warning
+标注:小心	Callout: Caution
+代码	Code
+数学公式	Math formula
+画板	Board
+内嵌数据库	Embedded database
+思维导图	Mind map
+流程图	Flowchart
+表格	Table
+分割线	Divider
+文档正文输入代理	Page text input
+0 词 · 0 字	0 words · 0 characters
+未命名页面	Untitled page
+无标题	Untitled
+关联	Relation
+关联页面	Related pages
+当前文件夹	This folder
+整个工作区	Whole workspace
+汇总: 关联数	Rollup: count
+汇总: 数值和	Rollup: sum
+汇总: 完成率	Rollup: % done
+看板	Board
+画廊	Gallery
+暂无匹配页面。为页面添加 YAML 属性（status / related / tags）后将自动聚合显示。	No matching pages. Pages with YAML properties (status / related / tags) appear here automatically.
+关联 (Relation)	Relation
+汇总 (Rollup)	Rollup
+表情	Smileys
+人物	People
+自然	Nature
+食物	Food
+物件	Objects
+符号	Symbols
+旗帜	Flags
+关闭图标选择器	Close icon picker
+选择图标	Choose icon
+移除图标	Remove icon
+搜索表情…	Search emoji…
+没有匹配的表情	No matching emoji
+换个关键词试试，或清空搜索查看全部图标	Try another word, or clear the search to see all icons
+读取页面列表和日期	Read the page list and dates
+打开页面	Open pages
+读取选区	Read the selection
+读取当前页	Read the current page
+插入内容	Insert content
+替换选区	Replace the selection
+创建页面	Create pages
+工作区权限	Workspace permissions
+请先打开工作区	Open a workspace first
+此扩展无需工作区权限	This extension needs no workspace permissions
+已允许此工作区	Allowed in this workspace
+已允许文件夹	Allowed in a folder
+撤销授权	Remove access
+允许当前文件夹	Allow in this folder
+允许此工作区	Allow in this workspace
+恢复可执行扩展	Re-enable executable extensions
+停用所有可执行扩展	Disable all executable extensions
+随版示例目录	Built-in examples
+精选扩展目录	Featured extensions
+查看更新	View update
+查看安装	View details
+确认更新	Update
+确认安装	Install
+新增能力	New permissions
+回滚到上一版	Go back to the previous version
+请先打开要编辑的页面	Open the page you want to edit first
+设备设置已关闭	Device settings are closed
+命令未授权或不适用于当前视图	This command isn't allowed or doesn't work in this view
+当前页面的工作区已关闭	The page's workspace has been closed
+插件版本已更改	The plugin version has changed
+页面已切换或处于阅读模式	The page has changed or is in reading mode
+插入位置已更改	The insert position has changed
+插入位置失效	The insert position is no longer valid
+搜索插件命令	Search plugin commands
+没有可用命令	No commands available
+快捷键编号	Shortcut number
+输入 1–9 后回车	Type 1–9, then press Enter
+请输入 1–9	Enter 1–9
+无法读取当前选区	Can't read the current selection
+此选区无法用于插件命令	Plugin commands can't use this selection
+编辑器已关闭	The editor has been closed
+命令所属页面已更改	The command's page has changed
+页面已移出命令的授权目录	The page is no longer in a folder this command may use
+插件已更新或停用	The plugin has been updated or disabled
+需要命令结果	A command result is required
+页面 ID 无效	The page ID is invalid
+请先选择目标文件夹	Choose a target folder first
+已创建页面	Page created
+插件返回了其他调用的目标	The plugin returned a target from another call
+请打开工作区	Open a workspace
+扩展返回了错误的结果类型	The extension returned the wrong type of result
+查看预览	Show preview
+编辑源码	Edit source
+正在生成预览…	Creating preview…
+导入扩展包	Import extension
+开发：加载本地目录	Development: load a local folder
+尚未安装扩展	No extensions installed
+本平台暂无可用贡献	Nothing available on this platform
+已启用	Enabled
+已停用	Disabled
+本地安装包	Local package
+开发目录	Development folder
+签名目录	Signed catalog
+停用	Disable
+启用	Enable
+卸载并保留设置	Uninstall and keep settings
+卸载并清除设置	Uninstall and delete settings
+卸载	Uninstall
+插件设置	Plugin settings
+开启	On
+纸质衬线 · Paper Serif	Paper Serif
+温润羊皮纸底色 · 衬线长文沉浸阅读	Warm parchment background · serif type for long reading
+极简无衬线 · Nordic Minimal	Nordic Minimal
+高对比冷白清透 · 现代产品文档排版	Crisp, cool white · modern product docs
+技术等宽 · Tech Mono	Tech Mono
+柔和岩灰底色 · RFC 与代码设计文档专用	Soft slate background · for RFCs and code design docs
+墨韵青绿 · Botanical Ink	Botanical Ink
+宣纸微青护眼底色 · 清雅沉静笔记风格	Pale green rice paper, easy on the eyes · calm notes
+扩展主题包	Theme extension
+文档主题预设与扩展主题	Page themes and theme extensions
+试用中	Previewing
+已应用	Applied
+应用主题	Apply theme
+取消试用	Stop previewing
+恢复内置主题	Restore built-in theme
+此插件视图不可用	This plugin view isn't available
+关闭标签	Close tab
+目标页面或工作区已失效	The target page or workspace is no longer valid
+页面已移动或删除	The page has been moved or deleted
+插件视图不可用	The plugin view isn't available
+创建所属会话已切换	The session that started this has changed
+视图调用已结束	The view call has ended
+加载中…	Loading…
+没有下一页	No next page
+视图读取页面后须返回组件	The view must return a component after reading pages
+打开笔记需要用户操作	Opening a note needs a user action
+页面尚未载入当前导航树	The page isn't in the page tree yet
+页面已不可用	The page is no longer available
+运行命令需要用户操作	Running a command needs a user action
+视图响应类型无效	The view returned an invalid response
+无效本地日期	Invalid local date
+本地时区中没有此日期	This date doesn't exist in the local time zone
+设备缓存 · 切换到联机	Device cache · go online
+联机工作区 · 查看设备缓存	Online workspace · view device cache
+重新加载视图	Reload view
+新文件夹	New folder
+关闭关系图弹窗	Close graph view
+关系图	Graph view
+按标签着色：开	Color by tag: on
+按标签着色：关	Color by tag: off
+关闭关系图	Close graph
+全部节点	All nodes
+还没有页面互相链接	No pages link to each other yet
+在页面里输入 [[ 链接到另一个页面，连线就会出现在这里。	Type [[ in a page to link to another one, and the link will appear here.
+缩小关系图	Zoom out of the graph
+重置关系图缩放与位置	Reset graph zoom and position
+放大关系图	Zoom in on the graph
+🔒 已端到端加密替换图片	🔒 Image replaced, encrypted
+已替换图片	Image replaced
+已转存到 Mica 存储	Saved to Mica storage
+转存失败：外链返回空内容	Could not save the image: the link returned nothing
+加密图片尚未在内存中完成解密，请稍后重试	This encrypted image isn't decrypted yet. Try again in a moment
+图片地址为空	The image address is empty
+读取本地图片失败	Could not read the local image
+图片内容为空	The image is empty
+不支持的图片地址	This image address isn't supported
+已复制图片	Image copied
+复制图片失败	Could not copy the image
+剪贴板中没有图片	There is no image on the clipboard
+请直接按 Ctrl+V 粘贴图片	Press Ctrl+V to paste the image
+🔒 正在本地解密图片…	🔒 Decrypting image on this device…
+单击选中加密图片，双击放大查看	Click to select the encrypted image, double-click to enlarge
+🔒 端到端加密	🔒 End-to-end encrypted
+单击选中图片，双击放大查看	Click to select the image, double-click to enlarge
+该图片仅保存在原设备本地，请在原桌面端打开此页以自动同步到云端	This image is only on the device it was added from. Open this page in the desktop app there to sync it
+图片加载失败	The image could not be loaded
+外链	External link
+左对齐（点击居中）	Aligned left (click to center)
+右对齐（点击左对齐）	Aligned right (click to align left)
+居中对齐（点击右对齐）	Centered (click to align right)
+全屏查看	View full screen
+编辑图注	Edit caption
+更多	More
+Mica 云端公开存储	Mica cloud storage (public)
+本地存储	Local storage
+对齐	Alignment
+左对齐	Align left
+居中对齐	Center
+右对齐	Align right
+替换图片…	Replace image…
+转存到 Mica	Save to Mica
+剪切图片	Cut image
+粘贴替换	Paste to replace
+已复制原图链接	Original image link copied
+已复制图片公开链接	Public image link copied
+在浏览器打开	Open in browser
+取消编辑图注	Cancel caption
+编辑图片说明	Edit image caption
+输入图注内容（留空清除）	Enter a caption (leave empty to remove it)
+后台解析 Markdown 与附件，界面保持可交互	Reading Markdown and attachments in the background. You can keep working
+（已中止剩余项）	 (the rest were skipped)
+已取消	Cancelled
+扫描中	Scanning
+失败	failed
+取消导入	Cancel import
+关闭导入提示	Close import message
+知识库	Knowledge base
+欢迎使用 Mica	Welcome to Mica
+初始版本	First version
+模式：本地离线 SQLite Vault	Mode: local library
+请用中文简明解释下面这段代码的作用与关键逻辑。	Briefly explain what the following code does and its key logic.
+请优化下面这段代码的可读性与性能，并说明改动点。	Improve the readability and performance of the following code, and explain your changes.
+请排查下面这段代码中可能存在的 Bug 或边界问题。	Look for possible bugs or edge cases in the following code.
+云端移入回收站	Move to trash in the cloud
+云端恢复页面	Restore page in the cloud
+云端永久删除	Delete permanently from the cloud
+云端清空回收站	Empty trash in the cloud
+云端排序同步	Sync order to the cloud
+未命名副本	Untitled copy
+工作区首页	Workspace home
+# 工作区首页\n\n在此开始记录。	# Workspace home\n\nStart writing here.
+已加入收藏	Added to favorites
+已取消收藏	Removed from favorites
+云端批量移入回收站	Move several items to trash in the cloud
+已复制文件夹路径	Folder path copied
+已复制工作区路径	Workspace path copied
+当前工作区中找不到链接的页面	The linked page isn't in this workspace
+已导出可打印 HTML/PDF 版本	Printable HTML/PDF exported
+本地库未初始化	The local library isn't ready
+本地剪藏服务已停用	The local clipper service is off
+已重置配对令牌，请同步更新浏览器扩展中的令牌	Pairing token reset. Update it in the browser extension too
+浏览器剪藏本地桥接 (127.0.0.1)	Web clipper bridge on this device (127.0.0.1)
+开启后允许本机 Mica Web Clipper 直连离线 SQLite 库，无需云端服务器。默认关闭，仅监听 127.0.0.1 并强制校验配对令牌。	Lets Mica Web Clipper on this computer save straight to the local library, with no cloud server. Off by default; it listens only on 127.0.0.1 and always checks the pairing token.
+停用本地桥接	Turn off the local bridge
+启用本地桥接	Turn on the local bridge
+令牌尚未就绪	The token isn't ready yet
+已复制本机配对令牌到剪贴板	Pairing token copied
+复制配对令牌	Copy pairing token
+重置令牌	Reset token
+本机	This device
+本地离线知识库页面	Page in the local library
+新建了页面	created a page
+新建了文件夹	created a folder
+发表了评论	commented
+开启了公开分享	shared publicly
+重命名了	renamed
+移入了回收站	moved to trash
+本地文档	Local page
+更新了内容	edited
+🔔 通知提醒	🔔 Notifications
+⚡ 工作区动态	⚡ Workspace activity
+全部已读	Mark all as read
+正在同步协作通知与动态…	Loading notifications and activity…
+暂无未读提醒	No unread notifications
+在文档评论中键入 @成员 提及协作者或回复评论时，提醒会实时出现在这里。	When someone @mentions you or replies to a comment, it appears here.
+暂无工作区动态记录	No workspace activity yet
+排序方式	Sort by
+排序	Sort
+新建子页面	New subpage
+从模板新建子页面…	New subpage from template…
+新建子文件夹	New subfolder
+复制路径	Copy path
+创建副本	Duplicate
+设置图标	Set icon
+导出备份 (.zip)	Export backup (.zip)
+导出 Markdown (.zip)	Export Markdown (.zip)
+移动到其他工作区	Move to another workspace
+复制到其他工作区	Copy to another workspace
+在新标签页中打开	Open in new tab
+在右侧打开	Open on the right
+在新窗口中打开	Open in new window
+存为模板	Save as template
+导出 Markdown	Export Markdown
+导出 HTML	Export HTML
+创建时间	Created
+最近访问	Last visited
+全宽	Full width
+Mica · 未命名	Mica · Untitled
+独立窗口 · 实时同步	Separate window · synced live
+在主窗口定位	Show in main window
+展开页面属性	Expand page properties
+折叠页面属性	Collapse page properties
+属性名	Property name
+添加属性	Add property
+添加标签	Add tag
+写入系统剪贴板失败	Could not write to the clipboard
+切换打开的标签页	Switch between open tabs
+关闭抽屉	Close panel
+大纲	Outline
+打开版本历史与对比	Open version history
+关闭右侧边栏	Close right sidebar
+拖拽调整右侧边栏宽度	Drag to resize the right sidebar
+页面大纲	Page outline
+跳转到页面标题	Go to the page title
+添加标题（# / ## / ###）后自动生成目录	Add headings (# / ## / ###) to build an outline
+页面信息	Page info
+字数统计	Word count
+内容块数	Blocks
+版本快照	Version snapshots
+保存当前页面版本快照	Save a snapshot of this page
+保存版本快照	Save snapshot
+打开完整版本历史与对比	Open full version history
+完整历史与对比...	Full history...
+暂无版本快照，点击上方按钮保存当前版本	No snapshots yet. Click the button above to save this version
+恢复	Restore
+反向链接	Backlinks
+暂无其他页面链接到此页	No pages link here yet
+还没有评论。选中文字后选择「添加评论」。	No comments yet. Select some text, then choose “Add comment”.
+定位到被评论的文字	Go to the commented text
+被评论的文字已被删除	The commented text was deleted
+已解决	Resolved
+回复… 输入 @ 可提及成员	Reply… type @ to mention someone
+回复	Reply
+重新打开	Reopen
+标记已解决	Mark as resolved
+删除该评论	Delete this comment
+关闭搜索弹窗	Close search dialog
+搜索标题和内容…	Search titles and text…
+关闭搜索	Close search
+输入关键词实时检索全部工作区文档	Type to search pages in all workspaces
+输入关键词实时检索当前工作区全部文档	Type to search pages in this workspace
+切换全局所有工作区搜索	Toggle searching all workspaces
+全局搜索	Search all
+选择	Select
+打开	Open
+新标签页	New tab
+工作区	Workspace
+最近编辑	Recently edited
+按标题或内容查找页面。	Find pages by title or text.
+切换	Switch
+工作区根目录	Workspace root
+文件夹 —— 在侧栏中定位	Folder — show in sidebar
+标题匹配	Title match
+分屏/独立窗口正文输入代理	Text input for split view and separate windows
+永不	Never
+从未	Never
+全部工作区	All workspaces
+限定 1 个工作区	1 workspace only
+正在检查同步连接…	Checking the sync connection…
+请先登录云端账号	Sign in to a cloud account first
+头像图片	Profile picture
+头像文件不能超过 4 MB	The picture can't be larger than 4 MB
+不支持的图片格式，请使用 PNG / JPEG / GIF / WebP / AVIF / BMP	This image format isn't supported. Use PNG, JPEG, GIF, WebP, AVIF or BMP
+需要连接云端账号后才能修改个人资料	Sign in to a cloud account to edit your profile
+需要连接云端账号后才能修改密码	Sign in to a cloud account to change your password
+需要连接云端账号后才能执行注销操作	Sign in to a cloud account to delete it
+请先登录云端账号后创建 API 令牌	Sign in to a cloud account to create an API token
+请先登录云端账号后保存 AI 服务商	Sign in to a cloud account to save an AI provider
+请先连接云端服务或手动输入模型 ID	Connect to the cloud, or type the model ID
+智谱 GLM	Zhipu GLM
+月之暗面 Kimi	Moonshot Kimi
+14 px · 紧凑	14 px · Compact
+18 px · 大	18 px · Large
+关闭设置弹窗	Close Settings dialog
+关闭设置	Close Settings
+外观	Appearance
+快捷键	Shortcuts
+扩展	Extensions
+账户	Account
+API 令牌	API tokens
+数据	Data
+回收站	Trash
+AI 服务商	AI providers
+诊断	Diagnostics
+关于	About
+通用	General
+其他	Other
+管理安装在此设备上的扩展包。	Manage the extensions installed on this device.
+调整外观与语言、界面与正文阅读体验，修改会立即生效。	Appearance, language and reading comfort. Changes apply right away.
+查看编辑、导航和格式操作的快捷键。	Shortcuts for editing, navigation and formatting.
+管理你的云端账户、头像与登录信息。	Your cloud account, picture and sign-in.
+管理脚本与外部工具访问当前账户的 API 令牌。	API tokens that let scripts and other tools use this account.
+导入、导出与管理本机缓存。可用操作取决于当前模式。	Import, export and local cache. What you can do depends on the current mode.
+查看已删除的页面，并在需要时恢复或永久删除。	Pages you deleted. Restore them or delete them for good.
+个人 AI 开关与当前服务器的服务商配置。服务商配置仅管理员可修改。	Your AI switch and this server's provider settings. Only administrators can change providers.
+本机诊断选项，用于定位问题与收集排查信息。	Diagnostic options for this device, to help find problems.
+查看工作区、页面、字数、存储与写作活跃趋势，支持本地与云端统计。	Workspaces, pages, words, storage and writing activity, for local and cloud.
+100% 全栈纯 Rust 笔记与白板（mica-core + mica-board + nsh 原生壳）	Notes and whiteboards written entirely in Rust (mica-core + mica-board + nsh)
+收起	Collapse
+界面	Interface
+语言	Language
+跟随系统	System
+主题	Theme
+浅色	Light
+深色	Dark
+界面字号	Interface size
+小	Small
+标准	Standard
+大	Large
+正文编辑	Editor
+页宽	Page width
+字号	Font size
+字体	Font
+系统	System
+格式工具栏	Formatting toolbar
+页面标题	Page title
+粘贴与图片	Paste and images
+转存网络图片	Save images from the web
+启动时	On startup
+继续之前的操作	Continue where you left off
+我的默认页面	My default page
+默认页面	Default page
+上次访问的页面	Last visited page
+侧边栏中的第一页	First page in the sidebar
+关闭窗口时	When closing the window
+切换界面语言	Switch interface language
+切换浅色或深色主题	Toggle light or dark theme
+当前：深色模式	Now: dark
+当前：浅色模式	Now: light
+跟随系统强调色	Use system accent color
+启用后自动同步操作系统强调色；关闭时使用 Mica 默认强调色。	When on, follows your system's accent color. When off, uses Mica's own.
+随主题	From theme
+行高	Line height
+紧凑	Compact
+宽松	Relaxed
+段间距	Paragraph spacing
+文档大纲	Page outline
+左侧	Left
+右侧	Right
+在页面上方显示常用 Markdown 操作的工具栏。	Show a toolbar with common Markdown actions above the page.
+在页面顶部显示页面标题。隐藏后，页面直接从第一行开始。	Show the page title at the top. When hidden, the page starts at its first line.
+文档信息	Page dates
+在标题下方显示文档的创建时间与最近修改时间。	Show when the page was created and last changed, below the title.
+粘贴的图片链接会被保存到 Mica 存储中。关闭时：保留为标准的外部 Markdown 链接。	Images pasted as links are saved to Mica storage. When off, they stay ordinary external Markdown links.
+启动 Mica 时自动恢复上次打开的工作区、标签页与页面	Reopen the last workspace, tabs and page when Mica starts
+启动时不恢复旧标签页，按下方默认页面设置打开	Start without the old tabs and open the default page chosen below
+切换工作区或按默认页面启动时，打开上次访问的页面	Open the page you visited last when switching workspaces or starting on the default page
+始终定位到侧边栏目录中的第一个页面	Always open the first page in the sidebar
+打开工作区欢迎首页，不自动定位到具体页面	Open the workspace home, not a particular page
+退出 Mica	Quit Mica
+关闭主窗口时直接退出应用	Closing the main window quits the app
+最小化到系统托盘	Minimize to the system tray
+关闭主窗口时隐藏到系统托盘，保持后台同步	Closing the main window hides it in the tray and keeps syncing
+宽	Wide
+自定义	Custom
+页面宽度	Page width
+减小自定义页面宽度	Narrower custom page width
+增大自定义页面宽度	Wider custom page width
+减小正文字号	Smaller text
+增大正文字号	Larger text
+默认标准 16 px（紧凑 14 px · 标准 16 px · 大 18 px）	Standard is 16 px (compact 14 px · standard 16 px · large 18 px)
+让想法自然展开	Give your ideas room
+清晰的文字与从容的留白，让阅读和记录更轻松。Keep your ideas clear, one paragraph at a time.	Clear type and comfortable spacing make reading and writing easier. Keep your ideas clear, one paragraph at a time.
+选区	Selection
+键盘焦点	Keyboard focus
+错误提示	Error message
+全局命令面板（模糊跳转页面与快捷命令）	Command palette (jump to pages and run commands)
+打开 / 关闭同窗口右侧双栏分屏	Open / close the right split
+插件命令面板	Plugin command palette
+已绑定的插件命令	Your plugin commands
+查找下一个 / 上一个（在查找栏内）	Find next / previous (in the find bar)
+搜索工作区	Search the workspace
+打开设置	Open Settings
+重命名选中的页面/文件夹	Rename the selected page or folder
+在新标签页打开页面	Open page in new tab
+下一个 / 上一个标签页	Next / previous tab
+侧栏：把这一行加进多选／取出	Sidebar: add or remove this row from the selection
+侧栏：选中同一父级下的一段连续行	Sidebar: select a run of rows in the same folder
+侧栏：清空多选（点侧栏外任意处同样清空）	Sidebar: clear the selection (clicking outside also clears it)
+Ctrl + 滚轮 / Ctrl + = / - / 0	Ctrl + scroll / Ctrl + = / - / 0
+缩放界面 / 重置缩放	Zoom / reset zoom
+选中文本时插入链接	Add a link to the selected text
+一至六级标题	Headings 1–6
+转为正文（段落）	Turn into a paragraph
+增加 / 减少列表或代码缩进	Indent / outdent lists or code
+撤销	Undo
+重做	Redo
+复制 / 剪切 / 粘贴	Copy / cut / paste
+斜杠命令菜单	Slash command menu
+在 macOS 上用 ⌘ 代替 Ctrl。标题快捷键遵循 Notion/Word 约定（Ctrl+Alt+N）。\n注意：Ctrl+, 可能被中文输入法吞掉（标点切换）；若无响应，请切换到英文输入。	On macOS, use ⌘ instead of Ctrl. Heading shortcuts follow Notion and Word (Ctrl+Alt+N).\nNote: a Chinese input method may take Ctrl+, for itself. If nothing happens, switch to English input.
+在 macOS 上用 ⌘ 代替 Ctrl。标题快捷键遵循 Notion/Word 约定（Ctrl+Alt+N）—— 浏览器会拦截 Ctrl+N/T/W/Tab。\n注意：Ctrl+, 可能被中文输入法吞掉（标点切换）；若无响应，请切换到英文输入。	On macOS, use ⌘ instead of Ctrl. Heading shortcuts follow Notion and Word (Ctrl+Alt+N). Browsers keep Ctrl+N/T/W/Tab for themselves.\nNote: a Chinese input method may take Ctrl+, for itself. If nothing happens, switch to English input.
+常用快捷键	Common shortcuts
+编辑器 —— 格式	Editor — formatting
+编辑器 —— 编辑	Editor — editing
+登录 Mica 云端账号	Sign in to your Mica cloud account
+连接自托管或官方 Mica 同步服务，在多设备间实时同步 CRDT 文档	Connect to the official or your own Mica server to sync pages between devices in real time
+服务器地址	Server address
+检测连接	Test connection
+账号邮箱	Account email
+登录密码	Password
+输入账号密码	Enter your password
+登录并启用同步	Sign in and sync
+已登录云端账号	Signed in to your cloud account
+云端已连接	Connected to the cloud
+更换头像	Change picture
+头像已更新	Picture updated
+当前环境不支持修改头像	The picture can't be changed here
+移除头像	Remove picture
+头像已移除	Picture removed
+正在上传头像…	Uploading picture…
+立即同步	Sync now
+显示名称	Display name
+输入显示名称	Enter a display name
+保存名称	Save name
+显示名称不能为空	The display name can't be empty
+已保存	Saved
+修改密码	Change password
+当前密码	Current password
+新密码（至少 8 位）	New password (at least 8 characters)
+新密码至少需要 8 个字符	The new password needs at least 8 characters
+密码已修改，请重新登录所有设备	Password changed. Sign in again on all devices
+危险操作	Danger zone
+注销账号	Delete account
+此操作不可撤销，请输入当前密码确认永久注销账号：	This can't be undone. Enter your current password to delete your account for good:
+输入当前密码确认	Enter your current password
+确认注销	Delete account
+两步验证（TOTP 2FA）	Two-step verification (TOTP)
+使用身份验证器 App（Google Authenticator / 1Password / Bitwarden）保护登录安全	Protect your sign-in with an authenticator app (Google Authenticator / 1Password / Bitwarden)
+关闭 2FA	Turn off
+开启两步验证	Turn on two-step verification
+1. 在身份验证器中添加下方密钥（或导入 otpauth URI）：	1. Add this key to your authenticator app (or import the otpauth URI):
+复制密钥	Copy key
+复制 URI	Copy URI
+2. 妥善保存一次性恢复码（仅此显示一次）：	2. Save these one-time recovery codes (shown only once):
+输入 6 位动态验证码完成激活	Enter the 6-digit code to finish
+验证并启用	Verify and turn on
+两步验证已启用	Two-step verification is on
+6 位验证码或恢复码	6-digit code or recovery code
+确认关闭	Turn off
+已关闭两步验证	Two-step verification is off
+已登录设备	Signed-in devices
+暂无可列出的活跃设备会话	No active devices to show
+下线	Sign out
+已远程下线该设备	That device has been signed out
+名称	Name
+例如 backup	E.g. backup
+权限	Access
+只读	Read only
+读写	Read and write
+有效期	Expires
+30 天	30 days
+90 天	90 days
+365 天	365 days
+工作区范围	Workspaces
+限定工作区	Choose workspaces
+当前无可选云端工作区	No cloud workspaces to choose from
+创建令牌	Create token
+名称不能为空	The name can't be empty
+请至少选择一个允许访问的工作区	Choose at least one workspace
+令牌已创建 · 立即复制 —— 密钥不会再次显示。	Token created · copy it now — it won't be shown again.
+复制 HTTP MCP 配置	Copy HTTP MCP configuration
+还没有令牌。	No tokens yet.
+创建一个只读令牌，就能用 CLI 定时备份这个云端工作区的全部内容。	Create a read-only token to back up this cloud workspace regularly with the CLI.
+(未命名)	(Unnamed)
+编辑	Edit
+吊销	Revoke
+原地修改令牌（密钥不变，下次请求生效）	Edit this token (the key stays the same; takes effect on the next request)
+保存修改	Save changes
+使用这个令牌的脚本会立刻开始失败（401），不可撤销。	Scripts that use this token will start failing right away (401). This can't be undone.
+确认吊销	Revoke
+从 ZIP 导入工作区 —— Mica 导出或 Notion「Markdown & CSV」导出。页面树、排序和图片都会被重建。	Import a workspace from a ZIP exported by Mica, or by Notion as “Markdown & CSV”. The page tree, order and images are rebuilt.
+导入工作区(ZIP)	Import workspace (ZIP)
+选择 Mica 导出的 ZIP，或 Notion 的「Markdown & CSV」导出包	Choose a ZIP exported by Mica, or by Notion as “Markdown & CSV”
+从 Notion 导入 (Markdown & CSV ZIP)	Import from Notion (Markdown & CSV ZIP)
+导入本地 Markdown 文件夹	Import a local Markdown folder
+文档导出与工作区备份（单一 Rust 引擎）	Export and workspace backup
+备份工作区 (.mica.zip)	Back up workspace (.mica.zip)
+导出工作区 (Markdown ZIP)	Export workspace (Markdown ZIP)
+导出工作区备份 (.mica.json)	Export workspace backup (.mica.json)
+本地数据以 SQLite Vault 实时落盘，离线可用。	Local data is saved as you type and works offline.
+数据实时同步至当前 Mica 云端工作区。	Data syncs to this Mica cloud workspace in real time.
+导入本地 Markdown 文件	Import a local Markdown file
+选择或输入本地 .md 文件路径，导入为当前工作区的新页面	Choose or type the path of a .md file to import it as a new page in this workspace
+输入本地 .md 文件路径，例如 C:\\notes\\demo.md	Path of a .md file, e.g. C:\\notes\\demo.md
+选择文件…	Choose file…
+导入 Markdown	Import Markdown
+导入 Markdown 文件	Import Markdown file
+从浏览器选择本地 .md 文件上传并导入到当前云端工作区。	Choose a .md file on this device to import it into this cloud workspace.
+上传 Markdown 文件 (.md)	Upload Markdown file (.md)
+请从工作区左侧栏选择导入目标位置	Choose where to import in the sidebar
+本机存储与镜像缓存	Local storage and cache
+清理镜像缓存	Clear cache
+仅清理可从云端重新拉取的镜像，本地独有页面与未同步离线编辑不受影响。	Only copies that can be downloaded again are cleared. Local pages and unsynced edits are kept.
+确认清理	Clear
+已清理 0 B 镜像缓存	Cleared 0 B of cache
+提示：可从页面菜单（▾）导出单个页面，或从工作区的 ⋯ 菜单导出整个工作区。	Tip: export a single page from its menu (▾), or a whole workspace from the workspace's ⋯ menu.
+清空回收站	Empty trash
+永久删除回收站里的全部项目？所有子页面、版本历史与评论都将无法恢复。	Delete everything in the trash for good? Subpages, version history and comments can't be recovered.
+回收站是空的	The trash is empty
+删除的页面会出现在这里，可以恢复。	Deleted pages appear here and can be restored.
+、	, 
+永久删除	Delete permanently
+服务商	Provider
+还没有配置任何一家。	No providers set up yet.
+在用	In use
++ 添加供应商	+ Add provider
+启用 AI 功能	Turn on AI features
+显示「Ask AI」按钮和 /ai 命令。仅当开启此项且下方配置了服务商时才会出现。	Show the “Ask AI” button and the /ai command. They appear only when this is on and a provider is set up below.
+添加供应商	Add provider
+名称（小写字母、数字及 - _ .）	Name (lowercase letters, digits and - _ .)
+API 基础 URL	API base URL
+请填名称：以小写字母或数字开头，其余可用字母、数字和 - _ .	Enter a name that starts with a lowercase letter or digit; the rest can be letters, digits and - _ .
+必须填写 API 基础 URL。	The API base URL is required.
+本实例还没有配置 AI 服务商。点击左侧「添加供应商」后「问 AI」才会出现。	This server has no AI provider yet. Click “Add provider” on the left to turn on “Ask AI”.
+协议	Protocol
+Chat Completions (OpenAI 兼容)	Chat Completions (OpenAI compatible)
+✓ 已配置 API 密钥	✓ API key set
+尚未配置 API 密钥	No API key set
+••••••••••••••••••••（留空保持不变）	•••••••••••••••••••• (leave empty to keep it)
+模型	Model
+点右侧拉取列表，或直接填模型 id	Load the list on the right, or type a model ID
+拉取模型	Load models
+正在拉取模型列表…	Loading models…
+服务商没有返回任何模型。	The provider returned no models.
+保存配置	Save configuration
+正在保存配置…	Saving configuration…
+删除供应商	Delete provider
+已删除供应商	Provider deleted
+本地模型（Ollama、LM Studio）通常无需密钥。每家服务商各自保存自己的地址、密钥和模型。	Local models (Ollama, LM Studio) usually need no key. Each provider keeps its own address, key and model.
+记录问题复现	Record problems
+默认关闭。打开后复现一次问题，把下面的文件夹发来即可——它记录 app 实际收到了什么（例如粘贴时的原始剪贴板内容），那通常正是缺的那块。	Off by default. Turn it on, reproduce the problem once, and send us the folder below. It records what the app actually received, such as the raw clipboard content of a paste, which is usually the missing piece.
+打开文件夹	Open folder
+记录内容包含你粘贴或打开的正文。只保留最近 20 条，可随时删除该文件夹。	The recordings include text you paste or open. Only the last 20 are kept, and you can delete the folder at any time.
+关闭分享弹窗	Close share dialog
+分享	Share
+切换公开访问	Toggle public access
+公开访问	Public access
+任何有链接的人都能只读查看，无需登录	Anyone with the link can view, without signing in
+复制 .md 直链	Copy .md link
+已复制 .md	.md link copied
+.md 直链	.md link
+永不过期	Never expires
+自定义短链	Custom link
+可选，例如 my-note	Optional, e.g. my-note
+访问密码	Password
+已设密码（输入新密码修改）	Password set (type a new one to change it)
+可选（至少 4 位）	Optional (at least 4 characters)
+清除	Clear
+7 天	7 days
+切换或新建工作区	Switch or create a workspace
+关系图谱	Graph view
+工作区设置	Workspace settings
+搜索...	Search...
+展开或收起收藏列表	Expand or collapse favorites
+展开或收起页面列表	Expand or collapse pages
+打开账号菜单	Open account menu
+发现新版本，点击更新	New version available. Click to update
+拖拽调整侧边栏宽度	Drag to resize the sidebar
+在新标签页打开	Open in new tab
+公开分享文件夹…	Share folder publicly…
+上移	Move up
+下移	Move down
+收起子项	Collapse
+展开子项	Expand
+备份(Mica 格式)	Back up (Mica format)
+导出为 Markdown	Export as Markdown
+导入文件(.md/.zip)	Import files (.md/.zip)
+移动到工作区	Move to workspace
+复制到工作区	Copy to workspace
+关闭工作区切换菜单	Close workspace switcher
+切换工作区	Switch workspace
+关闭工作区菜单	Close workspace menu
+筛选工作区…	Filter workspaces…
+没有匹配的工作区	No matching workspaces
+导出：备份(Mica 格式)	Export: backup (Mica format)
+导出：Markdown	Export: Markdown
+导入：文件(.md/.zip)	Import: files (.md/.zip)
+导入：文件夹	Import: folder
+新工作区名称…	New workspace name…
+确认新建工作区	Create workspace
+下一步	Next
+创建	Create
+启用端到端加密	Turn on end-to-end encryption
+零知识密钥	Only you hold the key
+导入工作区	Import workspace
+从 ZIP 导入	Import from ZIP
+从 Notion 导入	Import from Notion
+重命名工作区	Rename workspace
+关闭重命名弹窗	Close rename dialog
+输入名称…	Enter a name…
+关闭右侧分屏标签	Close right split tab
+分屏	Split
+同步对照	Side by side
+切换右侧分屏完整富文本块编辑器	Toggle the full editor in the right split
+富文本中	Rich text on
+富文本	Rich text
+右侧分屏完整所见即所得富文本块编辑	Full editor in the right split
+切换右侧分屏快速编辑模式	Toggle quick editing in the right split
+预览	Preview
+切换预览 / Markdown 快速编辑	Toggle preview / Markdown editing
+在新窗口中打开此分屏文档	Open this split page in a new window
+切换到主栏打开	Open in the main pane
+⇄ 交换	⇄ Swap
+与主栏交换文档	Swap with the main pane
+恢复左右均分宽度	Make both sides equal
+恢复 50/50 均分	Reset to 50/50
+关闭右侧分屏	Close right split
+关闭分屏 (Ctrl+\\)	Close split (Ctrl+\\)
+在此直接编辑 Markdown，实时保存并与主栏同步…	Edit Markdown here. It saves as you type and stays in sync with the main pane…
+此文档暂无正文，点击右上角「富文本」或「编辑」即可直接写作。	This page is empty. Click “Rich text” or “Edit” at the top right to start writing.
+切换右侧分屏待办勾选状态	Toggle to-do in the right split
+表格操作菜单	Table menu
+右侧新增一列	Add column on the right
+底部新增一行	Add row at the bottom
+整表左对齐	Align whole table left
+整表居中	Center whole table
+整表右对齐	Align whole table right
+自适应列宽	Fit column widths
+复制表格	Copy table
+删除表格	Delete table
+向上移动一行	Move row up
+向下移动一行	Move row down
+上方插入行	Insert row above
+下方插入行	Insert row below
+清空整行内容	Clear row
+删除此行	Delete row
+向左移动一列	Move column left
+向右移动一列	Move column right
+左侧插入列	Insert column left
+右侧插入列	Insert column right
+清空整列内容	Clear column
+删除此列	Delete column
+根目录	Top level
+# 全部标签	# All tags
+过滤标题或摘要…	Filter by title or summary…
+在关系图中查看	Show in graph
+✨ AI 总结周报	✨ AI weekly report
+暂无匹配此标签组合的页面。在正文中输入 #标签 或在页面属性中添加 tags 即可自动聚合。	No pages have these tags. Type #tag in a page, or add tags in its properties.
+会议纪要	Meeting notes
+工作协作	Teamwork
+包含时间、参会人、核心议题与可勾选跟进待办	Time, attendees, topics and follow-up to-dos
+工作周报	Weekly report
+按本周成果、下周计划与风险阻塞结构化沉淀	This week's results, next week's plan, and risks
+读书笔记	Reading notes
+知识沉淀	Knowledge
+记录书目信息、核心观点、金句摘录与个人行动启发	Book details, key ideas, quotes and what you'll do with them
+技术方案 RFC	Technical RFC
+工程研发	Engineering
+覆盖背景目标、架构设计、接口模型与回滚策略	Background and goals, design, interfaces and rollback plan
+自定义模板	Custom templates
+用户自定义页面模板	Your own page template
+我的模板	My templates
+✨ 页面模板库	✨ Page templates
+选择内置或自定义模板快速创建页面	Start a page from a built-in or custom template
+搜索模板名称或分类…	Search templates by name or category…
+未找到匹配的模板	No matching templates
+暂无模板	No templates yet
+内置	Built-in
+使用此模板创建	Use this template
+拖动调整选区起点	Drag to move the start of the selection
+拖动调整选区终点	Drag to move the end of the selection
+已剪切所选内容	Selection cut
+已复制所选内容	Selection copied
+导入失败：压缩包里没有 Markdown 文件。如果是从 Notion 导出的，请选「Markdown & CSV」而不是「HTML」。	Import failed: there are no Markdown files in this archive. If you exported it from Notion, choose “Markdown & CSV”, not “HTML”.
+归档中没有可导入的页面	There are no pages to import in this archive
+文件夹中没有可导入的页面	There are no pages to import in this folder
+Web 端暂不支持直接读取本地文件夹	The web app can't read local folders directly
+导入文档	Imported page
+该 SVG 不包含可编辑的 Mica 画板元数据	This SVG doesn't contain an editable Mica board
+Web 端暂不支持原生文件选择器	The web app can't open the system file picker
+Web 端暂不支持原生文件夹选择器	The web app can't open the system folder picker
+文件路径不能为空	The file path can't be empty
+Web 端暂不支持直接读取本地文件路径	The web app can't read local file paths
+请先选择目标工作区	Choose a target workspace first
+移动	Move
+关闭转移弹窗	Close transfer dialog
+当前没有其他目标工作区，请先在左上角工作区切换器中新建一个工作区。	There is no other workspace to move to. Create one from the workspace switcher at the top left.
+目标工作区	Target workspace
+输入名称筛选	Type to filter
+版本历史不会跟随（移动后新建，原检查点留在源）。	Version history isn't moved: the page starts a new one, and the old checkpoints stay behind.
+复制中…	Copying…
+移动中…	Moving…
+目标位置（可选）	Target location (optional)
+输入名称筛选目录或页面	Type to filter folders and pages
+展开或收起文件夹	Expand or collapse folder
+放入文件夹内	Put inside this folder
+插在此项之前	Insert before this
+插在此项之后	Insert after this
+根目录末尾	End of the top level
+根目录顶部	Start of the top level
+安装包为空	The installer is empty
+发布元数据缺少 SHA-256 校验值，已拒绝执行未校验安装包	The release has no SHA-256 checksum, so the installer was not run
+重试加载统计	Reload usage
+重试	Retry
+云端实时统计	Cloud, live
+本地离线统计	Local, offline
+刷新使用统计	Refresh usage
+刷新中…	Refreshing…
+0 个文件夹	0 folders
+本地存储 · 无配额上限	Local storage · no limit
+无存储配额上限	No storage limit
+活跃页面	Active pages
+总字数	Total words
+图片 / 附件	Images / files
+已用存储	Storage used
+写作趋势	Writing trend
+包含导入与转移记录	Include imports and transfers
+☑ 含导入/转移	☑ Include imports/transfers
+☐ 含导入/转移	☐ Include imports/transfers
+暂无写作活跃记录，创建或编辑页面后将自动累计。	No writing activity yet. It's counted when you create or edit pages.
+等待数据…	Waiting for data…
+今天	Today
+1 年	1 year
+编辑页面	Pages edited
+新增字数	Words added
+活跃热力图（近半年）	Activity (last six months)
+活跃 0 天 · 最长连续 0 天	Active 0 days · longest streak 0 days
+少	Less
+多	More
+悬停格子查看当日详情	Point at a square to see that day
+知识库健康度	Knowledge base health
+双向链接	Links
+孤岛页面	Unlinked pages
+空页面	Empty pages
+公开分享	Publicly shared
+未解决评论	Open comments
+工作区明细	By workspace
+点击工作区行可下钻筛选上方统计	Click a workspace to filter the numbers above
+字数	Words
+图/附件	Images/files
+存储	Storage
+最近更新	Updated
+暂无工作区数据	No workspace data yet
+[图片]	[Image]
+[表格]	[Table]
+自动保存	Autosave
+关闭版本历史	Close version history
+还没有版本。\n点右上角「保存检查点」把当前状态存下来。	No versions yet.\nClick “Save checkpoint” at the top right to save the page as it is now.
+正在加载版本预览…	Loading version…
+与上一版本无差异	Same as the previous version
+新增	Added
+修改	Changed
+（空文档）	(Empty page)
+给这个版本起个名字,如「改版前」	Name this version, e.g. “Before the redesign”
+更早	Earlier
+所选版本	Selected version
+确认恢复	Restore
+复制所选版本的全文	Copy the full text of the selected version
+复制全文	Copy text
+恢复所选版本	Restore selected version
+正在导出 Word…	Exporting Word…
+Word 文档	Word document
+已导出 Word	Word exported
+图片地址为空或不是可导出的 URL	The image address is empty or can't be exported
+无法定位相对图片，请先将图片导入当前页面	A relative image can't be found. Import the image into this page first
+仅可导出附在页面上的本地图片或 HTTP(S) 图片	Only local images attached to the page and HTTP(S) images can be exported
+此 API 地址不是可导出的附件	This API address isn't an attachment that can be exported
+图片属于其他工作区	The image belongs to another workspace
+无效的附件 ID	Invalid attachment ID
+嵌入图片的数据无效	The embedded image data is invalid
+未找到已导入的本地图片	The imported local image was not found
+无法下载图片，请检查链接、网络或跨域权限	Could not download the image. Check the link, the network and cross-origin access
+当前页面未连接该附件所属的工作区	This page isn't connected to the workspace that holds the attachment
+导出已取消	Export cancelled
+当前工作区中未找到图片附件	The image isn't in this workspace
+无法下载工作区图片附件	Could not download the image from the workspace
+Mermaid 源码为空	The Mermaid source is empty
+无法绘制 Mermaid 图	Could not draw the Mermaid diagram
+无法绘制画板	Could not draw the board
+无法排版公式	Could not typeset the formula
+普通图片需要先读取文件内容	The image file must be read first
+图形缺少有效边界	The drawing has no valid bounds
+图形尺寸无效	The drawing size is invalid
+无效的 RGBA 图像	Invalid RGBA image
+缺少浏览器文档	No browser document
+SVG 超过 16 MiB 解码上限	The SVG is larger than the 16 MiB limit
+无效 SVG 编码	Invalid SVG encoding
+缺少 SVG 根元素	The SVG has no root element
+图像解码后的尺寸为零	The decoded image has no size
+没有 Canvas 2D 上下文	No Canvas 2D context
+你是 Mica 知识库问答与多页汇总助手。请严格基于下方提供的编号参考资料回答用户问题或生成结构化周报/复盘，并在相关句末使用 [1]、[2] 等编号标注来源。若参考资料未覆盖问题，请如实说明未在知识库中找到相关记录，禁止编造。	You are Mica's assistant for questions and summaries across a knowledge base. Answer the question, or write the structured report, strictly from the numbered references below, and cite them as [1], [2] and so on at the end of the relevant sentences. If the references don't cover the question, say that nothing relevant was found in the knowledge base. Never make anything up.
+请基于当前范围内的全部页面，整理一份结构清晰的「工作周报」（包含：本周核心进展、已完成与进行中事项、风险与待办计划），并标注引用编号。	Using every page in the current scope, write a clearly structured weekly report (progress this week, finished and ongoing work, risks and next steps), and cite the reference numbers.
+请基于当前范围内的全部页面，生成一份「项目复盘总结」（包含：关键成果、做得好的地方、遇到的问题与根因、后续改进行动项），并标注引用编号。	Using every page in the current scope, write a project retrospective (key results, what went well, problems and root causes, improvements to make), and cite the reference numbers.
+以下是从当前知识库检索到的参考资料：\n\n	References found in the knowledge base:\n\n
+周报	Weekly report
+复盘	Retrospective
+\n## 参考来源\n\n	\n## Sources\n\n
+汇总	Summary
+本地检索	Local search
+未登录云端 AI 且未开启本地 Ollama	Not signed in to cloud AI, and local Ollama is off
+未登录云端 AI 服务	Not signed in to cloud AI
+本地摘要	Local summary
+云端 AI	Cloud AI
+AI 返回为空	The AI returned nothing
+🤖 AI 知识库问答与多页汇总	🤖 Ask AI and summarize pages
+🦙 Ollama 已启用	🦙 Ollama is on
+🦙 本地模型	🦙 Local model
+桌面端直连本地 Ollama / LM Studio / OpenAI 兼容接口（无需公网登录）	Connect the desktop app straight to local Ollama, LM Studio or any OpenAI-compatible server (no cloud sign-in needed)
+已启用本地模型	Local model is on
+点击启用	Click to turn on
+服务地址，如 http://127.0.0.1:11434	Server address, e.g. http://127.0.0.1:11434
+模型名，如 qwen2.5:7b	Model name, e.g. qwen2.5:7b
+API Key（Ollama 留空）	API key (leave empty for Ollama)
+正在检测本地模型…	Looking for local models…
+已连通，但未返回模型列表（可手动填写模型名）	Connected, but no models were listed (you can type the model name)
+检测	Test
+已保存并启用本地模型配置	Local model saved and turned on
+🔒 端到端加密工作区已禁用云端 AI 问答	🔒 Cloud AI is off in end-to-end encrypted workspaces
+为严格守住 e2ee_v1 零知识隐私边界，本工作区内的解密明文禁止发送给任何云端或第三方 AI 服务商。你可以继续使用本地离线搜索与全局 #标签 聚合。	To keep the zero-knowledge promise of e2ee_v1, decrypted text from this workspace is never sent to any cloud or third-party AI. You can still use local search and #tags.
+向你的整个知识库提问，或一键多页汇总	Ask your whole knowledge base, or summarize many pages at once
+自动检索相关文档片段生成回答，附可点击跳转来源引用，并支持桌面端直连本地 Ollama。	Finds relevant passages and answers with links to the sources. The desktop app can also use local Ollama.
+💾 存为新页面	💾 Save as new page
+正在检索知识库并生成带来源引用的回答…	Searching the knowledge base and writing an answer with sources…
+快捷汇总:	Quick summaries:
+📋 生成周报	📋 Weekly report
+🔁 项目复盘	🔁 Retrospective
+输入问题，例如：Mica 支持哪些核心能力？	Ask a question, e.g. What can Mica do?
+提问	Ask
+已删除未引用附件	Unused attachment deleted
+邀请已发送	Invitation sent
+撤回邀请	Withdraw invitation
+修改成员角色	Change member role
+移除成员	Remove member
+关闭工作区设置	Close workspace settings
+角色	Role
+附件与引用反查	Attachments and where they're used
+刷新附件	Refresh attachments
+查看附件	View attachments
+当前工作区暂无已上传附件。	No attachments in this workspace yet.
+未引用	Not used
+引用中	In use
+保存工作区名称	Save workspace name
+本地工作区没有成员	Local workspaces have no members
+它只存在这台设备上，不需要账号，也不能共享。用工作区菜单里的「上云…」把它变成云端工作区，就能邀请协作者。	It exists only on this device, needs no account and can't be shared. Use “Move to cloud…” in the workspace menu to turn it into a cloud workspace and invite others.
+成员邮箱	Member's email
+邀请成员	Invite member
+邀请	Invite
+待接受的邀请	Pending invitations
+待接受	Pending
+未加载成员。	Members not loaded.
+切换成员角色	Change member role
+删除工作区	Delete workspace
+确认删除	Delete
+文件夹名称	Folder name
+点击重命名文件夹	Click to rename the folder
+复制文件夹路径	Copy folder path
+内容	Content
+✨ AI 总结	✨ AI summary
+卡片视图	Card view
+列表视图	List view
+这里还没有内容	Nothing here yet
+新建一篇页面，或从侧栏把已有页面移进来。	Create a page, or move one here from the sidebar.
+搜索页面	Search pages
+请输入完整的服务器地址（含 https://）	Enter the full server address (with https://)
+创建 Mica 账号	Create a Mica account
+登录到 Mica	Sign in to Mica
+云端协作知识库	Your collaborative knowledge base in the cloud
+关闭切换弹窗	Close switcher
+切换服务器与本地库	Switch between servers and the local library
+数据保存在这台设备	Stored on this device
+当前	Current
+离线可用	Works offline
+已登录	Signed in
+登录已过期 · 点击重新登录	Session expired · click to sign in again
+未登录 · 点击登录	Not signed in · click to sign in
+需重登	Sign in again
+登录 →	Sign in →
+添加自托管服务器	Add your own server
++ 添加自托管服务器	+ Add your own server
+输入自托管服务器地址	Enter your server's address
+连接并登录	Connect and sign in
+返回环境列表	Back to the list
+Mica 云端	Mica cloud
+未选择服务器	No server selected
+· 已连接	 · connected
+· 连不上服务器	 · can't reach the server
+· 正在检测…	 · checking…
+重新检测服务器连接	Check the server again
+请先选择或添加一台服务器	Choose or add a server first
+请输入有效的邮箱地址	Enter a valid email address
+密码至少需要 8 位字符	The password needs at least 8 characters
+请输入密码	Enter your password
+请先选择一台服务器	Choose a server first
+请先在上方填写您的邮箱地址，再点击忘记密码	Enter your email address above, then click “Forgot password”
+邮箱	Email
+显示名称（可选）	Display name (optional)
+怎么称呼你	What should we call you?
+密码	Password
+设置密码（至少 8 位）	Choose a password (at least 8 characters)
+输入密码	Enter password
+提交登录或注册	Sign in or sign up
+请稍候…	One moment…
+创建账号	Create account
+登录	Sign in
+忘记密码	Forgot password
+忘记密码？	Forgot password?
+切换到注册账号	Switch to sign up
+没有账号？注册	No account? Sign up
+返回登录	Back to sign in
+已有账号？去登录	Have an account? Sign in
+内嵌白板	Embedded board
+本地受限文件 (0600)	Restricted local file (0600)
+🔒 加密文件夹	🔒 Encrypted folder
+🔒 加密页面	🔒 Encrypted page
+Windows 凭据管理器	Windows Credential Manager
+macOS 钥匙串	macOS Keychain
+Linux 系统钥匙串	Linux system keyring
+设备扩展存储配额已满	Extension storage on this device is full
+精选扩展只能由已验证的同一发布者更新	Featured extensions can only be updated by the same verified publisher
+另一个已安装扩展已注册同一围栏	Another installed extension already uses this code fence
+扩展未启用或已卸载	The extension is off or has been uninstalled
+扩展包超过 16 MiB	The extension is larger than 16 MiB
+扩展不存在	The extension doesn't exist
+扩展配置超过 64 KiB	The extension settings are larger than 64 KiB
+目标或上级目录不存在	The target or its parent folder doesn't exist
+目标目录已删除、跨工作区或存在循环	The target folder was deleted, is in another workspace, or would contain itself
+页面不能作为上级目录	A page can't contain other pages
+插件调用已取消	The plugin call was cancelled
+插件会话已关闭	The plugin session has ended
+账号或工作区与插件会话不匹配	The account or workspace doesn't match the plugin session
+插件调用所属会话已切换	The session of this plugin call has changed
+授权会话已切换	The approved session has changed
+扩展已被替换，请重新查看其权限	The extension was replaced. Review its permissions again
+扩展未启用	The extension is off
+该贡献未声明此权限或在本平台不可用	This feature didn't ask for that permission, or isn't available on this platform
+插件视图已关闭	The plugin view has been closed
+插件调用的会话或目标工作区已变更	The plugin call's session or target workspace has changed
+插件授权已更新或目标超出授权目录	The plugin's access has changed, or the target is outside the allowed folder
+目标已移出授权范围	The target is no longer within the allowed scope
+该贡献在当前工作区尚未得到此权限	This feature doesn't have that permission in this workspace yet
+创建会话已切换	The creating session has changed
+创建授权已改变	The permission to create has changed
+操作 ID 已绑定其他工作流或内容	This operation ID already belongs to another workflow or content
+待创建页面过多	Too many pages are waiting to be created
+创建会话已变更	The creating session has changed
+当前账号没有此待创建页面	This account has no such page waiting to be created
+待创建页面的操作 ID 或内容摘要不匹配	The operation ID or content digest of the waiting page doesn't match
+创建授权已失效	The permission to create is no longer valid
+创建授权或会话已切换	The permission to create, or the session, has changed
+云端待创建页面需要原账号连接	Cloud pages waiting to be created need the original account's connection
+当前平台没有本地可执行工作流	This platform has no local workflow to run
+本地库不能创建云端页面	The local library can't create cloud pages
+创建操作的账号或服务器已切换	The account or server of this operation has changed
+无效的云端账号	Invalid cloud account
+新建页面未出现在工作区	The new page didn't appear in the workspace
+页面创建已提交，授权已变更	The page was created, but the permission has changed
+插件后台执行器忙，请重试	The plugin runner is busy. Try again
+视图导航状态过大或字段名无效	The view's navigation state is too large or has an invalid field name
+插件组件数超过限额	The plugin uses too many components
+插件组件嵌套超过限额	The plugin's components are nested too deeply
+按钮缺少可访问名称或动作无效	A button has no accessible name or an invalid action
+选择器名称、动作或选项无效	A picker has an invalid name, action or option
+插件网格最多支持十二列	Plugin grids can have at most twelve columns
+插件图标缺少可访问名称	A plugin icon has no accessible name
+插件输入目标属于其他工作区	The plugin's input belongs to another workspace
+动态贡献未启用或平台不支持	This dynamic feature is off or not supported on this platform
+缺少插件模块	The plugin module is missing
+调用类型与注册贡献不符	The call doesn't match the registered feature
+插件安装版本已变化	The installed plugin version has changed
+插件输入超过限额	The plugin input is too large
+插件工作线程意外退出	The plugin worker stopped unexpectedly
+此平台仅支持声明式扩展	This platform only supports declarative extensions
+插件运行超时	The plugin took too long
+插件宿主调用失败	The plugin host call failed
+插件指令超过单次计算限额	The plugin used too many instructions in one run
+插件计算量超过限额	The plugin used too much computation
+插件模块过大	The plugin module is too large
+插件 v1 不允许外部导入	Plugin v1 doesn't allow external imports
+缺少 memory 导出	The memory export is missing
+插件输入过大	The plugin input is too large
+插件输出超过限额	The plugin output is too large
+页面已移出授权范围或已删除	The page was deleted or is no longer within the allowed scope
+本地库没有云端连接	The local library has no cloud connection
+账号或服务器已切换	The account or server has changed
+云端账号标识无效	The cloud account ID is invalid
+重复的资源路径或资源过多	A resource path is repeated, or there are too many resources
+manifest.toml 过大或 SHA-256 不匹配	manifest.toml is too large or its SHA-256 doesn't match
+扩展包资源与清单引用不一致	The package's resources don't match its manifest
+扩展资源不存在	The extension resource doesn't exist
+开发扩展文件过多	The development extension has too many files
+签名公钥编码无效	The signing key's encoding is invalid
+签名公钥长度无效	The signing key's length is invalid
+签名公钥无效	The signing key is invalid
+签名编码无效	The signature's encoding is invalid
+签名长度无效	The signature's length is invalid
+签名验证失败	The signature could not be verified
+发布者标识无效	The publisher ID is invalid
+扩展包 SHA-256 不匹配	The extension's SHA-256 doesn't match
+精选目录过大	The featured catalog is too large
+精选目录版本或条目数无效	The featured catalog has an invalid version or number of entries
+目录扩展包过大	An extension in the catalog is too large
+精选目录包含重复扩展 ID	The featured catalog lists an extension ID twice
+目录中没有此扩展	This extension isn't in the catalog
+扩展在当前平台没有可用贡献	This extension has nothing available on this platform
+同名本地扩展已安装，请先卸载以切换来源	A local extension with the same name is installed. Uninstall it to switch sources
+发布身份已改变，继续使用当前版本	The publisher has changed, so the current version was kept
+已安装同版本或更新版本	The same or a newer version is already installed
+精选目录条目已改变	The entry in the featured catalog has changed
+更新预览已过期，请重新打开	This update preview is out of date. Open it again
+更新增加了权限或可执行贡献，已保留原版本	The update adds permissions or executable features, so the old version was kept
+扩展安装记录缺失	The extension's install record is missing
+扩展已卸载	The extension has been uninstalled
+已安装版本发生变化	The installed version has changed
+没有可回滚版本	There is no version to go back to
+缺少当前发布身份	The current publisher record is missing
+缺少上个版本的发布身份	The previous version's publisher record is missing
+回滚版本发布身份不匹配	The previous version has a different publisher
+移除 --disable-extensions 并重新启动后可恢复执行	Remove --disable-extensions and restart to run extensions again
+扩展版本已更改	The extension version has changed
+设置项不存在	This setting doesn't exist
+设置值超出声明范围	The value is outside the allowed range
+无法定位应用数据目录	The app data folder could not be found
+未选择要转移的页面或文件夹	Choose the pages or folders to transfer
+本地模型服务地址不能为空	The local model address can't be empty
+本地模型服务地址必须以 http:// 或 https:// 开头	The local model address must start with http:// or https://
+本地模型响应中缺少有效内容	The local model's response had no usable content
+请先填写本地模型名称（例如 qwen2.5:7b）	Enter the local model's name first (e.g. qwen2.5:7b)
+已删除	Deleted
+手动排序	Manual order
+最近修改时间	Last modified
+最近访问时间	Last visited
+类型	Type
+圆角矩形	Rounded rectangle
+矩形	Rectangle
+椭圆	Ellipse
+三角形	Triangle
+六边形	Hexagon
+云朵	Cloud
+开始 / 结束	Start / end
+判断条件	Decision
+输入 / 输出	Input / output
+数据库	Database
+文档	Document
+服务器	Server
+计算	Compute
+容器 / K8s	Container / K8s
+API 服务	API service
+后台任务	Background job
+缓存 Redis	Redis cache
+消息队列	Message queue
+对象存储	Object storage
+网关	Gateway
+网络	Network
+负载均衡	Load balancer
+CDN 节点	CDN node
+云服务	Cloud service
+Web 端	Web
+终端	Client
+移动端	Mobile
+用户	User
+防火墙	Firewall
+安全与AI	Security and AI
+鉴权加密	Auth / encryption
+监控告警	Monitoring and alerts
+输入文字	Type here
+便签内容	Note
+子主题	Subtopic
+当前工作区已不存在	This workspace no longer exists
+父目录已移出授权范围或不再可用	The parent folder is no longer available or allowed
+根目录超出授权范围	The root folder is outside the allowed scope
+同一次创建的内容发生变化	The content of this creation has changed
+此前创建的页面已移走或删除	The page created earlier was moved or deleted
+页面标识损坏	The page ID is damaged
+文档标识损坏	The document ID is damaged
+插件操作标识或正文长度无效	The plugin's operation ID or text length is invalid
+插件的原目标已被编辑或移除	The plugin's original target was edited or removed
+## 概要\n\n- [ ] 待办事项\n	## Summary\n\n- [ ] To do\n
+当前平台不支持应用内自动安装更新，请前往 GitHub Releases 手动下载	Updates cannot be installed from the app on this platform. Download them from GitHub Releases.
+分区 Frame	Frame
+核心想法	Key idea
+双击任意图形编辑文字\n拖边缘圆点拉出连线	Double-click a shape to edit its text\nDrag an edge dot to connect shapes
+分支主题 1	Branch 1
+分支主题 2	Branch 2
+分支主题 3	Branch 3
+开始	Start
+处理请求	Handle request
+校验通过？	Valid?
+写入数据库	Save to database
+draw.io 导入	Imported from draw.io
+未知设备	Unknown device
+设备	Device
+客户端	App

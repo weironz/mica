@@ -6,6 +6,7 @@
 //! - Settings Account tab profile card (`settings_view.rs`)
 //! - Workspace members list (`workspace_views.rs`)
 
+use crate::i18n::text;
 use nsh_core::{ResizeMode, element::ImageSrc, prelude::*};
 
 /// Server-enforced raw avatar payload limit (`4 MiB`).
@@ -53,7 +54,7 @@ pub fn avatar_initials(display_name: &str, email: &str) -> String {
     return if crate::web_runtime::is_web() {
       "M".to_string()
     } else {
-      "本".to_string()
+      crate::i18n::t!("本").to_string()
     };
   }
   trimmed

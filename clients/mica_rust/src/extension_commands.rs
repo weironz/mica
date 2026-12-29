@@ -1,4 +1,5 @@
 mod workflow;
+use crate::i18n::{t, text, tf, ui};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use mica_client::{
@@ -84,9 +85,12 @@ impl Registry {
     has_editor_target: bool,
   ) -> Result<(), String> {
     if !has_editor_target {
-      return Err("请先打开要编辑的页面".into());
+      return Err(t!("请先打开要编辑的页面").into());
     }
-    let (_, run) = self.editor.get_untracked().ok_or("请先打开要编辑的页面")?;
+    let (_, run) = self
+      .editor
+      .get_untracked()
+      .ok_or(t!("请先打开要编辑的页面"))?;
     run(package, command)
   }
   pub(crate) fn refresh(self) {
@@ -99,13 +103,16 @@ impl Registry {
     if let Some(n) = slot
       && bindings.get(&n).is_some_and(|other| other != &key)
     {
-      return Err(format!("快捷键 {n} 已分配给其他命令"));
+      return Err(tf!(
+        "快捷键 {n} 已分配给其他命令",
+        "Shortcut {n} is already used by another command"
+      ));
     }
     bindings.retain(|_, v| v != &key);
     if let Some(n) = slot {
       bindings.insert(n, key);
     }
-    let vault = use_context::<BindingVault>().ok_or("设备设置已关闭")?;
+    let vault = use_context::<BindingVault>().ok_or(t!("设备设置已关闭"))?;
     vault.0.set_pref(
       "extensionCommandShortcuts",
       &serde_json::to_string(&bindings).map_err(|e| e.to_string())?,
@@ -272,7 +279,7 @@ impl Commands {
             .matching(Entrypoint::View, "", &view_bridge)
             .into_iter()
             .find(|c| c.package == pkg && c.id == id)
-            .ok_or("命令未授权或不适用于当前视图")?;
+            .ok_or(t!("命令未授权或不适用于当前视图"))?;
           this.start(&view_bridge, cmd, None);
           Ok(())
         }),
@@ -445,7 +452,7 @@ impl Commands {
     };
     self.dismiss();
     let Some(host) = self.owner.run(use_context::<crate::extension_views::Views>) else {
-      br.set_status_flash("当前页面的工作区已关闭");
+      br.set_status_flash(t!("当前页面的工作区已关闭"));
       return;
     };
     let generation = self.generation.get_untracked();
@@ -469,7 +476,7 @@ impl Commands {
             p.enabled && p.id == cmd.package && p.installation_id == cmd.install
           };
           if !store.list().await?.iter().any(same) {
-            return Err("插件版本已更改".to_string());
+            return Err(t!("插件版本已更改").to_string());
           }
           let template = Template::parse(&source)?;
           Ok(Rc::new(Form {
@@ -530,18 +537,18 @@ impl Commands {
             || r.document.try_get() != Some(Some(form.document))
             || br.reading_mode().get_untracked()
           {
-            return Err("页面已切换或处于阅读模式".to_string());
+            return Err(t!("页面已切换或处于阅读模式").to_string());
           }
           let sel = br
             .index_of_block_id(form.target.block_id())
             .and_then(|i| form.target.resolve(i, &br.block_at(i)?))
-            .ok_or("插入位置已更改")?;
+            .ok_or(t!("插入位置已更改"))?;
           form
             .session
             .consume_at(accepted, &form.host.command_target(form.document)?)?;
           let target = br
             .with_blocks(|blocks| mica_editor::insertion_target::TextTarget::capture(blocks, &sel))
-            .ok_or("插入位置失效")?;
+            .ok_or(t!("插入位置失效"))?;
           let patch = br.dispatch(EditorCommand::PluginMarkdown {
             operation: Uuid::new_v4().to_string(),
             target,
@@ -629,7 +636,7 @@ impl Commands {
                   move || self.palette.try_get() == Some(true),
                 )
               })
-              .placeholder(tr("搜索插件命令", "Find extension commands"))
+              .placeholder(ui(tr("搜索插件命令", "Find extension commands")))
               .on_change(move |s: &str| q.set(s.into())),
           )
           .child(scroll().max_h(px(290.)).child(dynamic(move || {
@@ -657,7 +664,7 @@ impl Commands {
                     .test_id(&format!("shortcut-{id}"))
                     .accessible(true)
                     .label(tr("快捷键编号", "Shortcut slot"))
-                    .placeholder(tr("输入 1–9 后回车", "Enter slot 1–9, then Return"))
+                    .placeholder(ui(tr("输入 1–9 后回车", "Enter slot 1–9, then Return")))
                     .submit_behavior(SubmitBehavior::Submit)
                     .value(slot.map(|n| n.to_string()).unwrap_or_default())
                     .on_submit(move |value: &str| {
@@ -705,7 +712,7 @@ pub(crate) fn row(
   let label = cmd.label.clone();
   button()
     .test_id(&format!("ext-{prefix}-{}-{}", cmd.package, cmd.id))
-    .accessibility_label(label.clone())
+    .accessibility_label(ui(label.clone()))
     .px_2()
     .py_1()
     .bg(move || {

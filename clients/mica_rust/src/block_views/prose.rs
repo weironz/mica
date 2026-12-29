@@ -1,6 +1,7 @@
 //! Prose block renderer (paragraph, heading, list, todo, quote, callout).
 
 use super::*;
+use crate::i18n::{text, ui};
 
 // ── 1. Prose Blocks (paragraph / heading / lists / todo / single-layer quote) ─
 
@@ -1052,7 +1053,7 @@ pub(super) fn render_prose_block_view(
             .child(
               button()
                 .test_id(&format!("todo-checkbox-{init_idx}"))
-                .accessibility_label("切换待办完成状态")
+                .accessibility_label(ui("切换待办完成状态"))
                 .w(px(16.0))
                 .h(px(16.0))
                 .rounded(px(4.0))

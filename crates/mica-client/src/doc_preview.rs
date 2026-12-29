@@ -5,6 +5,7 @@
 //! and the upright front paper peeking out of skeuomorphic folder cards—without
 //! loading or laying out entire multi-thousand-block documents.
 
+use crate::t;
 use std::collections::HashMap;
 
 use mica_md::{Block, decode_cell, schema};
@@ -327,7 +328,7 @@ pub fn extract_doc_thumb_preview(blocks: &[Block]) -> DocThumbPreview {
           .and_then(|v| v.as_str())
           .map(|s| compact_line(s, 32))
           .filter(|s| !s.is_empty())
-          .unwrap_or_else(|| "内嵌白板".to_string());
+          .unwrap_or_else(|| t!("内嵌白板").to_string());
         char_budget = char_budget.saturating_sub(36);
         Some(ThumbBlock::Board { title })
       }

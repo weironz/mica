@@ -15,6 +15,7 @@
 //! - **Virtualization red line**: `list` `count` and `keys` subscribe ONLY to
 //!   `structure_rev`, never to body typing signals.
 
+use crate::i18n::{text, ui};
 use std::{
   cell::{Cell, RefCell},
   rc::Rc,
@@ -585,7 +586,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
           input()
             .element_ref(&sink_ref)
             .test_id(&format!("{pfx_sink}-ime-sink"))
-            .label("分屏/独立窗口正文输入代理")
+            .label(ui("分屏/独立窗口正文输入代理"))
             .absolute()
             .left(move || px(ime_sink_pos.get().0))
             .top(move || px(ime_sink_pos.get().1))

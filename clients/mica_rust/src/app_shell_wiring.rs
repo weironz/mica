@@ -571,7 +571,7 @@ pub(crate) fn render_main_shell_root(p: MainShellRootProps) -> View {
                         qa_c.open_summary_for_docs(
                           label,
                           ids,
-                          workspace_ai_qa::K_WEEKLY_SUMMARY_PROMPT.into(),
+                          t!(workspace_ai_qa::K_WEEKLY_SUMMARY_PROMPT),
                         );
                       })),
                     )

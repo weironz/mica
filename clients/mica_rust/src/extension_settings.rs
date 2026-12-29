@@ -2,6 +2,7 @@
 #[path = "extension_catalog.rs"]
 mod catalog;
 
+use crate::i18n::{text, tf, ui};
 use mica_client::extension_packages::{InstalledPackage, MAX_PACKAGE_BYTES, PackageStore};
 use nsh_base::button;
 use nsh_core::prelude::*;
@@ -17,7 +18,10 @@ pub(crate) fn read_package(reader: impl std::io::Read) -> Result<String, String>
     .read_to_end(&mut bytes)
     .map_err(|e| e.to_string())?;
   if bytes.len() > MAX_PACKAGE_BYTES {
-    return Err(format!("文件超过 {MAX_PACKAGE_BYTES} 字节上限"));
+    return Err(tf!(
+      "文件超过 {MAX_PACKAGE_BYTES} 字节上限",
+      "The file is over the {MAX_PACKAGE_BYTES}-byte limit"
+    ));
   }
   String::from_utf8(bytes).map_err(|e| e.to_string())
 }
@@ -200,7 +204,7 @@ fn action_when_idle(
   button()
     .disabled(busy)
     .test_id(id)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_3()
     .py_1()
     .rounded(px(6.0))

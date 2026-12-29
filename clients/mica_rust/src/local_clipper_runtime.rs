@@ -8,6 +8,7 @@ use nsh_core::prelude::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+  use crate::i18n::{t, text, tf};
   use std::sync::{Arc, Mutex, OnceLock};
 
   use mica_client::local_clipper::{
@@ -83,7 +84,7 @@ mod native {
   fn toggle_bridge(enable: bool) -> Result<String, String> {
     let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
     let Some(vault) = guard.vault.clone() else {
-      return Err("本地库未初始化".to_string());
+      return Err(t!("本地库未初始化").to_string());
     };
     set_local_clipper_enabled(&vault, enable)?;
     if enable {
@@ -93,17 +94,20 @@ mod native {
       let bridge = LocalClipperBridge::start(vault, token, port, None, Some(Arc::new(|_, _| {})))?;
       let url = bridge.base_url();
       guard.bridge = Some(bridge);
-      Ok(format!("本地剪藏服务已启动：{url}"))
+      Ok(tf!(
+        "本地剪藏服务已启动：{url}",
+        "Local clipper service started: {url}"
+      ))
     } else {
       guard.bridge = None;
-      Ok("本地剪藏服务已停用".to_string())
+      Ok(t!("本地剪藏服务已停用").to_string())
     }
   }
 
   fn rotate_token() -> Result<String, String> {
     let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
     let Some(vault) = guard.vault.clone() else {
-      return Err("本地库未初始化".to_string());
+      return Err(t!("本地库未初始化").to_string());
     };
     let fresh = rotate_local_clipper_token(&vault)?;
     if guard.bridge.is_some() {
@@ -112,7 +116,7 @@ mod native {
       let bridge = LocalClipperBridge::start(vault, fresh, port, None, Some(Arc::new(|_, _| {})))?;
       guard.bridge = Some(bridge);
     }
-    Ok("已重置配对令牌，请同步更新浏览器扩展中的令牌".to_string())
+    Ok(t!("已重置配对令牌，请同步更新浏览器扩展中的令牌").to_string())
   }
 
   pub fn settings_card(dm: Signal<bool>) -> AnyElement {
@@ -154,11 +158,11 @@ mod native {
           .gap_2()
           .child(
             text(if st.running_url.is_some() {
-              format!("状态：运行中 · {addr_label}")
+              tf!("状态：运行中 · {addr_label}", "Status: running · {addr_label}")
             } else if st.enabled {
-              format!("状态：已开启（待重启生效）· {addr_label}")
+              tf!("状态：已开启（待重启生效）· {addr_label}", "Status: on (after restart) · {addr_label}")
             } else {
-              format!("状态：未启用 · 默认端口 {}", st.port)
+              tf!("状态：未启用 · 默认端口 {}", "Status: off · default port {}", st.port)
             })
             .text_size(px(12.0))
             .text_color(p.text_muted),
@@ -204,13 +208,13 @@ mod native {
                   .bg(p.surface_base)
                   .on_press(move || {
                     if token_for_copy.is_empty() {
-                      notice.set("令牌尚未就绪".to_string());
+                      notice.set(t!("令牌尚未就绪").to_string());
                     } else {
                       let tok = token_for_copy.clone();
                       spawn(async move {
                         let _ = set_clipboard_text(&tok).await;
                       });
-                      notice.set("已复制本机配对令牌到剪贴板".to_string());
+                      notice.set(t!("已复制本机配对令牌到剪贴板").to_string());
                     }
                   })
                   .child(

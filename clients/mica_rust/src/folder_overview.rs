@@ -2,6 +2,7 @@
 //! a folder's direct children and its breadcrumb, derived from the page tree.
 //! Opened by double-clicking a folder in the sidebar.
 
+use crate::i18n::t;
 use chrono::Utc;
 use mica_client::{DocPreviewCache, DocThumbPreview, PageTreeModel, storage::VaultStore};
 use uuid::Uuid;
@@ -118,9 +119,9 @@ pub(crate) fn breadcrumb(
   let root_label = {
     let ws = workspace_name.trim();
     if ws.is_empty() {
-      ROOT_LABEL.to_string()
+      t!(ROOT_LABEL).to_string()
     } else {
-      ws.to_string()
+      crate::i18n::workspace_label(ws)
     }
   };
   chain.push((None, root_label));
@@ -151,9 +152,9 @@ pub(crate) fn format_view_path(
       if !name.is_empty() {
         chain.push(name.to_string());
       } else if v.object_type == "folder" {
-        chain.push("新文件夹".to_string());
+        chain.push(t!("新文件夹").to_string());
       } else {
-        chain.push("新页面".to_string());
+        chain.push(t!("新页面").to_string());
       }
       cur = v.parent_view_id;
       if chain.len() > 64 {

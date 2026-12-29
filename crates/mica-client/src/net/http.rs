@@ -1,16 +1,17 @@
 //! HTTP transport, retry/keepalive handling, OpenAI helpers, and file upload parsing.
 
 use super::*;
+use crate::{t, tf};
 
 /// Normalize a local Ollama / OpenAI-compatible base URL into its `/v1/<suffix>`
 /// endpoint without duplicating `/v1`.
 pub fn normalize_openai_v1_url(base_url: &str, suffix: &str) -> Result<String, String> {
   let trimmed = base_url.trim().trim_end_matches('/');
   if trimmed.is_empty() {
-    return Err("本地模型服务地址不能为空".to_string());
+    return Err(t!("本地模型服务地址不能为空").to_string());
   }
   if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
-    return Err("本地模型服务地址必须以 http:// 或 https:// 开头".to_string());
+    return Err(t!("本地模型服务地址必须以 http:// 或 https:// 开头").to_string());
   }
   let root = trimmed
     .strip_suffix("/v1/chat/completions")
@@ -24,8 +25,12 @@ pub fn normalize_openai_v1_url(base_url: &str, suffix: &str) -> Result<String, S
 
 /// Extract assistant text from an OpenAI `/v1/chat/completions` or Ollama `/api/chat` JSON body.
 pub fn parse_openai_chat_content(raw_json: &str) -> Result<String, String> {
-  let val: Value =
-    serde_json::from_str(raw_json).map_err(|e| format!("本地模型返回 JSON 无效: {e}"))?;
+  let val: Value = serde_json::from_str(raw_json).map_err(|e| {
+    tf!(
+      "本地模型返回 JSON 无效: {e}",
+      "The local model returned invalid JSON: {e}"
+    )
+  })?;
   if let Some(content) = val
     .get("choices")
     .and_then(Value::as_array)
@@ -45,7 +50,7 @@ pub fn parse_openai_chat_content(raw_json: &str) -> Result<String, String> {
   {
     return Ok(content.to_string());
   }
-  Err("本地模型响应中缺少有效内容".to_string())
+  Err(t!("本地模型响应中缺少有效内容").to_string())
 }
 
 /// Extract model IDs from an OpenAI `/v1/models` or Ollama `/api/tags` JSON body.
@@ -88,7 +93,7 @@ pub async fn local_openai_chat_completion(
 ) -> Result<String, String> {
   let model_t = model.trim();
   if model_t.is_empty() {
-    return Err("请先填写本地模型名称（例如 qwen2.5:7b）".to_string());
+    return Err(t!("请先填写本地模型名称（例如 qwen2.5:7b）").to_string());
   }
   let url = normalize_openai_v1_url(base_url, "chat/completions")?;
   let mut messages = Vec::new();

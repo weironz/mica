@@ -13,6 +13,7 @@
 //! - Elevated floating drag card (`tree-drag-ghost` / `tree-drag-ghost-deck`) with
 //!   continuous-curve corners, soft multi-layer shadow, and multi-select stack deck.
 
+use crate::i18n::{text, tf};
 use std::collections::HashSet;
 
 use mica_client::TreeRow;
@@ -598,7 +599,7 @@ pub fn drag_ghost_card(data: DragGhostData, dark_mode: bool) -> impl IntoElement
           .bg(if data.blocked { p.warning } else { p.accent })
           .shadow_sm()
           .child(
-            text(format!("{} 项", data.count))
+            text(tf!("{} 项", "{} items", data.count))
               .text_size(px(11.0))
               .font_weight(FontWeight::SEMIBOLD)
               .text_color(p.on_primary),

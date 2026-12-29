@@ -1,5 +1,6 @@
 //! Invoke one installed contribution through its versioned JSON interface.
 //! Bind returned proposals to the original session before publishing them.
+use crate::{t, tf};
 use mica_plugin_protocol::{
   manifest::{ContributionKind, Permission},
   wire::{CommandRequest, CommandResult, RenderRequest, RenderResult, ViewNode},
@@ -159,7 +160,12 @@ impl GuestInput {
       },
       Self::Render(_) => serde_json::from_slice(data).map(GuestOutput::Render),
     }
-    .map_err(|e| format!("插件响应 JSON 无效：{e}"))?;
+    .map_err(|e| {
+      tf!(
+        "插件响应 JSON 无效：{e}",
+        "The plugin returned invalid JSON: {e}"
+      )
+    })?;
     match &output {
       GuestOutput::View(root) => check_tree(root)?,
       GuestOutput::ViewDirective(ViewDirective::Present { root, navigation }) => {
@@ -182,7 +188,7 @@ fn validate_navigation(nav: &Navigation) -> Result<(), String> {
       k.is_empty() || k.len() > 32 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     })
   {
-    return Err("视图导航状态过大或字段名无效".into());
+    return Err(t!("视图导航状态过大或字段名无效").into());
   }
   Ok(())
 }
@@ -191,9 +197,9 @@ fn check_tree(root: &ViewNode) -> Result<(), String> {
   let mut remaining = 2048usize;
   let mut stack = vec![(root, 1)];
   while let Some((node, depth)) = stack.pop() {
-    remaining = remaining.checked_sub(1).ok_or("插件组件数超过限额")?;
+    remaining = remaining.checked_sub(1).ok_or(t!("插件组件数超过限额"))?;
     if depth > 16 {
-      return Err("插件组件嵌套超过限额".into());
+      return Err(t!("插件组件嵌套超过限额").into());
     }
     let valid_action = |label: &str, action: &str| {
       !label.trim().is_empty()
@@ -203,7 +209,7 @@ fn check_tree(root: &ViewNode) -> Result<(), String> {
     };
     match node {
       ViewNode::Button { label, action } if !valid_action(label, action) => {
-        return Err("按钮缺少可访问名称或动作无效".into());
+        return Err(t!("按钮缺少可访问名称或动作无效").into());
       }
       ViewNode::Select {
         label,
@@ -221,17 +227,17 @@ fn check_tree(root: &ViewNode) -> Result<(), String> {
             .as_ref()
             .is_some_and(|value| !values.contains(value.as_str()))
         {
-          return Err("选择器名称、动作或选项无效".into());
+          return Err(t!("选择器名称、动作或选项无效").into());
         }
         remaining = remaining
           .checked_sub(options.len())
-          .ok_or("插件组件数超过限额")?;
+          .ok_or(t!("插件组件数超过限额"))?;
       }
       ViewNode::Grid { columns, .. } if columns.get() > 12 => {
-        return Err("插件网格最多支持十二列".into());
+        return Err(t!("插件网格最多支持十二列").into());
       }
       ViewNode::Icon { label, .. } if label.trim().is_empty() => {
-        return Err("插件图标缺少可访问名称".into());
+        return Err(t!("插件图标缺少可访问名称").into());
       }
       _ => {}
     }
@@ -243,7 +249,7 @@ fn check_tree(root: &ViewNode) -> Result<(), String> {
       _ => continue,
     };
     if children.len() + stack.len() > remaining {
-      return Err("插件组件数超过限额".into());
+      return Err(t!("插件组件数超过限额").into());
     }
     stack.extend(children.iter().map(|child| (child, depth + 1)));
   }
@@ -343,10 +349,10 @@ impl SessionAccess {
       let mut live = self.lock();
       let owner = live.owner()?.clone();
       if call.target.workspace != owner.context.workspace {
-        return Err("插件输入目标属于其他工作区".into());
+        return Err(t!("插件输入目标属于其他工作区").into());
       }
       if call.view.is_some_and(|id| !live.views.contains(&id)) {
-        return Err("插件视图已关闭".into());
+        return Err(t!("插件视图已关闭").into());
       }
       live.pending.retain(|p| p.cancel.strong_count() != 0);
       live.pending.push(Pending {
@@ -395,15 +401,15 @@ impl SessionAccess {
         for (op, revision) in &grants {
           let grant = super::grant_for(record, op, &context)?;
           if grant.revision != *revision || !grant.info.scope.permits(&folders) {
-            return Err("插件授权已更新或目标超出授权目录".into());
+            return Err(t!("插件授权已更新或目标超出授权目录").into());
           }
         }
         let manifest = bundle::read_manifest(&record.envelope)?;
         let contribution = manifest
           .available_on(current_platform())
           .find(|c| c.id == id && c.kind.needs_module())
-          .ok_or("动态贡献未启用或平台不支持")?;
-        let module = manifest.module.as_deref().ok_or("缺少插件模块")?;
+          .ok_or(t!("动态贡献未启用或平台不支持"))?;
+        let module = manifest.module.as_deref().ok_or(t!("缺少插件模块"))?;
         Ok((
           record.summary.installation_id,
           contribution.kind.clone(),
@@ -414,7 +420,7 @@ impl SessionAccess {
     self.ensure(&owner)?;
     pending.check()?;
     if !call.input.matches(call.contribution, &kind) {
-      return Err("调用类型与注册贡献不符".into());
+      return Err(t!("调用类型与注册贡献不符").into());
     }
     let settings = store.guest_settings(call.package, installation).await?;
     self.ensure(&owner)?;
@@ -432,7 +438,7 @@ impl SessionAccess {
     let stop = abandoned.0.clone();
     let bytes = execute(module, input, move || {
       if stop.load(Ordering::Acquire) {
-        return Err("插件调用已取消".into());
+        return Err(t!("插件调用已取消").into());
       }
       cancellations.iter().try_for_each(|cancel| cancel.check())
     })
@@ -444,7 +450,7 @@ impl SessionAccess {
       .backend
       .transact(false, move |reg| {
         if reg.executable(&pkg)?.summary.installation_id != installation {
-          return Err("插件安装版本已变化".into());
+          return Err(t!("插件安装版本已变化").into());
         }
         Ok(())
       })
@@ -478,7 +484,7 @@ fn serialize_bounded(value: &impl Serialize) -> Result<Vec<u8>, String> {
   impl std::io::Write for Buffer {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
       if data.len() > MAX_MESSAGE_BYTES - self.0.len() {
-        return Err(std::io::Error::other("插件输入超过限额"));
+        return Err(std::io::Error::other(t!("插件输入超过限额")));
       }
       self.0.extend_from_slice(data);
       Ok(data.len())
@@ -507,8 +513,13 @@ async fn execute(
       drop(permit);
       let _ = sender.send(result);
     })
-    .map_err(|e| format!("无法启动插件工作线程：{e}"))?;
-  receiver.await.map_err(|_| "插件工作线程意外退出")?
+    .map_err(|e| {
+      tf!(
+        "无法启动插件工作线程：{e}",
+        "Could not start the plugin worker: {e}"
+      )
+    })?;
+  receiver.await.map_err(|_| t!("插件工作线程意外退出"))?
 }
 #[cfg(not(target_os = "windows"))]
 async fn execute(
@@ -516,5 +527,5 @@ async fn execute(
   _: Vec<u8>,
   _: impl Fn() -> Result<(), String> + Send + 'static,
 ) -> Result<Vec<u8>, String> {
-  Err("此平台仅支持声明式扩展".into())
+  Err(t!("此平台仅支持声明式扩展").into())
 }

@@ -2,6 +2,7 @@
 //!
 //! 1:1 parity with `main:clients/mica_flutter/lib/editor/inline_ai_dialog.dart`.
 
+use crate::i18n::{t, text, ui};
 use std::rc::Rc;
 
 use nsh_base::{button, input};
@@ -104,7 +105,7 @@ pub fn inline_ai_dialog(state: InlineAiState, dark_mode: Signal<bool>) -> impl I
         .child(
           button()
             .test_id("inline-ai-backdrop-dismiss")
-            .accessibility_label("关闭行内问 AI 弹窗")
+            .accessibility_label(ui("关闭行内问 AI 弹窗"))
             .absolute()
             .inset_0()
             .on_press(move || {
@@ -149,11 +150,11 @@ pub fn inline_ai_dialog(state: InlineAiState, dark_mode: Signal<bool>) -> impl I
                 let mut chips = view().flex_row().flex_wrap().items_center().gap(px(6.0));
                 for preset in INLINE_AI_PRESETS {
                   let prompt_sig = st_chips.prompt;
-                  let preset_prompt = preset.prompt;
+                  let preset_prompt = t!(preset.prompt);
                   chips = chips.child(
                     button()
                       .test_id(&format!("inline-ai-preset-{}", preset.id))
-                      .accessibility_label(preset.label)
+                      .accessibility_label(ui(preset.label))
                       .px_2()
                       .py_1()
                       .rounded(px(6.0))
@@ -201,7 +202,7 @@ pub fn inline_ai_dialog(state: InlineAiState, dark_mode: Signal<bool>) -> impl I
                   let phase = st_prompt.phase;
                   move || phase.get() == InlineAiPhase::Running
                 })
-                .placeholder("输入改写或生成指令…")
+                .placeholder(ui("输入改写或生成指令…"))
                 .value({
                   let p = st_prompt.prompt;
                   move || p.get()
@@ -303,7 +304,11 @@ pub fn inline_ai_dialog(state: InlineAiState, dark_mode: Signal<bool>) -> impl I
 
                 if !applicable {
                   let st_gen = st_actions.clone();
-                  let label = if has_output { "重新生成" } else { "生成" };
+                  let label = if has_output {
+                    t!("重新生成")
+                  } else {
+                    t!("生成")
+                  };
                   row = row.child(primary_action_btn(
                     "inline-ai-generate",
                     label,
@@ -320,9 +325,9 @@ pub fn inline_ai_dialog(state: InlineAiState, dark_mode: Signal<bool>) -> impl I
                   let st_regen = st_actions.clone();
                   let st_below = st_actions.clone();
                   let insert_label = if allow_replace {
-                    "插到下面"
+                    t!("插到下面")
                   } else {
-                    "插入"
+                    t!("插入")
                   };
                   row = row
                     .child(ghost_action_btn(
@@ -385,7 +390,7 @@ fn ghost_action_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_3()
     .py_1()
     .rounded(px(6.0))
@@ -417,7 +422,7 @@ fn primary_action_btn(
 ) -> impl IntoElement {
   button()
     .test_id(tid)
-    .accessibility_label(label)
+    .accessibility_label(ui(label))
     .px_3()
     .py_1()
     .rounded(px(6.0))

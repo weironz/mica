@@ -21,7 +21,7 @@ pub(crate) struct AppUiPrefsInit {
   pub(crate) init_show_format_bar: bool,
   pub(crate) init_show_page_title: bool,
   pub(crate) init_dark: bool,
-  pub(crate) init_locale_zh: bool,
+  pub(crate) locale_zh: Signal<bool>,
   pub(crate) viewport_width: Signal<f32>,
   pub(crate) is_narrow: Memo<bool>,
   pub(crate) sidebar_open: Signal<bool>,
@@ -64,7 +64,7 @@ pub(crate) fn init_app_ui_prefs(init: AppUiPrefsInit) -> AppUiPrefs {
     init_show_format_bar,
     init_show_page_title,
     init_dark,
-    init_locale_zh,
+    locale_zh,
     viewport_width,
     is_narrow,
     sidebar_open,
@@ -96,7 +96,7 @@ pub(crate) fn init_app_ui_prefs(init: AppUiPrefsInit) -> AppUiPrefs {
   let startup_behavior_sig = signal(startup_prefs::load_startup_behavior(&vault));
   let default_page_sig = signal(startup_prefs::load_default_page(&vault));
   let dark_mode = signal(init_dark);
-  let locale_zh = signal(init_locale_zh);
+
   let follow_system_accent = signal(vault.bool_pref("followSystemAccent", false));
   mica_theme::set_follow_system_accent(follow_system_accent.get_untracked());
   effect(move || {
@@ -158,7 +158,6 @@ pub(crate) fn init_app_ui_prefs(init: AppUiPrefsInit) -> AppUiPrefs {
     editor_font_family: editor_font_css_sig,
     editor_line_height: editor_line_height_f32_sig,
     editor_paragraph_spacing: editor_para_spacing_f32_sig,
-    locale_zh,
     follow_system_accent,
   });
 

@@ -37,6 +37,8 @@ pub struct BoardSession {
   pub(crate) routed_edges: HashMap<String, Vec<[f64; 2]>>,
   pub(crate) id_counter: u64,
   replica_id: Option<u128>,
+  /// Turns the default text of a new node into the interface language.
+  pub new_text: fn(&'static str) -> &'static str,
 
   // Viewport state.
   pub(crate) zoom: f64,
@@ -89,6 +91,7 @@ impl BoardSession {
       routed_edges: HashMap::new(),
       id_counter: 1000,
       replica_id: None,
+      new_text: |s| s,
       zoom: 1.0,
       pan: DEFAULT_PAN,
       viewport: DEFAULT_VIEWPORT,

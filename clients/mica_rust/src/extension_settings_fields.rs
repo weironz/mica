@@ -1,3 +1,4 @@
+use crate::i18n::{text, tf, ui};
 use std::rc::Rc;
 
 use mica_client::{
@@ -119,7 +120,7 @@ fn field_editor(
     SettingKind::Boolean => row.child(
       button()
         .test_id(&id)
-        .accessibility_label(field.label)
+        .accessibility_label(ui(field.label))
         .on_press(move || {
           change(Value::Bool(
             !saved.get_untracked().as_bool().unwrap_or(false),
@@ -142,7 +143,7 @@ fn field_editor(
         choices = choices.child(
           button()
             .test_id(&format!("{}-{}", id, option))
-            .accessibility_label(option.clone())
+            .accessibility_label(ui(option.clone()))
             .on_press(move || write(Value::String(value.clone())))
             .child(text(move || {
               if saved.get().as_str() == Some(&selected) {
@@ -170,7 +171,10 @@ fn field_editor(
           {
             change(Value::from(n));
           } else {
-            error.set(format!("请输入 {min}–{max} 之间的整数"));
+            error.set(tf!(
+              "请输入 {min}–{max} 之间的整数",
+              "Enter a whole number between {min} and {max}"
+            ));
           }
         } else {
           change(Value::String(raw));
@@ -183,7 +187,7 @@ fn field_editor(
             .test_id(&id)
             .accessible(true)
             .label(field.label.clone())
-            .placeholder(field.label)
+            .placeholder(ui(field.label))
             .submit_behavior(SubmitBehavior::Submit)
             .value(move || draft.get())
             .on_change(move |v: &str| draft.set(v.into()))

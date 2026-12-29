@@ -10,6 +10,7 @@ mod native;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+use crate::t;
 use mica_plugin_protocol::manifest::{Manifest, Platform};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -80,7 +81,7 @@ impl Registry {
     // Include settings retained for uninstalled IDs, metadata and JSON escaping.
     let json = serde_json::to_string(self).map_err(|e| e.to_string())?;
     if json.len() > limit {
-      return Err("设备扩展存储配额已满".into());
+      return Err(t!("设备扩展存储配额已满").into());
     }
     Ok(json)
   }
@@ -92,12 +93,12 @@ impl Registry {
       .get(&summary.id)
       .is_some_and(|old| old.provenance.is_some())
     {
-      return Err("精选扩展只能由已验证的同一发布者更新".into());
+      return Err(t!("精选扩展只能由已验证的同一发布者更新").into());
     }
     if self.packages.iter().any(|(id, entry)| {
       id != &summary.id && entry.fences.iter().any(|f| verified.fences.contains(f))
     }) {
-      return Err("另一个已安装扩展已注册同一围栏".into());
+      return Err(t!("另一个已安装扩展已注册同一围栏").into());
     }
     if let Some(old) = self.packages.get(&summary.id)
       && old.summary.source == summary.source
@@ -125,7 +126,7 @@ impl Registry {
       .packages
       .get(id)
       .filter(|r| r.summary.enabled)
-      .ok_or_else(|| "扩展未启用或已卸载".into())
+      .ok_or_else(|| t!("扩展未启用或已卸载").into())
   }
 }
 
@@ -196,7 +197,7 @@ impl PackageStore {
     source: Source,
   ) -> Result<InstalledPackage, PackageError> {
     if raw.len() > MAX_PACKAGE_BYTES {
-      return Err("扩展包超过 16 MiB".into());
+      return Err(t!("扩展包超过 16 MiB").into());
     }
     let raw = raw.to_owned();
     let package = crate::net::run_blocking(move || bundle::Verified::parse(&raw, source)).await?;
@@ -211,7 +212,7 @@ impl PackageStore {
     self
       .backend
       .transact(true, move |r| {
-        let record = r.packages.get_mut(&id).ok_or("扩展不存在")?;
+        let record = r.packages.get_mut(&id).ok_or(t!("扩展不存在"))?;
         if record.summary.enabled != enabled {
           for grant in &mut record.grants {
             grant.invalidate_calls();
@@ -244,7 +245,7 @@ impl PackageStore {
       .backend
       .transact(false, move |r| {
         if !r.packages.contains_key(&id) {
-          return Err("扩展不存在".into());
+          return Err(t!("扩展不存在").into());
         }
         Ok(
           r.settings
@@ -259,13 +260,13 @@ impl PackageStore {
   pub async fn set_settings(&self, id: &str, value: serde_json::Value) -> Result<(), PackageError> {
     let id = id.to_owned();
     if serde_json::to_vec(&value).map_err(|e| e.to_string())?.len() > MAX_SETTINGS_BYTES {
-      return Err("扩展配置超过 64 KiB".into());
+      return Err(t!("扩展配置超过 64 KiB").into());
     }
     self
       .backend
       .transact(true, move |r| {
         if !r.packages.contains_key(&id) {
-          return Err("扩展不存在".into());
+          return Err(t!("扩展不存在").into());
         }
         r.settings.insert(id, value);
         Ok(())
