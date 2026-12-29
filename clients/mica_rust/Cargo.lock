@@ -2836,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "mica-rust"
-version = "0.15.24"
+version = "0.15.25"
 dependencies = [
  "chrono",
  "dirs-next",
