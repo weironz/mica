@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use mica_api_types::View;
 use mica_core::tree_rules::{MissingParent, ParentLookup, ParentRefusal, judge_parent};
 use serde::{Deserialize, Serialize};
@@ -227,6 +227,18 @@ impl PageTreeModel {
 
   pub fn record_visited(&mut self, view_id: Uuid, ts_ms: i64) {
     self.last_visited_ms.insert(view_id, ts_ms);
+  }
+
+  /// A page was edited here. The next listing from the server says the same; until
+  /// then "recently edited" would show the state from when the workspace loaded.
+  pub fn record_edited(&mut self, document_id: Uuid, at: DateTime<Utc>) {
+    if let Some(view) = self
+      .views
+      .values_mut()
+      .find(|v| v.object_id == document_id && v.object_type != "folder")
+    {
+      view.updated_at = view.updated_at.max(at);
+    }
   }
 
   pub fn last_visited_ms(&self, view_id: Uuid) -> Option<i64> {
@@ -497,7 +509,7 @@ impl PageTreeModel {
   }
 }
 
-fn non_epoch_us(dt: DateTime<chrono::Utc>) -> Option<i64> {
+fn non_epoch_us(dt: DateTime<Utc>) -> Option<i64> {
   (dt != DateTime::UNIX_EPOCH).then(|| dt.timestamp_micros())
 }
 
@@ -527,7 +539,6 @@ fn view_kind_rank(v: &View) -> u8 {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use chrono::Utc;
 
   fn mk_view(name: &str, object_type: &str, parent: Option<Uuid>, pos: &str) -> View {
     let now = Utc::now();
@@ -634,6 +645,22 @@ mod tests {
     assert_eq!(rows[2].depth, 2);
     assert_eq!(rows[2].view_id, p.id);
     assert_eq!(tree.breadcrumbs(p.id).len(), 3);
+  }
+
+  #[test]
+  fn an_edit_moves_only_its_page_forward_in_time() {
+    let (a, b) = (
+      mk_view("a", "document", None, "1"),
+      mk_view("b", "document", None, "2"),
+    );
+    let mut tree = PageTreeModel::new(vec![a.clone(), b.clone()]);
+    let later = a.updated_at + chrono::Duration::hours(1);
+    tree.record_edited(a.object_id, later);
+    assert_eq!(tree.get(a.id).unwrap().updated_at, later);
+    assert_eq!(tree.get(b.id).unwrap().updated_at, b.updated_at);
+    // A slow clock never moves a page back.
+    tree.record_edited(a.object_id, b.updated_at - chrono::Duration::hours(1));
+    assert_eq!(tree.get(a.id).unwrap().updated_at, later);
   }
 
   #[test]

@@ -295,7 +295,7 @@ fn regression_sidebar_context_menu_new_tab_unclipped_modals_transfer_and_exports
 }
 
 #[test]
-fn regression_sidebar_folders_collapse_on_workspace_open_and_table_spacing_is_compact() {
+fn regression_sidebar_shows_the_open_page_after_a_switch_and_table_spacing_is_compact() {
   let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));
   config.environment.os = nsh_core::platform::Os::Windows;
@@ -315,15 +315,11 @@ fn regression_sidebar_folders_collapse_on_workspace_open_and_table_spacing_is_co
   app.press("id:sidebar-row-0").unwrap();
   app.wait_for("id:sidebar-row-1").unwrap();
 
-  // Re-opening / switching into a workspace resets all folders back to collapsed.
+  // Switching into a workspace unfolds the folders around the page it opens (#225).
   app.press("id:workspace-switcher-btn").unwrap();
   app.wait_for("id:workspace-item-0").unwrap();
   app.press("id:workspace-item-0").unwrap();
-  app.wait_for("id:sidebar-row-0").unwrap();
-  assert!(
-    !app.shows("id:sidebar-row-1"),
-    "re-opening a workspace must reset sidebar folders to collapsed"
-  );
+  app.wait_for("id:sidebar-row-1").unwrap();
 
   // 2. Table vertical spacing matches standard prose spacing and right/bottom `+` bars are slim.
   app.press("id:new-page-btn").unwrap();
@@ -3263,4 +3259,50 @@ fn creating_while_the_pages_section_is_collapsed_opens_it() {
     app.wait_for("id:sidebar-row-0").unwrap();
     app.wait_for(name).unwrap();
   }
+}
+
+/// Issue #222: the search dialog listed the first pages of the tree, all marked
+/// "recently edited". An edit made here counts before the next refresh.
+#[test]
+fn regression_search_recents_follow_the_last_edit() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:sidebar-root-drop-zone").unwrap();
+  for title in ["较早的页面", "较新的页面"] {
+    app.press("id:new-page-btn").unwrap();
+    app.wait_for("id:page-title-input").unwrap();
+    app.type_text("id:page-title-input", title).unwrap();
+    app.press_key("enter").unwrap();
+    app.settle();
+  }
+  let first_recent = |app: &mut Headless| {
+    app.press("id:open-search-btn").unwrap();
+    app.wait_for("id:search-recent-0").unwrap();
+    let texts: Vec<String> = app
+      .screen()
+      .texts()
+      .into_iter()
+      .map(str::to_owned)
+      .collect();
+    app.press_key("escape").unwrap();
+    app.settle();
+    let at = texts.iter().rposition(|t| t.contains("最近编辑")).unwrap();
+    texts[at..]
+      .iter()
+      .find(|t| t.contains("的页面"))
+      .cloned()
+      .unwrap()
+  };
+  assert_eq!(first_recent(&mut app), "较新的页面");
+
+  app.press("较早的页面").unwrap();
+  app.settle();
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "补一句".to_owned();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("补一句").unwrap();
+  assert_eq!(first_recent(&mut app), "较早的页面");
 }

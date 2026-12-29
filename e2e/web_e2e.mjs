@@ -46,6 +46,7 @@ import { verifyBackgroundEdits } from './background_edits.mjs';
 import { launchBrowser } from './browser.mjs';
 import { verifyCloudPageTrash } from './cloud_page_trash.mjs';
 import { verifyInputKeys } from './input_keys.mjs';
+import { verifyPageHistory } from './page_history.mjs';
 import { verifyShortWindowMenus } from './short_window_menus.mjs';
 import { verifyCollabShareAndUx } from './collab_share_and_ux.mjs';
 import { verifyE2eeKeyContinuity } from './e2ee_key_continuity.mjs';
@@ -1009,6 +1010,7 @@ async function main() {
     await verifyCloudPageTrash(browser, opts, trashHeaders, signInOnPage);
     console.log('[11b] split-pane edits and new pages survive what others do meanwhile...');
     await verifyBackgroundEdits(browser, opts, trashHeaders, signInOnPage);
+    await verifyPageHistory(browser, opts, trashHeaders, signInOnPage);
     await verifyShortWindowMenus(browser, opts, trashHeaders, signInOnPage);
     await verifyInputKeys(browser, opts, trashHeaders, signInOnPage);
     console.log('[12] optional E2EE workspace (e2ee_v1) creation, reload lock, recovery unlock & Web policy...');

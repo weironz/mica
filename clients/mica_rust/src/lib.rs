@@ -41,6 +41,7 @@ pub mod board_view;
 mod budget_tests;
 pub mod clipboard_platform;
 pub mod cloud_sync;
+mod cloud_versions;
 pub mod command_palette;
 pub mod comment_panel;
 mod comments;
@@ -691,6 +692,9 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   let snapshot_id_map: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(init_snap_ids));
   let version_items_sig = signal(init_ver_items);
   let version_selected_id: Signal<Option<String>> = signal(None);
+  let version_loading = signal(false);
+  let version_preview_loading = signal(false);
+  let version_error: Signal<Option<String>> = signal(None);
   let version_current_md = signal(String::new());
   let version_prev_md: Signal<Option<String>> = signal(None);
 
@@ -1053,6 +1057,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let br_d = bridge.clone();
       let vault_d = vault_p.clone();
       let docs_d = docs_p.clone();
+      let tree_d = tree_p.clone();
       let seqs_d = disk_save_seqs.clone();
       let cloud_d = schedule_cloud_patch;
       let e2_d = e2ee_state.clone();
@@ -1062,6 +1067,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         let Some(doc_id) = active_doc.get_untracked() else {
           return;
         };
+        tree_d.borrow_mut().record_edited(doc_id, Utc::now());
         let orig = active_origin.get_untracked();
         let ws_id = active_workspace_id.get_untracked();
         let br_a = br_d.clone();
@@ -1168,6 +1174,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     })
   };
 
+  let snapshots_rev = signal(0u64);
   let refresh_snapshots: Rc<dyn Fn(Uuid)> = {
     let v = vault.clone();
     let id_map = snapshot_id_map.clone();
@@ -1178,6 +1185,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       snapshots_sig.set(entries);
       version_items_sig.set(hist_items);
       *id_map.borrow_mut() = ids;
+      snapshots_rev.set(snapshots_rev.get_untracked().wrapping_add(1));
     })
   };
 
@@ -2444,7 +2452,12 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     active_workspace_id,
     active_doc,
     reading_mode,
+    right_panel_open,
     version_modal_open,
+    snapshots_rev,
+    version_loading,
+    version_preview_loading,
+    version_error,
     version_selected_id,
     version_current_md,
     version_prev_md,
@@ -3285,6 +3298,9 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     selected_id: version_selected_id,
     current_md: version_current_md,
     prev_md: version_prev_md,
+    loading: version_loading,
+    preview_loading: version_preview_loading,
+    error: version_error,
     on_select: load_version_diff_preview,
     on_create_checkpoint: on_create_named_checkpoint,
     on_restore: on_restore_version_by_id,

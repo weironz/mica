@@ -20,7 +20,7 @@ use crate::{
   emoji_picker, graph_dialog,
   net::CloudConnector,
   responsive_shell,
-  search_view::{self, RichSearchHit, SearchRecentItem, SearchViewProps, SearchWorkspaceChip},
+  search_view::{self, RichSearchHit, SearchViewProps, SearchWorkspaceChip},
   settings_view::{self, SettingsViewProps},
   share_dialog::{self, ShareDialogState},
   sidebar::{self, WorkspaceSwitcherCallbacks, WorkspaceSwitcherItem},
@@ -481,20 +481,7 @@ pub(crate) fn mount_app_overlays(root: View, p: AppOverlaysProps) -> View {
             name: w.name.clone(),
           })
           .collect();
-        let recents: Vec<SearchRecentItem> = ts
-          .borrow()
-          .all_live_rows()
-          .into_iter()
-          .filter(|r| !r.is_folder)
-          .take(6)
-          .map(|r| SearchRecentItem {
-            view_id: r.view_id,
-            document_id: r.object_id,
-            title: r.name,
-            icon: r.icon,
-            relative_time: "最近编辑".to_string(),
-          })
-          .collect();
+        let recents = search_view::derive_recents_from_tree(&ts.borrow());
         let open_in_new = search_open_in_new_tab.get_untracked();
         let on_open_primary = if open_in_new {
           od_new.clone()

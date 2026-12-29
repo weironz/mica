@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 const HEALTH_TIMEOUT_SECS: u64 = 5;
 const LOGIN_TIMEOUT_SECS: u64 = 10;
-const API_TIMEOUT_SECS: u64 = 15;
+pub(crate) const API_TIMEOUT_SECS: u64 = 15;
 const VIEWS_TIMEOUT_SECS: u64 = 30;
 const AI_TIMEOUT_SECS: u64 = 60;
 

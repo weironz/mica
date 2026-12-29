@@ -162,12 +162,10 @@ impl CloudSessionHandles {
       }
     }
 
-    // Every workspace open / switch starts with all folders collapsed by default,
-    // except when explicitly jumping to a target page (e.g., cross-workspace search).
+    // Folders start collapsed, except the ones around the page a switch opens: the
+    // sidebar has to show where that page is (#225).
     let mut next_tree = PageTreeModel::new(views.clone());
-    if explicit_doc_id.is_some()
-      && let Some(page) = opening_page
-    {
+    if !is_startup && let Some(page) = opening_page {
       next_tree.reveal(page.id);
     }
     // Derive breadcrumb folder strictly from `opening_page`'s real parent chain;

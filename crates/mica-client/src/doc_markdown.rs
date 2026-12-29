@@ -41,10 +41,14 @@ pub fn doc_from_markdown(markdown: &str, client_id: Option<u64>) -> MicaDoc {
 
 /// Serialize a page, properties included.
 pub fn markdown_from_doc(doc: &MicaDoc) -> String {
-  let root_id = doc.root_block_id();
+  markdown_from_blocks(&doc.root_block_id(), doc.to_blocks())
+}
+
+/// [`markdown_from_doc`] for a page the server already decoded to blocks.
+pub fn markdown_from_blocks(root_id: &str, blocks: Vec<Block>) -> String {
   let mut front_matter = String::new();
   let mut body: Vec<Block> = Vec::new();
-  for block in doc.to_blocks() {
+  for block in blocks {
     if block.id == root_id {
       front_matter = front_matter_of(&block).to_string();
       if block.kind == "page" || block.text.is_empty() {

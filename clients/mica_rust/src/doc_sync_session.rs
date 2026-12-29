@@ -505,6 +505,11 @@ impl DocSyncController {
     self.apply_effects(sgen, effects);
   }
 
+  /// Local edits of the open page the server has not confirmed yet.
+  pub(crate) fn pending_edits(&self) -> usize {
+    self.inner.borrow().pending_local_count()
+  }
+
   /// Feed an incremental local yrs CRDT diff produced by [`MicaDocumentBridge`]
   /// into the active [`SyncEngine`], coalescing rapid keystrokes cleanly.
   pub(crate) fn push_local_diff(&self, diff: Vec<u8>) {

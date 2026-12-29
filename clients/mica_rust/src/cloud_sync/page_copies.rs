@@ -184,6 +184,10 @@ impl CloudSessionHandles {
     page.edits += 1;
     page.content = next;
     drop(copies);
+    self
+      .tree
+      .borrow_mut()
+      .record_edited(doc_id, chrono::Utc::now());
     self.bump_page_copies();
   }
 

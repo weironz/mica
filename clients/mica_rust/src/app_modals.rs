@@ -66,12 +66,22 @@ pub(crate) fn record_startup_probe_once() {
   });
 }
 
+/// What an unnamed, automatic version is called.
+pub(crate) const AUTO_VERSION_LABEL: &str = "自动快照";
+
 pub(crate) fn format_version_entries(
   vault: &VaultStore,
   origin: &str,
   doc_id: Uuid,
 ) -> (Vec<SnapshotEntry>, Vec<String>, Vec<VersionHistoryItem>) {
-  let raw = vault.list_versions(origin, doc_id);
+  format_version_rows(vault.list_versions(origin, doc_id))
+}
+
+/// Timeline rows `(id, label, created_at_ms)`, newest first, for the sidebar list
+/// and the Version History dialog.
+pub(crate) fn format_version_rows(
+  raw: Vec<(String, String, i64)>,
+) -> (Vec<SnapshotEntry>, Vec<String>, Vec<VersionHistoryItem>) {
   let mut entries = Vec::with_capacity(raw.len());
   let mut ids = Vec::with_capacity(raw.len());
   let mut history_items = Vec::with_capacity(raw.len());
@@ -91,7 +101,7 @@ pub(crate) fn format_version_entries(
     } else {
       "刚刚".to_string()
     };
-    let is_named = !label.is_empty() && label != "自动快照";
+    let is_named = !label.is_empty() && label != AUTO_VERSION_LABEL;
     entries.push(SnapshotEntry {
       id: idx as i64,
       label: label.clone(),
@@ -1006,6 +1016,9 @@ pub(crate) struct VersionHistoryCtx {
   pub(crate) selected_id: Signal<Option<String>>,
   pub(crate) current_md: Signal<String>,
   pub(crate) prev_md: Signal<Option<String>>,
+  pub(crate) loading: Signal<bool>,
+  pub(crate) preview_loading: Signal<bool>,
+  pub(crate) error: Signal<Option<String>>,
   pub(crate) on_select: Rc<dyn Fn(String)>,
   pub(crate) on_create_checkpoint: Rc<dyn Fn(String)>,
   pub(crate) on_restore: Rc<dyn Fn(String)>,
@@ -1018,6 +1031,9 @@ pub(crate) fn build_version_history_state(ctx: VersionHistoryCtx) -> VersionHist
     selected_id,
     current_md,
     prev_md,
+    loading,
+    preview_loading,
+    error,
     on_select,
     on_create_checkpoint,
     on_restore,
@@ -1028,9 +1044,9 @@ pub(crate) fn build_version_history_state(ctx: VersionHistoryCtx) -> VersionHist
     selected_id,
     current_md,
     prev_md,
-    loading: signal(false),
-    preview_loading: signal(false),
-    error: signal(None),
+    loading,
+    preview_loading,
+    error,
     on_select,
     on_create_checkpoint,
     on_restore,

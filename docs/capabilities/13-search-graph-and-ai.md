@@ -12,7 +12,7 @@
 ## 能力与交互规格
 
 ### 全局搜索（`Mod+Shift+F` / `Mod+K` 入口）
-- **`CAP-13-01` 空输入态与快捷入口**：空查询时展示「其他工作区快捷切换芯片（最多 8 个）」与「最近编辑页面（最多 6 篇）」，支持直达。
+- **`CAP-13-01` 空输入态与快捷入口**：空查询时展示「其他工作区快捷切换芯片（最多 8 个）」与「最近编辑页面（最多 6 篇，按编辑时间倒序并标出多久以前）」，支持直达。
 - **`CAP-13-02` 跨对象检索、工作区范围切换与键盘循环导航**：默认仅检索**当前工作区**内的文件夹与页面（云端走 `GET /api/workspaces/{id}/search`，本地 SQLite 过滤当前 `workspace_id`）；存在多个非 E2EE 工作区时，搜索状态栏右侧提供「全局搜索」范围开关（`search-scope-global-toggle`），开启后即时切换为跨工作区全局检索（云端走 `GET /api/search`，顶部展示最多 5 条匹配的工作区，下方展示全部工作区命中的文件夹与页面）；每条结果展示完整路径与关键词高亮片段；支持 `↑`/`↓` 首尾循环、`Enter` 当前标签打开、`Mod+Enter` 新标签打开、`#tag` 初始查询联动属性标签。
 
 ### 全局命令面板（`Ctrl+K` / `Ctrl+Shift+K`）
@@ -33,7 +33,7 @@
 
 | 编号 | 优先级 | 适用端 | 纯 Rust 状态 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| `CAP-13-01` / `02` 全局搜索（工作区/文件夹/页面 + 云端跨工作区检索 + 表格/标签索引 + 高亮 + 键盘） | P0 | 全端 | ✅ | `search_view::tests` + `app_flows::board_and_e2e::regression_cloud_search_*` + `mica_core::search_text::tests` + `mica_client::net::tests` + `e2e/input_keys.mjs` |
+| `CAP-13-01` / `02` 全局搜索（工作区/文件夹/页面 + 云端跨工作区检索 + 表格/标签索引 + 高亮 + 键盘） | P0 | 全端 | ✅ | `search_view::tests` + `app_flows::regression_search_recents_follow_the_last_edit` + `app_flows::board_and_e2e::regression_cloud_search_*` + `mica_core::search_text::tests` + `mica_client::net::tests` + `e2e/input_keys.mjs` |
 | `CAP-13-03` 知识关系图谱（力导向布局 + 缩放/平移/跳转） | P1 | 桌面/Web | ✅ | `graph_dialog::tests` + `app_flows::flutter_parity_app_menu_world_switcher_graph_version_diff_and_width_grips` |
 | `CAP-13-04` / `05` 全局/行内/代码块 AI、工具操作回执、桌面 ACP 本地 Agent 侧栏与服务商配置 | P1 | 桌面/Web | ✅ | `ai_dialog::tests` + `workspace_ai_qa::build_qa_tool_receipts` + `acp_panel::tests::resolve_agent_command_supports_presets_and_custom_commands` + `acp_proxy::tests::ephemeral_proxy_enforces_token_and_workspace_scope_and_stops_on_drop` + `mica-editor::ai_block_edits_apply_atomically_and_reject_stale_snapshot` + `net::tests` + `routes::ai*` + 真实 DeepSeek API 非流式/SSE 实测 + 真实 Chromium `e2e/web_e2e.mjs` `[18]`（管理员 `PATCH /api/ai/settings` 配置 OpenAI SSE 服务端 → `/ai` 唤起行内流式 AI → `/ws/ai` 流式输出落入正文 → `Ctrl+Z` 原子撤销） |
 | `CAP-13-06` 全局命令面板 | P0 | 桌面/Web | ✅ | `command_palette::tests` + `app_flows::short_windows` + `e2e/short_window_menus.mjs` |
@@ -58,3 +58,4 @@
 - **2026-12-23（搜索框方向键，`CAP-13-02`）**：网页版搜索框里 `↑` / `↓` 不移动选中结果，因为浏览器端的输入框不上报方向键；改用快捷键绑定。
 - **2026-12-23（删除全局 AI 弹窗，`CAP-13-04`）**：「生成新页面 / 改写当前页 / 新建工作区」弹窗在界面上没有任何入口，已删除，需要时再加。行内 AI、代码块 AI 和工作区 AI 问答不变。
 - **2026-12-23（手机上 AI 问答弹窗关不掉）**：标题和范围按钮把关闭按钮挤出弹窗；改为标题区可换行收缩（回归：`e2e/short_window_menus.mjs`）。
+- **2026-12-29（#222，`CAP-13-01`）**：「最近编辑」此前取目录树最前面 6 页，时间也是写死的。改为按编辑时间排序；本机编辑立即计入，不等下次刷新目录。

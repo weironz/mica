@@ -414,6 +414,7 @@ pub fn version_history_dialog(
   let creating_checkpoint = signal(false);
   let checkpoint_draft = signal(String::new());
   let confirm_restore_id: Signal<Option<String>> = signal(None);
+  let copied_id: Signal<Option<String>> = signal(None);
 
   let open_sig = state.open;
   when(
@@ -466,6 +467,7 @@ pub fn version_history_dialog(
                 creating_checkpoint,
                 checkpoint_draft,
                 confirm_restore_id,
+                copied_id,
               );
               // Side by side the list leaves a phone no room for the preview.
               if is_narrow.get() {
@@ -619,6 +621,16 @@ fn preview_pane(state: VersionHistoryState, dark_mode: Signal<bool>) -> View {
     }))
 }
 
+/// A version's whole page: Markdown for text fields, formatted for documents.
+fn version_clipboard(markdown: &str) -> mica_editor::ClipboardPayload {
+  mica_editor::ClipboardPayload {
+    markdown: markdown.to_owned(),
+    html: mica_editor::EditorSession::from_markdown(markdown)
+      .export_html(&Default::default(), mica_md::HtmlProfile::Clipboard),
+    ..Default::default()
+  }
+}
+
 fn legend_dot(color: Rgba, label: &'static str, text_color: Rgba) -> impl IntoElement {
   view()
     .flex_row()
@@ -768,6 +780,7 @@ fn timeline_pane(
   creating_checkpoint: Signal<bool>,
   checkpoint_draft: Signal<String>,
   confirm_restore_id: Signal<Option<String>>,
+  copied_id: Signal<Option<String>>,
 ) -> View {
   let st_close = state.clone();
   let st_create = state.clone();
@@ -1170,10 +1183,42 @@ fn timeline_pane(
 
           let can_restore = selected_item.is_some();
           let sel_id_for_press = selected_item.map(|v| v.id);
+          let can_copy =
+            can_restore && !st_footer.preview_loading.get() && st_footer.error.get().is_none();
+          let current_md = st_footer.current_md;
+          let copied = copied_id.get().is_some() && copied_id.get() == sel_id_for_press;
+          let copy_id = sel_id_for_press.clone();
           view()
             .w_full()
             .flex_row()
+            .items_center()
             .justify_end()
+            .gap_2()
+            .child(
+              button()
+                .test_id("version-copy-btn")
+                .accessibility_label("复制所选版本的全文")
+                .disabled(!can_copy)
+                .px_4()
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                .on_press(move || {
+                  crate::editor_keys::write_rich_clipboard(version_clipboard(
+                    &current_md.get_untracked(),
+                  ));
+                  copied_id.set(copy_id.clone());
+                })
+                .child(
+                  text(if copied { "已复制" } else { "复制全文" })
+                    .text_size(px(13.0))
+                    .text_color(if can_copy {
+                      p.text_primary
+                    } else {
+                      p.text_ghost
+                    }),
+                ),
+            )
             .child(
               button()
                 .test_id("version-restore-btn")

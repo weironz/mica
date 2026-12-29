@@ -15,6 +15,7 @@ use mica_md::properties::PropertyValue;
 use nsh_core::prelude::*;
 use uuid::Uuid;
 
+use crate::cloud_versions::CloudVersions;
 use crate::{
   cloud_sync::{CloudSessionHandles, is_cloud_origin, with_auto_refresh},
   e2ee_views::E2eeAppState,
@@ -155,7 +156,12 @@ pub(crate) struct VersionHandlersCtx {
   pub(crate) active_workspace_id: Signal<Uuid>,
   pub(crate) active_doc: Signal<Option<Uuid>>,
   pub(crate) reading_mode: Signal<bool>,
+  pub(crate) right_panel_open: Signal<bool>,
   pub(crate) version_modal_open: Signal<bool>,
+  pub(crate) snapshots_rev: Signal<u64>,
+  pub(crate) version_loading: Signal<bool>,
+  pub(crate) version_preview_loading: Signal<bool>,
+  pub(crate) version_error: Signal<Option<String>>,
   pub(crate) version_selected_id: Signal<Option<String>>,
   pub(crate) version_current_md: Signal<String>,
   pub(crate) version_prev_md: Signal<Option<String>>,
@@ -191,7 +197,12 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
     active_workspace_id,
     active_doc,
     reading_mode,
+    right_panel_open,
     version_modal_open,
+    snapshots_rev,
+    version_loading,
+    version_preview_loading,
+    version_error,
     version_selected_id,
     version_current_md,
     version_prev_md,
@@ -205,12 +216,48 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
 
   let preview_cache: E2eeVersionPreviewCache = Rc::new(RefCell::new(HashMap::new()));
 
+  let cloud = CloudVersions {
+    cs: cloud_session.clone(),
+    vault: vault.clone(),
+    bridge: bridge.clone(),
+    active_doc,
+    selected_id: version_selected_id,
+    current_md: version_current_md,
+    prev_md: version_prev_md,
+    loading: version_loading,
+    preview_loading: version_preview_loading,
+    error: version_error,
+    id_map: snapshot_id_map.clone(),
+    count: snapshot_count,
+    snapshots: snapshots_sig,
+    items: version_items_sig,
+    cache: preview_cache.clone(),
+  };
+  // The page panel lists versions too; ask the server only while it shows them.
+  {
+    let cloud = cloud.clone();
+    let signed_in = cloud_session.is_cloud_signed_in;
+    effect(move || {
+      let _ = (active_doc.get(), signed_in.get(), snapshots_rev.get());
+      if right_panel_open.get() {
+        cloud.refresh(false);
+      }
+    });
+  }
+
   let load_version_diff_preview: Rc<dyn Fn(String)> = {
+    let cloud = cloud.clone();
     let v = vault.clone();
     let id_map = snapshot_id_map.clone();
     let cache = preview_cache.clone();
     let e2 = e2ee.clone();
     Rc::new(move |ver_id: String| {
+      if cloud.applies() {
+        cloud.select(ver_id);
+        return;
+      }
+      version_error.set(None);
+      version_preview_loading.set(false);
       version_selected_id.set(Some(ver_id.clone()));
       let Some(doc_id) = active_doc.get_untracked() else {
         return;
@@ -245,6 +292,7 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
   };
 
   let on_open_version_history: Rc<dyn Fn()> = {
+    let cloud = cloud.clone();
     let ref_snaps = refresh_snapshots.clone();
     let load_prev = load_version_diff_preview.clone();
     let id_map = snapshot_id_map.clone();
@@ -252,7 +300,10 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
     let cs = cloud_session.clone();
     let e2 = e2ee.clone();
     Rc::new(move || {
-      if let Some(doc_id) = active_doc.get_untracked() {
+      version_loading.set(false);
+      if cloud.applies() {
+        cloud.refresh(true);
+      } else if let Some(doc_id) = active_doc.get_untracked() {
         let orig = active_origin.get_untracked();
         let ws_id = active_workspace_id.get_untracked();
         if !ws_id.is_nil() && e2.is_workspace_encrypted(ws_id) {
@@ -283,6 +334,7 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
   };
 
   let on_create_named_checkpoint: Rc<dyn Fn(String)> = {
+    let cloud = cloud.clone();
     let v = vault.clone();
     let br = bridge.clone();
     let ref_snaps = refresh_snapshots.clone();
@@ -339,14 +391,18 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
         );
         return;
       }
-      if v
-        .create_version_snapshot(&orig, doc_id, Some(label))
-        .is_ok()
-      {
-        ref_snaps(doc_id);
-        let count = snapshot_count.get_untracked();
-        export_preview.set(format!("版本快照已保存（共 {count} 个）"));
-        br.set_status_flash("已保存检查点");
+      if cloud.applies() {
+        cloud.create(label.to_string());
+        return;
+      }
+      match v.create_version_snapshot(&orig, doc_id, Some(label)) {
+        Ok(()) => {
+          ref_snaps(doc_id);
+          let count = snapshot_count.get_untracked();
+          export_preview.set(format!("版本快照已保存（共 {count} 个）"));
+          br.set_status_flash("已保存检查点");
+        }
+        Err(err) => cs.toast.show(format!("保存检查点失败：{err}")),
       }
     })
   };
@@ -366,6 +422,10 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
     Rc::new(move |ver_id: String| {
       if reading_mode.get_untracked() {
         br.set_status_flash("请先退出阅读模式再恢复版本");
+        return;
+      }
+      if cloud.restore(&ver_id) {
+        version_modal_open.set(false);
         return;
       }
       let Some(doc_id) = active_doc.get_untracked() else {
