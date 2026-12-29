@@ -29,6 +29,12 @@
   - **自包含画板 SVG 自动无损还原**：无论通过服务端 ZIP 导入、桌面 ZIP 导入、解压后的本地文件夹导入、还是单文件 `.md` 导入，遇到指向自包含 Mica 画板 `.svg`（含 `<metadata id="mica-board-v1">`）的相对路径图片引用时，自动提取源码并还原为可编辑的 ` ```mica-board ` 块（不重复上传预览图）；画板编辑器本身也支持直接导出/重导自包含 `.svg`。普通 SVG 或被第三方剥离 metadata 的 SVG 安全降级为普通图片。
   - 桌面端使用原生系统文件/文件夹/另存为对话框（支持 Headless 降级路径）；Web 端使用浏览器原生 `Blob` + `<a download>` 下载与 `<input type="file">` + `FileReader` 选择上传，并在云端模式下直接通过服务端 API 持久化导入的文件夹与页面。
 
+- **`CAP-15-06` 导入不怕服务器重启**：
+  - 命令行和 API 发起的导入由服务端执行。服务器重启、崩溃或升级后，从断点继续，不重复、不遗漏页面，也不需要重新上传。命令行在此期间继续等待。
+  - App 内导入到云端时，服务器暂时连不上就原地等待（最多 5 分钟），进度卡片写明原因，恢复后继续；等待时可以取消。
+  - 反例：把连不上期间的页面直接记为失败；重试时同一页创建两次；图片没传上去却报导入成功。
+  - 边界：关闭 App 或网页会结束 App 内的导入。服务端没有配置对象存储，或升级改变了压缩包的解析方式时，任务标为「已中断」并说明原因，已导入的页面保留。
+
 ### Vault 本地文件模式与外部集成
 - **`CAP-15-04` 开放接口（CLI / HTTP API / MCP）**：文档读写同时通过 `mica-cli`、REST API 与 `mica-mcp` 暴露给外部脚本与 AI Agent（如 Claude Code / Antigravity），所有写入口遵守同一份树规则与 Markdown 规范。
 - **`CAP-15-05` 浏览器网页剪藏（Mica Web Clipper，Chrome / Edge / Firefox MV3）**：
@@ -48,11 +54,13 @@
 | `CAP-15-03` Markdown / 文件夹 / ZIP / Notion 导入 | P0 | 桌面/Web | ✅ | `transfer::tests::import_folder_walks_nested_markdown_and_wraps_root` + `markdown_export_and_import_round_trip` |
 | `CAP-15-04` CommonMark / GFM Round-Trip 记分牌 | P0 | 全端/后端 | ✅ | `crates/md-core` 测试套件与 [commonmark-scoreboard.md](../architecture/commonmark-scoreboard.md) |
 | `CAP-15-05` 浏览器网页剪藏与微信公众号采集（Web Clipper） | P1 | 扩展/后端 | ✅ | `Web-Clipper/tests/*.test.mjs`（真 `md-wasm` 联动 6/6）+ `mica-api-server` 413/413 + 2026-12-22 真机实测确认 |
+| `CAP-15-06` 导入不怕服务器重启 | P1 | 全端/后端 | ✅ | `an_import_goes_on_elsewhere_while_the_old_process_still_runs` + `a_shutdown_hands_the_import_over_at_once` + `an_import_that_cannot_go_on_is_closed` + `an_import_waits_for_the_server_and_creates_the_page_once` + `a_restart_of_the_server_does_not_end_the_watching` |
 
 ---
 
 ## 演进记录
 
+- **2026-12-29（`CAP-15-06`，导入续跑）**：服务端导入的压缩包原先只在内存里，重启即丢；现在运行期间存入对象存储，页面编号在写第一页前入库（迁移 0056），接手的进程据此跳过已有页面。写页面与「任务仍归本进程」的检查在同一事务里，旧进程恢复后也不会重复写。App 内导入改为等待服务器恢复，创建页面使用客户端指定的编号，重试前先确认是否已经建成。实测：3000 页导入途中正常重启与强制结束各一次，浏览器 120 页 120 图同样各一次，均无重复、无遗漏。
 - **2026-11-23**：沉淀导入导出、`.mica.zip` 无损备份、Notion 导入与 Markdown 往返不变量规格。
 - **2026-11-24**：实现「自包含画板 SVG」全链路互通——`crates/mica-board` 支持 `<metadata id="mica-board-v1">` 嵌入与提取；`crates/interchange` 在纯 Markdown ZIP（工作区/文件夹/单页）导出时将 `mica-board` 块物化为 `assets/<标题>.svg` 标准图片引用，并在 ZIP、本地目录及单文件 `.md` 导入时自动无损还原为可编辑 ` ```mica-board ` 块；Mica 备份（`.mica.zip`）保持原生 ` ```mica-board ` 不变；画板独立 SVG 导出/导入同步支持无损往返。
 - **2026-11-24**：打通 Web 端浏览器原生导出下载（Markdown / HTML / ZIP / 画板 SVG / 画板 JSON）与 `<input type="file">` 导入（`.md` / `.zip` / `.mica.zip` / 自包含画板 `.svg` / draw.io），修复云端页面 `view.id != object_id` 导出子树 ZIP 匹配问题，并支持云端导入直接写入服务端工作区。

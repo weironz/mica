@@ -142,7 +142,11 @@ impl Client {
       );
     }
     let body = resp.text().unwrap_or_default();
-    bail!("request failed: {status} — {}", body.trim());
+    let message = format!("request failed: {status} — {}", body.trim());
+    if matches!(status.as_u16(), 502..=504) {
+      return Err(anyhow::Error::new(Unavailable(message)));
+    }
+    bail!(message);
   }
 
   pub fn login(&self, email: &str, password: &str) -> Result<AuthResponse> {
@@ -630,4 +634,24 @@ impl Client {
     Self::ok(resp)?;
     Ok(())
   }
+}
+
+/// The proxy answered, but there is no server behind it right now.
+#[derive(Debug)]
+struct Unavailable(String);
+
+impl std::fmt::Display for Unavailable {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(&self.0)
+  }
+}
+
+impl std::error::Error for Unavailable {}
+
+/// Whether the server could not be reached, as opposed to having refused.
+pub fn is_outage(error: &anyhow::Error) -> bool {
+  error.is::<Unavailable>()
+    || error
+      .downcast_ref::<reqwest::Error>()
+      .is_some_and(|e| e.is_connect() || e.is_timeout() || e.is_request())
 }

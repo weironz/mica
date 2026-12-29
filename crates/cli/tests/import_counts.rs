@@ -129,3 +129,22 @@ fn a_clean_import_has_no_extra_warnings() {
     run.stdout
   );
 }
+
+/// The server continues an import after a restart; the CLI keeps watching.
+#[test]
+fn a_restart_of_the_server_does_not_end_the_watching() {
+  let polls = std::sync::atomic::AtomicUsize::new(0);
+  let server = FakeServer::start(move |request| {
+    if request.starts_with("POST ") {
+      return Reply::json(200, format!(r#"{{"job_id":"{}"}}"#, JOB));
+    }
+    match polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+      0 => Reply::json(502, "bad gateway"),
+      _ => Reply::json(200, status(50, false)),
+    }
+  });
+  let zip = sample_zip();
+  let run = run_cli(&server, &["import", zip.to_str().unwrap()]);
+  assert_eq!(run.status, 0, "{:?}", run.stderr);
+  assert!(run.stdout.contains("done: 1 page"), "{:?}", run.stdout);
+}

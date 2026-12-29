@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::{WorkspaceEntry, net::CloudConnector};
 
+use super::outage::Outage;
 use super::{
   CloudSessionHandles, ViewOpGuard, cache_workspace_writers, is_cloud_origin, is_page_view,
   is_session_expired_error, with_auto_refresh,
@@ -183,7 +184,7 @@ impl CloudSessionHandles {
         } else {
           with_auto_refresh(&mut conn, move |c| {
             let n = name_c.clone();
-            async move { c.create_document(ws_id, &n, parent).await }
+            async move { c.create_document(ws_id, &n, parent, None).await }
           })
           .await?
         };
@@ -339,7 +340,7 @@ impl CloudSessionHandles {
         } else {
           with_auto_refresh(&mut conn, move |c| {
             let n = name_c.clone();
-            async move { c.create_folder(ws_id, &n, parent).await }
+            async move { c.create_folder(ws_id, &n, parent, None).await }
           })
           .await?
         };
@@ -630,20 +631,32 @@ impl CloudSessionHandles {
       let mut cancelled = false;
       let mut processed = 0usize;
 
-      for spec in specs {
-        if let Some((ref prog, gen_id, _)) = progress
-          && prog.is_cancelled(gen_id)
-        {
-          cancelled = true;
-          break;
-        }
-        if h.active_origin.get_untracked() != origin
+      let stopped = || {
+        progress
+          .as_ref()
+          .is_some_and(|(prog, gen_id, _)| prog.is_cancelled(*gen_id))
+          || h.active_origin.get_untracked() != origin
           || h.active_workspace_id.get_untracked() != ws_id
-        {
+      };
+
+      for spec in specs {
+        if stopped() {
           cancelled = true;
           break;
         }
         let spec_title = spec.title.clone();
+        let failed_before = failed_count;
+        let waiting = || {
+          if let Some((prog, gen_id, label)) = &progress {
+            let note = t!("服务器暂时连不上，恢复后自动继续");
+            prog.advance(*gen_id, label, processed, total, note, failed_before);
+          }
+        };
+        let outage = Outage {
+          stopped: &stopped,
+          waiting: &waiting,
+          gave_up: false.into(),
+        };
         if let Some((ref prog, gen_id, ref label)) = progress {
           prog.advance(gen_id, label, processed, total, &spec_title, failed_count);
         }
@@ -667,11 +680,12 @@ impl CloudSessionHandles {
             {
               Ok(enc_b64) => {
                 let enc_c = enc_b64.clone();
-                match with_auto_refresh(&mut conn, move |c| {
-                  let e = enc_c.clone();
-                  async move { c.create_e2ee_folder(ws_id, new_fid, parent, &e).await }
-                })
-                .await
+                match outage
+                  .create(&mut conn, ws_id, new_fid, move |c| {
+                    let e = enc_c.clone();
+                    async move { c.create_e2ee_folder(ws_id, new_fid, parent, &e).await }
+                  })
+                  .await
                 {
                   Ok((mut fview, _)) => {
                     if fview.workspace_id.is_nil() {
@@ -700,11 +714,13 @@ impl CloudSessionHandles {
             }
           } else {
             let seg_c = seg_trim.clone();
-            match with_auto_refresh(&mut conn, move |c| {
-              let s = seg_c.clone();
-              async move { c.create_folder(ws_id, &s, parent).await }
-            })
-            .await
+            let new_fid = Uuid::new_v4();
+            match outage
+              .create(&mut conn, ws_id, new_fid, move |c| {
+                let s = seg_c.clone();
+                async move { c.create_folder(ws_id, &s, parent, Some(new_fid)).await }
+              })
+              .await
             {
               Ok((mut fview, _)) => {
                 if fview.workspace_id.is_nil() {
@@ -749,12 +765,13 @@ impl CloudSessionHandles {
               ) {
                 let mcef_c = mcef.clone();
                 let chunk_sz = meta.chunk_size;
-                if with_auto_refresh(&mut conn, move |c| {
-                  let b = mcef_c.clone();
-                  async move { c.upload_encrypted_blob(ws_id, fid, &b, chunk_sz).await }
-                })
-                .await
-                .is_ok()
+                if outage
+                  .ride_out(&mut conn, move |c| {
+                    let b = mcef_c.clone();
+                    async move { c.upload_encrypted_blob(ws_id, fid, &b, chunk_sz).await }
+                  })
+                  .await
+                  .is_ok()
                 {
                   crate::image_blocks::cas_put_blob_as(&fid.to_string(), &mcef);
                   uploaded_e2ee_by_sha.insert(sha, (fid, meta.clone()));
@@ -769,13 +786,14 @@ impl CloudSessionHandles {
               let fname = asset.file_name.clone();
               let mime = asset.mime_type.clone();
               let bytes_c = asset.bytes.clone();
-              if let Ok((up, _)) = with_auto_refresh(&mut conn, move |c| {
-                let f = fname.clone();
-                let m = mime.clone();
-                let b = bytes_c.clone();
-                async move { c.upload_image(ws_id, &f, &m, &b).await }
-              })
-              .await
+              if let Ok((up, _)) = outage
+                .ride_out(&mut conn, move |c| {
+                  let f = fname.clone();
+                  let m = mime.clone();
+                  let b = bytes_c.clone();
+                  async move { c.upload_image(ws_id, &f, &m, &b).await }
+                })
+                .await
               {
                 let blob_url = mica_client::net::build_file_blob_url(
                   &origin,
@@ -806,11 +824,12 @@ impl CloudSessionHandles {
             ) {
               Ok(enc_b64) => {
                 let enc_c = enc_b64.clone();
-                match with_auto_refresh(&mut conn, move |c| {
-                  let e = enc_c.clone();
-                  async move { c.create_e2ee_document(ws_id, new_vid, parent, &e).await }
-                })
-                .await
+                match outage
+                  .create(&mut conn, ws_id, new_vid, move |c| {
+                    let e = enc_c.clone();
+                    async move { c.create_e2ee_document(ws_id, new_vid, parent, &e).await }
+                  })
+                  .await
                 {
                   Ok((mut pview, _)) => {
                     if pview.workspace_id.is_nil() {
@@ -837,11 +856,12 @@ impl CloudSessionHandles {
                             ciphertext_b64: ct_b64,
                             added_file_ids: Some(mica_sync::e2ee::extract_doc_file_ids(&doc)),
                           };
-                          if let Err(err) = with_auto_refresh(&mut conn, move |c| {
-                            let r = req.clone();
-                            async move { c.push_e2ee_document_update(ws_id, obj_id, &r).await }
-                          })
-                          .await
+                          if let Err(err) = outage
+                            .ride_out(&mut conn, move |c| {
+                              let r = req.clone();
+                              async move { c.push_e2ee_document_update(ws_id, obj_id, &r).await }
+                            })
+                            .await
                           {
                             failed_count += 1;
                             last_err = Some(err);
@@ -881,11 +901,13 @@ impl CloudSessionHandles {
             }
           } else {
             let title_c = spec.title.clone();
-            match with_auto_refresh(&mut conn, move |c| {
-              let t = title_c.clone();
-              async move { c.create_document(ws_id, &t, parent).await }
-            })
-            .await
+            let new_vid = Uuid::new_v4();
+            match outage
+              .create(&mut conn, ws_id, new_vid, move |c| {
+                let t = title_c.clone();
+                async move { c.create_document(ws_id, &t, parent, Some(new_vid)).await }
+              })
+              .await
             {
               Ok((mut pview, _)) => {
                 if pview.workspace_id.is_nil() {
@@ -895,11 +917,12 @@ impl CloudSessionHandles {
                 if !final_md.trim().is_empty() {
                   let obj_id = pview.object_id;
                   let md_c = final_md.clone();
-                  if let Err(err) = with_auto_refresh(&mut conn, move |c| {
-                    let m = md_c.clone();
-                    async move { c.save_document_markdown(ws_id, obj_id, &m).await }
-                  })
-                  .await
+                  if let Err(err) = outage
+                    .ride_out(&mut conn, move |c| {
+                      let m = md_c.clone();
+                      async move { c.save_document_markdown(ws_id, obj_id, &m).await }
+                    })
+                    .await
                   {
                     failed_count += 1;
                     last_err = Some(err);
@@ -917,6 +940,17 @@ impl CloudSessionHandles {
               }
             }
           }
+        }
+        if outage.gave_up.get() {
+          // This page is counted already; the rest would only wait as long again.
+          failed_count = failed_before + (total - processed);
+          break;
+        }
+        if stopped() && failed_count > failed_before {
+          // Cancelled while waiting: that page did not fail, it was given up.
+          failed_count = failed_before;
+          cancelled = true;
+          break;
         }
         processed += 1;
         if let Some((ref prog, gen_id, ref label)) = progress {
@@ -978,6 +1012,7 @@ impl CloudSessionHandles {
       }
 
       if count == 0
+        && !cancelled
         && let Some(err) = last_err
       {
         h.cloud_status.set(tf!(

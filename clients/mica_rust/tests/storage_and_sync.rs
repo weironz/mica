@@ -808,10 +808,13 @@ fn cloud_crud_mutations_and_unauthorized_detection() {
       .await
       .unwrap();
 
-    let created_folder = conn.create_folder(ws_id, "目录 A", None).await.unwrap();
+    let created_folder = conn
+      .create_folder(ws_id, "目录 A", None, None)
+      .await
+      .unwrap();
     assert_eq!(created_folder.id, folder_id);
     let created_doc = conn
-      .create_document(ws_id, "页面 1", Some(folder_id))
+      .create_document(ws_id, "页面 1", Some(folder_id), None)
       .await
       .unwrap();
     assert_eq!(created_doc.object_id, doc_id);

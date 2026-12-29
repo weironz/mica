@@ -1462,8 +1462,13 @@ impl CloudConnector {
     workspace_id: Uuid,
     name: &str,
     parent_view_id: Option<Uuid>,
+    // Chosen by a caller that may have to ask again; else the server picks.
+    view_id: Option<Uuid>,
   ) -> Result<View, String> {
     let mut payload = json!({ "name": name });
+    if let Some(id) = view_id {
+      payload["view_id"] = json!(id);
+    }
     if let Some(pid) = parent_view_id {
       payload["parent_view_id"] = json!(pid);
     }
@@ -1486,8 +1491,13 @@ impl CloudConnector {
     workspace_id: Uuid,
     name: &str,
     parent_view_id: Option<Uuid>,
+    // Chosen by a caller that may have to ask again; else the server picks.
+    view_id: Option<Uuid>,
   ) -> Result<View, String> {
     let mut payload = json!({ "name": name });
+    if let Some(id) = view_id {
+      payload["view_id"] = json!(id);
+    }
     if let Some(pid) = parent_view_id {
       payload["parent_view_id"] = json!(pid);
     }

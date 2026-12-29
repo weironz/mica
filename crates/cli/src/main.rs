@@ -588,6 +588,10 @@ fn cmd_rehost_images(cli: &Cli, cfg: &Config, args: &RehostImagesArgs) -> Result
 
 // ------------------------------------------------------------------- import
 
+/// How long to keep asking a server that does not answer. A deploy with a
+/// database backup in front of it takes a few minutes.
+const WATCH_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
 fn cmd_import(cli: &Cli, cfg: &Config, args: &ImportArgs) -> Result<()> {
   if args.name.is_some() && args.archives.len() > 1 {
     bail!(
@@ -624,8 +628,26 @@ fn cmd_import(cli: &Cli, cfg: &Config, args: &ImportArgs) -> Result<()> {
 
     // Watch to completion. The server owns the job — this loop only reports.
     let mut last_done = usize::MAX;
+    // It also carries it on across a restart, so not reaching it for a while
+    // is no reason to stop watching.
+    let mut unreachable_since = None;
     let job = loop {
-      let job = client.import_job(job_id)?;
+      let job = match client.import_job(job_id) {
+        Ok(job) => job,
+        Err(error) if client::is_outage(&error) => {
+          let since = *unreachable_since.get_or_insert_with(|| {
+            eprintln!("    server unreachable, waiting for it to come back");
+            std::time::Instant::now()
+          });
+          if since.elapsed() > WATCH_PATIENCE {
+            return Err(error.context(format!("lost sight of import job {job_id}")));
+          }
+          std::thread::sleep(std::time::Duration::from_millis(1500));
+          continue;
+        }
+        Err(error) => return Err(error),
+      };
+      unreachable_since = None;
       if !cli.json && job.total > 0 && job.done != last_done {
         println!("    {}/{} pages", job.done, job.total);
         last_done = job.done;

@@ -22,11 +22,17 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+pub(crate) mod resume;
+
+use resume::{Archive, Run};
+
 use crate::routes::auth::user_id_from_headers;
 use crate::routes::documents::ensure_workspace_editor;
 use crate::routes::files::{fetch_and_store_image_url, store_bytes};
 
-#[derive(Debug, Deserialize)]
+/// Stored with the job (`import_jobs.params`), so that a later process, possibly
+/// a newer version, can continue it: new fields need a default.
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ImportParams {
   /// Workspace name when creating a new one (default "Imported").
   pub name: Option<String>,
@@ -467,7 +473,7 @@ mod tests {
 
 /// The wrap-vs-spill choice surfaced to the user in the import dialog. Default
 /// `auto` mirrors AppFlowy/Anytype; `spill`/`wrap` are explicit overrides.
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ContainerMode {
   #[default]
@@ -541,57 +547,34 @@ pub async fn start_import(
     image_failures_total: 0,
     cancel_requested: false,
   };
-  state
-    .import_jobs
-    .write()
-    .await
-    .insert(job_id, initial_job.clone());
-  import_store::create(&state.db, job_id, user_id, &initial_job).await;
-
-  tokio::spawn(async move {
-    // Its own task, because an import can hold its thread for a while. Dropping
-    // the set ends it, also when the import panics.
-    let mut heartbeat = tokio::task::JoinSet::new();
-    heartbeat.spawn(import_heartbeat(state.clone(), job_id));
-    let result = run_import(&state, user_id, job_id, params, body).await;
-    let finished = {
-      let mut jobs = state.import_jobs.write().await;
-      let job = jobs.get_mut(&job_id);
-      match job {
-        Some(job) => {
-          match result {
-            // A cancelled run returns Ok — it stopped cleanly — so the flag, not
-            // the result, decides the final status. Reporting "done" for an
-            // import the user stopped halfway would claim their archive is fully
-            // in.
-            Ok(()) if job.cancel_requested => job.status = ImportJobStatus::Cancelled,
-            Ok(()) => job.status = ImportJobStatus::Done,
-            Err(e) => {
-              job.status = ImportJobStatus::Error;
-              // The client shows this string, so it gets what a response body
-              // would: a readable reason for the target folder being trashed
-              // mid-import (C2), never raw Postgres text.
-              job.error = Some(e.public_message());
-            }
-          }
-          Some(job.clone())
-        }
-        None => None,
-      }
-    };
-    // The row is written OUTSIDE the lock and after the terminal status is
-    // decided: this is the write that matters, because it is the one a restart
-    // cannot take back. Progress updates during the run are throttled and may
-    // lag, but the final state is recorded exactly once, here.
-    if let Some(job) = finished {
-      import_store::update(&state.db, job_id, &job).await;
-      // Terminal state is now persisted in `import_jobs`; drop the in-memory
-      // entry so completed/failed jobs don't accumulate forever (`import_job`
-      // falls back cleanly to `import_store::get`).
-      state.import_jobs.write().await.remove(&job_id);
-      super::import_notifications::notify(&state, user_id, job_id).await;
-    }
-  });
+  let archive_key = resume::archive_key(&state, job_id);
+  let stored_params =
+    serde_json::to_value(&params).map_err(|e| ApiError::Internal(e.to_string()))?;
+  import_store::create(
+    &state.db,
+    job_id,
+    user_id,
+    state.replicas.id,
+    &initial_job,
+    import_store::Recipe {
+      params: &stored_params,
+      archive_key: archive_key.as_deref(),
+    },
+  )
+  .await;
+  let run = Run {
+    job_id,
+    user_id,
+    params,
+    planned: None,
+  };
+  resume::start(
+    state,
+    run,
+    initial_job,
+    Archive::Uploaded(body, archive_key),
+  )
+  .await;
 
   Ok(Json(ImportStartResponse { job_id }))
 }
@@ -605,8 +588,13 @@ pub(crate) async fn import_heartbeat(state: AppState, job_id: Uuid) {
     let Some(job) = state.import_jobs.read().await.get(&job_id).cloned() else {
       return;
     };
-    if import_store::update(&state.db, job_id, &job).await {
-      update_job(&state, job_id, |job| job.cancel_requested = true).await;
+    use import_store::Standing;
+    match import_store::update(&state.db, job_id, state.replicas.id, &job).await {
+      Standing::Running => {}
+      // Lost: stop as well, since another process is carrying it on.
+      Standing::CancelRequested | Standing::Lost => {
+        update_job(&state, job_id, |job| job.cancel_requested = true).await
+      }
     }
   }
 }
@@ -615,20 +603,22 @@ pub(crate) async fn import_heartbeat(state: AppState, job_id: Uuid) {
 ///
 /// The in-memory map is the hot path — the loop writes it once per page, and
 /// that is what the polling endpoint reads. The row exists so the record
-/// survives a restart, and for THAT a stale `done` is fine: whatever the last
-/// checkpoint said, plus a status of `interrupted`, already tells the user the
-/// true thing ("it stopped partway, part of the archive is in"). One UPDATE per
+/// survives a restart, and for THAT a stale `done` is fine: which pages landed
+/// is read from the pages themselves when the import is continued. One UPDATE per
 /// page would turn a 600-page archive into 600 write round-trips for a number
 /// nobody reads in between.
 const PERSIST_EVERY: usize = 25;
 
 async fn persist_progress(state: &AppState, job_id: Uuid, done: usize) {
-  if !done.is_multiple_of(PERSIST_EVERY) {
-    return;
+  if done.is_multiple_of(PERSIST_EVERY) {
+    persist_now(state, job_id).await;
   }
+}
+
+async fn persist_now(state: &AppState, job_id: Uuid) {
   let snapshot = state.import_jobs.read().await.get(&job_id).cloned();
   if let Some(job) = snapshot {
-    import_store::update(&state.db, job_id, &job).await;
+    import_store::update(&state.db, job_id, state.replicas.id, &job).await;
   }
 }
 
@@ -750,16 +740,16 @@ pub struct ImportHistoryEntry {
   job: ImportJob,
 }
 
-async fn run_import(
-  state: &AppState,
-  user_id: Uuid,
-  job_id: Uuid,
-  params: ImportParams,
-  body: Bytes,
-) -> ApiResult<()> {
+async fn run_import(state: &AppState, run: &Run, body: Bytes) -> ApiResult<()> {
+  let &Run {
+    user_id,
+    job_id,
+    ref params,
+    ..
+  } = run;
   // Unzip + plan are CPU-bound — keep them off the async workers.
   let notion = params.notion;
-  let mode = import_mode(&params);
+  let mode = import_mode(params);
   let plan: ImportPlan = tokio::task::spawn_blocking(
     move || -> Result<ImportPlan, mica_interchange::zip::ZipReadError> {
       plan_import(read_zip(&body)?, notion, mode)
@@ -781,25 +771,29 @@ async fn run_import(
     ));
   }
 
-  let workspace_id = resolve_target_workspace(state, user_id, &params, &plan).await?;
+  // Every page's view id is chosen up front so links can target pages that come
+  // later in the plan (forward references included), and stored before the first
+  // page, so that a restart can tell which ones have landed.
+  let Placed {
+    workspace_id,
+    view_ids,
+    landed,
+    recorded,
+    next,
+  } = match &run.planned {
+    None => place_new(state, run, &plan).await?,
+    Some(planned) => place_resumed(state, run, planned, &plan).await?,
+  };
   update_job(state, job_id, |job| {
     job.total = plan.pages.len();
     job.workspace_id = Some(workspace_id);
+    job.done = next;
   })
   .await;
-  // Written immediately rather than at the next checkpoint: the page count and
-  // the workspace are what make a stored job READABLE ("137 of 592, into
-  // Notion 导入"), and an import interrupted early would otherwise be a row
-  // saying 0 of 0 with no destination.
-  persist_progress(state, job_id, 0).await;
 
   // Top-level nodes (no parent in the plan) hang off the import target: the
   // given folder, or the workspace root when none.
   let root_parent = params.parent_view_id;
-  // Pre-generate every page's view id so links can target pages that come
-  // later in the plan (forward references included). A backup's own ids are
-  // kept where free (N4).
-  let view_ids = restored_view_ids(&state.db, &plan).await?;
   let file_paths: std::collections::HashSet<String> = plan.files.keys().cloned().collect();
   let mut uploaded: std::collections::HashMap<String, (String, String)> =
     std::collections::HashMap::new();
@@ -817,8 +811,17 @@ async fn run_import(
   // user sees says *why* rather than just *which*.
   let mut unfetched: std::collections::HashMap<String, (String, bool)> =
     std::collections::HashMap::new();
+  // Archive entries some page points at; the rest is reported as skipped.
+  let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
   // Every block left pointing at somebody else's server, with enough to fix it.
-  let mut image_failures: Vec<mica_app_core::ImageFailure> = Vec::new();
+  // Carried over from before a restart, where only the capped list was stored.
+  let (mut image_failures, unlisted_failures) = {
+    let jobs = state.import_jobs.read().await;
+    let job = jobs.get(&job_id).ok_or(ApiError::NotFound)?;
+    let listed = job.image_failures.clone();
+    let unlisted = job.image_failures_total.saturating_sub(listed.len());
+    (listed, unlisted)
+  };
   let client = crate::http_client::outbound_client();
   // The importer's display name: comment threads restored from our own
   // archives (manifest v3) are authored by the importing user, and a comment
@@ -845,7 +848,7 @@ async fn run_import(
       job_id,
       workspace_id,
       user_id,
-      wanted_external_urls(&plan, &file_paths),
+      wanted_external_urls(&plan.pages[next..], &file_paths),
       &mut rehosted,
       &mut unfetched,
     )
@@ -863,11 +866,33 @@ async fn run_import(
     if cancel_requested(state, job_id).await {
       return Ok(());
     }
+    if idx < next {
+      // Landed before a restart. What it uses still has to be known, or its
+      // files would be reported as skipped.
+      if !page.is_folder {
+        let (_, payload) = page_payload(&plan, idx, &view_ids);
+        let from = page.archive_path.as_deref().unwrap_or("");
+        for block in payload.blocks.iter().filter(|b| b.kind == "image") {
+          let url = block.data.get("url").and_then(|v| v.as_str());
+          used.extend(url.and_then(|url| resolve_ref(from, url, &file_paths)));
+        }
+      }
+      // Comments are written after the page, so the stop may have fallen between
+      // the two.
+      if idx >= recorded
+        && let (Some(threads), Some(document_id)) = (&page.comments, landed.get(&view_ids[idx]))
+        && !has_comments(&state.db, *document_id).await?
+      {
+        restore_comments(state, *document_id, user_id, &importer_name, threads).await;
+      }
+      continue;
+    }
     // A folder is a pure container: just a view, no document/snapshot, no
     // markdown/asset processing (F2 round-trip — folders survive export→import).
     if page.is_folder {
       insert_folder(
         &state.db,
+        (job_id, state.replicas.id),
         workspace_id,
         user_id,
         view_ids[idx],
@@ -880,21 +905,7 @@ async fn run_import(
       persist_progress(state, job_id, idx + 1).await;
       continue;
     }
-    // A page from our own export comes back from its `.mica.json` blocks, not
-    // through a Markdown round trip (N1); everything else is parsed as before.
-    // Either way the image and link passes below finish the job.
-    let (root_block_id, mut payload) =
-      match mica_interchange::native_payload(&plan, idx, &|i| view_ids[i].to_string()) {
-        Some(mut native) => {
-          mica_markdown::set_document_title(&mut native, &page.title);
-          (native.root_block_id.clone(), native)
-        }
-        None => {
-          let root_block_id = format!("block_{}", Uuid::new_v4().simple());
-          let payload = page_seed(&page.markdown, &page.title, &root_block_id);
-          (root_block_id, payload)
-        }
-      };
+    let (root_block_id, mut payload) = page_payload(&plan, idx, &view_ids);
     let from = page.archive_path.as_deref().unwrap_or("");
     // Failures for THIS page, held until insert_page hands back the document id
     // they have to be addressed to. (url, block_id, reason, attempted)
@@ -923,6 +934,7 @@ async fn run_import(
           )
           .await?;
           mica_interchange::attach_uploaded_image(&mut block.data, &entry.0, &entry.1);
+          used.insert(path);
         } else if params.rehost_external
           && (url.starts_with("http://") || url.starts_with("https://"))
         {
@@ -979,6 +991,7 @@ async fn run_import(
 
     let document_id = insert_page(
       &state.db,
+      (job_id, state.replicas.id),
       workspace_id,
       user_id,
       view_ids[idx],
@@ -993,19 +1006,11 @@ async fn run_import(
     // Comment threads from a native page (N2). Their anchors name block ids,
     // which only the native path keeps, so the planner hands them over only
     // with native blocks. A failure here costs the comments, not the page.
-    if let Some(threads) = &page.comments
-      && let Err(error) = mica_app_core::comments::import_threads(
-        &state.db,
-        document_id,
-        user_id,
-        &importer_name,
-        threads,
-      )
-      .await
-    {
-      tracing::warn!(%document_id, ?error, "import: comment threads not restored");
+    if let Some(threads) = &page.comments {
+      restore_comments(state, document_id, user_id, &importer_name, threads).await;
     }
 
+    let any_failed = !page_failures.is_empty();
     for (url, block_id, reason, attempted) in page_failures {
       image_failures.push(mica_app_core::ImageFailure {
         url,
@@ -1022,16 +1027,20 @@ async fn run_import(
       // Published as the import runs, not only at the end: a long archive
       // against a dead host should show the damage accumulating rather than
       // look clean until the last page lands.
-      job.image_failures_total = image_failures.len();
+      job.image_failures_total = unlisted_failures + image_failures.len();
       job.image_failures = capped(&image_failures);
     })
     .await;
-    persist_progress(state, job_id, idx + 1).await;
+    if any_failed {
+      // Unlike the page itself, a failure is recorded nowhere else.
+      persist_now(state, job_id).await;
+    } else {
+      persist_progress(state, job_id, idx + 1).await;
+    }
   }
 
-  // Whatever came in the archive that no page ended up pointing at. `uploaded` is
-  // filled only when a page actually references an entry (assets are uploaded
-  // lazily), so the difference IS the set that silently didn't make it — an
+  // Whatever came in the archive that no page ended up pointing at. Assets are
+  // uploaded only when a page references them, so the difference IS the set that silently didn't make it — an
   // export's leftovers, a Notion `.csv` next to a database page, a stray
   // screenshot. Without this the user cannot tell "imported everything" apart
   // from "imported most of it".
@@ -1040,7 +1049,7 @@ async fn run_import(
     // HashSet iteration order would reshuffle it on every request.
     let mut skipped: Vec<String> = file_paths
       .iter()
-      .filter(|p| !uploaded.contains_key(*p))
+      .filter(|p| !used.contains(*p))
       .cloned()
       .collect();
     skipped.sort();
@@ -1056,6 +1065,164 @@ async fn run_import(
     .await;
   }
   Ok(())
+}
+
+/// Where an import writes, and how much of it is already there.
+struct Placed {
+  workspace_id: Uuid,
+  view_ids: Vec<Uuid>,
+  /// View → document, for the pages that exist already.
+  landed: std::collections::HashMap<Uuid, Uuid>,
+  /// Pages the stored progress knew about; a few more may have landed.
+  recorded: usize,
+  /// The first page still to be written.
+  next: usize,
+}
+
+/// Settle on a workspace and the page ids, and store both together with it: a
+/// restart either finds nothing done, or everything it needs to continue.
+async fn place_new(state: &AppState, run: &Run, plan: &ImportPlan) -> ApiResult<Placed> {
+  // A backup's own ids are kept where free (N4).
+  let view_ids = restored_view_ids(&state.db, plan).await?;
+  let mut tx = state.db.begin().await?;
+  hold(&mut tx, (run.job_id, state.replicas.id)).await?;
+  let workspace_id = match run.params.workspace_id {
+    Some(id) => id,
+    None => create_workspace(&mut tx, run.user_id, workspace_name(&run.params, plan)).await?,
+  };
+  // The page count and the workspace are also what make a stored job READABLE
+  // ("137 of 592, into Notion 导入") from the start.
+  sqlx::query(
+    "UPDATE import_jobs SET workspace_id = $2, total = $3, view_ids = $4, plan_digest = $5 \
+     WHERE id = $1",
+  )
+  .bind(run.job_id)
+  .bind(workspace_id)
+  .bind(plan.pages.len() as i32)
+  .bind(&view_ids)
+  .bind(resume::plan_digest(plan))
+  .execute(&mut *tx)
+  .await?;
+  tx.commit().await?;
+  Ok(Placed {
+    workspace_id,
+    view_ids,
+    landed: Default::default(),
+    recorded: 0,
+    next: 0,
+  })
+}
+
+/// Pick up where the process that started this import stopped.
+async fn place_resumed(
+  state: &AppState,
+  run: &Run,
+  planned: &resume::Planned,
+  plan: &ImportPlan,
+) -> ApiResult<Placed> {
+  if planned.view_ids.len() != plan.pages.len()
+    || planned.digest.as_deref() != Some(&resume::plan_digest(plan))
+  {
+    return Err(resume::cannot_resume(
+      "the server was updated and now reads this archive differently; import it again",
+    ));
+  }
+  let (workspace_id, recorded) = {
+    let jobs = state.import_jobs.read().await;
+    let job = jobs.get(&run.job_id).ok_or(ApiError::NotFound)?;
+    (job.workspace_id, job.done)
+  };
+  let workspace_id = workspace_id
+    .ok_or_else(|| resume::cannot_resume("the workspace being imported into was deleted"))?;
+  // It may have been a while.
+  ensure_workspace_editor(&state.db, workspace_id, run.user_id).await?;
+  // In the trash counts as landed: importing a page again because someone threw
+  // it away in the meantime would be wrong.
+  let landed: std::collections::HashMap<Uuid, Uuid> =
+    sqlx::query_as("SELECT id, object_id FROM views WHERE workspace_id = $1 AND id = ANY($2)")
+      .bind(workspace_id)
+      .bind(&planned.view_ids)
+      .fetch_all(&state.db)
+      .await?
+      .into_iter()
+      .collect();
+  // Pages are written in order, so the last one there says how far it got.
+  let next = planned
+    .view_ids
+    .iter()
+    .rposition(|id| landed.contains_key(id))
+    .map_or(0, |last| last + 1)
+    .max(recorded)
+    .min(plan.pages.len());
+  Ok(Placed {
+    workspace_id,
+    view_ids: planned.view_ids.clone(),
+    landed,
+    recorded,
+    next,
+  })
+}
+
+/// Make this transaction count only if the job is still ours. A process that was
+/// cut off for a minute may find its import continued elsewhere; without this
+/// both would write pages.
+async fn hold(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  (job_id, runner): (Uuid, Uuid),
+) -> ApiResult<()> {
+  if import_store::still_ours(&mut **tx, job_id, runner).await? {
+    Ok(())
+  } else {
+    Err(ApiError::Conflict(
+      "this import is being continued by another server".to_string(),
+    ))
+  }
+}
+
+/// A page's blocks and their root id. A page from our own export comes back from
+/// its `.mica.json` blocks, not through a Markdown round trip (N1); everything
+/// else is parsed. Either way its images and links still have to be connected.
+fn page_payload(
+  plan: &ImportPlan,
+  idx: usize,
+  view_ids: &[Uuid],
+) -> (String, mica_md::DocumentSnapshotPayload) {
+  let page = &plan.pages[idx];
+  match mica_interchange::native_payload(plan, idx, &|i| view_ids[i].to_string()) {
+    Some(mut native) => {
+      mica_markdown::set_document_title(&mut native, &page.title);
+      (native.root_block_id.clone(), native)
+    }
+    None => {
+      let root_block_id = format!("block_{}", Uuid::new_v4().simple());
+      let payload = page_seed(&page.markdown, &page.title, &root_block_id);
+      (root_block_id, payload)
+    }
+  }
+}
+
+async fn restore_comments(
+  state: &AppState,
+  document_id: Uuid,
+  user_id: Uuid,
+  importer_name: &str,
+  threads: &serde_json::Value,
+) {
+  if let Err(error) =
+    mica_app_core::comments::import_threads(&state.db, document_id, user_id, importer_name, threads)
+      .await
+  {
+    tracing::warn!(%document_id, ?error, "import: comment threads not restored");
+  }
+}
+
+async fn has_comments(db: &PgPool, document_id: Uuid) -> ApiResult<bool> {
+  Ok(
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM comment_threads WHERE document_id = $1)")
+      .bind(document_id)
+      .fetch_one(db)
+      .await?,
+  )
 }
 
 /// One view id per planned page. Restoring one of our own backups keeps each
@@ -1132,28 +1299,17 @@ async fn cancel_requested(state: &AppState, job_id: Uuid) -> bool {
     .is_some_and(|j| j.cancel_requested)
 }
 
-/// The given workspace, or a fresh one — client name (zip/folder) wins; else
-/// the collapsed wrapper's name (Logseq: the stripped folder names the new
+/// What a new workspace is called: the client's name (zip/folder) wins; else the
+/// collapsed wrapper's name (Logseq: the stripped folder names the new
 /// workspace); else "Imported".
-async fn resolve_target_workspace(
-  state: &AppState,
-  user_id: Uuid,
-  params: &ImportParams,
-  plan: &ImportPlan,
-) -> ApiResult<Uuid> {
-  match params.workspace_id {
-    Some(id) => Ok(id),
-    None => {
-      let name = params
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or(plan.wrapper_name.as_deref())
-        .unwrap_or("Imported");
-      create_workspace(state, user_id, name).await
-    }
-  }
+fn workspace_name<'a>(params: &'a ImportParams, plan: &'a ImportPlan) -> &'a str {
+  params
+    .name
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .or(plan.wrapper_name.as_deref())
+    .unwrap_or("Imported")
 }
 
 /// Mutate the job's bookkeeping under its lock. A no-op when the job row is
@@ -1168,16 +1324,16 @@ where
   }
 }
 
-/// External http(s) image urls across all pages, deduplicated. Images that
+/// External http(s) image urls across these pages, deduplicated. Images that
 /// resolve inside the archive are uploaded from its bytes; only real links go
 /// over the network.
 fn wanted_external_urls(
-  plan: &ImportPlan,
+  pages: &[mica_interchange::PagePlan],
   file_paths: &std::collections::HashSet<String>,
 ) -> Vec<String> {
   let mut wanted = Vec::new();
   let mut seen = std::collections::HashSet::new();
-  for page in plan.pages.iter().filter(|p| !p.is_folder) {
+  for page in pages.iter().filter(|p| !p.is_folder) {
     let from = page.archive_path.as_deref().unwrap_or("");
     for block in import_markdown(&page.markdown, "scan").blocks {
       if block.kind != "image" {
@@ -1343,8 +1499,11 @@ fn strip_url_query(url: &str) -> &str {
   url.split(['?', '#']).next().unwrap_or(url)
 }
 
-async fn create_workspace(state: &AppState, user_id: Uuid, name: &str) -> ApiResult<Uuid> {
-  let mut tx = state.db.begin().await?;
+async fn create_workspace(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  user_id: Uuid,
+  name: &str,
+) -> ApiResult<Uuid> {
   let workspace_id = sqlx::query_scalar::<_, Uuid>(
     r#"
       INSERT INTO workspaces (name, owner_id)
@@ -1354,9 +1513,9 @@ async fn create_workspace(state: &AppState, user_id: Uuid, name: &str) -> ApiRes
   )
   .bind(name)
   .bind(user_id)
-  .fetch_one(&mut *tx)
+  .fetch_one(&mut **tx)
   .await?;
-  let next_pos = crate::routes::workspaces::next_member_position(&mut *tx, user_id).await?;
+  let next_pos = crate::routes::workspaces::next_member_position(&mut **tx, user_id).await?;
   sqlx::query(
     r#"
       INSERT INTO workspace_members (workspace_id, user_id, role, position)
@@ -1366,9 +1525,8 @@ async fn create_workspace(state: &AppState, user_id: Uuid, name: &str) -> ApiRes
   .bind(workspace_id)
   .bind(user_id)
   .bind(next_pos)
-  .execute(&mut *tx)
+  .execute(&mut **tx)
   .await?;
-  tx.commit().await?;
   Ok(workspace_id)
 }
 
@@ -1378,6 +1536,7 @@ async fn create_workspace(state: &AppState, user_id: Uuid, name: &str) -> ApiRes
 #[allow(clippy::too_many_arguments)]
 async fn insert_folder(
   db: &PgPool,
+  claim: (Uuid, Uuid),
   workspace_id: Uuid,
   user_id: Uuid,
   view_id: Uuid,
@@ -1389,6 +1548,8 @@ async fn insert_folder(
   let title = if title.is_empty() { "Untitled" } else { title };
   let object_id = Uuid::new_v4();
   let position = Uuid::now_v7().to_string();
+  let mut tx = db.begin().await?;
+  hold(&mut tx, claim).await?;
   sqlx::query(
     r#"
       INSERT INTO views (
@@ -1405,8 +1566,9 @@ async fn insert_folder(
   .bind(position)
   .bind(user_id)
   .bind(icon)
-  .execute(db)
+  .execute(&mut *tx)
   .await?;
+  tx.commit().await?;
   Ok(())
 }
 
@@ -1438,6 +1600,7 @@ fn page_seed(markdown: &str, title: &str, root_block_id: &str) -> mica_md::Docum
 #[allow(clippy::too_many_arguments)]
 async fn insert_page(
   db: &PgPool,
+  claim: (Uuid, Uuid),
   workspace_id: Uuid,
   user_id: Uuid,
   view_id: Uuid,
@@ -1454,8 +1617,10 @@ async fn insert_page(
 ) -> ApiResult<Uuid> {
   let title = title.trim();
   let title = if title.is_empty() { "Untitled" } else { title };
-  let (document, _view) = crate::routes::documents::insert_page(
-    db,
+  let mut tx = db.begin().await?;
+  hold(&mut tx, claim).await?;
+  let (document, _view) = crate::routes::documents::insert_page_tx(
+    &mut tx,
     workspace_id,
     user_id,
     crate::routes::documents::InsertPage {
@@ -1468,6 +1633,8 @@ async fn insert_page(
     },
   )
   .await?;
+  tx.commit().await?;
+  crate::metrics::METRICS.record_page_created(mica_core::ActivitySource::Import);
   Ok(document.id)
 }
 
@@ -1597,6 +1764,9 @@ mod import_pg {
   use mica_interchange::{TreeNode, ZipFileEntry, build_markdown_tree_zip, plan_import};
   use std::collections::HashMap;
 
+  /// The claim of an import without a stored job, which nobody can take over.
+  const UNRECORDED: (Uuid, Uuid) = (Uuid::nil(), Uuid::nil());
+
   async fn pool() -> Option<PgPool> {
     let url = mica_infra::test_database_url()?;
     Some(
@@ -1704,6 +1874,7 @@ mod import_pg {
       if page.is_folder {
         insert_folder(
           &db,
+          UNRECORDED,
           ws,
           user,
           view_ids[idx],
@@ -1719,6 +1890,7 @@ mod import_pg {
       let payload = page_seed(&page.markdown, &page.title, &root_block_id);
       insert_page(
         &db,
+        UNRECORDED,
         ws,
         user,
         view_ids[idx],
@@ -1791,7 +1963,7 @@ mod import_pg {
     let (ws, user) = seed_workspace(&db).await;
     let free = Uuid::new_v4();
     let taken = Uuid::new_v4();
-    insert_folder(&db, ws, user, taken, None, "原件", None)
+    insert_folder(&db, UNRECORDED, ws, user, taken, None, "原件", None)
       .await
       .unwrap();
     let (free_s, taken_s) = (free.to_string(), taken.to_string());
@@ -1828,7 +2000,7 @@ mod import_pg {
     let Some(db) = pool().await else { return };
     let (ws, user) = seed_workspace(&db).await;
     let folder = Uuid::new_v4();
-    insert_folder(&db, ws, user, folder, None, "目标", None)
+    insert_folder(&db, UNRECORDED, ws, user, folder, None, "目标", None)
       .await
       .unwrap();
     // The request-time check passes …
@@ -1846,6 +2018,7 @@ mod import_pg {
     let payload = page_seed("正文。", "后来的页", &root_block_id);
     let page = insert_page(
       &db,
+      UNRECORDED,
       ws,
       user,
       Uuid::new_v4(),
@@ -1861,9 +2034,18 @@ mod import_pg {
       page.into_response().status(),
       axum::http::StatusCode::CONFLICT
     );
-    let sub = insert_folder(&db, ws, user, Uuid::new_v4(), Some(folder), "子", None)
-      .await
-      .expect_err("nor may a folder");
+    let sub = insert_folder(
+      &db,
+      UNRECORDED,
+      ws,
+      user,
+      Uuid::new_v4(),
+      Some(folder),
+      "子",
+      None,
+    )
+    .await
+    .expect_err("nor may a folder");
     assert_eq!(
       sub.into_response().status(),
       axum::http::StatusCode::CONFLICT

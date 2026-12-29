@@ -1,7 +1,7 @@
 use super::*;
 use nsh_core::geometry::{px, size};
 use nsh_engine::EngineConfig;
-use nsh_testing::{Headless, windowed_root_with};
+use nsh_testing::{Headless, windowed_root, windowed_root_with};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -1100,4 +1100,87 @@ fn join2_and_join3_complete_concurrent_futures() {
     panic!("join3 of ready futures must complete immediately");
   };
   assert_eq!((x, y, z), (1, 2, 3));
+}
+
+/// The server stops right after creating a page, before it could answer, and is
+/// then away for a moment: the page must be neither lost nor created twice.
+#[test]
+fn an_import_waits_for_the_server_and_creates_the_page_once() {
+  use super::outage::Outage;
+  use std::sync::{Arc, Mutex};
+
+  static TARGET: Mutex<Option<(String, Uuid)>> = Mutex::new(None);
+  let ws = Uuid::new_v4();
+  let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+  *TARGET.lock().unwrap() = Some((format!("http://{}", listener.local_addr().unwrap()), ws));
+  let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+  let log = seen.clone();
+  std::thread::spawn(move || {
+    let mut created = Vec::new();
+    while let Ok((stream, _)) = listener.accept() {
+      let (method, path, _, sent) = request_full(&stream);
+      let nth = {
+        let mut log = log.lock().unwrap();
+        log.push(format!("{method} {}", path.rsplit('/').next().unwrap()));
+        log.len()
+      };
+      if method == "POST" {
+        let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        created.push(serde_json::json!({
+          "id": sent["view_id"], "workspace_id": ws, "parent_view_id": null,
+          "object_id": Uuid::new_v4(), "object_type": "document", "name": sent["name"],
+          "position": "0000000010", "is_deleted": false, "created_by": Uuid::nil(),
+          "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }));
+        drop(stream);
+      } else if nth == 2 {
+        reply(stream, "502 Bad Gateway", "");
+      } else {
+        let body = serde_json::json!({ "views": created }).to_string();
+        reply(stream, "200 OK", &body);
+      }
+    }
+  });
+
+  #[component]
+  fn Importing() -> impl IntoElement {
+    let (server_url, ws) = TARGET.lock().unwrap().clone().unwrap();
+    let (waits, result) = (signal(0), signal(String::new()));
+    spawn(async move {
+      let mut conn = CloudConnector::new(CloudConfig {
+        server_url,
+        access_token: Some("tok".into()),
+        email: None,
+      });
+      let outage = Outage {
+        stopped: &|| false,
+        waiting: &|| waits.set(waits.get_untracked() + 1),
+        gave_up: false.into(),
+      };
+      let id = Uuid::new_v4();
+      let made = outage
+        .create(&mut conn, ws, id, |c| async move {
+          c.create_document(ws, "页面", None, Some(id)).await
+        })
+        .await;
+      result.set(match made {
+        Ok((view, _)) if view.id == id => {
+          format!("{} 等了 {} 次", view.name, waits.get_untracked())
+        }
+        other => format!("{other:?}"),
+      });
+    });
+    view().flex_1().child(text(move || result.get()))
+  }
+
+  let mut config = EngineConfig::new(windowed_root::<Importing>());
+  config.viewport = size(px(600.0), px(300.0));
+  let mut app = Headless::start(config).unwrap();
+  app
+    .wait_for_within("页面 等了 1 次", Duration::from_secs(15))
+    .unwrap();
+  assert_eq!(
+    *seen.lock().unwrap(),
+    ["POST documents", "GET views", "GET views"]
+  );
 }

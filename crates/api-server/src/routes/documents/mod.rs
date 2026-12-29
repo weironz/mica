@@ -233,7 +233,7 @@ pub(crate) async fn insert_page(
   Ok(created)
 }
 
-async fn insert_page_tx(
+pub(crate) async fn insert_page_tx(
   tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
   workspace_id: Uuid,
   user_id: Uuid,

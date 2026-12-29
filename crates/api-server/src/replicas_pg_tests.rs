@@ -313,6 +313,15 @@ fn running_job() -> ImportJob {
   }
 }
 
+/// An import on A whose archive could not be saved.
+async fn record(f: &Fixture, id: Uuid) {
+  let recipe = import_store::Recipe {
+    params: &Value::Null,
+    archive_key: None,
+  };
+  import_store::create(&f.a.db, id, f.user, f.a.replicas.id, &running_job(), recipe).await;
+}
+
 /// A process that starts must leave another one's running import alone, and
 /// close the ones nobody is running any more.
 #[tokio::test]
@@ -322,7 +331,7 @@ async fn only_abandoned_imports_are_closed() {
   };
   let (alive, abandoned) = (Uuid::new_v4(), Uuid::new_v4());
   for id in [alive, abandoned] {
-    import_store::create(&f.a.db, id, f.user, &running_job()).await;
+    record(&f, id).await;
   }
   sqlx::query("UPDATE import_jobs SET updated_at = now() - interval '2 minutes' WHERE id = $1")
     .bind(abandoned)
@@ -335,16 +344,18 @@ async fn only_abandoned_imports_are_closed() {
   assert_eq!(status(abandoned).await, ImportJobStatus::Interrupted);
 
   // A late progress write does not reopen it, but a real outcome wins.
-  import_store::update(&f.a.db, abandoned, &running_job()).await;
+  import_store::update(&f.a.db, abandoned, f.a.replicas.id, &running_job()).await;
   assert_eq!(status(abandoned).await, ImportJobStatus::Interrupted);
   let done = ImportJob {
     status: ImportJobStatus::Done,
     ..running_job()
   };
-  import_store::update(&f.a.db, abandoned, &done).await;
+  import_store::update(&f.a.db, abandoned, f.a.replicas.id, &done).await;
   assert_eq!(status(abandoned).await, ImportJobStatus::Done);
 
-  import_store::mark_interrupted(&f.a.db, &[alive]).await;
+  import_store::release(&f.a.db, f.a.replicas.id)
+    .await
+    .unwrap();
   assert_eq!(status(alive).await, ImportJobStatus::Interrupted);
   f.cleanup().await;
 }
@@ -356,7 +367,7 @@ async fn an_import_is_cancelled_through_the_other_replica() {
     return;
   };
   let id = Uuid::new_v4();
-  import_store::create(&f.a.db, id, f.user, &running_job()).await;
+  record(&f, id).await;
   f.a.import_jobs.write().await.insert(id, running_job());
   tokio::spawn(crate::routes::import::import_heartbeat(f.a.clone(), id));
 

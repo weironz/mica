@@ -1,6 +1,6 @@
 use anyhow::Context;
 use axum::Router;
-use mica_app_core::{AppState, import_store};
+use mica_app_core::AppState;
 use mica_infra::{
   AppConfig, Environment, connect_pg_pool, run_migrations, telemetry::init_tracing,
 };
@@ -139,24 +139,6 @@ async fn main() -> anyhow::Result<()> {
     );
   }
 
-  // Imports whose process died without closing them (see `import_store`).
-  {
-    let db = db.clone();
-    tokio::spawn(async move {
-      let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
-      loop {
-        every.tick().await;
-        let jobs = import_store::mark_abandoned(&db).await;
-        if jobs > 0 {
-          tracing::warn!(
-            jobs,
-            "marked import job(s) as interrupted: their server is gone"
-          );
-        }
-      }
-    });
-  }
-
   let addr = config.http_addr;
   // Log by default; Aliyun DirectMail when MICA_MAIL_BACKEND=directmail is set.
   let mailer = mail::build_mailer();
@@ -203,6 +185,7 @@ async fn main() -> anyhow::Result<()> {
     *state.ai.write().await = Some(stored);
   }
   replicas::spawn(state.clone());
+  routes::import::resume::spawn(state.clone());
   // Reclaim blobs no page points at any more. Backgrounded and best-effort: a
   // GC that stops is a disk-space problem, never a reason to fail a request.
   // No-op when object storage is not configured — nothing to reclaim.
@@ -285,8 +268,7 @@ async fn main() -> anyhow::Result<()> {
   .context("HTTP server failed")?;
 
   replicas::say_bye(&state).await;
-  let imports: Vec<_> = state.import_jobs.read().await.keys().copied().collect();
-  import_store::mark_interrupted(&state.db, &imports).await;
+  routes::import::resume::hand_over(&state).await;
   Ok(())
 }
 

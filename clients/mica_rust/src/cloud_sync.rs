@@ -82,6 +82,7 @@ pub struct CloudBootstrapPayload {
 }
 
 mod e2ee_account;
+mod outage;
 mod page_copies;
 mod page_edits;
 mod refresh_gate;

@@ -225,16 +225,30 @@ as soon as the archive is uploaded, and **the client can leave**. Cancelling
 stops it between pages and does NOT roll back — the job reports how many pages
 had already landed.
 
-> ### ⚠️ Do not deploy while an import is running
->
-> The work is a task inside one api process, so restarting that process **stops
-> the import**. Pages already written stay, and the job is stored as
-> `interrupted` with how far it got: at once on a clean shutdown, after a minute
-> without a heartbeat otherwise. It is not resumed. Wait for it to finish, or
-> cancel it deliberately.
->
-> With several api replicas, any of them answers for the job and can cancel it;
-> progress is stored every 3 seconds.
+#### Restarts
+
+An import survives a restart of the api. While it runs, its archive is kept in
+object storage (`imports/<job id>.zip`) and the ids of its pages in the job's
+row; both let any api process carry on after the last page that landed. The job
+stays `running` meanwhile.
+
+- After a clean shutdown the next process continues at once when it starts; with
+  several replicas, another one does so within 30 seconds.
+- After a crash it takes 60 to 90 seconds: a job counts as abandoned after a
+  minute without a heartbeat.
+- A process continues one import every 30 seconds, not all of them together.
+- A server-side failure (database or storage away) is treated the same way. After
+  three attempts in a row without a new page the import ends.
+- It ends as `interrupted`, with the reason in `error`, when it cannot be
+  continued: no object storage is configured, the restart came before the archive
+  was saved, or an upgrade changed how the archive is read. The pages that landed
+  stay.
+
+With several api replicas, any of them answers for the job and can cancel it;
+progress is stored every 3 seconds. The archive is deleted when the job ends.
+
+The app itself does not use this endpoint: it creates the pages one by one, and
+waits up to 5 minutes for a server that is away. Closing it ends its import.
 
 #### Why an import can be slow, and what the numbers are
 

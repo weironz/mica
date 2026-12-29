@@ -137,8 +137,8 @@ pub enum ImportJobStatus {
   /// Stopped on request, at a page boundary. Whatever had already been imported
   /// stays — see [`ImportJob::cancel_requested`].
   Cancelled,
-  /// The api restarted while this import was running, so the task that owned it
-  /// is gone.
+  /// The api process running this import stopped, and no other could carry it
+  /// on: its archive was not saved, or it kept failing at the same place.
   ///
   /// Distinct from both neighbours on purpose. `Running` would show a progress
   /// bar for something with nothing behind it — the poll would never advance
@@ -228,13 +228,29 @@ pub mod import_store {
   /// nobody trimmed is a query that gets slower forever.
   pub const HISTORY_LIMIT: i64 = 50;
 
-  /// Insert the job as it starts. Failing to record it must NOT stop the
-  /// import: losing the history entry is a smaller harm than refusing to
-  /// import, which is the whole reason this returns nothing.
-  pub async fn create(db: &PgPool, id: Uuid, user_id: Uuid, job: &ImportJob) {
+  /// What another process needs to run the import again. `archive_key` is
+  /// written before the archive itself, so a stored archive always has a row
+  /// that leads to it.
+  pub struct Recipe<'a> {
+    pub params: &'a serde_json::Value,
+    pub archive_key: Option<&'a str>,
+  }
+
+  /// Insert the job as it starts, run by `runner`. Failing to record it must
+  /// NOT stop the import: losing the history entry is a smaller harm than
+  /// refusing to import, which is the whole reason this returns nothing.
+  pub async fn create(
+    db: &PgPool,
+    id: Uuid,
+    user_id: Uuid,
+    runner: Uuid,
+    job: &ImportJob,
+    recipe: Recipe<'_>,
+  ) {
     let result = sqlx::query(
-      "INSERT INTO import_jobs (id, user_id, workspace_id, status, total, done) \
-       VALUES ($1, $2, $3, $4, $5, $6)",
+      "INSERT INTO import_jobs \
+         (id, user_id, workspace_id, status, total, done, runner, params, archive_key) \
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(id)
     .bind(user_id)
@@ -242,6 +258,9 @@ pub mod import_store {
     .bind(job.status.as_str())
     .bind(job.total as i32)
     .bind(job.done as i32)
+    .bind(runner)
+    .bind(recipe.params)
+    .bind(recipe.archive_key)
     .execute(db)
     .await;
     if let Err(error) = result {
@@ -249,15 +268,25 @@ pub mod import_store {
     }
   }
 
+  /// What a running import learns when it stores its progress.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum Standing {
+    Running,
+    /// Someone asked it to stop, possibly through another api process.
+    CancelRequested,
+    /// The job is no longer this process's: it was away for so long that
+    /// another one took over.
+    Lost,
+  }
+
   /// Mirror the current progress. Called at a coarser cadence than the loop
   /// updates memory — see the caller — because one UPDATE per page turns a
   /// 600-page archive into 600 write round-trips for a number nobody is reading
   /// between polls.
   ///
-  /// Returns whether someone asked the import to stop, possibly through another
-  /// api process. A finished job is never set back to running, so a late
-  /// progress write cannot undo the outcome.
-  pub async fn update(db: &PgPool, id: Uuid, job: &ImportJob) -> bool {
+  /// A finished job is never set back to running, so a late progress write
+  /// cannot undo the outcome, and only `runner`'s writes count.
+  pub async fn update(db: &PgPool, id: Uuid, runner: Uuid, job: &ImportJob) -> Standing {
     let skipped = serde_json::to_value(&job.skipped).unwrap_or_else(|_| serde_json::json!([]));
     // Same fallback as `skipped`: a serialisation failure must degrade to an
     // empty list, never stop the progress write. Losing the list is bad; losing
@@ -268,8 +297,8 @@ pub mod import_store {
       "UPDATE import_jobs SET status = $2, total = $3, done = $4, error = $5, \
          skipped = $6, skipped_total = $7, workspace_id = COALESCE($8, workspace_id), \
          image_failures = $9, image_failures_total = $10, \
-         updated_at = now() \
-       WHERE id = $1 AND (status = 'running' OR $2 <> 'running') \
+         resumes = CASE WHEN $4 > done THEN 0 ELSE resumes END, updated_at = now() \
+       WHERE id = $1 AND runner = $11 AND (status = 'running' OR $2 <> 'running') \
        RETURNING cancel_requested",
     )
     .bind(id)
@@ -282,15 +311,141 @@ pub mod import_store {
     .bind(job.workspace_id)
     .bind(image_failures)
     .bind(job.image_failures_total as i32)
+    .bind(runner)
     .fetch_optional(db)
     .await;
-    match result {
-      Ok(cancel_requested) => cancel_requested.unwrap_or(false),
-      Err(error) => {
-        tracing::warn!(%error, %id, "could not update the stored import job");
-        false
-      }
-    }
+    let result = match result {
+      Ok(Some(true)) => Ok(Standing::CancelRequested),
+      Ok(Some(false)) => Ok(Standing::Running),
+      Ok(None) => still_ours(db, id, runner).await.map(|ours| {
+        if ours {
+          Standing::Running
+        } else {
+          Standing::Lost
+        }
+      }),
+      Err(error) => Err(error),
+    };
+    result.unwrap_or_else(|error| {
+      tracing::warn!(%error, %id, "could not update the stored import job");
+      Standing::Running
+    })
+  }
+
+  /// Whether `runner` may write for this job. A job whose row was never written
+  /// (see [`create`]) belongs to whoever is running it.
+  ///
+  /// Inside a transaction this also keeps it that way until the commit: a
+  /// takeover has to wait, and then sees everything the transaction wrote.
+  pub async fn still_ours(
+    db: impl sqlx::PgExecutor<'_>,
+    id: Uuid,
+    runner: Uuid,
+  ) -> Result<bool, sqlx::Error> {
+    let stored: Option<Option<Uuid>> =
+      sqlx::query_scalar("SELECT runner FROM import_jobs WHERE id = $1 FOR SHARE")
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    Ok(stored.is_none_or(|stored| stored == Some(runner)))
+  }
+
+  /// Takeovers in a row, without a page landing in between, before an import is
+  /// given up.
+  pub const MAX_RESUMES: i32 = 3;
+
+  /// An import taken over from a process that stopped.
+  pub struct Resumed {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub job: ImportJob,
+    pub params: serde_json::Value,
+    pub archive_key: String,
+    /// Absent when it stopped before the first page.
+    pub view_ids: Option<Vec<Uuid>>,
+    pub plan_digest: Option<String>,
+  }
+
+  /// Take over one import that nobody is running: handed back by a process that
+  /// shut down, or without a heartbeat for a minute. `running_here` are the ones
+  /// this process is running; a database outage makes those look abandoned too.
+  pub async fn take_over(
+    db: &PgPool,
+    runner: Uuid,
+    running_here: &[Uuid],
+  ) -> Result<Option<Resumed>, sqlx::Error> {
+    type Row = (
+      Uuid,
+      Uuid,
+      serde_json::Value,
+      String,
+      Option<Vec<Uuid>>,
+      Option<String>,
+    );
+    let row: Option<Row> = sqlx::query_as(
+      "UPDATE import_jobs SET runner = $1, resumes = resumes + 1, updated_at = now() \
+       WHERE id = ( \
+         SELECT id FROM import_jobs \
+         WHERE status = 'running' AND archive_key IS NOT NULL AND params IS NOT NULL \
+           AND resumes < $2 AND NOT (id = ANY($3)) \
+           AND (runner IS NULL OR updated_at < now() - interval '60 seconds') \
+         ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) \
+       RETURNING id, user_id, params, archive_key, view_ids, plan_digest",
+    )
+    .bind(runner)
+    .bind(MAX_RESUMES)
+    .bind(running_here)
+    .fetch_optional(db)
+    .await?;
+    let Some((id, user_id, params, archive_key, view_ids, plan_digest)) = row else {
+      return Ok(None);
+    };
+    let job = get(db, id, user_id).await.ok_or(sqlx::Error::RowNotFound)?;
+    Ok(Some(Resumed {
+      id,
+      user_id,
+      job,
+      params,
+      archive_key,
+      view_ids,
+      plan_digest,
+    }))
+  }
+
+  /// Let go of a job so that another process, or this one a little later, can
+  /// carry it on. `false` when that is not possible: no archive was saved, or
+  /// it has been tried often enough.
+  pub async fn hand_back(db: &PgPool, id: Uuid, runner: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query(
+      "UPDATE import_jobs SET runner = NULL, updated_at = now() \
+       WHERE id = $1 AND runner = $2 AND status = 'running' \
+         AND archive_key IS NOT NULL AND resumes < $3",
+    )
+    .bind(id)
+    .bind(runner)
+    .bind(MAX_RESUMES)
+    .execute(db)
+    .await
+    .map(|r| r.rows_affected() > 0)
+  }
+
+  /// Finished jobs whose saved archive is still there.
+  pub async fn leftover_archives(db: &PgPool) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+      "SELECT id, archive_key FROM import_jobs \
+       WHERE archive_key IS NOT NULL AND status <> 'running' LIMIT 50",
+    )
+    .fetch_all(db)
+    .await
+  }
+
+  /// The saved archive has been deleted.
+  pub async fn forget_archive(db: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE import_jobs SET archive_key = NULL WHERE id = $1")
+      .bind(id)
+      .execute(db)
+      .await?;
+    Ok(())
   }
 
   /// Ask a running import to stop; the process running it finds out at its next
@@ -402,9 +557,10 @@ pub mod import_store {
   /// process behind it is alive.
   pub const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(3);
 
-  /// Close the jobs whose process is gone: marked `running`, but without a
-  /// heartbeat for a minute. Other processes' running imports keep beating, so
-  /// any process may do this at any time.
+  /// Close the jobs whose process is gone and which [`take_over`] will not carry
+  /// on: marked `running`, but without a heartbeat for a minute. Other
+  /// processes' running imports keep beating, so any process may do this at any
+  /// time.
   ///
   /// Without this they stay `running` forever and the UI polls a progress bar
   /// that can never advance — the exact "nothing says what happened" this table
@@ -413,25 +569,31 @@ pub mod import_store {
   pub async fn mark_abandoned(db: &PgPool) -> u64 {
     sqlx::query(
       "UPDATE import_jobs SET status = 'interrupted', updated_at = now() \
-       WHERE status = 'running' AND updated_at < now() - interval '60 seconds'",
+       WHERE status = 'running' AND updated_at < now() - interval '60 seconds' \
+         AND (archive_key IS NULL OR params IS NULL OR resumes >= $1)",
     )
+    .bind(MAX_RESUMES)
     .execute(db)
     .await
     .map(|r| r.rows_affected())
     .unwrap_or(0)
   }
 
-  /// Close this process's own imports as it shuts down, without the minute's
-  /// wait.
-  pub async fn mark_interrupted(db: &PgPool, ids: &[Uuid]) -> u64 {
+  /// Let go of this process's imports as it shuts down, without the minute's
+  /// wait: the ones with a saved archive are handed back, the others closed. A
+  /// clean shutdown says nothing against the archive, so the count of failed
+  /// takeovers starts over.
+  pub async fn release(db: &PgPool, runner: Uuid) -> Result<u64, sqlx::Error> {
     sqlx::query(
-      "UPDATE import_jobs SET status = 'interrupted', updated_at = now() \
-       WHERE status = 'running' AND id = ANY($1)",
+      "UPDATE import_jobs SET \
+         status = CASE WHEN archive_key IS NULL OR params IS NULL \
+                       THEN 'interrupted' ELSE status END, \
+         runner = NULL, resumes = 0, updated_at = now() \
+       WHERE status = 'running' AND runner = $1",
     )
-    .bind(ids)
+    .bind(runner)
     .execute(db)
     .await
     .map(|r| r.rows_affected())
-    .unwrap_or(0)
   }
 }
