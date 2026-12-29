@@ -19,6 +19,11 @@ bundled=$(render "${ok[@]}")
 only_app=$(render "${ok[@]}" "${external[@]}")
 ! grep -qE '^kind: (StatefulSet|Secret)' <<<"$only_app"
 
+# 副本数要真的生效，且滚动升级时不先停旧副本。
+scaled=$(render "${ok[@]}" --set api.replicas=2,web.replicas=2)
+[ "$(grep -c '^  replicas: 2$' <<<"$scaled")" = 2 ]
+[ "$(grep -c 'maxUnavailable: 0' <<<"$scaled")" = 2 ]
+
 # 数据库和对象存储镜像须与 compose 相同，避免两套部署各升各的。
 for image in postgres rustfs/rustfs; do
   want=$(sed -n "s#^ *image: \($image:[^ ]*\)#\1#p" deploy/docker-compose.yml)
