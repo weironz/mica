@@ -198,6 +198,11 @@ pub(crate) fn editor_header_view(
   let copy_path_menu_open = signal(false);
   let copy_path_btn_ref = element_ref();
   let editing_bc_title = signal(false);
+  let focus_return = use_context::<crate::focus_return::FocusReturn>();
+  if let Some(focus) = focus_return {
+    focus.after(move || copy_path_menu_open.get());
+    focus.after(move || editing_bc_title.get());
+  }
   let bc_title_draft = signal(String::new());
   let bc_title_draft_buf = Rc::new(RefCell::new(String::new()));
   let bc_title_committed = Rc::new(Cell::new(false));
@@ -1052,6 +1057,9 @@ pub(crate) fn editor_header_view(
                           t!("已复制页面路径")
                         });
                       }
+                      if let Some(focus) = focus_return {
+                        focus.give_back();
+                      }
                     })
                     .child(dynamic(move || {
                       let p = palette(dark_mode.get());
@@ -1276,6 +1284,9 @@ pub(crate) fn editor_header_view(
                       drop(set_clipboard_text(format!("mica://page/{id}")));
                       copied_link.set(true);
                       bl.set_status_flash(t!("已复制链接"));
+                      if let Some(focus) = focus_return {
+                        focus.give_back();
+                      }
                     })
                     .child(dynamic(move || {
                       let p = palette(dark_mode.get());
@@ -1302,6 +1313,9 @@ pub(crate) fn editor_header_view(
                 .on_press(move || {
                   crate::tooltip::hide_tooltip();
                   (h_fav.on_toggle_favorite)();
+                  if let Some(focus) = focus_return {
+                    focus.give_back();
+                  }
                 })
                 .child(dynamic(move || {
                   let p = palette(dark_mode.get());

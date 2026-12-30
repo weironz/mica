@@ -1337,6 +1337,18 @@ pub fn editor_view(
   let is_cloud = header.is_cloud_signed_in;
   let page_width = header.page_width;
 
+  let focus_return = use_context::<crate::focus_return::FocusReturn>();
+  if let Some(focus) = focus_return {
+    focus.after(move || page_menu_open.get());
+    focus.after(move || link_prompt_open.get());
+    focus.after(move || find_open.get());
+    focus.after(move || lightbox.get().is_some());
+    let image_menu = header.image_ctx.context_menu;
+    focus.after(move || image_menu.get().is_some());
+    let caption = header.image_ctx.caption_edit;
+    focus.after(move || caption.get().is_some());
+  }
+
   let last_flash_gen = Cell::new(0u64);
   effect(move || {
     if let Some((msg, toast_gen)) = status_flash.get()
@@ -1959,6 +1971,13 @@ pub fn editor_view(
             .value(move || sink_value.get())
             .on_focus(move || {
               editor_focused.set(true);
+              if let Some(focus) = focus_return {
+                focus.writing_in(
+                  sink_ref,
+                  Some(br_sink_focus.selection_signal()),
+                  last_pointer_is_touch.get_untracked(),
+                );
+              }
               if br_sink_focus.selection().is_none() && br_sink_focus.block_len() > 0 {
                 crate::editor_keys::ensure_active_caret(&br_sink_focus);
               }
@@ -2203,6 +2222,13 @@ pub fn editor_view(
                             .on_focus(move || {
                               if let Some(cb) = &h_foc {
                                 cb(true);
+                              }
+                              if let Some(focus) = focus_return {
+                                focus.writing_in(
+                                  title_ref,
+                                  None,
+                                  last_pointer_is_touch.get_untracked(),
+                                );
                               }
                               b_tf.clear_selection();
                               m_tc.clear();

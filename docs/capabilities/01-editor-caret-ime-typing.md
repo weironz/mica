@@ -39,6 +39,9 @@
 - **`CAP-01-10` 点击正文底部空白自动新建下一行**：点击正文最后一块下方的空白区域时，若末块已是空段落则直接聚焦它；若末块非空或为非文本块（表格、代码块、图片、分割线、公式等），自动在文档末尾追加一个新空段落并聚焦。
 - **`CAP-01-11` 空白文档无占位提示文案**：新建空白页面直接呈现干净编辑画布，不显示「输入正文，或输入 / 唤出命令...」类冗余占位文字。
 
+### 焦点归还
+- **`CAP-01-14` 关掉弹层后接着写**：正在正文（含代码块）、页面标题、表格单元格或分屏里写字时，打开再关闭搜索、命令面板、设置、⋯ 菜单、版本历史等弹层，或点击收藏、复制链接、复制路径、阅读模式、侧栏与右侧栏开关之后，焦点回到原来的输入处，光标位置不变，直接打字即可。以下情况不归还：正文已没有光标（如点了左右页边，选区随之取消）、已换到别的页面、仍有别的弹层打开、处于阅读模式、上次是触屏点入（否则会弹出软键盘）。
+
 ### Markdown 即时输入规则（Input Rules）
 - **`CAP-01-12` 行首块级输入规则**：行首输入 `# `..`###### ` 转 H1–H6；`- ` / `* ` / `+ ` 转无序列表；`1. ` 转有序列表；`[] ` / `[ ] ` / `[x] ` 转待办；`> ` 转引用；`---` / `***` 转分割线；`` ``` ``（含可选语言名）自动转换为代码块并将焦点直接移入代码块编辑器；`$$` 转块级公式。
 - **`CAP-01-13` 行内配对输入规则**：输入 `**text**`、`*text*`、`~~text~~`、`` `code` `` 闭合触发后即时转为对应行内 mark，不残留原始语法符号。
@@ -55,6 +58,8 @@
 - **反例 6（富文本行内代码/高亮/粗体段落走原始 `EventKind::TextLayout` + 单字体近似导致漏选、光标停在字中间、回车拆错词）**：`nsh` 为带水平内边距的行内 span（如行内代码 `.px(3px)`、高亮 `.px(2px)`）在排版串中插入合成占位符，且混合等宽/粗体字体宽度与纯正文字体不同；若仅在含公式段落才用 `Text::on_text_layout`（`TextGeometry`），其余普通富文本段落就会退回单字体 `measure_line_prefix` 近似，造成末尾文字漏选、无法点到行尾、光标落在汉字正中、视觉光标与逻辑拆分点错位（如在 `Spine。` 后回车却把 `Spine。` 移到下一行）。必须对全部正文块与表格单元格统一挂载 `Text::on_text_layout`（带 `text_hash` 新鲜度校验），直接复用平台 `TextGeometry::{hit_test, caret_rect, range_rects, lines}`。
 - **反例 7（Android 软键盘在单行 IME 代理按回车无响应，#213）**：`mica-editor-ime-sink` 为单行代理（`multiline(false)` + `SubmitBehavior::Submit`）。Android 软键盘回车走 `InputBox.onEditorAction` / `commitText("\n")`，仅派发 `EventKind::KeyPress("Enter")` 与 `EventKind::SubmitEditing`（`on_submit`），不触发桌面硬件 `KeyDown("enter")` 全局快捷键。若 IME 代理未在 `.on_key_press("Enter")` 与 `.on_submit` 接入 `EditorKeyAction::Enter`（并配单 tick `enter_dispatched_this_tick` 去重守卫防止桌面/Android 同帧双触发），移动端正文回车将完全无效。
 - **反例 8（正文/代码块 IME 预编辑采用绝对定位浮层导致行中打字与已有文字重影）**：`prose.rs` 与 `block_code.rs` 若在光标层用 `position: absolute` 独立绘制 `mica-ime-preedit`（且位于正文文本图层之下），在已有文字中间输入中文拼音未上屏前，后续正文不会向右退让，导致拼音预编辑与正文文字直接重叠重影。必须像表格单元格一样通过块级 `computed` `local_preedit` 将预编辑文本直接插入行内 `Text` 排版流（`build_inline_runs` / `render_highlighted_code_text`），并在预编辑活跃期间跳过 `TextGeometry` / `TextLayout` 缓存覆写，保证后续文字自然右移折行、零重影且非活跃块零重绘。
+
+- **反例 9（关掉弹层后输入法“突然失效”）**：点按钮、点空白或在输入框里按 Esc，各平台都会让输入框失焦，且不会自动归还。之后打字没有去处；Windows 只在输入框有焦点时启用输入法，于是候选窗也出不来，要点一下正文才恢复。弹层与按钮须通过 `focus_return::FocusReturn` 归还焦点。归还要等到下一帧：到期的定时器会在同一次按键处理里执行，而 Esc 的失焦发生在快捷键关闭弹层之后，会把刚归还的焦点再次拿走。
 
 ---
 
@@ -74,10 +79,13 @@
 | `CAP-01-10` 底部点击自动新建空行 | P0 | 全端 | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-01-11` 无冗余空页占位提示 | P1 | 全端 | ✅ | `app_flows::regression_fifteen_editor_ux_fixes` |
 | `CAP-01-12` / `13` Markdown 输入规则 | P0 | 全端 | ✅ | `mica-editor::input_rules_match_headings_lists_quotes_code_and_inline_marks` |
+| `CAP-01-14` 关掉弹层后接着写 | P0 | 桌面/Web | ✅ | `app_flows::input_keys::regression_the_caret_comes_back_after_a_dialog_closes` + `e2e/focus_return.mjs`；Windows 输入法尚未实机验证 |
 
 ---
 
 ## 演进记录
+
+- **2026-12-30（关掉弹层后输入法“突然失效”，`CAP-01-14`）**：弹层、页头按钮和侧栏开关用过之后，焦点回到原来写字的地方。
 
 - **2026-12-01**：补齐同一段落以硬换行开头时的退格行为，添加独立空段、段内空行与撤销回归用例（#196）。
 

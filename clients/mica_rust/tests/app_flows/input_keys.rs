@@ -92,3 +92,25 @@ fn regression_split_pane_editor_keeps_the_structure_of_a_paste() {
     .wait_for("id:split-left-pane >> id:node-view-table")
     .unwrap();
 }
+
+/// Real platforms take the focus off a field in more ways than this harness does:
+/// `e2e/focus_return.mjs` covers those.
+#[test]
+fn regression_the_caret_comes_back_after_a_dialog_closes() {
+  let mut app = start();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.type_text("id:mica-editor-ime-sink", "ab").unwrap();
+  app.wait_for("id:mica-active-caret").unwrap();
+  for (open, dialog) in [
+    ("ctrl+shift+f", "id:search-modal-backdrop"),
+    ("ctrl+k", "id:command-palette-modal"),
+  ] {
+    press(&mut app, &[open]);
+    app.wait_for(dialog).unwrap();
+    press(&mut app, &["escape"]);
+    assert!(!app.shows(dialog));
+    // Shown only while the page's text has the focus.
+    app.wait_for("id:mica-active-caret").unwrap();
+  }
+}

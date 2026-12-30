@@ -71,6 +71,7 @@ mod extension_settings_fields;
 mod extension_themes;
 mod extension_views;
 mod floating_menu;
+mod focus_return;
 mod focus_utils;
 pub mod folder_card_grid;
 mod folder_overview;
@@ -1574,6 +1575,20 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     account_email,
     active_doc,
   ));
+  let focus_return = focus_return::FocusReturn::new(active_doc, reading_mode);
+  provide_context(focus_return);
+  // The other dialogs and menus: `app_shortcuts`, `any_app_overlay_open`.
+  for open in [
+    template_lib.open,
+    e2ee_state.create_modal_open,
+    // Not a dialog, but its button takes the focus the same way.
+    reading_mode,
+  ] {
+    focus_return.after(move || open.get());
+  }
+  focus_return.after(move || embedded_board_edit.get().is_some());
+  focus_return.after_toggle(sidebar_open);
+  focus_return.after_toggle(right_panel_open);
   let sidebar_inline_rename_ctl = sidebar::SidebarInlineRenameSignal::new();
   let sidebar_inline_rename = sidebar_inline_rename_ctl.active_view;
   provide_context(sidebar_inline_rename_ctl.clone());
@@ -1680,6 +1695,8 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     split_handlers.on_open_templates.clone(),
   ));
   let comments_ctl = comments::CommentsController::new(cloud_session.clone());
+  let composer_open = comments_ctl.composer_open;
+  focus_return.after(move || composer_open.get());
 
   {
     let cs_views = cloud_session.clone();

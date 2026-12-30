@@ -230,6 +230,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
   );
   let presence_users: Signal<Vec<mica_sync::PresenceUser>> = signal(Vec::new());
 
+  let focus_return = use_context::<crate::focus_return::FocusReturn>();
   let sink_value = signal(String::new());
   let sink_state = Rc::new(RefCell::new(ImeSinkState::default()));
   let ime_sink_pos: Signal<(f32, f32)> = signal((0.0, 0.0));
@@ -607,6 +608,13 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
             .value(move || sink_value.get())
             .on_focus(move || {
               editor_focused.set(true);
+              if let Some(focus) = focus_return {
+                focus.writing_in(
+                  sink_ref,
+                  Some(br_sink_focus.selection_signal()),
+                  last_pointer_is_touch.get_untracked(),
+                );
+              }
               if br_sink_focus.selection().is_none() && br_sink_focus.block_len() > 0 {
                 ensure_active_caret(&br_sink_focus);
               }

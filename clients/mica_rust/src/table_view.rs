@@ -1970,6 +1970,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   let visual_sel: Signal<(u32, u32)> = signal(init_sel);
   let cell_text_drag_anchor: Signal<Option<u32>> = signal(None);
   let cell_input_ref = element_ref();
+  let focus_return = use_context::<crate::focus_return::FocusReturn>();
   let layout_rev = signal(0u64);
   let cell_layout: Rc<RefCell<(Vec<TextLine>, Bounds<Points>)>> =
     Rc::new(RefCell::new((Vec::new(), Bounds::default())));
@@ -2490,6 +2491,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
           let init_val = live_text.get_untracked();
           let mount_synced = Rc::new(Cell::new(false));
           let mount_synced_sel = mount_synced.clone();
+          let mount_synced_focus = mount_synced.clone();
           let mount_synced_chg = mount_synced;
           input()
             .element_ref(&cell_input_ref)
@@ -2515,6 +2517,15 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
               desired_sel.get()
             })
             .on_focus(move || {
+              if let Some(focus) = focus_return {
+                focus.writing_in(cell_input_ref, None, last_pointer_is_touch.get_untracked());
+              }
+              // Focused again (a dialog closed): the caret stays where it was.
+              if mount_synced_focus.get() {
+                let (s, e) = visual_sel.get_untracked();
+                cell_input_ref.set_selection(s, e);
+                return;
+              }
               // Sync native RichEdit/input selection to the exact clicked/dragged
               // offset so initial `default_value` mount cannot leave caret at end.
               let (s, e) = desired_sel.get_untracked();

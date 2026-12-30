@@ -470,6 +470,9 @@ pub(crate) fn render_code_block_view(
   let live_title = computed(move || live_meta.get().3);
 
   let title_editing = signal(false);
+  crate::focus_return::return_focus_after(move || {
+    lang_open.get() || ai_open.get() || more_open.get() || title_editing.get()
+  });
   let title_draft = signal(live_title.get_untracked());
   // Local-only fold state for long code blocks (> 6 lines); never mutates Markdown.
   const CODE_COLLAPSE_THRESHOLD_LINES: usize = 6;

@@ -283,6 +283,9 @@ pub(crate) fn register_app_shortcuts(ctx: AppShortcutsCtx) {
         || account_menu_open.get()
         || new_tab_menu_open.get()
     });
+    if let Some(focus) = use_context::<crate::focus_return::FocusReturn>() {
+      focus.after(move || any_app_overlay_open.get());
+    }
     if let Some(registry) = use_context::<extension_commands::Registry>() {
       effect(move || registry.modal_open.set(any_app_overlay_open.get()));
     }

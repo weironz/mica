@@ -45,6 +45,7 @@ import { expect } from '@playwright/test';
 import { verifyBackgroundEdits } from './background_edits.mjs';
 import { launchBrowser } from './browser.mjs';
 import { verifyCloudPageTrash } from './cloud_page_trash.mjs';
+import { verifyFocusReturn } from './focus_return.mjs';
 import { verifyInputKeys } from './input_keys.mjs';
 import { verifyPageHistory } from './page_history.mjs';
 import { verifyShortWindowMenus } from './short_window_menus.mjs';
@@ -1013,6 +1014,7 @@ async function main() {
     await verifyPageHistory(browser, opts, trashHeaders, signInOnPage);
     await verifyShortWindowMenus(browser, opts, trashHeaders, signInOnPage);
     await verifyInputKeys(browser, opts, trashHeaders, signInOnPage);
+    await verifyFocusReturn(browser, opts, trashHeaders, signInOnPage);
     console.log('[12] optional E2EE workspace (e2ee_v1) creation, reload lock, recovery unlock & Web policy...');
     await verifyE2eeWorkspaceLifecycle(browser, opts, trashHeaders, signInOnPage);
     console.log('[12b] E2EE key continuity: rotations, device pairing codes & account backup code...');
