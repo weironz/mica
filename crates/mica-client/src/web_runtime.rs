@@ -66,28 +66,21 @@ pub fn local_storage_get(key: &str) -> Option<String> {
   }
 }
 
-/// Id of this browser tab, the same after a reload. Empty on desktop.
-pub fn tab_id() -> String {
-  #[cfg(target_arch = "wasm32")]
-  {
-    const KEY: &str = "mica_tab_id";
-    let storage = web_sys::window().and_then(|w| w.session_storage().ok().flatten());
-    if let Some(id) = storage
-      .as_ref()
-      .and_then(|s| s.get_item(KEY).ok().flatten())
-    {
-      return id;
-    }
+/// Id of this browser tab, the same after a reload.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn tab_id() -> String {
+  const KEY: &str = "mica_tab_id";
+  let storage = web_sys::window().and_then(|w| w.session_storage().ok().flatten());
+  let known = storage
+    .as_ref()
+    .and_then(|s| s.get_item(KEY).ok().flatten());
+  known.unwrap_or_else(|| {
     let id = uuid::Uuid::new_v4().to_string();
     if let Some(storage) = storage {
       let _ = storage.set_item(KEY, &id);
     }
     id
-  }
-  #[cfg(not(target_arch = "wasm32"))]
-  {
-    String::new()
-  }
+  })
 }
 
 /// Write a key to `window.localStorage` on `wasm32` (no-op on desktop).

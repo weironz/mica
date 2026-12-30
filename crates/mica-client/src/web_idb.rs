@@ -184,7 +184,7 @@ mod imp {
     }
   }
 
-  async fn await_idb_request(req: &IdbRequest) -> Result<JsValue, String> {
+  pub(crate) async fn await_idb_request(req: &IdbRequest) -> Result<JsValue, String> {
     let state = Rc::new(RefCell::new(ReqState {
       result: None,
       waker: None,
@@ -795,7 +795,7 @@ mod legacy {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use imp::open_single_store;
+pub(crate) use imp::{await_idb_request, open_single_store};
 #[cfg(target_arch = "wasm32")]
 pub use imp::{commit_mirror_ops, load_doc_snapshot, workspace_board_checkpoint};
 #[cfg(target_arch = "wasm32")]

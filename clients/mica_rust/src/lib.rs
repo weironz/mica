@@ -116,6 +116,7 @@ pub mod touch_selection;
 pub mod transfer;
 pub mod transfer_dialog;
 pub mod tree_dnd;
+mod typing_log;
 pub mod updater;
 pub mod usage_stats_view;
 pub mod user_avatar;
@@ -274,6 +275,11 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   };
   let active_origin = signal(initial_origin.clone());
 
+  let typing_journal = mica_client::typing_journal::TypingJournal::open(
+    vault.data_dir().filter(|_| !in_memory_test).as_deref(),
+  );
+  #[cfg(not(target_arch = "wasm32"))]
+  typing_log::restore_local_pages(&typing_journal, &vault);
   let mut views = if allow_local {
     vault.list_views(&initial_origin)
   } else {
@@ -898,6 +904,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     loading: doc_loading,
     load_error: doc_load_error,
   } = doc_sync_sigs;
+  let typing_log = typing_log::TypingLog::new(typing_journal, e2ee_state.clone());
   let doc_sync = doc_sync_session::DocSyncController::new(
     vault.clone(),
     bridge.clone(),
@@ -910,7 +917,23 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     doc_loading,
     doc_load_error,
   )
-  .with_e2ee_state(e2ee_state.clone());
+  .with_e2ee_state(e2ee_state.clone())
+  .with_typing_log(typing_log.clone());
+  {
+    let (log, br) = (typing_log.clone(), Rc::downgrade(&bridge));
+    bridge.set_on_unsynced_update(Rc::new(move |update| {
+      let (Some(document), Some(br)) = (active_doc.get_untracked(), br.upgrade()) else {
+        return;
+      };
+      let page = typing_log::PageId {
+        origin: active_origin.get_untracked(),
+        workspace: active_workspace_id.get_untracked(),
+        document,
+      };
+      let epoch = br.doc_epoch_signal().get_untracked();
+      log.note_draft(page, epoch, update, || br.unsynced_copy());
+    }));
+  }
   // Share the local caret with peers in the same document room (their
   // positions arrive in `presence_users`). Only real moves are sent; the
   // server's per-connection presence budget bounds the rate.
@@ -1037,6 +1060,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let seqs_s = disk_save_seqs.clone();
       let cloud_s = schedule_cloud_patch.clone();
       let e2_s = e2ee_state.clone();
+      let log_s = typing_log.clone();
       bridge.set_on_persist(Rc::new(move |md: String, _crdt: Option<Vec<u8>>| {
         doc_dirty_gen.set(doc_dirty_gen.get_untracked().wrapping_add(1));
         if let Some(doc_id) = active_doc.get_untracked() {
@@ -1052,6 +1076,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
             e2ee_runtime::save_local_doc_for_workspace(
               &vault_s, &e2_s, &orig, ws_id, doc_id, &md, true,
             );
+            log_s.note_saved(&orig, doc_id, log_s.mark());
           }
           split_pane.sync_from_main(doc_id, Some(&active_title.get_untracked()), &md);
           popout_windows.sync_doc_content(doc_id, Some(&active_title.get_untracked()), &md);
@@ -1080,6 +1105,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let seqs_d = disk_save_seqs.clone();
       let cloud_d = schedule_cloud_patch;
       let e2_d = e2ee_state.clone();
+      let log_d = typing_log.clone();
       // Typing without a pause must not put the save off for good.
       const MAX_UNSAVED_MS: f64 = 1000.0;
       let unsaved_since: Rc<std::cell::Cell<Option<f64>>> = Rc::default();
@@ -1101,6 +1127,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         let docs_a = docs_d.clone();
         let seqs_a = seqs_d.clone();
         let cloud_a = cloud_d.clone();
+        let log_a = log_d.clone();
         let e2_is_enc = !ws_id.is_nil() && e2_d.is_workspace_encrypted(ws_id);
         let km_bg = e2_d.key_manager.clone();
         app_owner.run(move || {
@@ -1119,6 +1146,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
             let Some((front_matter, blocks)) = br_a.take_pending_export() else {
               return;
             };
+            let mark = log_a.mark();
             let write_seq = seqs_a
               .lock()
               .ok()
@@ -1141,7 +1169,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
             } else {
               None
             };
-            let md = net::run_blocking(move || {
+            let (md, saved) = net::run_blocking(move || {
               let image_map =
                 image_blocks::build_blocks_image_urls(&blocks, ws_id, cloud_origin_bg.as_deref());
               let md = mica_editor::join_front_matter(
@@ -1153,24 +1181,30 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
                 .ok()
                 .and_then(|map| map.get(&(orig_bg.clone(), doc_id)).copied())
                 .is_none_or(|cur| cur == write_seq);
-              if still_latest && !cloud_sync::is_cloud_origin(&orig_bg) {
-                if e2_is_enc {
-                  let _ = mica_client::E2eeVaultBridge::save_markdown_ciphertext(
+              let saved = still_latest
+                && !cloud_sync::is_cloud_origin(&orig_bg)
+                && if e2_is_enc {
+                  mica_client::E2eeVaultBridge::save_markdown_ciphertext(
                     &v_bg, &orig_bg, ws_id, doc_id, &md, &km_bg,
-                  );
+                  )
+                  .is_ok()
                 } else {
-                  let _ = v_bg.save_markdown_tracked(
-                    &orig_bg,
-                    ws_id,
-                    doc_id,
-                    &md,
-                    mica_core::ActivitySource::Manual,
-                  );
-                }
-              }
-              md
+                  v_bg
+                    .save_markdown_tracked(
+                      &orig_bg,
+                      ws_id,
+                      doc_id,
+                      &md,
+                      mica_core::ActivitySource::Manual,
+                    )
+                    .is_ok()
+                };
+              (md, saved)
             })
             .await;
+            if saved {
+              log_a.note_saved(&orig, doc_id, mark);
+            }
             let still_latest = seqs_a
               .lock()
               .ok()
@@ -1655,6 +1689,8 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     views_refresh_gen: signal(0u64),
     pending_view_ops: Rc::new(RefCell::new(cloud_sync::PendingViewOps::default())),
     page_edits: Rc::default(),
+    typing: typing_log.clone(),
+    sending_left: Rc::default(),
     page_copies: cloud_sync::PageCopies::new(),
     toast: toast_host,
     doc_fetch_gen,
@@ -1729,9 +1765,9 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     }));
     let cs_left = cloud_session.clone();
     doc_sync.set_on_left_edit(Rc::new(move |origin, ws_id, doc_id, edit| {
-      cs_left.save_page_edit(cs_left.toast, origin, ws_id, doc_id, edit);
+      cs_left.save_page_edit(cs_left.toast, origin, ws_id, doc_id, edit)
     }));
-    cloud_session.keep_edits_across_restart(bridge.clone(), doc_sync.clone(), doc_dirty_gen);
+    cloud_session.keep_edits_across_restart(bridge.clone(), doc_sync.clone());
     views_watcher.set_on_session_expired(on_expired);
   }
 

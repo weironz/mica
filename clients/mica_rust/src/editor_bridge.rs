@@ -53,6 +53,7 @@ pub struct OutlineItem {
 }
 
 type PersistCallback = Rc<dyn Fn(String, Option<Vec<u8>>)>;
+type UnsyncedUpdateCallback = Rc<dyn Fn(&[u8])>;
 type CrdtDiffCallback = Rc<dyn Fn(Vec<u8>)>;
 
 pub type ImageAssetResolver = Rc<dyn Fn(&[EditorBlock]) -> BTreeMap<String, String>>;
@@ -91,6 +92,7 @@ pub struct MicaDocumentBridge {
   /// Incremental yrs CRDT diff callback invoked on every local content edit
   /// (drives real-time `/ws/` cloud sync without full-document `replace_all`).
   on_crdt_diff: RefCell<Option<CrdtDiffCallback>>,
+  on_unsynced_update: RefCell<Option<UnsyncedUpdateCallback>>,
   /// Resolves `file_id -> permanent URL / CAS URI` during Markdown exports so
   /// uploaded or local-CAS images never degrade into bare filenames.
   image_asset_resolver: RefCell<Option<ImageAssetResolver>>,
@@ -156,6 +158,30 @@ pub struct MicaDocumentBridge {
   doc_epoch: Signal<u64>,
 }
 
+/// The edit that turned the copy `before` into what `session` holds. `urls` are the
+/// addresses its images have in Markdown.
+pub(crate) fn page_edit_since(
+  before: String,
+  session: &EditorSession,
+  urls: &BTreeMap<String, String>,
+) -> PageEdit {
+  let images = session
+    .blocks()
+    .iter()
+    .filter_map(|b| {
+      Some((
+        urls.get(b.data.get("file_id")?.as_str()?)?.clone(),
+        b.data.clone(),
+      ))
+    })
+    .collect();
+  PageEdit {
+    before,
+    after: session.export_markdown(urls),
+    images,
+  }
+}
+
 impl MicaDocumentBridge {
   /// Constructs a live [`MicaDocumentBridge`] initialized from `markdown`.
   pub fn from_markdown(markdown: &str) -> Rc<Self> {
@@ -201,6 +227,7 @@ impl MicaDocumentBridge {
       on_persist: RefCell::new(None),
       on_dirty: RefCell::new(None),
       on_crdt_diff: RefCell::new(None),
+      on_unsynced_update: RefCell::new(None),
       image_asset_resolver: RefCell::new(None),
       on_copy: RefCell::new(None),
       on_paste: RefCell::new(None),
@@ -239,6 +266,28 @@ impl MicaDocumentBridge {
 
   pub fn set_on_persist(&self, cb: Rc<dyn Fn(String, Option<Vec<u8>>)>) {
     *self.on_persist.borrow_mut() = Some(cb);
+  }
+
+  /// Called at once with the CRDT update of every edit to a copy that is not the
+  /// synced document: a local page, or a cloud page that is still syncing.
+  pub(crate) fn set_on_unsynced_update(&self, cb: UnsyncedUpdateCallback) {
+    *self.on_unsynced_update.borrow_mut() = Some(cb);
+  }
+
+  fn note_unsynced(&self, update: Option<&[u8]>) {
+    self.pre_sync_dirty.set(true);
+    let cb = self.on_unsynced_update.borrow().clone();
+    if let (Some(cb), Some(update)) = (cb, update) {
+      cb(update);
+    }
+  }
+
+  /// The Markdown the copy was loaded from, and its state now.
+  pub(crate) fn unsynced_copy(&self) -> (String, Vec<u8>) {
+    (
+      self.pre_sync_base.borrow().clone(),
+      self.session.borrow().doc().encode_state(),
+    )
   }
 
   /// Registers a lightweight dirty callback invoked synchronously on content
@@ -640,35 +689,20 @@ impl MicaDocumentBridge {
     !self.crdt_synced.get() && self.pre_sync_dirty.get()
   }
 
-  fn take_pre_sync_edit(&self) -> Option<PageEdit> {
-    let edit = self.pre_sync_edit();
-    self.pre_sync_dirty.set(false);
-    edit
-  }
-
   /// What was written since the page opened and is not merged into the synced document yet.
-  pub(crate) fn pre_sync_edit(&self) -> Option<PageEdit> {
+  fn take_pre_sync_edit(&self) -> Option<PageEdit> {
     if !self.has_pre_sync_edits() {
       return None;
     }
+    self.pre_sync_dirty.set(false);
     let session = self.session.borrow();
     let resolver = self.image_asset_resolver.borrow().clone();
     let urls = resolver.map(|f| f(session.blocks())).unwrap_or_default();
-    let images = session
-      .blocks()
-      .iter()
-      .filter_map(|b| {
-        Some((
-          urls.get(b.data.get("file_id")?.as_str()?)?.clone(),
-          b.data.clone(),
-        ))
-      })
-      .collect();
-    Some(PageEdit {
-      before: self.pre_sync_base.borrow().clone(),
-      after: session.export_markdown(&urls),
-      images,
-    })
+    Some(page_edit_since(
+      self.pre_sync_base.borrow().clone(),
+      &session,
+      &urls,
+    ))
   }
 
   /// Edits to the page being left that never reached the synced document, whether or not the
@@ -1160,7 +1194,7 @@ impl MicaDocumentBridge {
             }
           }
         } else {
-          self.pre_sync_dirty.set(true);
+          self.note_unsynced(patch.crdt_update.as_deref());
         }
         let dirty_cb = self.on_dirty.borrow().clone();
         if let Some(dirty_cb) = dirty_cb {
@@ -2395,7 +2429,7 @@ impl MicaDocumentBridge {
           }
         }
       } else {
-        self.pre_sync_dirty.set(true);
+        self.note_unsynced(crdt_bytes.as_deref());
       }
       let cb = self.on_persist.borrow().clone();
       if let Some(cb) = cb {

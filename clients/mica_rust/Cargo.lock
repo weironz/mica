@@ -2838,6 +2838,7 @@ dependencies = [
 name = "mica-rust"
 version = "0.15.26"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs-next",
  "image",

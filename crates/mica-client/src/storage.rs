@@ -1591,6 +1591,31 @@ impl VaultStore {
     ))
   }
 
+  /// Merge `edits` into the stored page. A page that is gone needs none.
+  pub fn merge_page_edits(
+    &self,
+    origin: &str,
+    doc_id: Uuid,
+    edits: &[crate::page_edit::PageEdit],
+  ) -> Result<(), String> {
+    let key = doc_id.to_string();
+    let Some(mut doc) = self.load_raw_doc(origin, &key) else {
+      return Ok(());
+    };
+    if crate::page_edit::apply_page_edits(&mut doc, edits).is_none() {
+      return Ok(());
+    }
+    self.save_raw_doc(origin, &key, &doc)
+  }
+
+  /// Folder of the desktop files; none on the web and in memory.
+  pub fn data_dir(&self) -> Option<std::path::PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return Some(self.prefs.lock().ok()?.path.as_ref()?.parent()?.to_owned());
+    #[cfg(target_arch = "wasm32")]
+    None
+  }
+
   /// Load `(origin, doc_id)` as a bounded [`crate::DocThumbPreview`] directly
   /// from its cached CRDT blocks without a full Markdown serialize/parse round-trip.
   pub fn load_doc_preview(&self, origin: &str, doc_id: Uuid) -> Option<crate::DocThumbPreview> {
@@ -2002,7 +2027,6 @@ impl VaultStore {
 
 mod helpers;
 mod prefs;
-pub use prefs::{OTHER_TAB_GRACE_MS, UnsentOwner};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use helpers::resolve_default_vault_path;

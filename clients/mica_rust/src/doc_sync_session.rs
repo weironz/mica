@@ -22,7 +22,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
-use mica_client::page_edit::PageEdit;
+use mica_client::{page_edit::PageEdit, typing_journal::EntryKey};
+use mica_core::MicaDoc;
 #[cfg(target_arch = "wasm32")]
 use mica_sync::{IdbMirrorOp, MemoryMirrorStorage};
 use mica_sync::{
@@ -37,6 +38,7 @@ use crate::cloud_sync;
 use crate::editor_bridge::MicaDocumentBridge;
 use crate::net::CloudConnector;
 use crate::storage::VaultStore;
+use crate::typing_log::{PageId, TypingLog};
 use crate::web_runtime;
 use crate::ws_transport::{self, WsEvent, WsHandle};
 
@@ -102,6 +104,8 @@ struct DocSyncInner {
   timer_gens: HashMap<TimerKind, u64>,
   ready: bool,
   pending_diffs: Vec<Vec<u8>>,
+  /// Entries of the typing log the server has not confirmed yet.
+  logged: Vec<EntryKey>,
   coalesce_gen: u64,
   #[cfg(target_arch = "wasm32")]
   idb_pending: VecDeque<IdbMirrorOp>,
@@ -119,6 +123,24 @@ impl DocSyncInner {
       .as_ref()
       .map_or(0, E2eeSyncEngine::pending_count);
     self.pending_diffs.len() + engine_unacked + e2ee_pending
+  }
+
+  fn server_has_everything(&self) -> bool {
+    self.pending_diffs.is_empty()
+      && match (&self.engine, &self.e2ee_engine) {
+        (Some(engine), _) => engine.outbox_empty(),
+        (_, Some(engine)) => engine.pending_count() == 0,
+        _ => false,
+      }
+  }
+
+  fn page_id(&self) -> Option<PageId> {
+    let target = self.target.as_ref()?;
+    Some(PageId {
+      origin: target.cache_origin.clone(),
+      workspace: target.workspace_id,
+      document: target.document_id,
+    })
   }
 
   /// The server answers 426 to an encrypted workspace's socket without `e2ee=1`.
@@ -144,9 +166,8 @@ fn handshake_needs_refresh(handshake: &CloudConnector, current: &CloudConnector)
 }
 
 type SessionExpiredCallback = Rc<dyn Fn(String)>;
-/// `(cache_origin, workspace_id, document_id, edit)`
-type LeftEditCallback = Rc<dyn Fn(String, Uuid, Uuid, PageEdit)>;
-type SettledCallback = Rc<dyn Fn()>;
+/// `(cache_origin, workspace_id, document_id, edit)`; whether it will be sent.
+type LeftEditCallback = Rc<dyn Fn(String, Uuid, Uuid, PageEdit) -> bool>;
 /// `(cache_origin, workspace_id, key_epoch)`
 type E2eeKeyRequiredCallback = Rc<dyn Fn(String, Uuid, u32)>;
 
@@ -168,7 +189,7 @@ pub(crate) struct DocSyncController {
   e2ee_state: Option<crate::e2ee_views::E2eeAppState>,
   on_e2ee_key_required: Rc<RefCell<Option<E2eeKeyRequiredCallback>>>,
   on_left_edit: Rc<RefCell<Option<LeftEditCallback>>>,
-  on_unsynced_settled: Rc<RefCell<Option<SettledCallback>>>,
+  typing: Option<TypingLog>,
   on_session_expired: Rc<RefCell<Option<SessionExpiredCallback>>>,
 }
 
@@ -202,7 +223,7 @@ impl DocSyncController {
       e2ee_state: None,
       on_e2ee_key_required: Rc::new(RefCell::new(None)),
       on_left_edit: Rc::new(RefCell::new(None)),
-      on_unsynced_settled: Rc::new(RefCell::new(None)),
+      typing: None,
 
       on_session_expired: Rc::new(RefCell::new(None)),
     }
@@ -229,29 +250,10 @@ impl DocSyncController {
     *self.on_left_edit.borrow_mut() = Some(cb);
   }
 
-  /// Called when [`Self::unsynced_edit`] has been merged or handed over.
-  pub(crate) fn set_on_unsynced_settled(&self, cb: SettledCallback) {
-    *self.on_unsynced_settled.borrow_mut() = Some(cb);
-  }
-
-  fn unsynced_settled(&self) {
-    let settled = self.on_unsynced_settled.borrow().clone();
-    if let Some(settled) = settled {
-      settled();
-    }
-  }
-
-  /// `(cache_origin, workspace_id, document_id, edit)` of what was written on the
-  /// open page while its synced document is still on the way.
-  pub(crate) fn unsynced_edit(&self) -> Option<(String, Uuid, Uuid, PageEdit)> {
-    let target = self.inner.borrow().target.clone()?;
-    let edit = self.bridge.pre_sync_edit()?;
-    Some((
-      target.cache_origin,
-      target.workspace_id,
-      target.document_id,
-      edit,
-    ))
+  /// Record every edit in `typing` until the server has it.
+  pub(crate) fn with_typing_log(mut self, typing: TypingLog) -> Self {
+    self.typing = Some(typing);
+    self
   }
 
   /// Show the synced document. What was written before it arrived goes straight to
@@ -261,9 +263,101 @@ impl DocSyncController {
     let shown = self.bridge.load_crdt_doc(state, client_id).is_ok();
     if shown && merging {
       self.flush_now();
-      self.unsynced_settled();
+      self.drafts_handed_over();
     }
     shown
+  }
+
+  fn drafts_handed_over(&self) {
+    if let Some(typing) = &self.typing {
+      typing.drafts_handed_over();
+    }
+  }
+
+  /// The open page, once its document is there. Not before: typing on without what
+  /// a crashed run left would reuse that run's CRDT clocks.
+  fn replayable(&self) -> Option<(u64, PageId)> {
+    let inner = self.inner.borrow();
+    let loaded =
+      inner.engine.as_ref().is_some_and(|e| e.doc().is_some()) || inner.e2ee_engine.is_some();
+    Some((inner.session_gen, inner.page_id().filter(|_| loaded)?))
+  }
+
+  /// Take over what a crashed run typed on this page and did not get to the server.
+  pub(crate) fn replay_left(&self) {
+    if let (Some(typing), Some((sgen, page))) = (&self.typing, self.replayable()) {
+      let ds = self.clone();
+      typing.when_updates_are_read(page, move || ds.replay_read(sgen));
+    }
+  }
+
+  fn replay_read(&self, sgen: u64) {
+    let Some(typing) = &self.typing else { return };
+    let Some((_, page)) = self.replayable().filter(|(now, _)| *now == sgen) else {
+      return;
+    };
+    let (keys, updates): (Vec<_>, Vec<_>) = typing.take_left_updates(&page).into_iter().unzip();
+    let slices: Vec<&[u8]> = updates.iter().map(Vec::as_slice).collect();
+    if slices.is_empty() {
+      return;
+    }
+    let Ok(update) = merge_yrs_updates(&slices) else {
+      return;
+    };
+    let is_new = |doc: &MicaDoc| {
+      let before = doc.encode_state();
+      MicaDoc::from_update(&before).is_ok_and(|mut copy| {
+        copy.apply_update(&update).is_ok()
+          && (copy.has_pending_updates() || copy.encode_state() != before)
+      })
+    };
+    let (ws_epoch, effects, sealed_effects) = {
+      let mut inner = self.inner.borrow_mut();
+      inner.logged.extend(keys);
+      let (mut effects, mut sealed_effects) = (Vec::new(), Vec::new());
+      if let Some(engine) = inner.engine.as_mut() {
+        // The outbox may hold it already.
+        if engine.doc().is_some_and(is_new) {
+          if let Some(doc) = engine.doc_mut() {
+            let _ = doc.apply_update(&update);
+          }
+          effects = engine.handle_event(SyncEvent::ApplyLocalDiff(update.clone()));
+        }
+      } else if let Some(engine) = inner.e2ee_engine.as_mut()
+        && is_new(engine.doc())
+      {
+        sealed_effects = engine
+          .push_local_update(update.clone(), true)
+          .unwrap_or_default();
+      }
+      (inner.ws_epoch, effects, sealed_effects)
+    };
+    if self.bridge.is_crdt_synced() && self.bridge.apply_remote_update(&update).is_ok() {
+      self
+        .docs_store
+        .borrow_mut()
+        .insert(page.document, self.bridge.export_markdown());
+    }
+    self.apply_effects(sgen, effects);
+    self.apply_e2ee_effects(sgen, ws_epoch, sealed_effects);
+    self.forget_confirmed();
+  }
+
+  pub(crate) fn server_has_everything(&self) -> bool {
+    self.inner.borrow().server_has_everything()
+  }
+
+  /// Drop the log of edits the server has.
+  fn forget_confirmed(&self) {
+    let Some(typing) = &self.typing else { return };
+    let confirmed = {
+      let mut inner = self.inner.borrow_mut();
+      if inner.logged.is_empty() || !inner.server_has_everything() {
+        return;
+      }
+      std::mem::take(&mut inner.logged)
+    };
+    typing.forget(&confirmed);
   }
 
   /// Store and send what is still waiting for a pause in typing.
@@ -272,33 +366,34 @@ impl DocSyncController {
     self.flush_coalesced_diffs(sgen);
   }
 
-  fn send_left_edit(&self) {
+  /// `false` when it cannot be sent now; the typing log keeps it.
+  fn send_left_edit(&self) -> bool {
     let Some(edit) = self.bridge.take_left_edit() else {
-      return;
+      return true;
     };
     let (target, opened_by) = {
       let inner = self.inner.borrow();
       (inner.target.clone(), inner.opened_by.clone())
     };
     let Some(target) = target else {
-      return; // A local page is saved as it is written.
+      return true; // A local page is saved as it is written.
     };
     // Another account must not send it.
     if !opened_by.is_some_and(|login| login.same_session(&self.cloud_connector.borrow())) {
       self
         .cloud_status
         .set(t!("云端登录已过期，修改没有保存到云端，请重新登录").to_string());
-      return;
+      return false;
     }
     let send = self.on_left_edit.borrow().clone();
-    if let Some(send) = send {
+    send.is_some_and(|send| {
       send(
         target.cache_origin,
         target.workspace_id,
         target.document_id,
         edit,
-      );
-    }
+      )
+    })
   }
 
   /// Hand the open page every key now held for its workspace, resuming sync if it
@@ -507,6 +602,7 @@ impl DocSyncController {
           .borrow_mut()
           .insert(doc_id, self.bridge.export_markdown());
       }
+      self.replay_left();
       self.update_badge(SyncPhase::Syncing, 0);
       self.open_socket(sgen, 1);
       return;
@@ -580,6 +676,7 @@ impl DocSyncController {
       inner.engine = Some(engine);
     }
     self.apply_effects(sgen, effects);
+    self.replay_left();
   }
 
   /// Local edits of the open page the server has not confirmed yet.
@@ -610,6 +707,10 @@ impl DocSyncController {
       if gap {
         (inner.session_gen, false, inner.coalesce_gen, true)
       } else {
+        if let (Some(typing), Some(page)) = (&self.typing, inner.page_id()) {
+          let entry = typing.note_update(&page, &diff);
+          inner.logged.push(entry);
+        }
         inner.pending_diffs.push(diff);
         let immediate = inner.pending_diffs.len() >= LOCAL_DIFF_IMMEDIATE_BATCH;
         inner.coalesce_gen = inner.coalesce_gen.wrapping_add(1);
@@ -670,8 +771,9 @@ impl DocSyncController {
   /// Synchronously flush pending diffs, run `SyncEvent::FlushForExit` +
   /// compaction, close the active socket, and cancel all timers.
   pub(crate) fn close(&self) {
-    self.send_left_edit();
-    self.unsynced_settled();
+    if self.send_left_edit() {
+      self.drafts_handed_over();
+    }
     let current_gen = self.inner.borrow().session_gen;
     self.flush_coalesced_diffs(current_gen);
 
@@ -714,6 +816,7 @@ impl DocSyncController {
       inner.client_id = None;
       inner.ready = false;
       inner.pending_diffs.clear();
+      inner.logged.clear();
       inner.timer_gens.clear();
       inner.ws_epoch = 0;
       #[cfg(target_arch = "wasm32")]
@@ -931,6 +1034,7 @@ impl DocSyncController {
               cloud_sync::remember_cloud_markdown(&orig, did, &md);
             }
             self.docs_store.borrow_mut().insert(did, md);
+            self.replay_left();
             self.update_badge(
               self.sync_phase.get_untracked(),
               self.presence_users.get_untracked().len(),
@@ -1040,6 +1144,7 @@ impl DocSyncController {
         }
       }
     }
+    self.forget_confirmed();
   }
 
   #[cfg(target_arch = "wasm32")]
@@ -1378,6 +1483,7 @@ impl DocSyncController {
       }
     }
     self.maybe_schedule_e2ee_compaction_timer(sgen, epoch);
+    self.forget_confirmed();
   }
 
   fn sync_e2ee_engine_to_bridge(&self, sgen: u64, mark_ready_if_empty: bool) {
@@ -2017,6 +2123,7 @@ mod tests {
       let sink = sent.clone();
       ctrl.set_on_left_edit(Rc::new(move |_, _, doc, edit| {
         sink.borrow_mut().push((doc, edit));
+        true
       }));
       let (ws, first, second) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
       // What `open_cloud_doc` does around its socket.

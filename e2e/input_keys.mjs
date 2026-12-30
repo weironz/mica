@@ -340,31 +340,88 @@ async function verifySourceEditors(page, ws, call) {
   { message: 'source editors', timeout: 10000 }).toBe(markdown.replace('\na\n', '\na+b+c\n').replace('LR', 'LR; A --> B'));
 }
 
-/** The page never syncs, and its process is killed: no `pagehide`, nothing to clean up in. */
+/** The last key is typed, then the tab's process is killed at once: no pause, no
+ * `pagehide`. `next` is another tab, opened before or after; it sends the text. */
 async function verifyTypingBeforeCrash(page, ws, call) {
-  const row = page.getByTestId(/^sidebar-row-\d+$/).filter({ hasText: 'Crash' });
-  const { view } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', { name: 'Crash', markdown: 'intro' });
-  await page.routeWebSocket(/\/documents\//, () => {});
-  await page.reload();
-  await row.click();
-  await expect(page.getByText('intro', { exact: true }).first()).toBeVisible();
-  await page.getByTestId('block-text-0').click();
-  await page.keyboard.press('End');
-  await page.keyboard.type(' kept');
-  await page.waitForTimeout(600);
-  const saved = async () => (await call(`/workspaces/${ws.id}/documents/${view.object_id}/markdown`, 'GET')).markdown.trim();
-  expect(await saved()).toBe('intro');
-  // The browser brings a crashed tab back with its session storage.
-  const tab = await page.evaluate(() => sessionStorage.getItem('mica_tab_id'));
+  const context = page.context();
   const url = page.url();
-  const crashed = page.waitForEvent('crash');
-  (await page.context().newCDPSession(page)).send('Page.crash').catch(() => {});
-  await crashed;
-  const back = await page.context().newPage();
-  await back.addInitScript(id => id && sessionStorage.setItem('mica_tab_id', id), tab);
-  await back.goto(url);
-  await expect.poll(saved, { message: 'typed before a crash', timeout: 15000 }).toBe('intro kept');
-  await back.waitForTimeout(1500);
-  expect(await saved()).toBe('intro kept');
-  expect(await back.evaluate(() => localStorage.getItem('mica_unsent_pages_v1'))).toBe('[]');
+  const open = async (tab, name, text = 'intro') => {
+    await tab.goto(url);
+    await tab.getByTestId(/^sidebar-row-\d+$/).filter({ hasText: name }).click();
+    await expect(tab.getByText(text, { exact: true }).first()).toBeVisible();
+    await tab.getByTestId('block-text-0').click();
+    await tab.keyboard.press('End');
+  };
+  const crash = async tab => {
+    const crashed = tab.waitForEvent('crash');
+    (await context.newCDPSession(tab)).send('Page.crash').catch(() => {});
+    await crashed;
+  };
+  const create = async name => {
+    const { view } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', { name, markdown: 'intro' });
+    const saved = async () => (await call(`/workspaces/${ws.id}/documents/${view.object_id}/markdown`, 'GET')).markdown.trim();
+    return saved;
+  };
+  const nothingLeft = tab => expect.poll(() => tab.evaluate(() => new Promise(done => {
+    const opening = indexedDB.open('mica_typing_v1');
+    opening.onsuccess = () => {
+      const all = opening.result.transaction('entries').objectStore('entries').getAllKeys();
+      all.onsuccess = () => { opening.result.close(); done(all.result); };
+    };
+  })), { message: 'sent edits are dropped', timeout: 10000 }).toEqual([]);
+
+  // A page still syncing. The tab that is open already takes over.
+  const syncing = await create('Crash syncing');
+  const synced = await create('Crash synced');
+  const next = await context.newPage();
+  await next.goto(url);
+  await expect(next.getByTestId(/^sidebar-row-\d+$/).filter({ hasText: 'Crash synced' })).toBeVisible();
+  let tab = await context.newPage();
+  await tab.routeWebSocket(/\/documents\//, () => {});
+  await open(tab, 'Crash syncing');
+  await tab.keyboard.type(' kept', { delay: 5 });
+  await crash(tab);
+  expect(await syncing()).toBe('intro');
+  await expect.poll(syncing, { message: 'typed on a syncing page before a crash', timeout: 10000 }).toBe('intro kept');
+
+  // A synced page whose connection just dropped. Nobody opens it again.
+  tab = await context.newPage();
+  let cut = false;
+  let based = false;
+  const route = page => page.routeWebSocket(/\/documents\//, socket => {
+    based = false;
+    const server = socket.connectToServer();
+    socket.onMessage(message => { if (!cut) server.send(message); });
+    server.onMessage(message => { socket.send(message); if (/"sync\.(base|updates)"/.test(String(message))) based = true; });
+  });
+  const base = async () => {
+    await expect.poll(() => based).toBe(true);
+    await tab.waitForTimeout(500);
+  };
+  await route(tab);
+  await open(tab, 'Crash synced');
+  await base();
+  cut = true;
+  await tab.keyboard.type(' kept', { delay: 5 });
+  await crash(tab);
+  expect(await synced()).toBe('intro');
+  await expect.poll(synced, { message: 'typed on a synced page before a crash', timeout: 10000 }).toBe('intro kept');
+  await next.waitForTimeout(1000);
+  expect([await syncing(), await synced()]).toEqual(['intro kept', 'intro kept']);
+  await nothingLeft(next);
+
+  // The same with no other tab: the next one shows it.
+  await next.close();
+  tab = await context.newPage();
+  cut = false;
+  await route(tab);
+  await open(tab, 'Crash synced', 'intro kept');
+  await base();
+  cut = true;
+  await tab.keyboard.type(' twice', { delay: 5 });
+  await crash(tab);
+  const last = await context.newPage();
+  await last.goto(url);
+  await expect.poll(synced, { message: 'typed before the only tab crashed', timeout: 15000 }).toBe('intro kept twice');
+  await nothingLeft(last);
 }

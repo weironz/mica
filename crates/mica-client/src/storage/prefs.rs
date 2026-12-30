@@ -1,34 +1,6 @@
 //! Persistent client preferences and saved server credentials on VaultStore.
 
 use super::*;
-use crate::page_edit::UnsentPage;
-
-const PREF_UNSENT_PAGES: &str = "mica_unsent_pages_v1";
-pub const OTHER_TAB_GRACE_MS: i64 = 30_000;
-
-/// Who keeps unsent edits: one run of the app in one browser tab.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnsentOwner {
-  /// Survives a reload of the tab. Empty on desktop, which runs one instance.
-  pub tab: String,
-  pub run: Uuid,
-}
-
-impl UnsentOwner {
-  pub fn this_run() -> Self {
-    Self {
-      tab: crate::web_runtime::tab_id(),
-      run: Uuid::new_v4(),
-    }
-  }
-}
-
-#[derive(Serialize, Deserialize)]
-struct KeptPage {
-  owner: UnsentOwner,
-  saved_at_ms: i64,
-  page: UnsentPage,
-}
 
 impl VaultStore {
   // ── Persistent Client Preferences (`AppPrefs`) ──────────────────────────
@@ -43,71 +15,6 @@ impl VaultStore {
     let mut prefs = self.lock_prefs()?;
     prefs.entries.insert(key.to_string(), value.to_string());
     prefs.flush()
-  }
-
-  /// Replace what this run of the app keeps of its unsent edits. Plaintext: never
-  /// pass pages of an encrypted workspace.
-  pub fn keep_unsent_pages(
-    &self,
-    owner: &UnsentOwner,
-    now_ms: i64,
-    pages: Vec<UnsentPage>,
-  ) -> Result<(), String> {
-    let mut all = self.unsent_pages();
-    all.retain(|kept| kept.owner.run != owner.run);
-    all.extend(pages.into_iter().map(|page| KeptPage {
-      owner: owner.clone(),
-      saved_at_ms: now_ms,
-      page,
-    }));
-    self.write_unsent_pages(&all)
-  }
-
-  /// The edits an earlier run left for `origin`, now kept by `owner`: they stay
-  /// stored until its next [`Self::keep_unsent_pages`].
-  ///
-  /// Another tab may still be open and send its own. A fresh entry of a tab other
-  /// than this one is left alone for [`OTHER_TAB_GRACE_MS`].
-  pub fn claim_unsent_pages(
-    &self,
-    owner: &UnsentOwner,
-    now_ms: i64,
-    origin: &str,
-  ) -> Vec<UnsentPage> {
-    let mut all = self.unsent_pages();
-    let mut claimed = Vec::new();
-    for kept in &mut all {
-      let left_behind =
-        kept.owner.tab == owner.tab || now_ms - kept.saved_at_ms >= OTHER_TAB_GRACE_MS;
-      if kept.page.origin == origin && kept.owner.run != owner.run && left_behind {
-        kept.owner = owner.clone();
-        claimed.push(kept.page.clone());
-      }
-    }
-    if !claimed.is_empty() {
-      let _ = self.write_unsent_pages(&all);
-    }
-    claimed
-  }
-
-  fn unsent_pages(&self) -> Vec<KeptPage> {
-    #[cfg(target_arch = "wasm32")]
-    let raw = crate::web_runtime::local_storage_get(PREF_UNSENT_PAGES);
-    #[cfg(not(target_arch = "wasm32"))]
-    let raw = self.get_pref(PREF_UNSENT_PAGES);
-    raw
-      .and_then(|raw| serde_json::from_str(&raw).ok())
-      .unwrap_or_default()
-  }
-
-  /// The web keeps these apart from the other preferences: every tab writes back
-  /// its own copy of those, and would drop what a closed tab left here.
-  fn write_unsent_pages(&self, pages: &[KeptPage]) -> Result<(), String> {
-    let raw = serde_json::to_string(pages).map_err(|e| e.to_string())?;
-    #[cfg(target_arch = "wasm32")]
-    return crate::web_runtime::local_storage_set(PREF_UNSENT_PAGES, &raw);
-    #[cfg(not(target_arch = "wasm32"))]
-    self.set_pref(PREF_UNSENT_PAGES, &raw)
   }
 
   /// Remove a stored preference key.

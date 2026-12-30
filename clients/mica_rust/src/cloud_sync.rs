@@ -524,6 +524,9 @@ pub(crate) struct CloudSessionHandles {
   pub views_refresh_gen: Signal<u64>,
   pub pending_view_ops: Rc<RefCell<PendingViewOps>>,
   pub page_edits: Rc<RefCell<PageEditQueue>>,
+  pub typing: crate::typing_log::TypingLog,
+  /// Pages whose edits of a crashed run are being sent.
+  pub sending_left: Rc<RefCell<std::collections::HashSet<crate::typing_log::PageId>>>,
   pub page_copies: PageCopies,
   pub doc_fetch_gen: Signal<u64>,
   pub doc_save_gen: Signal<u64>,

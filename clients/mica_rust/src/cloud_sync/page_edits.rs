@@ -2,12 +2,9 @@
 //! window) to the page itself: one request at a time per page, in order.
 
 use crate::i18n::{t, tf};
-use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
+use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use mica_client::{
-  page_edit::{PageEdit, UnsentPage},
-  storage::{OTHER_TAB_GRACE_MS, UnsentOwner},
-};
+use mica_client::page_edit::{PageEdit, UnsentPage};
 use nsh_core::{
   element::{desktop::on_app_quit, untracked},
   platform::Lifecycle,
@@ -22,9 +19,6 @@ use super::{CloudSessionHandles, is_cloud_origin, is_session_expired_error, with
 /// Pause between two sends, so typing does not cost a request per key.
 const SEND_INTERVAL: Duration = Duration::from_millis(300);
 
-/// How long an unsent edit may exist in memory only.
-const KEEP_INTERVAL: Duration = Duration::from_millis(200);
-
 /// `(login, cache origin, document)`: edits never cross over to another account.
 type PageKey = (Option<u64>, String, Uuid);
 
@@ -34,12 +28,6 @@ pub(crate) struct PageEditQueue {
   pages: HashMap<PageKey, PageEdits>,
   /// The app is closing: a request started now would be cut off.
   closing: bool,
-  /// What is written on the open page while it is still syncing.
-  open_page: Option<UnsentPage>,
-  owner: UnsentOwner,
-  /// Whether this run has edits in storage.
-  kept: bool,
-  keep_scheduled: bool,
 }
 
 #[derive(Default)]
@@ -62,14 +50,12 @@ impl PageEditQueue {
     !self.closing && !std::mem::replace(&mut page.sending, true)
   }
 
-  /// Every edit the server has not confirmed, except to encrypted pages: those
-  /// must not be stored readable. What was on its way may have arrived; sending
-  /// it again changes nothing.
-  fn unsent(&self, is_encrypted: impl Fn(Uuid) -> bool) -> Vec<UnsentPage> {
+  /// Every edit the server has not confirmed. What was on its way may have
+  /// arrived; sending it again changes nothing.
+  fn unsent(&self) -> Vec<UnsentPage> {
     self
       .pages
       .iter()
-      .filter(|(_, page)| !is_encrypted(page.workspace))
       .map(|((_, origin, document), page)| {
         let mut edits = page.sent.clone();
         for edit in &page.waiting {
@@ -83,13 +69,6 @@ impl PageEditQueue {
         }
       })
       .filter(|page| !page.edits.is_empty())
-      .chain(
-        self
-          .open_page
-          .iter()
-          .filter(|page| !is_encrypted(page.workspace))
-          .cloned(),
-      )
       .collect()
   }
 
@@ -160,66 +139,38 @@ fn append(edits: &mut Vec<PageEdit>, edit: PageEdit) {
 }
 
 impl CloudSessionHandles {
-  /// Keep what the server does not have yet in storage as it is written, so that
-  /// neither quitting nor a crash loses it, and send what an earlier run left
-  /// once its account is signed in.
+  /// Store and send what still waits for a pause in typing when the app closes or
+  /// goes to the background, and take over what an earlier run left.
   pub(crate) fn keep_edits_across_restart(
     &self,
     bridge: Rc<MicaDocumentBridge>,
     doc_sync: DocSyncController,
-    doc_dirty_gen: Signal<u64>,
   ) {
-    self.page_edits.borrow_mut().owner = UnsentOwner::this_run();
-
-    let note_open_page = {
+    let take_over: Rc<dyn Fn()> = {
       let (h, ds) = (self.clone(), doc_sync.clone());
-      move || {
-        h.page_edits.borrow_mut().open_page =
-          ds.unsynced_edit()
-            .map(|(origin, workspace, document, edit)| UnsentPage {
-              origin,
-              workspace,
-              document,
-              edits: vec![edit],
-            });
-      }
+      Rc::new(move || {
+        ds.replay_left();
+        h.send_left_behind();
+        h.send_left_updates(&ds);
+      })
     };
-    {
-      let (h, note) = (self.clone(), note_open_page.clone());
-      doc_sync.set_on_unsynced_settled(Rc::new(move || {
-        note();
-        h.keep_unsent_soon();
-      }));
-    }
-    {
-      let (h, br, note) = (self.clone(), bridge.clone(), note_open_page.clone());
-      let scheduled = Rc::new(Cell::new(false));
-      effect(move || {
-        doc_dirty_gen.get();
-        if !br.has_pre_sync_edits() || scheduled.replace(true) {
-          return;
-        }
-        let (h2, note, scheduled) = (h.clone(), note.clone(), scheduled.clone());
-        h.spawn_on_app(async move {
-          timer(KEEP_INTERVAL).await;
-          scheduled.set(false);
-          note();
-          h2.keep_unsent();
-        });
-      });
-    }
+    #[cfg(target_arch = "wasm32")]
+    let look_around = self.typing.watch_other_tabs(take_over.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let look_around = || ();
+
     // A phone may drop a page in the background without telling it.
     {
-      let (h, br, ds) = (self.clone(), bridge.clone(), doc_sync.clone());
+      let (br, ds) = (bridge.clone(), doc_sync.clone());
       effect(move || {
-        if lifecycle() == Lifecycle::Active {
-          return;
-        }
+        let active = lifecycle() == Lifecycle::Active;
         untracked(|| {
-          br.flush_pending_persist();
-          ds.flush_now();
-          note_open_page();
-          h.keep_unsent();
+          if active {
+            look_around();
+          } else {
+            br.flush_pending_persist();
+            ds.flush_now();
+          }
         });
       });
     }
@@ -230,7 +181,6 @@ impl CloudSessionHandles {
       bridge.flush_pending_persist();
       // Hands over what was written on a page that never finished syncing.
       doc_sync.close();
-      h.keep_unsent();
       // Seals the encrypted pages' edits into their cached copies.
       h.lock_other_accounts(None);
       async {}
@@ -238,71 +188,109 @@ impl CloudSessionHandles {
 
     let h = self.clone();
     effect(move || {
+      // Unlocking a workspace makes its entries readable.
+      h.e2ee_state.unlock_rev.get();
       if !h.is_cloud_signed_in.get() || !is_cloud_origin(&h.active_origin.get()) {
         return;
       }
-      let origin = h.active_origin.get_untracked();
-      let h = h.clone();
-      h.clone().spawn_on_app(async move {
+      let take_over = take_over.clone();
+      h.spawn_on_app(async move {
         // The sign-in is still filling in the session.
         timer(SEND_INTERVAL).await;
-        h.send_left_behind(&origin);
-        // What a tab that is gone left just now counts as abandoned by then.
-        timer(Duration::from_millis(OTHER_TAB_GRACE_MS as u64 + 1000)).await;
-        h.send_left_behind(&origin);
+        take_over();
       });
     });
   }
 
-  fn send_left_behind(&self, origin: &str) {
-    if !self.is_cloud_signed_in.get_untracked() || self.active_origin.get_untracked() != origin {
+  fn send_left_behind(&self) {
+    let origin = self.active_origin.get_untracked();
+    if !self.is_cloud_signed_in.get_untracked() || !is_cloud_origin(&origin) {
       return;
     }
-    let owner = self.page_edits.borrow().owner.clone();
-    let now = chrono::Utc::now().timestamp_millis();
-    let pages = self.vault.claim_unsent_pages(&owner, now, origin);
-    self.page_edits.borrow_mut().kept |= !pages.is_empty();
-    for page in pages {
+    let server = super::canonicalize_cloud_url(&self.server_url.get_untracked());
+    let server = (!server.is_empty())
+      .then_some(server)
+      .or_else(mica_client::web_runtime::web_origin);
+    let left = self.typing.take_left_edits(&origin, |ws_id, blocks| {
+      crate::image_blocks::build_blocks_image_urls(blocks, ws_id, server.as_deref())
+    });
+    for (entries, page) in left {
       for edit in page.edits {
         self.save_page_edit(
           self.toast,
-          origin.to_owned(),
+          origin.clone(),
           page.workspace,
           page.document,
           edit,
         );
       }
+      // The queue has written them down again.
+      self.typing.forget(&entries);
     }
   }
 
-  /// Bring storage in line with what the server has not confirmed.
-  fn keep_unsent(&self) {
-    let (owner, unsent) = {
-      let mut queue = self.page_edits.borrow_mut();
-      let unsent = queue.unsent(|ws_id| self.is_workspace_e2ee(ws_id));
-      if unsent.is_empty() && !queue.kept {
-        return;
-      }
-      queue.kept = !unsent.is_empty();
-      (queue.owner.clone(), unsent)
-    };
-    let now = chrono::Utc::now().timestamp_millis();
-    let _ = self.vault.keep_unsent_pages(&owner, now, unsent);
-  }
-
-  fn keep_unsent_soon(&self) {
-    if std::mem::replace(&mut self.page_edits.borrow_mut().keep_scheduled, true) {
+  /// Updates only merge into the document they were made in: sync each page they
+  /// are for in the background, unless it is the open one.
+  fn send_left_updates(&self, open: &DocSyncController) {
+    const GIVE_UP_AFTER: usize = 2000;
+    let origin = self.active_origin.get_untracked();
+    if !self.is_cloud_signed_in.get_untracked() || !is_cloud_origin(&origin) {
       return;
     }
-    let h = self.clone();
-    self.spawn_on_app(async move {
-      timer(KEEP_INTERVAL).await;
-      h.page_edits.borrow_mut().keep_scheduled = false;
-      h.keep_unsent();
-    });
+    let login = self.active_auth_epoch.get_untracked();
+    for page in self.typing.pages_with_left_updates(&origin) {
+      let is_open = {
+        let (open, page) = (open.clone(), page.clone());
+        move || open.is_active_for(&page.origin, page.workspace, page.document)
+      };
+      if is_open() || !self.sending_left.borrow_mut().insert(page.clone()) {
+        continue;
+      }
+      let h = self.clone();
+      self.spawn_on_app(async move {
+        let sync = h.app_owner.run(|| {
+          DocSyncController::new(
+            h.vault.clone(),
+            MicaDocumentBridge::from_markdown(""),
+            h.docs_store.clone(),
+            h.cloud_connector.clone(),
+            signal(String::new()),
+            signal(mica_sync::SyncPhase::Offline),
+            signal(Vec::new()),
+            signal(String::new()),
+            signal(false),
+            signal(None),
+          )
+          .with_e2ee_state(h.e2ee_state.clone())
+          .with_typing_log(h.typing.clone())
+        });
+        sync.open_cloud_doc(
+          h.server_url.get_untracked(),
+          page.origin.clone(),
+          page.workspace,
+          page.document,
+          String::new(),
+        );
+        // Reconnects on its own; a page that is gone never gets there.
+        for _ in 0..GIVE_UP_AFTER {
+          timer(SEND_INTERVAL).await;
+          let sent = !h.typing.has_left_updates(&page) && sync.server_has_everything();
+          if sent || is_open() || h.active_auth_epoch.get_untracked() != login {
+            break;
+          }
+        }
+        sync.close();
+        h.sending_left.borrow_mut().remove(&page);
+      });
+    }
   }
 
-  /// Save an edit to a cloud page that is not live in the main editor.
+  fn keep_unsent(&self) {
+    self.typing.keep_edits(self.page_edits.borrow().unsent());
+  }
+
+  /// Save an edit to a cloud page that is not live in the main editor. `false`
+  /// when nobody is signed in to send it.
   pub(crate) fn save_page_edit(
     &self,
     toast: crate::toast::ToastHost,
@@ -310,20 +298,20 @@ impl CloudSessionHandles {
     ws_id: Uuid,
     doc_id: Uuid,
     edit: PageEdit,
-  ) {
+  ) -> bool {
     if edit.before == edit.after || !is_cloud_origin(&origin) || ws_id.is_nil() {
-      return;
+      return true;
     }
     if !self.is_cloud_signed_in.get_untracked() {
       toast.show(t!("云端登录已过期，修改没有保存到云端，请重新登录"));
-      return;
+      return false;
     }
     let login = self.active_auth_epoch.get_untracked();
     let key = (login, origin.clone(), doc_id);
     let start = self.page_edits.borrow_mut().push(key.clone(), ws_id, edit);
-    self.keep_unsent_soon();
+    self.keep_unsent();
     if !start {
-      return;
+      return true;
     }
     let server = self.server_url.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
@@ -331,7 +319,7 @@ impl CloudSessionHandles {
     self.spawn_on_app(async move {
       loop {
         let edits = h.page_edits.borrow_mut().take(&key);
-        h.keep_unsent_soon();
+        h.keep_unsent();
         let Some(edits) = edits else {
           return;
         };
@@ -369,6 +357,7 @@ impl CloudSessionHandles {
         timer(SEND_INTERVAL).await;
       }
     });
+    true
   }
 
   /// Wipe the encryption keys of every account but `keep` from memory.
@@ -461,72 +450,23 @@ mod tests {
   }
 
   #[test]
-  fn regression_unconfirmed_edits_survive_a_restart_but_never_encrypted_ones() {
+  fn everything_unconfirmed_is_kept() {
     let mut queue = PageEditQueue::default();
-    let (secret, plain) = (Uuid::from_u128(1), Uuid::from_u128(2));
     let page = |doc| (Some(1), "a".to_string(), Uuid::from_u128(doc));
-    queue.push(page(1), plain, edit("x", "xy"));
+    queue.push(page(1), Uuid::nil(), edit("x", "xy"));
     queue.take(&page(1)).unwrap();
-    queue.push(page(1), plain, edit("xy", "xyz"));
-    queue.push(page(2), secret, edit("x", "secret"));
-    queue.push(page(3), plain, edit("x", "confirmed"));
+    queue.push(page(1), Uuid::nil(), edit("xy", "xyz"));
+    queue.push(page(3), Uuid::nil(), edit("x", "confirmed"));
     queue.take(&page(3)).unwrap();
     assert!(queue.take(&page(3)).is_none());
     queue.closing = true;
-    assert!(!queue.push(page(4), secret, edit("x", "y")), "no new send");
-
-    let open_page = |ws| UnsentPage {
-      origin: "a".into(),
-      workspace: ws,
-      document: Uuid::from_u128(5),
-      edits: vec![edit("x", "open")],
-    };
-    queue.open_page = Some(open_page(secret));
-    assert_eq!(queue.unsent(|ws| ws == secret).len(), 1);
-    queue.open_page = Some(open_page(plain));
-    let unsent = queue.unsent(|ws| ws == secret);
-    assert_eq!(unsent.len(), 2);
-    assert_eq!(unsent[0].document, Uuid::from_u128(1));
-    assert_eq!(unsent[0].edits, vec![edit("x", "xyz")]);
-    assert_eq!(unsent[1], open_page(plain));
-  }
-
-  #[test]
-  fn only_edits_a_gone_run_left_are_claimed_and_they_stay_until_confirmed() {
-    let vault = mica_client::storage::VaultStore::in_memory();
-    let owner = |tab: &str, run| UnsentOwner {
-      tab: tab.into(),
-      run: Uuid::from_u128(run),
-    };
-    let page = UnsentPage {
-      origin: "a".into(),
-      workspace: Uuid::from_u128(2),
-      document: Uuid::from_u128(1),
-      edits: vec![edit("x", "xy")],
-    };
-    let kept = vec![page.clone()];
-    let (crashed, reloaded) = (owner("t1", 1), owner("t1", 2));
-    let (other, third) = (owner("t2", 3), owner("t3", 4));
-    vault.keep_unsent_pages(&crashed, 0, kept.clone()).unwrap();
-    assert!(vault.claim_unsent_pages(&crashed, 0, "a").is_empty());
-    assert!(vault.claim_unsent_pages(&reloaded, 0, "b").is_empty());
     assert!(
-      vault.claim_unsent_pages(&other, 10, "a").is_empty(),
-      "that tab may still be open"
+      !queue.push(page(1), Uuid::nil(), edit("xyz", "xyz!")),
+      "no new send"
     );
-    // The same tab after a reload takes over at once; a crash now loses nothing.
-    assert_eq!(vault.claim_unsent_pages(&reloaded, 10, "a"), kept);
-    assert_eq!(
-      vault.claim_unsent_pages(&other, OTHER_TAB_GRACE_MS, "a"),
-      kept
-    );
-    // Confirmed: gone for everyone, and only this run's entries go.
-    vault.keep_unsent_pages(&crashed, 0, kept.clone()).unwrap();
-    vault.keep_unsent_pages(&other, 0, Vec::new()).unwrap();
-    let late = 2 * OTHER_TAB_GRACE_MS;
-    assert_eq!(vault.claim_unsent_pages(&third, late, "a"), kept);
-    vault.keep_unsent_pages(&third, 0, Vec::new()).unwrap();
-    assert!(vault.claim_unsent_pages(&other, late, "a").is_empty());
+    let unsent = queue.unsent();
+    assert_eq!(unsent.len(), 1);
+    assert_eq!(unsent[0].edits, vec![edit("x", "xyz!")]);
   }
 
   #[test]

@@ -31,6 +31,7 @@ pub mod runtime;
 pub mod search;
 pub mod storage;
 pub mod tree;
+pub mod typing_journal;
 pub mod versions_net;
 pub mod web_idb;
 pub mod web_runtime;
