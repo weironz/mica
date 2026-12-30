@@ -73,6 +73,8 @@ pub struct MicaDocumentBridge {
   cached_kinds: RefCell<Vec<String>>,
   /// O(1) `block_id -> index` map rebuilt only when `structure_rev` changes.
   id_to_index: RefCell<HashMap<String, usize>>,
+  /// `old id -> new id` of the unchanged blocks the last [`Self::load_crdt_doc`] replaced.
+  replaced_ids: RefCell<HashMap<String, String>>,
   /// Per-block word counts for O(1) incremental updates on in-block typing.
   block_word_counts: RefCell<Vec<mica_core::WordCount>>,
   /// Cached total document word/char count kept in sync with `block_word_counts`.
@@ -186,6 +188,7 @@ impl MicaDocumentBridge {
       cached_ids: RefCell::new(ids),
       cached_kinds: RefCell::new(kinds),
       id_to_index: RefCell::new(id_to_index),
+      replaced_ids: RefCell::new(HashMap::new()),
       block_word_counts: RefCell::new(per_block_wc),
       total_word_count: std::cell::Cell::new(total_wc),
       heading_ids: RefCell::new(heading_ids),
@@ -528,7 +531,7 @@ impl MicaDocumentBridge {
   pub fn load_markdown(&self, markdown: &str) {
     self.crdt_synced.set(false);
     self.pre_sync_dirty.set(false);
-    self.replace_session(session_from_markdown(markdown), true);
+    self.replace_session(session_from_markdown(markdown), HashMap::new(), true);
   }
 
   /// Replaces the editor session with an authoritative yrs CRDT document state
@@ -540,8 +543,9 @@ impl MicaDocumentBridge {
     let mut next_session = EditorSession::from_doc(doc);
     // If hydrating from the same document content (e.g. cached view -> CRDT Ready)
     // while the user already placed a caret, preserve that caret instead of
-    // yanking it back to `(0, 0)`.
-    let preserved_sel = {
+    // yanking it back to `(0, 0)`. The blocks get the server's ids: remember which one
+    // each came from, so that editing inside a table can go on there as well.
+    let (preserved_sel, replaced_ids) = {
       let prev = self.session.borrow();
       let prev_blocks = prev.blocks();
       let next_blocks = next_session.blocks();
@@ -551,9 +555,16 @@ impl MicaDocumentBridge {
           .zip(next_blocks.iter())
           .all(|(a, b)| a.kind == b.kind && a.text == b.text);
       if same_text {
-        prev.selection().and_then(|s| s.clamp_and_snap(next_blocks))
+        let replaced_ids = prev_blocks
+          .iter()
+          .zip(next_blocks.iter())
+          .filter(|(a, b)| a.kind != "table" || same_table_text(a, b))
+          .map(|(a, b)| (a.id.clone(), b.id.clone()))
+          .collect();
+        let sel = prev.selection().and_then(|s| s.clamp_and_snap(next_blocks));
+        (sel, replaced_ids)
       } else {
-        None
+        (None, HashMap::new())
       }
     };
     if let Some(sel) = preserved_sel {
@@ -563,8 +574,18 @@ impl MicaDocumentBridge {
     }
     self.crdt_synced.set(true);
     self.pre_sync_dirty.set(false);
-    self.replace_session(next_session, false);
+    self.replace_session(next_session, replaced_ids, false);
     Ok(())
+  }
+
+  /// The block that took the place of `block_id` when the synced document replaced the
+  /// cached one with the same content.
+  pub(crate) fn replaced_block_id(&self, block_id: &str) -> Option<String> {
+    let replaced_ids = self.replaced_ids.borrow();
+    replaced_ids
+      .get(block_id)
+      .filter(|id| id.as_str() != block_id)
+      .cloned()
   }
 
   /// `true` when the active session shares CRDT lineage with the cloud `SyncEngine`.
@@ -614,8 +635,16 @@ impl MicaDocumentBridge {
     paste_text_or_markdown(trimmed, normalize_pasted_text(trimmed), apply);
   }
 
-  fn replace_session(&self, mut next_session: EditorSession, scroll_to_top: bool) {
+  fn replace_session(
+    &self,
+    mut next_session: EditorSession,
+    replaced_ids: HashMap<String, String>,
+    scroll_to_top: bool,
+  ) {
     self.title_selection_start.set(None);
+    let table_text = self
+      .table_text()
+      .and_then(|(id, range)| Some((replaced_ids.get(&id)?.clone(), range)));
     self.table_text.set(None);
     self.table_align.set(None);
     let ids: Vec<String> = next_session.blocks().iter().map(|b| b.id.clone()).collect();
@@ -644,6 +673,7 @@ impl MicaDocumentBridge {
         idx_map.insert(id.clone(), i);
       }
     }
+    *self.replaced_ids.borrow_mut() = replaced_ids;
     *self.cached_ids.borrow_mut() = ids;
     *self.cached_kinds.borrow_mut() = kinds;
     *self.block_word_counts.borrow_mut() = per_block_wc;
@@ -665,6 +695,7 @@ impl MicaDocumentBridge {
     set_if_changed(self.active_kind, ak);
     set_if_changed(self.active_level, al);
     set_if_changed(self.active_marks, am);
+    self.set_table_text(table_text);
     self.last_edited.set(String::from(DEFAULT_STATUS_TEXT));
     self
       .structure_rev
@@ -2378,6 +2409,17 @@ fn session_from_markdown(markdown: &str) -> EditorSession {
   } else {
     session
   }
+}
+
+/// Table cells live in the block's data, so `EditorBlock::text` does not tell them apart.
+fn same_table_text(a: &EditorBlock, b: &EditorBlock) -> bool {
+  let texts = |block: &EditorBlock| -> Vec<Vec<String>> {
+    let rows = TableModel::from_block_data(&block.data).rows.into_iter();
+    rows
+      .map(|row| row.into_iter().map(|cell| cell.text).collect())
+      .collect()
+  };
+  texts(a) == texts(b)
 }
 
 fn set_if_changed<T: Clone + PartialEq + 'static>(sig: Signal<T>, val: T) {

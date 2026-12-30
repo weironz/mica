@@ -11,7 +11,8 @@ import { expect } from '@playwright/test';
  *   4. Escape closes the template library and drops an unsaved table cell.
  *   5. Lines within a block are still lines after cut and paste.
  *   6. "New folder" opens a collapsed page list, and says so when it fails.
- *   7. Home / End, alone or with Shift, reach the ends of the line in a table cell.
+ *   7. Home / End, alone or with Shift, reach the ends of the line in a table cell, and a cell
+ *      clicked while the page is still syncing keeps the focus.
  */
 export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
   const call = async (path, method, body) => {
@@ -211,7 +212,8 @@ async function verifyTableCellLineKeys(page, ws, call) {
   const { view } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', {
     name: 'Line edges', markdown: '| a | b |\n| --- | --- |\n| abcdefgh | one<br>two<br>three |',
   });
-  await at(/^sidebar-row-\d+$/).filter({ hasText: 'Line edges' }).click();
+  const row = at(/^sidebar-row-\d+$/).filter({ hasText: 'Line edges' });
+  await expect(row).toBeVisible();
   const field = col => at(`table-cell-input-0-1-${col}`).locator('textarea')
     .or(at(`table-cell-input-0-1-${col}`)).last();
   const selection = col => field(col).evaluate(el => [el.selectionStart, el.selectionEnd]);
@@ -222,9 +224,15 @@ async function verifyTableCellLineKeys(page, ws, call) {
     }
   };
 
-  // Click between "abcd" and "efgh".
-  const cell = at('table-cell-0-1-0');
-  const middle = await cell.evaluate(el => {
+  // Click between "abcd" and "efgh" as soon as the page shows. The synced document replaces the
+  // cached one shortly after that; on a slow machine the click comes first, and the cell must
+  // keep the focus and the caret.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  await row.click();
+  const middle = await (await page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="table-cell-0-1-0"]');
+    if (!el) return null;
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const start = walker.currentNode.data.indexOf('abcdefgh');
@@ -233,18 +241,15 @@ async function verifyTableCellLineKeys(page, ws, call) {
       range.setStart(walker.currentNode, start + 4);
       range.setEnd(walker.currentNode, start + 5);
       const box = range.getBoundingClientRect();
-      return { x: box.left + 1, y: box.top + box.height / 2 };
+      return box.width > 0 && { x: box.left + 1, y: box.top + box.height / 2 };
     }
     return null;
-  });
-  // The synced document replaces the cached one shortly after the page opens, and takes the
-  // focus from a cell clicked before that: click until the cell keeps it.
-  await expect(async () => {
-    await page.mouse.click(middle.x, middle.y);
-    await page.waitForTimeout(700);
-    await expect(field(0)).toBeFocused({ timeout: 500 });
-    assert.deepEqual(await selection(0), [4, 4]);
-  }).toPass({ timeout: 20000 });
+  }, null, { polling: 10 })).jsonValue();
+  await page.mouse.click(middle.x, middle.y);
+  await page.waitForTimeout(1500);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await expect(field(0)).toBeFocused();
+  assert.deepEqual(await selection(0), [4, 4]);
   await press(0,
     ['End', [8, 8]], ['End', [8, 8]], ['Home', [0, 0]], ['ArrowRight', [1, 1]],
     ['Shift+End', [1, 8]], ['Shift+Home', [0, 1]], ['Shift+ArrowRight', [1, 1]],

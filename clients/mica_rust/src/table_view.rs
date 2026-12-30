@@ -556,6 +556,7 @@ pub(crate) fn render_table_block_view(
   let editor_focused = env.editor_focused;
   let block_id = block.id.clone();
 
+  follow_replaced_table(&bridge, focused_cell, table_selection, table_drag_anchor);
   keep_table_focus_inside(&bridge, focused_cell, table_selection);
 
   let model = TableModel::from_block_data(&block.data);
@@ -1864,6 +1865,32 @@ pub(crate) fn bind_table_editing_keys(
       );
     }
   });
+}
+
+/// The synced document gives the blocks of the cached one new ids: stay in the same cells.
+/// The table that is drawn again and the editor's own cleanup can each run first, so both
+/// call this before they let go of a table that is gone.
+pub(crate) fn follow_replaced_table(
+  bridge: &MicaDocumentBridge,
+  focused_cell: Signal<Option<(String, usize, usize)>>,
+  table_selection: Signal<Option<crate::block_views::TableCellSelection>>,
+  table_drag_anchor: Signal<Option<(String, usize, usize)>>,
+) {
+  if let Some((id, r, c)) = focused_cell.get_untracked()
+    && let Some(id) = bridge.replaced_block_id(&id)
+  {
+    focused_cell.set(Some((id, r, c)));
+  }
+  if let Some((id, a, f)) = table_selection.get_untracked()
+    && let Some(id) = bridge.replaced_block_id(&id)
+  {
+    table_selection.set(Some((id, a, f)));
+  }
+  if let Some((id, r, c)) = table_drag_anchor.get_untracked()
+    && let Some(id) = bridge.replaced_block_id(&id)
+  {
+    table_drag_anchor.set(Some((id, r, c)));
+  }
 }
 
 /// Undo, or another client, can take away the row, column or table that held

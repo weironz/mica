@@ -339,6 +339,12 @@ pub fn editor_view(
       {
         focused_code_block.set(None);
       }
+      crate::table_view::follow_replaced_table(
+        &b_prune,
+        focused_table_cell,
+        table_selection,
+        table_drag_anchor,
+      );
       if let Some((tid, _, _)) = focused_table_cell.get_untracked()
         && !live.contains(tid.as_str())
       {

@@ -15,4 +15,5 @@ mod language;
 mod settings_and_cloud;
 mod short_windows;
 mod sidebar_and_shell;
+mod sync_focus;
 mod tables;
