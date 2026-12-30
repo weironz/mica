@@ -1591,6 +1591,36 @@ impl VaultStore {
     ))
   }
 
+  /// Replace the links of the stored page for which `f` returns another one, without
+  /// counting it as an edit. True when any changed.
+  pub fn rewrite_links(
+    &self,
+    origin: &str,
+    doc_id: Uuid,
+    f: impl Fn(&str) -> Option<String>,
+  ) -> Result<bool, String> {
+    let key = doc_id.to_string();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let store = self.lock_store()?;
+      let done = store.rewrite_links(origin, &key, self.client_id, f);
+      done.map_err(|e| e.to_string())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+      let Some(mut doc) = self.load_raw_doc(origin, &key) else {
+        return Ok(false);
+      };
+      if !doc.rewrite_links(f) {
+        return Ok(false);
+      }
+      let state = doc.encode_state();
+      let mut mem = self.lock_memory()?;
+      mem.docs.insert((origin.to_string(), key), state);
+      Ok(true)
+    }
+  }
+
   /// Merge `edits` into the stored page. A page that is gone needs none.
   pub fn merge_page_edits(
     &self,

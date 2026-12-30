@@ -6,7 +6,7 @@
 //!   CommonMark/GFM round-trip, CRDT sync, and HTML/PDF export remain lossless.
 //! - Dispatched strictly through `atomic_blocks::render_atomic_block`
 //!   (`AGENTS.md` 「渲染扩展走机制」).
-//! - Relation (`related:` / `关联:` YAML property + `[[WikiLink]]`) and Rollup
+//! - Relation (`related:` / `关联:` YAML property + links in the body) and Rollup
 //!   (`count` / `done_percent` / numeric `sum`) calculations live here once and
 //!   power both embedded `mica-db` blocks and folder-level `database_view.rs`.
 
@@ -14,6 +14,7 @@ use crate::i18n::{t, text, tf};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use mica_client::PageTreeModel;
+use mica_client::doc_markdown::linked_pages;
 use mica_editor::EditorBlock;
 use mica_md::properties::{PropertyValue, parse_properties};
 use nsh_base::button;
@@ -154,8 +155,8 @@ pub fn is_done_status(status: &str) -> bool {
 }
 
 /// Extract raw relation target identifiers (page titles or UUIDs) from YAML
-/// front-matter (`related` / `关联` / `relation` / `relations`) and inline
-/// `[[WikiLink]]` tokens in body prose.
+/// front-matter (`related` / `关联` / `relation` / `relations`, where `[[Title]]` is
+/// Obsidian's way to write one) and the pages the body links to.
 pub fn extract_relation_refs(md: &str) -> Vec<String> {
   let (fm, body) = split_front_matter_and_body(md);
   let mut out: Vec<String> = Vec::new();
@@ -193,48 +194,8 @@ pub fn extract_relation_refs(md: &str) -> Vec<String> {
     }
   }
 
-  // Also capture body `[[Page Title]]` wiki-links (including CommonMark-escaped
-  // `\[\[Page Title\]\]` produced by `serialize_markdown`) and `mica://page/<uuid>`
-  // links, skipping image `![[...]]` & code fences.
-  let mut in_fence = false;
-  for raw_line in body.lines() {
-    let trimmed = raw_line.trim_start();
-    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-      in_fence = !in_fence;
-      continue;
-    }
-    if in_fence {
-      continue;
-    }
-    let normalized = raw_line.replace("\\[", "[").replace("\\]", "]");
-    let line = normalized.as_str();
-    let bytes = line.as_bytes();
-    let mut i = 0usize;
-    while i + 1 < bytes.len() {
-      if bytes[i] == b'[' && bytes[i + 1] == b'[' {
-        let is_embed = i > 0 && bytes[i - 1] == b'!';
-        if !is_embed && let Some(end) = line[i + 2..].find("]]") {
-          let inner = &line[i + 2..i + 2 + end];
-          push_clean(inner.split('|').next().unwrap_or(inner));
-          i += 2 + end + 2;
-          continue;
-        }
-      }
-      i += 1;
-    }
-    // Extract `mica://page/<uuid>` internal links.
-    let mut rest = line;
-    while let Some(pos) = rest.find("mica://page/") {
-      let after = &rest[pos + "mica://page/".len()..];
-      let id_len = after
-        .bytes()
-        .take_while(|b| b.is_ascii_hexdigit() || *b == b'-')
-        .count();
-      if id_len >= 32 {
-        push_clean(&after[..id_len]);
-      }
-      rest = &after[id_len..];
-    }
+  for id in linked_pages(body) {
+    push_clean(&id);
   }
 
   out
@@ -265,9 +226,11 @@ fn extract_status_and_numbers(md: &str) -> (String, HashMap<String, f64>) {
 }
 
 /// Resolve all Relation links & Rollup aggregations across a workspace snapshot
-/// of `(doc_id, title, markdown)`.
+/// of `(doc_id, title, markdown)`. Links name pages by view; `doc_of_view` has their
+/// documents.
 pub fn compute_relations_and_rollups(
   docs: &[(Uuid, String, String)],
+  doc_of_view: &HashMap<Uuid, Uuid>,
 ) -> HashMap<Uuid, RelationRollupSummary> {
   let mut by_id: HashMap<Uuid, RelationTarget> = HashMap::with_capacity(docs.len());
   let mut id_by_title_lower: HashMap<String, Uuid> = HashMap::with_capacity(docs.len());
@@ -302,6 +265,7 @@ pub fn compute_relations_and_rollups(
     for r in refs {
       let resolved_id = Uuid::parse_str(r.trim())
         .ok()
+        .map(|id| doc_of_view.get(&id).copied().unwrap_or(id))
         .filter(|id| by_id.contains_key(id))
         .or_else(|| id_by_title_lower.get(&r.trim().to_lowercase()).copied());
       let Some(target_id) = resolved_id else {
@@ -415,7 +379,8 @@ fn collect_embedded_records(
     .filter(|r| !r.is_folder)
     .map(|r| (r.object_id, r.name.clone(), resolve_md(r.object_id)))
     .collect();
-  let rel_map = compute_relations_and_rollups(&all_docs);
+  let doc_of_view = rows.iter().map(|r| (r.view_id, r.object_id)).collect();
+  let rel_map = compute_relations_and_rollups(&all_docs, &doc_of_view);
 
   let want_folder = if cfg.source.eq_ignore_ascii_case("folder") {
     let cur = ctx.active_folder_id.get_untracked();
@@ -1057,17 +1022,18 @@ mod tests {
   use super::*;
 
   #[test]
-  fn relation_and_rollup_engine_resolves_yaml_and_wikilinks_and_aggregates_metrics() {
+  fn relation_and_rollup_engine_resolves_yaml_and_links_and_aggregates_metrics() {
     let id_epic = Uuid::new_v4();
     let id_t1 = Uuid::new_v4();
     let id_t2 = Uuid::new_v4();
+    let view_t2 = Uuid::new_v4();
 
     let docs = vec![
       (
         id_epic,
         "Q4 里程碑".to_string(),
         format!(
-          "---\nstatus: 进行中\nrelated:\n  - 后端接口\n  - \"[[{id_t2}]]\"\n---\n\n详见 [[前端联调]]。\n"
+          "---\nstatus: 进行中\nrelated:\n  - \"[[后端接口]]\"\n---\n\n[[后端接口]] 详见 [联调](/page/{view_t2})。\n"
         ),
       ),
       (
@@ -1082,7 +1048,7 @@ mod tests {
       ),
     ];
 
-    let map = compute_relations_and_rollups(&docs);
+    let map = compute_relations_and_rollups(&docs, &HashMap::from([(view_t2, id_t2)]));
     let epic = map.get(&id_epic).expect("epic summary");
     assert_eq!(epic.total_count(), 2);
     assert_eq!(epic.done_count, 1);

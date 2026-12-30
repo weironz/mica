@@ -18,8 +18,10 @@ use std::{
   rc::Rc,
 };
 
+use crate::page_links::html_outside;
 use mica_client::page_edit::{PageCopy, PageEdit, apply_copy_change};
 use mica_core::MicaDoc;
+use mica_editor::rules::detect_page_link_trigger;
 use mica_editor::{
   ClipboardPayload, DocPosition, DocSelection, EditorBlock, EditorCommand, EditorPatch,
   EditorSession, FindMatch, FindReplaceOp, PasteInput, TableModel, TableOp, TableTextRange,
@@ -27,6 +29,7 @@ use mica_editor::{
   model::BlockPatch,
   utf16::{utf16_len, utf16_slice},
 };
+use mica_md::page_link::{link_hrefs, page_id};
 use mica_md::{HtmlNode, HtmlProfile, html_to_markdown};
 use nsh_core::prelude::{Owner, Signal, signal};
 use serde_json::{Map, Value, json};
@@ -60,6 +63,9 @@ pub type ImageAssetResolver = Rc<dyn Fn(&[EditorBlock]) -> BTreeMap<String, Stri
 
 /// Runs before blocks go to the clipboard.
 pub type BeforeCopy = Rc<dyn Fn(&MicaDocumentBridge)>;
+
+/// The server the open pages are on; none for local ones.
+pub(crate) type PageSite = Rc<dyn Fn() -> Option<String>>;
 
 /// Reactive bridge connecting `mica_editor::EditorSession` to `virtual_list`
 /// and all outer Mica chrome (header, outline, find bar, slash menu, version history).
@@ -96,6 +102,7 @@ pub struct MicaDocumentBridge {
   /// Resolves `file_id -> permanent URL / CAS URI` during Markdown exports so
   /// uploaded or local-CAS images never degrade into bare filenames.
   image_asset_resolver: RefCell<Option<ImageAssetResolver>>,
+  page_site: RefCell<Option<PageSite>>,
   on_copy: RefCell<Option<BeforeCopy>>,
   on_paste: RefCell<Option<Rc<dyn Fn()>>>,
   pending_persist: std::cell::Cell<bool>,
@@ -229,6 +236,7 @@ impl MicaDocumentBridge {
       on_crdt_diff: RefCell::new(None),
       on_unsynced_update: RefCell::new(None),
       image_asset_resolver: RefCell::new(None),
+      page_site: RefCell::new(None),
       on_copy: RefCell::new(None),
       on_paste: RefCell::new(None),
       pending_persist: std::cell::Cell::new(false),
@@ -854,6 +862,63 @@ impl MicaDocumentBridge {
     }
   }
 
+  /// Replace each link for which `f` returns another one. The user did not write this: it
+  /// is no undo step, and the caret stays. True when any changed.
+  pub(crate) fn rewrite_links(&self, f: &dyn Fn(&str) -> Option<String>) -> bool {
+    let differs = |href: &&str| f(href).is_some_and(|next| next != *href);
+    let found = self.with_blocks(|blocks| {
+      let hrefs = |b: &EditorBlock| link_hrefs(&b.data).iter().any(differs);
+      blocks.iter().any(hrefs)
+    });
+    if !found {
+      return false;
+    }
+    let state = self.session.borrow().doc().encode_state();
+    let Ok(mut doc) = MicaDoc::from_update(&state) else {
+      return false;
+    };
+    let before = doc.state_vector();
+    doc.rewrite_links(f);
+    let Ok(update) = doc.encode_diff(&before) else {
+      return false;
+    };
+    if self.apply_remote_update(&update).is_err() {
+      return false;
+    }
+    self.pending_persist.set(true);
+    if self.crdt_synced.get() {
+      let send = self.on_crdt_diff.borrow().clone();
+      if let Some(send) = send {
+        send(update);
+      }
+    } else {
+      self.note_unsynced(Some(&update));
+    }
+    self.flush_pending_persist();
+    true
+  }
+
+  /// Turn the `[[query` before the caret into a link to a page.
+  pub(crate) fn insert_page_link(&self, href: &str, title: &str) {
+    let Some(sel) = self.selection().filter(DocSelection::is_collapsed) else {
+      return;
+    };
+    let at = sel.focus_pos();
+    let trigger = self
+      .block_at(at.node)
+      .and_then(|block| detect_page_link_trigger(&block, at.offset));
+    if let Some((start, end, _)) = trigger {
+      self.dispatch(EditorCommand::SetLink {
+        block_index: at.node,
+        start,
+        end,
+        href: Some(href.to_owned()),
+        text: Some(title.to_owned()),
+      });
+    }
+    self.request_focus();
+  }
+
   // ── Unified Command Dispatch ─────────────────────────────────────────────
 
   /// Executes an [`EditorCommand`] on the headless `EditorSession`, propagates
@@ -928,7 +993,9 @@ impl MicaDocumentBridge {
       && let EditorCommand::CopySelection { image_urls } = &cmd
     {
       return EditorPatch {
-        clipboard_out: self.page_clipboard(start, image_urls),
+        clipboard_out: self
+          .page_clipboard(start, image_urls)
+          .map(|copied| self.copied_outside(copied)),
         ..self.unchanged_patch()
       };
     }
@@ -958,10 +1025,13 @@ impl MicaDocumentBridge {
       cmd,
       EditorCommand::Undo | EditorCommand::Redo | EditorCommand::ApplyRemoteUpdate { .. }
     );
-    let patch = {
+    let mut patch = {
       let mut s = self.session.borrow_mut();
       s.dispatch(cmd)
     };
+    patch.clipboard_out = patch
+      .clipboard_out
+      .map(|copied| self.copied_outside(copied));
 
     // 1. Check whether top-level block structure (IDs / order / count) or any
     // block's effective kind changed without cloning all block IDs on plain edits.
@@ -2457,7 +2527,33 @@ impl MicaDocumentBridge {
       .as_ref()
       .map(|f| f(session.blocks()))
       .unwrap_or_default();
-    session.export_html(&images, HtmlProfile::Export)
+    let html = session.export_html(&images, HtmlProfile::Export);
+    match self.page_site() {
+      Some(site) => html_outside(&html, &site),
+      None => html,
+    }
+  }
+
+  /// Where the open pages have their address: what leaves the editor names pages by it.
+  pub(crate) fn set_page_site(&self, site: PageSite) {
+    *self.page_site.borrow_mut() = Some(site);
+  }
+
+  pub(crate) fn page_site(&self) -> Option<String> {
+    let site = self.page_site.borrow().clone();
+    site.and_then(|site| site())
+  }
+
+  fn copied_outside(&self, mut copied: ClipboardPayload) -> ClipboardPayload {
+    if let Some(site) = self.page_site() {
+      copied.html = html_outside(&copied.html, &site);
+      if copied.markdown.contains("/page/") {
+        copied.markdown = mica_client::doc_markdown::rewrite_links(&copied.markdown, |href| {
+          page_id(href).map(|_| format!("{site}{href}"))
+        });
+      }
+    }
+    copied
   }
 
   // ── Signal Getters (API-compatible with all shell consumers) ─────────────

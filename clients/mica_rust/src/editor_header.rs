@@ -67,6 +67,10 @@ pub struct EditorHeaderProps {
   pub on_open_folder: Rc<dyn Fn(Option<uuid::Uuid>)>,
   pub page_title: Signal<String>,
   pub page_link_view_id: Signal<Option<uuid::Uuid>>,
+  /// The address of a page.
+  pub page_address: Rc<dyn Fn(uuid::Uuid) -> String>,
+  /// The open page's Markdown for use outside Mica.
+  pub markdown_outside: Rc<dyn Fn() -> String>,
   pub is_favorite: Signal<bool>,
   pub right_panel_open: Signal<bool>,
   /// Web-shell only: show `toggle-sidebar-btn` in the page header when the
@@ -1281,7 +1285,7 @@ pub(crate) fn editor_header_view(
                       let Some(id) = hl.page_link_view_id.get_untracked() else {
                         return;
                       };
-                      drop(set_clipboard_text(format!("mica://page/{id}")));
+                      drop(set_clipboard_text((hl.page_address)(id)));
                       copied_link.set(true);
                       bl.set_status_flash(t!("已复制链接"));
                       if let Some(focus) = focus_return {

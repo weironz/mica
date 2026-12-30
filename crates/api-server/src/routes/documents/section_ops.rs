@@ -743,7 +743,9 @@ pub async fn apply_document_edits(
   }
   ack.insert("summary".to_string(), json!(summary));
   ack.insert("edits".to_string(), json!(steps));
-  Ok(Json(Value::Object(ack)))
+  let mut ack = Value::Object(ack);
+  super::crud::add_unresolved_links(&state.db, workspace_id, document_id, &mut ack).await?;
+  Ok(Json(ack))
 }
 
 #[derive(Debug, Deserialize)]

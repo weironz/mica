@@ -13,6 +13,7 @@ use mica_app_core::{
 use mica_core::tree_rules::{ParentRefusal, dedup_sibling_name};
 use mica_infra::{ApiError, ApiResult};
 use mica_md::DocumentSnapshotPayload;
+use mica_md::page_link::{fragment, page_href, page_id, rewrite_hrefs};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
@@ -399,7 +400,7 @@ struct TransferPlan {
 pub struct DanglingLink {
   /// Name of the moved document whose link now dangles.
   document: String,
-  /// The `mica://page/<id>` target that stays in the source workspace.
+  /// The `/page/<id>` target that stays in the source workspace.
   target_view_id: Uuid,
 }
 
@@ -1429,7 +1430,7 @@ pub async fn clone_view(
   }))
 }
 
-/// The `mica://page/<viewId>` targets referenced by a block's link marks.
+/// The `/page/<viewId>` targets referenced by a block's link marks.
 ///
 /// Re-exported from app-core, which owns it because the write paths there derive
 /// `document_yrs_base.link_targets` with it. A copy here would be a second source
@@ -1588,7 +1589,7 @@ fn block_source_file_id(
 
 /// Rewrite a transferred document's blocks for their new home: remap uploaded-
 /// image `file_id`s to the destination copies, and remap in-subtree page links to
-/// the new view ids. Links to pages left in the source keep their `mica://` href
+/// the new view ids. Links to pages left in the source keep naming that page
 /// (they dangle — surfaced to the user as a warning before the move).
 fn rewrite_transferred_payload(
   payload: &mut DocumentSnapshotPayload,
@@ -1596,7 +1597,6 @@ fn rewrite_transferred_payload(
   file_map: &std::collections::HashMap<Uuid, Uuid>,
   view_map: &std::collections::HashMap<Uuid, Uuid>,
 ) {
-  const SCHEME: &str = "mica://page/";
   for block in &mut payload.blocks {
     let source_file = block_source_file_id(&block.data, src_workspace_id);
     let Some(data) = block.data.as_object_mut() else {
@@ -1619,25 +1619,13 @@ fn rewrite_transferred_payload(
       data.remove("url");
       data.remove("src");
     }
+  }
+  for block in &mut payload.blocks {
     // In-subtree page links → new view ids.
-    if let Some(marks) = data.get_mut("marks").and_then(|m| m.as_array_mut()) {
-      for mark in marks {
-        let Some(obj) = mark.as_object_mut() else {
-          continue;
-        };
-        let Some(new_href) = obj
-          .get("href")
-          .and_then(|h| h.as_str())
-          .and_then(|href| href.strip_prefix(SCHEME))
-          .and_then(|id| Uuid::parse_str(id).ok())
-          .and_then(|old| view_map.get(&old))
-          .map(|new| format!("{SCHEME}{new}"))
-        else {
-          continue;
-        };
-        obj.insert("href".into(), serde_json::json!(new_href));
-      }
-    }
+    rewrite_hrefs(&mut block.data, |href| {
+      let old: Uuid = page_id(href)?.parse().ok()?;
+      Some(page_href(view_map.get(&old)?) + fragment(href))
+    });
   }
 }
 
@@ -1722,8 +1710,8 @@ mod tests {
         text_block(
           "t1",
           serde_json::json!({"marks": [
-            {"type": "link", "href": format!("mica://page/{in_sub_old}")},
-            {"type": "link", "href": format!("mica://page/{outside}")},
+            {"type": "link", "href": format!("/page/{in_sub_old}")},
+            {"type": "link", "href": format!("/page/{outside}")},
           ]}),
         ),
         image_block(serde_json::json!({
@@ -1760,12 +1748,12 @@ mod tests {
     let marks = payload.blocks[1].data["marks"].as_array().unwrap();
     assert_eq!(
       marks[0]["href"],
-      serde_json::json!(format!("mica://page/{in_sub_new}")),
+      serde_json::json!(format!("/page/{in_sub_new}")),
       "a link to a page that came along is remapped",
     );
     assert_eq!(
       marks[1]["href"],
-      serde_json::json!(format!("mica://page/{outside}")),
+      serde_json::json!(format!("/page/{outside}")),
       "a link to a page left behind is preserved (dangles, warned)",
     );
   }
@@ -1774,7 +1762,7 @@ mod tests {
   fn page_link_targets_extracts_only_mica_page_ids() {
     let a = Uuid::new_v4();
     let data = serde_json::json!({"marks": [
-      {"type": "link", "href": format!("mica://page/{a}")},
+      {"type": "link", "href": format!("/page/{a}")},
       {"type": "link", "href": "https://example.com"},
       {"type": "bold"},
     ]});

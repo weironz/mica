@@ -85,6 +85,8 @@ pub mod mica_icons;
 pub mod mica_theme;
 pub mod notifications_panel;
 pub mod overview_controls;
+mod page_link_menu;
+mod page_links;
 mod page_title_selection;
 pub mod page_width;
 mod peer_cursors;
@@ -142,8 +144,8 @@ use nsh_core::prelude::*;
 use uuid::Uuid;
 
 pub(crate) use crate::app_modals::{
-  STARTER_MARKDOWN, collect_all_views, compute_backlinks_for, configure_hidden_title_bar,
-  format_version_entries, make_view, resolve_ancestor_folders, resolve_parent_folder_name,
+  STARTER_MARKDOWN, collect_all_views, configure_hidden_title_bar, format_version_entries,
+  make_view, resolve_ancestor_folders, resolve_parent_folder_name,
 };
 use crate::{
   ai_dialog::InlineAiPhase,
@@ -853,12 +855,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
   let bridge = MicaDocumentBridge::with_reading_mode(&initial_md, reading_mode);
 
   // Backlinks signal below editor
-  let backlinks_sig: Signal<Vec<BacklinkEntry>> = signal(compute_backlinks_for(
-    &tree.borrow(),
-    &docs_store.borrow(),
-    initial_doc_id,
-    &initial_title,
-  ));
+  let backlinks_sig: Signal<Vec<BacklinkEntry>> = signal(Vec::new());
 
   // Provide NodeView ambient callbacks (embedded whiteboard 3-way merge + code block AI)
   provide_context(OpenBoardWithBlockCallback(Rc::new(
@@ -1056,7 +1053,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     {
       let vault_s = vault_p.clone();
       let docs_s = docs_p.clone();
-      let tree_s = tree_p.clone();
       let seqs_s = disk_save_seqs.clone();
       let cloud_s = schedule_cloud_patch.clone();
       let e2_s = e2ee_state.clone();
@@ -1080,15 +1076,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
           }
           split_pane.sync_from_main(doc_id, Some(&active_title.get_untracked()), &md);
           popout_windows.sync_doc_content(doc_id, Some(&active_title.get_untracked()), &md);
-          let next_bl = compute_backlinks_for(
-            &tree_s.borrow(),
-            &docs_s.borrow(),
-            Some(doc_id),
-            &active_title.get_untracked(),
-          );
-          if backlinks_sig.get_untracked() != next_bl {
-            backlinks_sig.set(next_bl);
-          }
           cloud_s(orig, ws_id, doc_id, md);
         }
       }));
@@ -1223,17 +1210,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
 
   let sync_tree_snapshots: Rc<dyn Fn()> = {
     let tree_ref = tree.clone();
-    let docs_ref = docs_store.clone();
     Rc::new(move || {
       let (live, trashed) = collect_all_views(&tree_ref.borrow());
       live_views_sig.set(live);
       trashed_views_sig.set(trashed);
-      backlinks_sig.set(compute_backlinks_for(
-        &tree_ref.borrow(),
-        &docs_ref.borrow(),
-        active_doc.get_untracked(),
-        &active_title.get_untracked(),
-      ));
       tree_rev.set(tree_rev.get_untracked() + 1);
     })
   };
@@ -1367,12 +1347,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         active_title.set(title.clone());
         active_is_favorite.set(favs.borrow().contains(&doc_id));
         ref_snaps(doc_id);
-        backlinks_sig.set(compute_backlinks_for(
-          &tree_ref.borrow(),
-          &docs.borrow(),
-          Some(doc_id),
-          &title,
-        ));
 
         active_folder_name
           .set(resolve_parent_folder_name(&tree_ref.borrow(), doc_id).unwrap_or_default());
@@ -1434,11 +1408,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
           let fetch_epoch = doc_fetch_gen.get_untracked().wrapping_add(1);
           doc_fetch_gen.set(fetch_epoch);
           let dirty_snap = doc_dirty_gen.get_untracked();
-          let (cc_a, docs_a, br_a, tree_a, ds_a, exp_a) = (
+          let (cc_a, docs_a, br_a, ds_a, exp_a) = (
             cc.clone(),
             docs.clone(),
             br.clone(),
-            tree_ref.clone(),
             ds.clone(),
             exp_slot.clone(),
           );
@@ -1468,12 +1441,6 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
                 {
                   br_a.load_markdown(&remote_md);
                 }
-                backlinks_sig.set(compute_backlinks_for(
-                  &tree_a.borrow(),
-                  &docs_a.borrow(),
-                  Some(doc_id),
-                  &title,
-                ));
               }
               Err(err) => {
                 if cloud_sync::is_session_expired_error(&err) {
@@ -2543,6 +2510,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     vault: vault.clone(),
     bridge: bridge.clone(),
     docs_store: docs_store.clone(),
+    docs_saved_gen,
     cloud_session: cloud_session.clone(),
     e2ee: e2ee_state.clone(),
     active_origin,
@@ -2609,9 +2577,17 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
 
   let on_open_graph_with_tag: Rc<dyn Fn(Option<String>)> = {
     let (tree_ref, docs) = (tree.clone(), docs_store.clone());
+    let cs = cloud_session.clone();
     Rc::new(move |tag_opt: Option<String>| {
-      let (live, _) = collect_all_views(&tree_ref.borrow());
-      graph_data.set(graph_dialog::build_local_page_graph(&live, &docs.borrow()));
+      let (tree_ref, docs) = (tree_ref.clone(), docs.clone());
+      cs.with_links(move |links| {
+        let (live, _) = collect_all_views(&tree_ref.borrow());
+        graph_data.set(graph_dialog::build_page_graph(
+          &live,
+          &docs.borrow(),
+          &links,
+        ));
+      });
       graph_tag_filter.set(tag_opt);
       graph_modal_open.set(true);
     })
@@ -2990,19 +2966,19 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     })
   };
   {
-    let sel = on_select_doc.clone();
-    let tree_ref = tree.clone();
-    provide_context(OpenMicaPageCallback(Rc::new(move |link_id: Uuid| {
-      let target = tree_ref
-        .borrow()
-        .resolve_page_link(active_workspace_id.get_untracked(), link_id)
-        .map(|v| (v.object_id, v.name.clone()));
-      if let Some((doc_id, title)) = target {
-        sel(doc_id, title);
-      } else {
-        toast_host.show(t!("当前工作区中找不到链接的页面"));
-      }
+    let cs = cloud_session.clone();
+    provide_context(OpenMicaPageCallback(Rc::new(move |href: &str| {
+      cs.follow_link(href)
     })));
+    let pages = tree.clone();
+    provide_context(page_link_menu::PageChoices(Rc::new(move |query: &str| {
+      page_link_menu::find_pages(&pages.borrow(), query)
+    })));
+    cloud_session.keep_backlinks(backlinks_sig, tree_rev, docs_saved_gen);
+    cloud_session.keep_links_connected(tree_rev, docs_saved_gen);
+    cloud_session.follow_address();
+    let cs = cloud_session.clone();
+    bridge.set_page_site(Rc::new(move || cs.site()));
   }
 
   let image_ctx = image_blocks::ImageContext::new(
@@ -3069,6 +3045,14 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     }),
     page_title: active_title,
     page_link_view_id,
+    page_address: {
+      let cs = cloud_session.clone();
+      Rc::new(move |view| cs.page_address(view))
+    },
+    markdown_outside: {
+      let (cs, br) = (cloud_session.clone(), bridge.clone());
+      Rc::new(move || cs.markdown_outside(active_doc.get_untracked(), &br.export_markdown()))
+    },
     is_favorite: active_is_favorite,
     right_panel_open,
     show_sidebar_toggle: (!allow_local)

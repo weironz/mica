@@ -574,7 +574,7 @@ fn opening_a_second_cached_page_during_the_me_retry_keeps_it_online() {
   let fixture = std::thread::spawn(move || {
     listener.set_nonblocking(true).unwrap();
     let deadline = Instant::now() + Duration::from_secs(12);
-    let page_suffix = format!("/documents/{SECOND_PAGE}/markdown");
+    let page_suffix = format!("/documents/{SECOND_PAGE}/markdown?stored_links=true");
     let mut refresh_count = 0;
     while Instant::now() < deadline {
       let Ok((stream, _)) = listener.accept() else {

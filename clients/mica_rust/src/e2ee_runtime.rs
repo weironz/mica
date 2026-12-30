@@ -151,6 +151,7 @@ pub(crate) struct VersionHandlersCtx {
   pub(crate) vault: Rc<VaultStore>,
   pub(crate) bridge: Rc<MicaDocumentBridge>,
   pub(crate) docs_store: Rc<RefCell<HashMap<Uuid, String>>>,
+  pub(crate) docs_saved_gen: Signal<u64>,
   pub(crate) cloud_session: CloudSessionHandles,
   pub(crate) e2ee: E2eeAppState,
   pub(crate) active_origin: Signal<String>,
@@ -192,6 +193,7 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
     vault,
     bridge,
     docs_store,
+    docs_saved_gen,
     cloud_session,
     e2ee,
     active_origin,
@@ -459,6 +461,8 @@ pub(crate) fn build_version_history_handlers(ctx: VersionHandlersCtx) -> Version
         Ok(md) => {
           docs.borrow_mut().insert(doc_id, md.clone());
           br.load_markdown(&md);
+          // Links and the pages that link here are read again.
+          docs_saved_gen.set(docs_saved_gen.get_untracked().wrapping_add(1));
           ref_snaps(doc_id);
           version_modal_open.set(false);
           br.set_status_flash(t!("已恢复历史版本"));

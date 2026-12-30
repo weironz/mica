@@ -22,7 +22,7 @@ client: pick .zip ──────────as-is─────────
               interchange::plan_import (pure: tree, order, titles)
                                             │
         api-server executes: pages (pre-generated view ids), assets→S3,
-        image refs → {file_id,name}, .md links → mica://page/<id>
+        image refs → {file_id,name}, .md links → /page/<id>
                                             │
                     GET /api/import/jobs/{id}     (progress)
 ```
@@ -239,27 +239,37 @@ Not adapted (by design, for now): database CSVs are ignored.
 
 ## Page links
 
-Inside the workspace, inter-page links are standard markdown link marks
-whose href uses the internal scheme `mica://page/<viewId>` (id-based, so
-renaming a page never breaks links). The `[[` picker is editor input UX
-only — it inserts a normal link and never persists in the document.
+A link to a page is an ordinary Markdown link. Mica has no link scheme of its own.
 
-At the interchange boundary the scheme disappears entirely:
+| Where | The link to a page |
+|---|---|
+| Markdown read or written over MCP and REST, exported files | relative path: `[Setup](../Guide/Setup.md)` |
+| Stored blocks, `.mica.json`, share pages | `/page/<viewId>`: renaming or moving a page breaks nothing |
+| Copied to other programs, "Copy page link", pages in another workspace | `https://<host>/page/<viewId>`, which opens the page in a browser |
 
-- **Export** rewrites `mica://page/<id>` hrefs to relative `.md` paths
-  (`[Setup](Guide/Setup.md)`, `[Alpha](../Alpha.md)`) via
-  `rewrite_page_links` — final zip paths are decided before the content pass
-  so forward links resolve. Links to pages outside the archive keep their
-  `mica://` href. Both sides walk marks through ONE shared entry point,
-  `mica_interchange::for_each_inline_mark_mut` — paragraph `data.marks` and
-  table-cell `data.rows[i][j].marks` alike (issue #144), so a link inside a
-  table cell relativises/restores exactly like one in a paragraph.
-- **Import** pre-generates every page's view id before inserting anything,
-  so link rewiring sees the complete path → view map (forward references
-  included). A link href that resolves (via `resolve_ref`, so `../` chains
-  and percent-encoding work) to an imported `.md` becomes
-  `mica://page/<newViewId>`. This also picks up Notion's internal links
-  (`Page%20<id>.md`).
+`mica_md::page_link` holds the rules; server and client both use them:
+
+- **A path means exactly one page.** It is followed from the folder of the page it is
+  written in, with `../`, percent-encoding and an optional `#heading`. There is no search
+  by title. When two pages share one path, the link stays a path and leads nowhere; write
+  the `https` address instead.
+- **A path to a page that does not exist yet is kept as written** and connected as soon as
+  there is a page at that path. Write replies list such links as `unresolved_links`.
+- **Where links are connected.** The server does it in one place
+  (`app_core::page_links`) after pages are written, created, renamed or moved. It cannot
+  read end-to-end encrypted pages: the client connects the one that is open. The client
+  also does it for local workspaces.
+- `[[` in the editor opens a list of pages and inserts an ordinary link. `[[...]]` in
+  Markdown is plain text.
+- **Export** turns `/page/<id>` into the path within the archive. Links to pages outside
+  of it get the page's address.
+- **Import** gives every page its id before writing any, so links work in both
+  directions. Links to files of the archive are connected, Notion's `Page%20<id>.md` and
+  Obsidian's `[[Page]]`, `[[Folder/Page#Heading|label]]` included. Our own archives say
+  exactly what the pages say, so `[[...]]` stays text there.
+
+Older versions stored `mica://page/<id>`. Such links are still read, from stored pages,
+old versions and old archives, and are stored in the new form. None are written.
 
 Table cells resolve document reference definitions (`[ref]: /target`) through
 the same document-level definitions as paragraphs; `encode_table_cell` receives

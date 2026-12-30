@@ -771,7 +771,7 @@ fn EditorLinkClickHarness() -> impl nsh_core::prelude::IntoElement {
   let target_page_id = uuid::Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap();
   let md = format!(
     "- **DGX OS 7 Release Notes**:\\\n  https://docs.nvidia.com/dgx/dgx-os-7-user-guide/release_notes.html\n\n\
-     [内部文档](mica://page/{target_page_id})\n\n\
+     [内部文档](/page/{target_page_id})\n\n\
      | 项目 | 官方文档 |\n\
      | --- | --- |\n\
      | DGX OS | [NVIDIA Docs](https://docs.nvidia.com/dgx/) |\n"
@@ -784,8 +784,11 @@ fn EditorLinkClickHarness() -> impl nsh_core::prelude::IntoElement {
   let page_width = signal(880.0_f32);
   let last_internal_nav = signal(String::new());
   provide_context(mica_rust::block_views::OpenMicaPageCallback(Rc::new(
-    move |id| {
-      last_internal_nav.set(id.to_string());
+    move |href: &str| {
+      let page = href.strip_prefix("/page/");
+      page
+        .inspect(|id| last_internal_nav.set(id.to_string()))
+        .is_some()
     },
   )));
   let env = mica_rust::block_views::BlockRenderEnv {
@@ -961,7 +964,7 @@ fn regression_editor_and_table_links_open_on_click_without_breaking_drag_or_alt_
     "dragging across a link to select text must not open the URL"
   );
 
-  // 5. Clicking an internal `mica://page/<uuid>` link invokes OpenMicaPageCallback.
+  // 5. Clicking an internal `/page/<uuid>` link invokes OpenMicaPageCallback.
   app
     .press_at("id:block-text-1", point(px(24.0), px(12.0)))
     .unwrap();

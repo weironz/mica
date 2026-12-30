@@ -100,10 +100,14 @@ impl PageGraphData {
   }
 }
 
-/// Scans `mica://page/{id}` and `[[Title]]` wiki links across active workspace pages,
-/// computes node degrees, counts unlinked pages, and runs deterministic
-/// Fruchterman–Reingold force-directed layout on `2000×2000`.
-pub fn build_local_page_graph(views: &[View], docs: &HashMap<Uuid, String>) -> PageGraphData {
+/// The graph of `links`, `(from, to)` pairs of document ids: computes node degrees, counts
+/// unlinked pages, and runs deterministic Fruchterman–Reingold force-directed layout on
+/// `2000×2000`. `docs` gives the pages their tags.
+pub fn build_page_graph(
+  views: &[View],
+  docs: &HashMap<Uuid, String>,
+  links: &[(Uuid, Uuid)],
+) -> PageGraphData {
   let mut pages: Vec<&View> = views
     .iter()
     .filter(|v| v.object_type != "folder" && !v.is_deleted)
@@ -115,48 +119,23 @@ pub fn build_local_page_graph(views: &[View], docs: &HashMap<Uuid, String>) -> P
       .then_with(|| a.object_id.cmp(&b.object_id))
   });
 
-  let mut id_lookup: HashMap<Uuid, Uuid> = HashMap::with_capacity(pages.len() * 2);
-  let mut title_lookup: HashMap<String, Uuid> = HashMap::with_capacity(pages.len());
   let mut page_names: HashMap<Uuid, String> = HashMap::with_capacity(pages.len());
-
   for v in &pages {
-    id_lookup.insert(v.object_id, v.object_id);
-    id_lookup.insert(v.id, v.object_id);
     page_names
       .entry(v.object_id)
       .or_insert_with(|| v.name.clone());
-    let norm = normalize_title(&v.name);
-    if !norm.is_empty() {
-      title_lookup.entry(norm).or_insert(v.object_id);
-    }
   }
 
   let mut seen_edges: HashSet<(Uuid, Uuid)> = HashSet::new();
   let mut edges: Vec<GraphEdge> = Vec::new();
   let mut degrees: HashMap<Uuid, usize> = HashMap::new();
-
-  for v in &pages {
-    let src = v.object_id;
-    let Some(md) = docs.get(&src) else {
-      continue;
-    };
-    let mut targets: Vec<Uuid> = Vec::new();
-    extract_mica_page_links(md, &id_lookup, &mut targets);
-    extract_wiki_links(md, &title_lookup, &mut targets);
-
-    for dst in targets {
-      if dst == src {
-        continue;
-      }
-      let canonical = if src < dst { (src, dst) } else { (dst, src) };
-      if seen_edges.insert(canonical) {
-        edges.push(GraphEdge {
-          source: src,
-          target: dst,
-        });
-        *degrees.entry(src).or_insert(0) += 1;
-        *degrees.entry(dst).or_insert(0) += 1;
-      }
+  for &(source, target) in links {
+    let known = page_names.contains_key(&source) && page_names.contains_key(&target);
+    let pair = (source.min(target), source.max(target));
+    if source != target && known && seen_edges.insert(pair) {
+      edges.push(GraphEdge { source, target });
+      *degrees.entry(source).or_insert(0) += 1;
+      *degrees.entry(target).or_insert(0) += 1;
     }
   }
 
@@ -323,51 +302,6 @@ pub fn layout_page_graph(nodes: &mut [GraphNode], edges: &[GraphEdge]) {
   for (node, (x, y)) in nodes.iter_mut().zip(pos) {
     node.x = x as f32;
     node.y = y as f32;
-  }
-}
-
-fn normalize_title(raw: &str) -> String {
-  raw.trim().to_lowercase()
-}
-
-fn extract_mica_page_links(md: &str, id_lookup: &HashMap<Uuid, Uuid>, out: &mut Vec<Uuid>) {
-  const PREFIX: &str = "mica://page/";
-  let mut rest = md;
-  while let Some(idx) = rest.find(PREFIX) {
-    let after = &rest[idx + PREFIX.len()..];
-    if after.len() >= 36
-      && let Ok(parsed) = Uuid::parse_str(&after[..36])
-      && let Some(&canonical) = id_lookup.get(&parsed)
-    {
-      out.push(canonical);
-    }
-    rest = after;
-  }
-}
-
-fn extract_wiki_links(md: &str, title_lookup: &HashMap<String, Uuid>, out: &mut Vec<Uuid>) {
-  let mut rest = md;
-  while let Some(start) = rest.find("[[") {
-    let after = &rest[start + 2..];
-    let Some(end) = after.find("]]") else {
-      break;
-    };
-    let inner = &after[..end];
-    if !inner.contains('\n') && !inner.contains('[') {
-      // Support [[Title]], [[Title|Alias]], and [[Title#Heading]].
-      let base = inner
-        .split('|')
-        .next()
-        .unwrap_or(inner)
-        .split('#')
-        .next()
-        .unwrap_or(inner);
-      let norm = normalize_title(base);
-      if let Some(&target) = title_lookup.get(&norm) {
-        out.push(target);
-      }
-    }
-    rest = &after[end + 2..];
   }
 }
 
@@ -1122,7 +1056,7 @@ mod tests {
   }
 
   #[test]
-  fn build_local_page_graph_parses_wiki_and_mica_links_and_counts_unlinked() {
+  fn a_graph_has_each_link_between_live_pages_once() {
     let hub = Uuid::new_v4();
     let alpha = Uuid::new_v4();
     let beta = Uuid::new_v4();
@@ -1141,20 +1075,15 @@ mod tests {
       make_page_view(deleted, "已删除", true),
     ];
 
-    let mut docs = HashMap::new();
-    docs.insert(
-      hub,
-      "参考 [[Alpha 设计]] 和 [[Beta 方案|别名]]，以及自链 [[架构总览]] 和 [[已删除]]。"
-        .to_string(),
-    );
-    docs.insert(
-      alpha,
-      format!("回到 [总览](mica://page/{hub}) 与 [Beta](mica://page/{beta})"),
-    );
-    docs.insert(beta, "纯文本无出链".to_string());
-    docs.insert(orphan, "没有任何链接".to_string());
-
-    let graph = build_local_page_graph(&views, &docs);
+    let links = [
+      (hub, alpha),
+      (hub, beta),
+      (hub, hub),
+      (hub, deleted),
+      (alpha, hub),
+      (alpha, beta),
+    ];
+    let graph = build_page_graph(&views, &HashMap::new(), &links);
 
     assert_eq!(graph.unlinked, 1);
     assert_eq!(graph.nodes.len(), 3);
@@ -1180,13 +1109,9 @@ mod tests {
       make_page_view(c, "C", false),
       make_page_view(d, "D", false),
     ];
-    let mut docs = HashMap::new();
-    docs.insert(a, "[[B]] [[C]]".to_string());
-    docs.insert(b, "[[C]]".to_string());
-    docs.insert(c, "[[D]]".to_string());
-
-    let g1 = build_local_page_graph(&views, &docs);
-    let g2 = build_local_page_graph(&views, &docs);
+    let links = [(a, b), (a, c), (b, c), (c, d)];
+    let g1 = build_page_graph(&views, &HashMap::new(), &links);
+    let g2 = build_page_graph(&views, &HashMap::new(), &links);
 
     assert_eq!(g1.nodes.len(), 4);
     assert_eq!(g1.unlinked, 0);
@@ -1239,11 +1164,11 @@ mod tests {
       make_page_view(solo, "Solo", false),
     ];
     let mut docs = HashMap::new();
-    docs.insert(a, "[[B]] #rust".to_string());
+    docs.insert(a, "B #rust".to_string());
     docs.insert(b, "普通正文".to_string());
     docs.insert(solo, "单独记录 #rust #架构".to_string());
 
-    let graph = build_local_page_graph(&views, &docs);
+    let graph = build_page_graph(&views, &docs, &[(a, b)]);
     assert_eq!(graph.nodes.len(), 2);
     assert_eq!(graph.tagged_unlinked.len(), 1);
     assert_eq!(graph.all_tags[0], ("rust".to_string(), 2));

@@ -791,7 +791,7 @@ fn run_suite_knowledge_base(cfg: &Config) {
       let link_target = page_ids[(i + 7) % page_ids.len()];
       let link_target2 = page_ids[(i + 31) % page_ids.len()];
       let md = format!(
-        "---\ntags: [rust, kb]\n---\n# {title}\n\n关于 {topic} 的核心要点记录，编号 {i}。参考页面：[关联文档](mica://page/{link_target}) 与 [延伸阅读](mica://page/{link_target2})。\n\n```rust\nlet score = {i} * 2;\n```\n"
+        "---\ntags: [rust, kb]\n---\n# {title}\n\n关于 {topic} 的核心要点记录，编号 {i}。参考页面：[关联文档](/page/{link_target}) 与 [延伸阅读](/page/{link_target2})。\n\n```rust\nlet score = {i} * 2;\n```\n"
       );
       let page_view = View {
         id: doc_id,
@@ -832,8 +832,8 @@ fn run_suite_knowledge_base(cfg: &Config) {
           text: format!("关于 {topic} 的核心要点记录，编号 {i}。"),
           data: json!({
             "marks": [
-              { "kind": "link", "start": 0, "end": 4, "href": format!("mica://page/{link_target}") },
-              { "kind": "link", "start": 5, "end": 9, "href": format!("mica://page/{link_target2}") },
+              { "kind": "link", "start": 0, "end": 4, "href": format!("/page/{link_target}") },
+              { "kind": "link", "start": 5, "end": 9, "href": format!("/page/{link_target2}") },
             ]
           }),
           children: vec![],

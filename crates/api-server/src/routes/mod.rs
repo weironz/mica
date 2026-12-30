@@ -420,6 +420,7 @@ pub fn api_router() -> Router<AppState> {
     // `/workspaces/{id}/search` return things from other workspaces.
     .route("/search", get(documents::search_all_workspaces))
     .route("/paths/resolve", get(documents::resolve_path))
+    .route("/pages/{view_id}", get(documents::locate_page))
     .route(
       "/workspaces/{workspace_id}/views/{view_id}",
       patch(documents::update_view).delete(documents::delete_view),

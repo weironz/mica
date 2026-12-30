@@ -3,7 +3,7 @@
 //! formatting, backlinks computation, and startup helpers) keeping `lib.rs` concise.
 
 use crate::i18n::{t, tf};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use chrono::{DateTime, Local, Utc};
 use mica_api_types::View;
@@ -24,7 +24,7 @@ use crate::{
   cloud_sync::{self, CloudSessionHandles},
   editor_bridge::MicaDocumentBridge,
   net::{CloudConfig, CloudConnector},
-  right_sidebar::{BacklinkEntry, SnapshotEntry},
+  right_sidebar::SnapshotEntry,
   share_dialog::{ShareDialogState, ShareMeta},
   sidebar::WorkspaceSwitcherCallbacks,
   storage::{DEFAULT_ORIGIN, VaultStore},
@@ -133,48 +133,6 @@ pub(crate) fn collect_all_views(tree: &PageTreeModel) -> (Vec<View>, Vec<View>) 
     trashed.push(v.clone());
   }
   (live, trashed)
-}
-
-pub(crate) fn compute_backlinks_for(
-  tree: &PageTreeModel,
-  docs: &HashMap<Uuid, String>,
-  target_doc: Option<Uuid>,
-  target_title: &str,
-) -> Vec<BacklinkEntry> {
-  let Some(target_id) = target_doc else {
-    return Vec::new();
-  };
-  let rows = tree.all_live_rows();
-  let view_link = rows
-    .iter()
-    .find(|r| !r.is_folder && r.object_id == target_id)
-    .map(|r| format!("mica://page/{}", r.view_id));
-  let doc_link = format!("mica://page/{target_id}");
-  let wiki_needle = if target_title.trim().is_empty() {
-    None
-  } else {
-    Some(format!("[[{}]]", target_title.trim()))
-  };
-  let mut out = Vec::new();
-  for row in rows {
-    if row.is_folder || row.object_id == target_id {
-      continue;
-    }
-    if let Some(body) = docs.get(&row.object_id) {
-      let matches_id =
-        body.contains(&doc_link) || view_link.as_ref().is_some_and(|link| body.contains(link));
-      let matches_wiki = wiki_needle
-        .as_ref()
-        .is_some_and(|w| body.contains(w.as_str()));
-      if matches_id || matches_wiki {
-        out.push(BacklinkEntry {
-          doc_id: row.object_id,
-          title: row.name,
-        });
-      }
-    }
-  }
-  out
 }
 
 pub(crate) fn resolve_ancestor_folders(tree: &PageTreeModel, doc_id: Uuid) -> Vec<(Uuid, String)> {

@@ -134,7 +134,7 @@ not get re-issued.
 
 The two halves deliberately **disagree on one thing**: an internal page link is a
 relative `.md` path in the Markdown (so a human or an editor can follow it) and
-stays `mica://page/<viewId>` in the JSON (so an importer can remap it through the
+stays `/page/<viewId>` in the JSON (so an importer can remap it through the
 manifest's ids). Rewriting the JSON too would throw away the identity the JSON
 exists to carry.
 
@@ -193,7 +193,7 @@ point the importer at the restored directory. You cannot.
 native blocks: block ids, image settings, comment threads (manifest v3) and —
 since N4, 2026-11-01 — **its original view id**, whenever no view on this
 instance still holds it (the workspace was deleted, or this is a fresh
-instance), so `mica://page/<id>` links from other workspaces, bookmarks and open
+instance), so links and addresses with that id (`/page/<id>`) from other workspaces, bookmarks and open
 tabs find the page again. An id still in use (the original beside the restore,
 the same backup imported twice) gets a fresh one and the import's own links
 are pointed at it. Never restored: CRDT edit history, share links (they belong

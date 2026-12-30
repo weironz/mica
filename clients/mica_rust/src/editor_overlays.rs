@@ -194,6 +194,8 @@ pub(crate) fn page_more_menu_view(
   let on_save_tpl = header.on_save_as_template.clone();
   let on_trash = header.on_trash_page.clone();
   let page_link_view_id = header.page_link_view_id;
+  let page_address = header.page_address.clone();
+  let markdown_outside = header.markdown_outside.clone();
   let ws_name_sig = header.workspace_name;
   let folder_name_sig = header.folder_name;
   let page_title_sig = header.page_title;
@@ -241,7 +243,7 @@ pub(crate) fn page_more_menu_view(
           let Some(id) = page_link_view_id.get_untracked() else {
             return;
           };
-          drop(set_clipboard_text(format!("mica://page/{id}")));
+          drop(set_clipboard_text(page_address(id)));
           br_link.set_status_flash(t!("已复制链接"));
           page_menu_open.set(false);
         },
@@ -342,8 +344,9 @@ pub(crate) fn page_more_menu_view(
           dark_mode,
           {
             let br = bridge.clone();
+            let markdown = markdown_outside.clone();
             move || {
-              drop(set_clipboard_text(br.export_markdown()));
+              drop(set_clipboard_text(markdown()));
               br.set_status_flash(t!("已复制页面内容"));
               page_menu_open.set(false);
             }
@@ -358,7 +361,7 @@ pub(crate) fn page_more_menu_view(
             let title_sig = page_title_sig;
             move || {
               let title = title_sig.get_untracked();
-              let md = br.export_markdown();
+              let md = markdown_outside();
               match crate::publish_copy::copy_publish_html_to_clipboard(&title, &md, None, None) {
                 Ok(_) => br.set_status_flash(t!("已复制带排版富文本（可直贴公众号 / 知乎）")),
                 Err(e) => br.set_status_flash(tf!(

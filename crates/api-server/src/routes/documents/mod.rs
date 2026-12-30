@@ -134,6 +134,9 @@ pub struct DocumentBootstrapResponse {
   document: DocumentRecord,
   view: View,
   snapshot: store::AppliedContent,
+  /// Links in the page to files of pages that do not exist.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  unresolved_links: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -798,6 +801,8 @@ mod export_snapshot_pg_tests;
 
 #[cfg(test)]
 mod mcp_v2_pg_tests;
+#[cfg(test)]
+mod page_links_pg_tests;
 
 #[cfg(test)]
 mod contract_gold_tests;

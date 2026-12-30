@@ -250,15 +250,11 @@ async fn folder_share_renders_tree_db_filters_toc_and_enforces_subtree_and_e2ee_
   let user = seed_user(&db, "Alice", "alice-fs").await;
   let ws = seed_workspace(&db, user, "plaintext").await;
   let folder = seed_folder(&db, ws, user, None, "产品规划").await;
-  let (_, doc_in) = seed_page_with_markdown(
-    &db,
-    ws,
-    user,
-    Some(folder),
-    "Q4 路线图",
-    "---\nstatus: 进行中\npriority: P0\ntags:\n  - 架构\n  - 发布\n---\n\n# Q4 路线图\n\n## 背景目标\n\n细节说明\n\n### 核心里程碑\n\n验收通过。\n",
-  )
-  .await;
+  let (linked, linked_doc) =
+    seed_page_with_markdown(&db, ws, user, Some(folder), "引用", "x").await;
+  let body = "---\nstatus: 进行中\npriority: P0\ntags:\n  - 架构\n  - 发布\n---\n\n# Q4 路线图\n\n## 背景目标\n\n细节说明\n\n### 核心里程碑\n\n验收通过。\n";
+  let body = format!("{body}\n[引用](/page/{linked}) [外](/page/{ws})\n");
+  let (_, doc_in) = seed_page_with_markdown(&db, ws, user, Some(folder), "Q4 路线图", &body).await;
   let (_, doc_other) = seed_page_with_markdown(
     &db,
     ws,
@@ -375,6 +371,8 @@ async fn folder_share_renders_tree_db_filters_toc_and_enforces_subtree_and_e2ee_
       .to_vec(),
   )
   .unwrap();
+  assert!(html_sub.contains(&format!("href=\"/s/{token}?page={linked_doc}\"")));
+  assert!(html_sub.contains(&format!("{}/page/{ws}\"", state.config.app_base_url)));
   assert!(html_sub.contains("class=\"mica-toc\""));
   assert!(html_sub.contains("id=\"sec-1\""));
   assert!(html_sub.contains("背景目标"));

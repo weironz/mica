@@ -604,6 +604,10 @@ pub(crate) fn handle_editor_key(
   }
   forget_caret_column(action, preferred_caret_x);
 
+  if slash.pages.take_key(bridge, action) {
+    return;
+  }
+
   // 1. Intercept ArrowUp / ArrowDown / Enter / Escape when slash menu is open.
   if slash.open.get_untracked() {
     let items = filter_slash_items(&slash.query.get_untracked(), ai_enabled.get_untracked());
@@ -923,6 +927,7 @@ pub(crate) fn next_word_boundary(text: &str, u16_off: u32) -> u32 {
 }
 
 pub(crate) fn close_slash(slash: SlashMenuSignals) {
+  slash.pages.close();
   slash.open.set(false);
   slash.query.set(String::new());
   slash.index.set(0);
@@ -953,6 +958,7 @@ pub(crate) fn sync_slash_palette_from_caret(
   slash: SlashMenuSignals,
   ai_enabled: Signal<bool>,
 ) {
+  slash.pages.sync(bridge);
   let Some(sel) = bridge.selection() else {
     if slash.open.get_untracked() && !slash.opened_by_btn.get_untracked() {
       close_slash(slash);

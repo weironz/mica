@@ -813,8 +813,8 @@ impl CloudSessionHandles {
             crate::transfer::rewrite_markdown_image_refs(&spec.markdown, &plain_replacements)
           };
 
+          let new_vid = spec.view_id;
           if is_e2ee {
-            let new_vid = Uuid::new_v4();
             match h.e2ee_state.key_manager.encrypt_view_meta(
               &origin,
               ws_id,
@@ -901,7 +901,6 @@ impl CloudSessionHandles {
             }
           } else {
             let title_c = spec.title.clone();
-            let new_vid = Uuid::new_v4();
             match outage
               .create(&mut conn, ws_id, new_vid, move |c| {
                 let t = title_c.clone();

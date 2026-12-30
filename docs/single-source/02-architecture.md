@@ -63,7 +63,7 @@ mica-md  ←  FFI crate（rust/src/api/markdown.rs 直接用 mica_md，不经 mi
 3. 两层表示是本仓库头号教训（`docs/dev/lessons.md` §1「双表示」）。
 
 所以 SDK 的公共模型 = 现有 `Block` / `DocumentSnapshotPayload`，补上**规范化的 Schema 文档**（§6）和**类型化视图**
-（`Mark`、`InlineText`）。Mica 专属约定（根块 `data.title`、`file_id` 资产、`mica://page/` 链接）放在适配层或文档中标明。
+（`Mark`、`InlineText`）。Mica 专属约定（根块 `data.title`、`file_id` 资产、`/page/<id>` 页面链接）放在适配层或文档中标明。
 
 ## 2. Rust 公共 API（`mica_md`，S1 交付并冻结）
 

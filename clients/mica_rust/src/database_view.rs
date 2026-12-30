@@ -1099,8 +1099,9 @@ fn render_table_view(
     .as_ref()
     .map(|c| {
       let tree = c.tree.borrow();
-      let all_docs: Vec<(Uuid, String, String)> = tree
-        .all_live_rows()
+      let rows = tree.all_live_rows();
+      let doc_of_view = rows.iter().map(|r| (r.view_id, r.object_id)).collect();
+      let all_docs: Vec<(Uuid, String, String)> = rows
         .into_iter()
         .filter(|r| !r.is_folder)
         .map(|r| {
@@ -1108,7 +1109,7 @@ fn render_table_view(
           (r.object_id, r.name, md.unwrap_or_default())
         })
         .collect();
-      let rel_map = crate::embedded_db::compute_relations_and_rollups(&all_docs);
+      let rel_map = crate::embedded_db::compute_relations_and_rollups(&all_docs, &doc_of_view);
       c.load_relation_targets(&rel_map, records.iter().map(|r| r.doc_id));
       rel_map
     })

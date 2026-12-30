@@ -3,9 +3,11 @@
 //! model cannot drift apart (they were field-identical mirrors before, with
 //! hand-written conversions at every boundary).
 
+use mica_md::page_link;
+
 pub use mica_md::Block;
 
-/// The `mica://page/<viewId>` targets referenced by a block's link marks.
+/// The pages a block links to, by id.
 ///
 /// The single definition of "what counts as a page link", for BOTH worlds: the
 /// cloud derives `document_yrs_base.link_targets` from it and the local store
@@ -14,20 +16,25 @@ pub use mica_md::Block;
 /// a second answer to a question that must have one, and the two indexes would
 /// disagree about what a backlink is.
 pub fn page_link_targets(data: &serde_json::Value) -> Vec<String> {
-  const SCHEME: &str = "mica://page/";
-  let Some(marks) = data.get("marks").and_then(|m| m.as_array()) else {
-    return Vec::new();
-  };
-  marks
-    .iter()
-    .filter_map(|mark| {
-      mark
-        .get("href")
-        .and_then(|h| h.as_str())
-        .and_then(|href| href.strip_prefix(SCHEME))
-        .map(str::to_string)
-    })
+  let hrefs = page_link::link_hrefs(data).into_iter();
+  hrefs
+    .filter_map(page_link::page_id)
+    .map(str::to_string)
     .collect()
+}
+
+/// The links in these blocks that are not in the form links are stored in (see
+/// [`page_link::needs_binding`]), sorted, each once.
+pub fn open_links(blocks: &[Block]) -> Vec<String> {
+  let mut links: Vec<String> = blocks
+    .iter()
+    .flat_map(|block| page_link::link_hrefs(&block.data))
+    .filter(|href| page_link::needs_binding(href))
+    .map(str::to_string)
+    .collect();
+  links.sort_unstable();
+  links.dedup();
+  links
 }
 
 /// The stored file a block shows: its `file_id`, or the file its address links to.

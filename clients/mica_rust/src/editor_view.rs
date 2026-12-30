@@ -59,6 +59,7 @@ use crate::{
 };
 
 pub use crate::editor_header::EditorHeaderProps;
+use crate::page_link_menu::PageLinkMenu;
 
 pub(crate) const SLASH_MENU_WIDTH: f32 = 248.0;
 pub(crate) const SLASH_MENU_MAX_H: f32 = 288.0;
@@ -98,6 +99,7 @@ pub(crate) struct SlashMenuSignals {
   pub(crate) anchor: Signal<(f32, f32)>,
   pub(crate) opened_by_btn: Signal<bool>,
   pub(crate) box_size: Signal<(f32, f32)>,
+  pub(crate) pages: PageLinkMenu,
 }
 
 pub fn editor_view(
@@ -121,6 +123,7 @@ pub fn editor_view(
     anchor: signal((12.0f32, 8.0f32)),
     opened_by_btn: signal(false),
     box_size: signal((740.0f32, 620.0f32)),
+    pages: PageLinkMenu::new(),
   };
 
   // Inline link prompt state (used by both format bar & bubble menu)
@@ -213,6 +216,7 @@ pub fn editor_view(
       if is_range && slash.open.get_untracked() {
         close_slash(slash);
       }
+      slash.pages.follow_caret(&b_bub);
       if let Some(s) = sel {
         let dragging_handles = touch_handle_dragging.get_untracked();
         if !s.is_collapsed() {
@@ -1411,6 +1415,7 @@ pub fn editor_view(
   };
 
   let b_slash_menu = bridge.clone();
+  let b_page_menu = bridge.clone();
   let b_copy_md = bridge.clone();
   let b_title_enter = bridge.clone();
   let b_body = bridge.clone();
@@ -2471,6 +2476,15 @@ pub fn editor_view(
         .child(when(
           move || slash.open.get(),
           move || caret_slash_menu_view(b_slash_menu.clone(), h_slash.clone(), slash, dark_mode),
+        ))
+        .child(when(
+          move || slash.pages.is_open(),
+          move || {
+            let bridge = b_page_menu.clone();
+            slash
+              .pages
+              .view(bridge, ime_sink_pos, slash.box_size, dark_mode)
+          },
         ))
         .child(crate::block_marquee::marquee_overlay_layer(
           m_overlay, dark_mode,

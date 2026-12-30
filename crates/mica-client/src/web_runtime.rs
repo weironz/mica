@@ -31,6 +31,40 @@ pub fn web_origin() -> Option<String> {
   }
 }
 
+/// The path in the browser's address bar; none outside a browser.
+pub fn location_path() -> Option<String> {
+  #[cfg(target_arch = "wasm32")]
+  {
+    web_sys::window()?.location().pathname().ok()
+  }
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    None
+  }
+}
+
+/// Show `path` in the address bar in place of the open page's address. Paths that are not
+/// the app's own stay, and so does the query.
+pub fn set_location_path(path: &str) {
+  #[cfg(target_arch = "wasm32")]
+  {
+    let Some(win) = web_sys::window() else { return };
+    let now = win.location().pathname().unwrap_or_default();
+    if now == path || !(now == "/" || now.starts_with("/page/")) {
+      return;
+    }
+    let query = win.location().search().unwrap_or_default();
+    if let Ok(history) = win.history() {
+      let url = format!("{path}{query}");
+      let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&url));
+    }
+  }
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    let _ = path;
+  }
+}
+
 /// Consumes an ephemeral in-memory pre-authentication JSON payload placed on
 /// `window.__micaPreAuth` by `index.html`'s fast boot shell (either from an
 /// early cookie refresh or from the instant HTML login form), deleting the

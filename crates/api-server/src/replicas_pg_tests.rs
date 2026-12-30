@@ -179,6 +179,51 @@ async fn an_update_reaches_the_other_replica_once() {
   f.cleanup().await;
 }
 
+/// Every process connects links after a change to the pages, and an open editor of any of
+/// them sees it.
+#[tokio::test]
+async fn a_link_is_connected_when_its_page_appears() {
+  let Some(f) = Fixture::new().await else {
+    return;
+  };
+  let view = |name: &'static str, id: Uuid, doc: Uuid| {
+    sqlx::query(
+      "INSERT INTO views(id, workspace_id, object_id, object_type, name, position, created_by) \
+       VALUES($1, $2, $3, 'document', $4, '1', $5)",
+    )
+    .bind(id)
+    .bind(f.ws)
+    .bind(doc)
+    .bind(name)
+    .bind(f.user)
+    .execute(&f.a.db)
+  };
+  view("Home", Uuid::new_v4(), f.doc).await.unwrap();
+  let mut tx = f.a.db.begin().await.unwrap();
+  let seed = mica_md::compat::import_markdown("[s](./Setup.md)", "root");
+  mica_app_core::sync::seed_base_tx(&mut tx, f.doc, seed)
+    .await
+    .unwrap();
+  tx.commit().await.unwrap();
+
+  let (room_a, room_b) = (f.a.hub.join(f.doc), f.b.hub.join(f.doc));
+  let (mut at_a, mut at_b) = (room_a.subscribe(), room_b.subscribe());
+  let setup = Uuid::new_v4();
+  view("Setup", setup, Uuid::new_v4()).await.unwrap();
+  let event = next_json(&mut at_a).await;
+  assert_eq!(event["type"], "sync.update");
+  assert_eq!(next_json(&mut at_b).await["rid"], event["rid"]);
+  let payload = mica_app_core::store::current_payload(&f.a.db, f.doc)
+    .await
+    .unwrap()
+    .unwrap();
+  assert_eq!(
+    mica_md::compat::export_markdown(&payload).unwrap(),
+    format!("[s](/page/{setup})")
+  );
+  f.cleanup().await;
+}
+
 #[tokio::test]
 async fn an_encrypted_update_reaches_the_other_replica() {
   let Some(f) = Fixture::new().await else {

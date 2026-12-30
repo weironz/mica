@@ -2768,7 +2768,7 @@ fn regression_embedded_database_block_relation_and_rollup() {
   app.paste("id:mica-editor-ime-sink", &paste_task).unwrap();
   app.wait_for("任务已交付。").unwrap();
 
-  // 2. Create a milestone page referencing `接口联调任务` via `[[WikiLink]]` and embedding a `mica-db` block.
+  // 2. Create a milestone page linking to the file of `接口联调任务` and embedding a `mica-db` block.
   app.press("id:new-page-btn").unwrap();
   app.wait_for("id:page-title-input").unwrap();
   app
@@ -2777,7 +2777,7 @@ fn regression_embedded_database_block_relation_and_rollup() {
   app.press_key("enter").unwrap();
   let mut paste_db = nsh_core::PasteEvent::default();
   paste_db.text = concat!(
-    "关联任务：[[接口联调任务]]\n\n",
+    "关联任务：[联调](./接口联调任务.md)\n\n",
     "```mica-db\n{\"title\":\"里程碑视图\",\"view\":\"table\",\"source\":\"workspace\",\"rollup\":\"done_percent\"}\n```\n"
   )
   .into();
@@ -2796,6 +2796,50 @@ fn regression_embedded_database_block_relation_and_rollup() {
   app.wait_for("id:embedded-db-gallery").unwrap();
   app.press("id:embedded-db-mode-table").unwrap();
   app.wait_for("id:embedded-db-table").unwrap();
+}
+
+#[test]
+fn double_brackets_choose_a_page_and_insert_a_link() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  let title = "id:page-title-input";
+  let sink = "id:mica-editor-ime-sink";
+  let new_page = |app: &mut Headless, name: &str| {
+    app.press("id:new-page-btn").unwrap();
+    app.wait_for(title).unwrap();
+    app.type_text(title, name).unwrap();
+    app.press_key("enter").unwrap();
+    app.settle();
+  };
+  new_page(&mut app, "安装步骤");
+  new_page(&mut app, "总览");
+
+  // Nothing to choose: the brackets are plain text.
+  app.type_text(sink, "见 [[没有这页").unwrap();
+  app.settle();
+  assert!(!app.screen().matches("id:page-link-menu").unwrap());
+  for _ in 0..4 {
+    app.press_key("backspace").unwrap();
+  }
+  app.type_text(sink, "安").unwrap();
+  app.wait_for("id:page-link-menu").unwrap();
+  app.press_key("enter").unwrap();
+  app.settle();
+  assert!(!app.screen().matches("id:page-link-menu").unwrap());
+  app.wait_for("见 安装步骤").unwrap();
+
+  // Clicking it opens the page, which knows who links to it.
+  app
+    .press_at(
+      "id:block-text-0",
+      nsh_core::geometry::point(px(48.0), px(12.0)),
+    )
+    .unwrap();
+  app.wait_for("id:editor-backlinks-panel").unwrap();
+  app.wait_for("1 个反向链接").unwrap();
 }
 
 // Regression for #209: empty folder overview shows active workspace name as root

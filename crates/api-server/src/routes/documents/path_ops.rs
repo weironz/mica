@@ -10,7 +10,7 @@ use axum::{
   extract::{Path, Query, State},
   http::HeaderMap,
 };
-use mica_app_core::{AppState, store};
+use mica_app_core::{AppState, page_links, store};
 use mica_infra::{ApiError, ApiResult};
 use mica_md::compat::import_markdown;
 use serde::{Deserialize, Serialize};
@@ -343,6 +343,9 @@ pub struct BatchCreateResultItem {
   pub action: &'static str,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub seq: Option<i64>,
+  /// Links in the page to files of pages that do not exist.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub unresolved_links: Vec<String>,
 }
 
 struct PendingExistingUpdate {
@@ -350,6 +353,32 @@ struct PendingExistingUpdate {
   document_id: Uuid,
   mode: MarkdownUpdateMode,
   markdown: String,
+}
+
+/// `GET /api/pages/{view_id}` — where the page with the address `/page/<view_id>` is.
+pub async fn locate_page(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path(view_id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+  let auth = auth_from_headers(&state, &headers).await?;
+  let page: Option<(Uuid, Uuid)> = sqlx::query_as(
+    "SELECT v.workspace_id, v.object_id FROM views v
+     JOIN workspace_members m ON m.workspace_id = v.workspace_id AND m.user_id = $2
+     WHERE v.id = $1 AND NOT v.is_deleted AND v.object_type::text = 'document'",
+  )
+  .bind(view_id)
+  .bind(auth.user_id)
+  .fetch_optional(&state.db)
+  .await?;
+  let (workspace_id, document_id) = page
+    .filter(|(workspace_id, _)| auth.allows_workspace(*workspace_id))
+    .ok_or(ApiError::NotFound)?;
+  Ok(Json(json!({
+    "view_id": view_id,
+    "workspace_id": workspace_id,
+    "document_id": document_id,
+  })))
 }
 
 /// `POST /api/workspaces/{workspace_id}/documents/batch-create`
@@ -496,6 +525,7 @@ pub async fn batch_create_documents(
               "appended"
             },
             seq: None,
+            unresolved_links: Vec::new(),
           });
           if !md.is_empty() {
             pending_updates.push(PendingExistingUpdate {
@@ -543,6 +573,7 @@ pub async fn batch_create_documents(
       parent_view_id: view.parent_view_id,
       action: "created",
       seq: Some(document.current_seq),
+      unresolved_links: Vec::new(),
     });
   }
 
@@ -588,6 +619,10 @@ pub async fn batch_create_documents(
   }
   for applied in &applied_updates {
     ws::broadcast_applied_update(&state.hub, applied, Uuid::nil(), None);
+  }
+  for result in &mut results {
+    result.unresolved_links =
+      page_links::unresolved(&state.db, workspace_id, result.document_id).await?;
   }
 
   Ok(Json(json!({

@@ -34,7 +34,7 @@ pub mod view_ops;
 /// Single authoritative CJK + Latin word & character counting.
 pub mod word_count;
 
-pub use block::{Block, block_file_id, page_link_targets};
+pub use block::{Block, block_file_id, open_links, page_link_targets};
 pub use doc::{DocError, MicaDoc};
 pub use marks::{Mark, marks_from_data};
 pub use quote_match::QuoteIndex;

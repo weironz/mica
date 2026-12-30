@@ -57,11 +57,13 @@ pub struct ImportPlan {
   /// Page index by archive path (for link → page resolution).
   pub page_by_path: HashMap<String, usize>,
   pub notion: bool,
+  /// The archive is a Mica export.
+  pub mica_export: bool,
   /// The single top-level wrapper directory that was collapsed away (if any).
   /// The caller uses it to name a new workspace after the folder/zip.
   pub wrapper_name: Option<String>,
   /// Page index by the view id the manifest (v2) recorded at export time, so
-  /// a native page's `mica://page/<old id>` links can be pointed at the page
+  /// a native page's links, which name the old ids, can be pointed at the page
   /// that replaces it. Empty for v1 and foreign archives.
   pub page_by_source_id: HashMap<String, usize>,
 }
@@ -558,6 +560,7 @@ fn plan_core(
     md_paths: mds.into_keys().collect(),
     page_by_path,
     notion,
+    mica_export,
     wrapper_name: None,
     page_by_source_id,
   };
@@ -686,8 +689,63 @@ fn native_sidecar(
   Some((payload, comments))
 }
 
+/// Points the links of imported pages at the pages they became. Made once per import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportLinks {
+  /// The new view id of each Markdown file.
+  id_by_path: HashMap<String, String>,
+  paths: HashSet<String>,
+  /// `[[Page]]` is a link (Obsidian, Logseq). Not in our own archives, whose Markdown
+  /// says exactly what the page says.
+  wiki: bool,
+}
+
+impl ImportLinks {
+  /// `view_id_of(i)` names the new view id of plan page `i`.
+  pub fn new(plan: &ImportPlan, view_id_of: &dyn Fn(usize) -> String) -> Self {
+    let ids = plan.page_by_path.iter();
+    Self {
+      id_by_path: ids
+        .map(|(path, i)| (path.clone(), view_id_of(*i)))
+        .collect(),
+      paths: plan.md_paths.clone(),
+      wiki: !plan.mica_export,
+    }
+  }
+
+  /// Rewrite the links of the page that came from the file `from`: links to files, and
+  /// `[[Page]]`, `[[Folder/Page#Heading|text]]`, which become ordinary links.
+  pub fn connect(&self, from: &str, payload: &mut DocumentSnapshotPayload) {
+    let find = |href: &str| {
+      let path = resolve_ref(from, href, &self.paths)?;
+      Some(page_href(self.id_by_path.get(&path)?) + fragment(href))
+    };
+    for block in &mut payload.blocks {
+      rewrite_hrefs(&mut block.data, find);
+      if self.wiki && !matches!(block.kind.as_str(), "code" | "code_block" | "math_block") {
+        crate::wiki_link::convert(block, &|target| {
+          find(target).or_else(|| find(&self.any_case(target)?))
+        });
+      }
+    }
+  }
+
+  /// Obsidian ignores case in names.
+  fn any_case(&self, target: &str) -> Option<String> {
+    let (file, heading) = target.split_at(target.find('#').unwrap_or(target.len()));
+    let file = percent_decode(file).to_lowercase();
+    let mut found = self.paths.iter().filter(|path| {
+      let path = path.to_lowercase();
+      path == file || path.ends_with(&format!("/{file}"))
+    });
+    let path = found.next().filter(|_| found.next().is_none())?;
+    let path: Vec<String> = path.split('/').map(encode_segment).collect();
+    Some(path.join("/") + heading)
+  }
+}
+
 /// Page `idx`'s native blocks (see [`PagePlan::native`]) with every
-/// `mica://page/<export-time id>` link pointed at the page that replaces it:
+/// link to a page by its export-time id pointed at the page that replaces it:
 /// `view_id_of(i)` names the new view id of plan page `i`. A link to a page
 /// that is not in this archive is left as it was (it dangles, exactly as the
 /// same link would after a Markdown import). None for a page with no native
@@ -700,23 +758,12 @@ pub fn native_payload(
   view_id_of: &dyn Fn(usize) -> String,
 ) -> Option<DocumentSnapshotPayload> {
   let mut payload = plan.pages.get(idx)?.native.clone()?;
-  crate::for_each_inline_mark_mut(&mut payload, |mark| {
-    let Some(obj) = mark.as_object_mut() else {
-      return;
-    };
-    let Some(target) = obj
-      .get("href")
-      .and_then(|v| v.as_str())
-      .and_then(|href| href.strip_prefix("mica://page/"))
-      .and_then(|old| plan.page_by_source_id.get(old))
-    else {
-      return;
-    };
-    obj.insert(
-      "href".into(),
-      serde_json::Value::String(format!("mica://page/{}", view_id_of(*target))),
-    );
-  });
+  for block in &mut payload.blocks {
+    rewrite_hrefs(&mut block.data, |href| {
+      let page = plan.page_by_source_id.get(page_id(href)?)?;
+      Some(page_href(view_id_of(*page)) + fragment(href))
+    });
+  }
   Some(payload)
 }
 
@@ -932,49 +979,8 @@ pub fn resolve_ref(from_file: &str, href: &str, paths: &HashSet<String>) -> Opti
   unique.cloned()
 }
 
-fn has_scheme(s: &str) -> bool {
-  let Some(colon) = s.find(':') else {
-    return false;
-  };
-  let prefix = &s[..colon];
-  if let Some(slash) = s.find('/')
-    && slash < colon
-  {
-    return false;
-  }
-  !prefix.is_empty()
-    && prefix
-      .chars()
-      .next()
-      .is_some_and(|c| c.is_ascii_alphabetic())
-    && prefix
-      .chars()
-      .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
-}
-
-/// Decode `%XX` escapes back to a UTF-8 string; leave malformed escapes alone.
-///
-/// Byte-based on purpose: a `%` followed by a multi-byte char must stay
-/// literal, and slicing the `str` there would not be on a char boundary.
-pub fn percent_decode(s: &str) -> String {
-  let b = s.as_bytes();
-  let mut out = Vec::with_capacity(b.len());
-  let mut i = 0;
-  while i < b.len() {
-    if b[i] == b'%' && i + 2 < b.len() {
-      let hi = (b[i + 1] as char).to_digit(16);
-      let lo = (b[i + 2] as char).to_digit(16);
-      if let (Some(hi), Some(lo)) = (hi, lo) {
-        out.push((hi * 16 + lo) as u8);
-        i += 3;
-        continue;
-      }
-    }
-    out.push(b[i]);
-    i += 1;
-  }
-  String::from_utf8_lossy(&out).into_owned()
-}
+pub use mica_md::page_link::percent_decode;
+use mica_md::page_link::{encode_segment, fragment, has_scheme, page_href, page_id, rewrite_hrefs};
 
 /// The block-model sidecar a manifest-v2 export writes beside each `<page>.md`.
 ///

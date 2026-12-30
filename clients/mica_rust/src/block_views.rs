@@ -15,6 +15,7 @@
 //!   embedded boards (snug 20px auto-fit + draggable resize handles), and fullscreen
 //!   zoom lightbox modals for Mermaid diagrams and images.
 
+use mica_md::page_link::{is_file_link, page_id};
 use std::{
   cell::{Cell, RefCell},
   rc::Rc,
@@ -84,66 +85,37 @@ pub enum CodeAiAction {
 #[derive(Clone)]
 pub struct CodeAiCallback(pub Rc<dyn Fn(CodeAiAction, usize, String)>);
 
-/// Ambient callback invoked when the user clicks an internal `mica://page/<uuid>`
-/// link inside the editor or a table cell.
+/// Follows a clicked link that leads to a page of Mica. Returns false for any other link.
 #[derive(Clone)]
-pub struct OpenMicaPageCallback(pub Rc<dyn Fn(uuid::Uuid)>);
+pub struct OpenMicaPageCallback(pub Rc<dyn Fn(&str) -> bool>);
 
-/// Validated target for an inline hyperlink click.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinkTarget {
-  MicaPage(uuid::Uuid),
-  ExternalUrl(String),
-}
-
-/// Validates and classifies a raw hyperlink target (`https://`, `http://`,
-/// `mailto:`, `tel:`, `www.*`, or internal `mica://page/<uuid>`). Rejects
-/// empty strings and unsafe schemes such as `javascript:` or `data:`.
-pub fn resolve_link_target(raw: &str) -> Option<LinkTarget> {
+/// The web, mail or phone address a link leads to (`https:`, `http:`, `mailto:`, `tel:`,
+/// `www.`). None for anything else, `javascript:` and `data:` included.
+pub fn external_url(raw: &str) -> Option<String> {
   let trimmed = raw.trim();
-  if trimmed.is_empty() {
-    return None;
-  }
   let lower = trimmed.to_ascii_lowercase();
-  if lower.starts_with("mica://page/") {
-    let rest = &trimmed["mica://page/".len()..];
-    let id_part = rest.split(['?', '#', '/']).next().unwrap_or("");
-    return uuid::Uuid::parse_str(id_part)
-      .ok()
-      .map(LinkTarget::MicaPage);
-  }
-  if lower.starts_with("https://")
-    || lower.starts_with("http://")
-    || lower.starts_with("mailto:")
-    || lower.starts_with("tel:")
+  if ["https://", "http://", "mailto:", "tel:"]
+    .iter()
+    .any(|scheme| lower.starts_with(scheme))
   {
-    return Some(LinkTarget::ExternalUrl(trimmed.to_owned()));
+    return Some(trimmed.to_owned());
   }
-  if lower.starts_with("www.") {
-    return Some(LinkTarget::ExternalUrl(format!("https://{trimmed}")));
-  }
-  None
+  lower
+    .starts_with("www.")
+    .then(|| format!("https://{trimmed}"))
 }
 
-/// Opens a validated inline hyperlink: internal `mica://page/<uuid>` links jump
-/// directly within Mica when `open_page` is provided, while safe external URLs
-/// launch via `nsh_core::open_url`.
-pub(crate) fn open_editor_link(raw_href: &str, open_page: Option<&OpenMicaPageCallback>) -> bool {
-  match resolve_link_target(raw_href) {
-    Some(LinkTarget::MicaPage(id)) => {
-      if let Some(cb) = open_page {
-        (cb.0)(id);
-        true
-      } else {
-        false
-      }
-    }
-    Some(LinkTarget::ExternalUrl(url)) => {
-      drop(open_url(url));
-      true
-    }
-    None => false,
+/// Opens an inline link: a page inside Mica, anything else outside. Returns whether the
+/// link led anywhere.
+pub(crate) fn open_editor_link(href: &str, open_page: Option<&OpenMicaPageCallback>) -> bool {
+  if open_page.is_some_and(|follow| (follow.0)(href.trim())) {
+    return true;
   }
+  let Some(url) = external_url(href) else {
+    return false;
+  };
+  drop(open_url(url));
+  true
 }
 
 /// Pixel-exact hit test for inline `link` marks at text-local `(lx, ly)`:
@@ -181,7 +153,7 @@ pub(crate) fn hit_link_in_lines(
       .map(str::trim)
       .filter(|s| !s.is_empty())
       .unwrap_or_else(|| utf16_slice(text, m.start, m.end).trim());
-    if resolve_link_target(raw).is_some() {
+    if page_id(raw).is_some() || is_file_link(raw) || external_url(raw).is_some() {
       return Some(raw.to_owned());
     }
   }
@@ -1013,27 +985,15 @@ mod tests {
   }
 
   #[test]
-  fn resolve_link_target_validates_external_mica_and_rejects_unsafe_schemes() {
-    assert_eq!(
-      resolve_link_target("https://docs.nvidia.com/dgx/"),
-      Some(LinkTarget::ExternalUrl(
-        "https://docs.nvidia.com/dgx/".to_owned()
-      ))
-    );
-    assert_eq!(
-      resolve_link_target("www.example.com/docs"),
-      Some(LinkTarget::ExternalUrl(
-        "https://www.example.com/docs".to_owned()
-      ))
-    );
-    let page_id = uuid::Uuid::new_v4();
-    assert_eq!(
-      resolve_link_target(&format!("mica://page/{page_id}")),
-      Some(LinkTarget::MicaPage(page_id))
-    );
-    assert_eq!(resolve_link_target("javascript:alert(1)"), None);
-    assert_eq!(resolve_link_target("data:text/html,hi"), None);
-    assert_eq!(resolve_link_target("   "), None);
+  fn only_known_schemes_open_outside() {
+    let opened = |href: &str| external_url(href);
+    let docs = "https://docs.nvidia.com/dgx/";
+    assert_eq!(opened(docs).as_deref(), Some(docs));
+    let www = opened("www.example.com/docs");
+    assert_eq!(www.as_deref(), Some("https://www.example.com/docs"));
+    for href in ["javascript:alert(1)", "data:text/html,hi", "/page/x", "  "] {
+      assert_eq!(opened(href), None, "{href}");
+    }
   }
 
   #[test]

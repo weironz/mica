@@ -4,19 +4,22 @@
 //! - Page updates and AI settings are announced by triggers (migration 0055),
 //!   the sidebar tree by the one from 0025. A process serves its own sockets
 //!   directly and learns here what the others stored.
+//! - Links between pages (migration 0057) are connected here, because every change to
+//!   a page tree passes by ([`page_links::connect_workspace`]).
 //! - Presence is not stored, so processes tell each other ([`ReplicaNote`]).
 //!
 //! NOTIFY keeps nothing for a listener that is away. After every gap each open
 //! page and sidebar is therefore told to catch up from the database.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use mica_app_core::{AppState, PresenceEntry, replicas::ReplicaNote};
+use mica_app_core::{AppState, PresenceEntry, page_links, replicas::ReplicaNote};
 use mica_infra::AiConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgListener};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
 
 use crate::routes::ws::VIEWS_CHANGED_EVENT;
@@ -24,6 +27,7 @@ use crate::routes::ws::VIEWS_CHANGED_EVENT;
 const VIEWS: &str = "mica_views_changed";
 const DOCUMENTS: &str = "mica_document_updated";
 const AI: &str = "mica_ai_changed";
+const LINKS: &str = "mica_open_links";
 const REPLICAS: &str = "mica_replicas";
 
 const HEARTBEAT: Duration = Duration::from_secs(10);
@@ -32,6 +36,8 @@ const HEARTBEAT: Duration = Duration::from_secs(10);
 const LISTENER_TIMEOUT: Duration = Duration::from_secs(35);
 /// How long presence is collected before it is sent.
 const PRESENCE_FLUSH: Duration = Duration::from_millis(50);
+/// How long changed workspaces are collected before their links are connected.
+const LINKS_DELAY: Duration = Duration::from_millis(100);
 
 #[derive(Serialize, Deserialize)]
 struct Envelope {
@@ -50,7 +56,9 @@ struct DocumentUpdated {
 
 /// Run both directions for the life of the process.
 pub fn spawn(state: AppState) {
-  tokio::spawn(listen(state.clone()));
+  let (changed, workspaces) = unbounded_channel();
+  tokio::spawn(connect_links(state.clone(), workspaces));
+  tokio::spawn(listen(state.clone(), changed));
   tokio::spawn(send(state));
 }
 
@@ -104,9 +112,38 @@ async fn send(state: AppState) {
   }
 }
 
-async fn listen(state: AppState) {
+/// Connect the links of every workspace whose pages or open links changed.
+async fn connect_links(state: AppState, mut changed: UnboundedReceiver<Uuid>) {
+  while let Some(first) = changed.recv().await {
+    tokio::time::sleep(LINKS_DELAY).await;
+    let mut workspaces = HashSet::from([first]);
+    while let Ok(workspace_id) = changed.try_recv() {
+      workspaces.insert(workspace_id);
+    }
+    for workspace_id in workspaces {
+      match page_links::connect_workspace(&state.db, workspace_id).await {
+        Ok(connected) => connected.into_iter().for_each(|document| {
+          let event = json!({
+            "type": "sync.update",
+            "document_id": document.document_id,
+            "rid": document.rid,
+            "actor_id": document.actor_id,
+            "update": STANDARD.encode(&document.update),
+          });
+          let event = Arc::from(event.to_string());
+          state
+            .hub
+            .broadcast_if_active(document.document_id, Uuid::nil(), event);
+        }),
+        Err(error) => tracing::warn!(%workspace_id, %error, "could not connect page links"),
+      }
+    }
+  }
+}
+
+async fn listen(state: AppState, changed: UnboundedSender<Uuid>) {
   loop {
-    let error = match listen_once(&state).await {
+    let error = match listen_once(&state, &changed).await {
       Ok(never) => match never {},
       Err(error) => error,
     };
@@ -115,12 +152,18 @@ async fn listen(state: AppState) {
   }
 }
 
-async fn listen_once(state: &AppState) -> anyhow::Result<std::convert::Infallible> {
+async fn listen_once(
+  state: &AppState,
+  changed: &UnboundedSender<Uuid>,
+) -> anyhow::Result<std::convert::Infallible> {
   let mut listener = PgListener::connect_with(&state.db).await?;
   listener
-    .listen_all([VIEWS, DOCUMENTS, AI, REPLICAS])
+    .listen_all([VIEWS, DOCUMENTS, AI, LINKS, REPLICAS])
     .await?;
   catch_up(state).await?;
+  for workspace_id in page_links::open_workspaces(&state.db).await? {
+    let _ = changed.send(workspace_id);
+  }
   loop {
     // `try_recv`, not `recv`: the latter reconnects without saying that
     // notifications were lost in between.
@@ -136,8 +179,15 @@ async fn listen_once(state: &AppState) -> anyhow::Result<std::convert::Infallibl
           state
             .views_hub
             .broadcast_if_active(workspace_id, Uuid::nil(), event);
+          let _ = changed.send(workspace_id);
         }
         Err(_) => tracing::warn!(payload, "replica listener: bad views payload"),
+      },
+      LINKS => match payload.parse() {
+        Ok(workspace_id) => {
+          let _ = changed.send(workspace_id);
+        }
+        Err(_) => tracing::warn!(payload, "replica listener: bad links payload"),
       },
       DOCUMENTS => match serde_json::from_str::<DocumentUpdated>(payload) {
         Ok(update) => document_updated(state, update).await,

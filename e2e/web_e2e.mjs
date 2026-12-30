@@ -693,7 +693,7 @@ async function verifyInternalPageLink(page, base, headers) {
   const targetBody = `Target content ${stamp}`;
   const target = await fetch(importUrl, {
     method: 'POST', headers,
-    body: JSON.stringify({ name: `Target ${stamp}`, markdown: `${targetBody}\n\n[Missing](mica://page/00000000-0000-4000-8000-000000000000)` }),
+    body: JSON.stringify({ name: `Target ${stamp}`, markdown: `${targetBody}\n\n[Missing](/page/00000000-0000-4000-8000-000000000000)` }),
   });
   assert(target.ok, `import target page: HTTP ${target.status}`);
   const { view } = await target.json();
@@ -701,9 +701,9 @@ async function verifyInternalPageLink(page, base, headers) {
   const sourceName = `Source ${stamp}`;
   const source = await fetch(importUrl, {
     method: 'POST', headers,
-    body: JSON.stringify({ name: sourceName, markdown: `[W6940-TAN-L01](mica://page/${view.id})` }),
+    body: JSON.stringify({ name: sourceName, markdown: `[W6940-TAN-L01](./${encodeURIComponent(view.name)}.md)` }),
   });
-  assert(source.ok, `import Markdown with a view-ID link: HTTP ${source.status}`);
+  assert(source.ok, `import Markdown with a link to a file: HTTP ${source.status}`);
   await page.reload();
   await waitForSyncBadge(page);
   await page.getByText(sourceName, { exact: true }).first().click();
@@ -717,10 +717,38 @@ async function verifyInternalPageLink(page, base, headers) {
   await page.getByTestId('block-text-0').filter({ hasText: targetBody }).waitFor({ state: 'visible' });
   await waitForSyncBadge(page, 15000);
   await page.getByTestId('ed-copy-link').click();
-  await page.waitForFunction(async expected => (await navigator.clipboard.readText()) === expected, `mica://page/${view.id}`);
+  await page.waitForFunction(async expected => (await navigator.clipboard.readText()) === expected, `${base}/page/${view.id}`);
   await page.getByTestId('block-text-1').filter({ hasText: 'Missing' }).click({ position: { x: 8, y: 10 } });
-  await page.getByText('当前工作区中找不到链接的页面', { exact: true }).first().waitFor({ state: 'visible' });
-  assert(await page.getByTestId('block-text-0').filter({ hasText: targetBody }).isVisible());
+  await page.getByText('找不到链接的页面，或没有权限打开', { exact: true }).first().waitFor({ state: 'visible' });
+  const shown = page.getByTestId('block-text-0').filter({ hasText: targetBody });
+  assert(await shown.isVisible());
+
+  // The page knows what links to it, and has an address that opens it.
+  const links = page.getByTestId('editor-backlinks-panel');
+  await links.getByText(sourceName, { exact: true }).waitFor({ state: 'visible' });
+  const address = `${base}/page/${view.id}`;
+  await page.waitForURL(address);
+  await links.getByText(sourceName, { exact: true }).click();
+  await link.waitFor({ state: 'visible' });
+  await page.goto(address);
+  await waitForSyncBadge(page);
+  await shown.waitFor({ state: 'visible' });
+
+  // `[[` offers the pages, and the chosen one becomes a link that Markdown spells as a file.
+  await page.getByTestId('block-text-1').filter({ hasText: 'Missing' }).click({ position: { x: 300, y: 10 } });
+  await page.keyboard.press('End');
+  await page.keyboard.type(` [[${sourceName}`);
+  await page.getByTestId('page-link-choice-0').getByText(sourceName, { exact: true }).waitFor({ state: 'visible' });
+  await page.keyboard.press('Enter');
+  await page.getByTestId('page-link-menu').waitFor({ state: 'hidden' });
+  const spelled = `[${sourceName}](./${encodeURIComponent(sourceName)}.md)`;
+  const deadline = Date.now() + 15000;
+  let markdown = '';
+  while (!markdown.includes(spelled) && Date.now() < deadline) {
+    await page.waitForTimeout(250);
+    markdown = (await (await fetch(`${base}${docPath}`, { headers })).json()).markdown;
+  }
+  assert(markdown.includes(spelled), `the chosen page is a link in the Markdown: ${markdown}`);
   return { name: view.name, body: targetBody, markdownUrl: `${base}${docPath}` };
 }
 

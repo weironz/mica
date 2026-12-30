@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use mica_client::{download_url_bytes, net::CloudConnector, parse_mica_blob_link};
 use mica_docx::{GraphicKind, WordGraphic};
+use mica_md::page_link::{page_href, page_id};
 use nsh_core::prelude::*;
 use url::Url;
 use uuid::Uuid;
@@ -35,10 +36,19 @@ pub(crate) fn action(
     // Capture edits and their title together before the first await, including
     // edits that have not reached the outbox or server yet.
     let title = active_title.get_untracked();
+    let site = bridge.page_site();
     let blocks = bridge.with_blocks(|blocks| {
       blocks
         .iter()
-        .map(|block| block.to_md_block())
+        .map(|block| {
+          let mut block = block.to_md_block();
+          if let Some(site) = &site {
+            mica_md::page_link::rewrite_hrefs(&mut block.data, |href| {
+              page_id(href).map(|id| format!("{site}{}", page_href(id)))
+            });
+          }
+          block
+        })
         .collect::<Vec<_>>()
     });
     let workspace = workspace_id.get_untracked();

@@ -1402,7 +1402,7 @@ async fn writes_maintain_link_targets_in_both_directions() {
     doc,
     user,
     &link_op(serde_json::json!({
-        "marks": [{"type": "link", "href": format!("mica://page/{target}"), "start": 0, "end": 3}]
+        "marks": [{"type": "link", "href": format!("/page/{target}"), "start": 0, "end": 3}]
     })),
     &tuning(),
   )

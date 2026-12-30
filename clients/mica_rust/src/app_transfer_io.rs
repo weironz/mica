@@ -125,6 +125,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     let tree_ref = tree.clone();
     let v = vault.clone();
     let e2 = e2ee_state.clone();
+    let cs = cloud_session.clone();
     Rc::new(move |doc_id: Uuid| {
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
@@ -177,7 +178,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
         suggested,
         "Markdown",
         &["md"],
-        md.into_bytes(),
+        cs.markdown_outside(Some(doc_id), &md).into_bytes(),
         "Markdown",
         br.clone(),
       );
@@ -190,6 +191,7 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
     let tree_ref = tree.clone();
     let v = vault.clone();
     let e2 = e2ee_state.clone();
+    let cs = cloud_session.clone();
     Rc::new(move |doc_id: Uuid| {
       let orig = active_origin.get_untracked();
       let cur_ws = active_workspace_id.get_untracked();
@@ -236,7 +238,10 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
             }
           })
           .unwrap_or_default();
-        let blocks = mica_md::parse_body(&md, mica_md::ParseMode::Document);
+        let blocks = mica_md::parse_body(
+          &cs.markdown_outside(Some(doc_id), &md),
+          mica_md::ParseMode::Document,
+        );
         mica_md::render_html_body(&blocks, &mica_md::HtmlOptions::default())
       };
       let prof = crate::extension_themes::export_theme_profile();
@@ -553,7 +558,8 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
           docs_map.entry(doc_id).or_insert(md);
         }
       }
-      match transfer::build_subtree_zip_bytes(root_id, &live, &docs_map, fmt) {
+      let site = br.page_site().unwrap_or_default();
+      match transfer::build_subtree_zip_bytes(root_id, &live, &docs_map, fmt, &site) {
         Ok(bytes) => {
           let ext = if fmt == ArchiveExportFormat::BackupMicaZip {
             "mica.zip"
@@ -685,7 +691,8 @@ pub(crate) fn build_transfer_handlers(ctx: AppTransferContext) -> AppTransferHan
                 "{:010}",
                 (cs_loc.tree.borrow().all_live_rows().len() + 1) * 10
               );
-              let page = crate::make_view(cur_ws, doc_id, &spec.title, "page", parent, &pos);
+              let mut page = crate::make_view(cur_ws, doc_id, &spec.title, "page", parent, &pos);
+              page.id = spec.view_id;
               crate::e2ee_runtime::save_local_view_for_workspace(
                 &cs_loc.vault,
                 &cs_loc.e2ee_state,

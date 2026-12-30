@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use mica_api_types::View;
 use mica_interchange::{
-  ImportMode, ImportPlan, TreeNode, build_markdown_only_tree_zip, build_markdown_tree_zip,
-  build_zip, normalize_archive, plan_import, plan_vault_import, read_zip,
+  ImportLinks, ImportMode, ImportPlan, TreeExport, TreeNode, build_zip, normalize_archive,
+  percent_decode, plan_import, plan_vault_import, read_zip,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use mica_interchange::{ZipFileEntry, percent_decode, restore_embedded_boards_in_markdown};
+use mica_interchange::{ZipFileEntry, restore_embedded_boards_in_markdown};
+use mica_md::page_link::encode_segment;
 use mica_md::{DocumentSnapshotPayload, ParseOptions, parse as parse_markdown};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -69,6 +70,8 @@ pub struct ImportedAsset {
 /// Normalized page specification produced by ZIP archive or local folder import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedPageSpec {
+  /// The id the page gets. Links to it are in the other pages already.
+  pub view_id: Uuid,
   pub title: String,
   pub markdown: String,
   pub folder_path: Vec<String>,
@@ -208,7 +211,6 @@ fn is_local_image_ref(raw: &str) -> bool {
     || lower.starts_with("data:")
     || lower.starts_with("file://")
     || lower.starts_with("/api/")
-    || lower.starts_with("mica://")
   {
     return false;
   }
@@ -836,6 +838,32 @@ fn docs_to_payloads(
   payloads
 }
 
+/// The archive of `nodes`, or of the folder `root` among them. Links to pages that are not
+/// in it lead to `site`.
+fn tree_zip(
+  nodes: &[TreeNode],
+  root: Option<&str>,
+  payloads: &HashMap<String, DocumentSnapshotPayload>,
+  format: ArchiveExportFormat,
+  site: &str,
+) -> Vec<u8> {
+  let mut export = TreeExport::new(nodes, root).from_site(site);
+  if format == ArchiveExportFormat::MarkdownZip {
+    export = export.markdown_only();
+  }
+  let mut entries = Vec::new();
+  entries.extend(export.manifest(|document| payloads.contains_key(document)));
+  for (view, document) in export.documents() {
+    if let Some(payload) = payloads.get(document) {
+      entries.extend(export.page(view, payload, &HashMap::new(), &Default::default()));
+    }
+  }
+  if entries.is_empty() {
+    entries.push(TreeExport::empty_archive_entry());
+  }
+  build_zip(&entries)
+}
+
 /// Build an in-memory ZIP archive for the entire workspace using `mica-interchange`.
 ///
 /// - [`ArchiveExportFormat::BackupMicaZip`] writes `manifest.json` + `.mica.json` sidecars + `.md`.
@@ -848,22 +876,17 @@ pub fn build_workspace_zip_bytes(
 ) -> Result<Vec<u8>, String> {
   let nodes = views_to_tree_nodes(views);
   let payloads = docs_to_payloads(views, docs);
-  let images = HashMap::new();
-  let entries = match format {
-    ArchiveExportFormat::BackupMicaZip => build_markdown_tree_zip(&nodes, None, &payloads, &images),
-    ArchiveExportFormat::MarkdownZip => {
-      build_markdown_only_tree_zip(&nodes, None, &payloads, &images)
-    }
-  };
-  Ok(build_zip(&entries))
+  Ok(tree_zip(&nodes, None, &payloads, format, ""))
 }
 
 /// Build an in-memory ZIP archive for a single folder subtree or single document view.
+/// Links to pages outside of it lead to `site`.
 pub fn build_subtree_zip_bytes(
   root_id: Uuid,
   views: &[View],
   docs: &HashMap<Uuid, String>,
   format: ArchiveExportFormat,
+  site: &str,
 ) -> Result<Vec<u8>, String> {
   let target = views
     .iter()
@@ -876,45 +899,40 @@ pub fn build_subtree_zip_bytes(
     })?;
 
   let payloads = docs_to_payloads(views, docs);
-  let images = HashMap::new();
-
-  let entries = if target.object_type == "folder" {
+  if target.object_type == "folder" {
     let nodes = views_to_tree_nodes(views);
-    let root_str = target.id.to_string();
-    match format {
-      ArchiveExportFormat::BackupMicaZip => {
-        build_markdown_tree_zip(&nodes, Some(&root_str), &payloads, &images)
-      }
-      ArchiveExportFormat::MarkdownZip => {
-        build_markdown_only_tree_zip(&nodes, Some(&root_str), &payloads, &images)
-      }
-    }
-  } else {
-    let single = vec![TreeNode {
-      id: target.id.to_string(),
-      parent_id: None,
-      position: target.position.clone(),
-      name: target.name.clone(),
-      object_type: "document".to_string(),
-      object_id: target.object_id.to_string(),
-      icon: target.icon.clone(),
-    }];
-    match format {
-      ArchiveExportFormat::BackupMicaZip => {
-        build_markdown_tree_zip(&single, None, &payloads, &images)
-      }
-      ArchiveExportFormat::MarkdownZip => {
-        build_markdown_only_tree_zip(&single, None, &payloads, &images)
-      }
-    }
-  };
+    let root = target.id.to_string();
+    return Ok(tree_zip(&nodes, Some(&root), &payloads, format, site));
+  }
+  let single = vec![TreeNode {
+    id: target.id.to_string(),
+    parent_id: None,
+    position: target.position.clone(),
+    name: target.name.clone(),
+    object_type: "document".to_string(),
+    object_id: target.object_id.to_string(),
+    icon: target.icon.clone(),
+  }];
+  Ok(tree_zip(&single, None, &payloads, format, site))
+}
 
-  Ok(build_zip(&entries))
+/// `markdown` of the page `from` with its links to other files of the archive leading to
+/// the pages they become. Left as written when there are none.
+fn connect_imported(markdown: &str, from: &str, links: &ImportLinks) -> Option<String> {
+  let before = parse_markdown(markdown, &ParseOptions::default());
+  let mut after = before.clone();
+  links.connect(from, &mut after);
+  if after == before {
+    return None;
+  }
+  mica_md::compat::export_markdown(&after).ok()
 }
 
 fn plan_to_imported_pages(plan: &ImportPlan) -> Vec<ImportedPageSpec> {
+  let ids: Vec<Uuid> = plan.pages.iter().map(|_| Uuid::new_v4()).collect();
+  let links = ImportLinks::new(plan, &|page| ids[page].to_string());
   let mut out = Vec::new();
-  for page in &plan.pages {
+  for (page, view_id) in plan.pages.iter().zip(&ids) {
     if page.is_folder {
       continue;
     }
@@ -935,10 +953,27 @@ fn plan_to_imported_pages(plan: &ImportPlan) -> Vec<ImportedPageSpec> {
       cursor = parent.parent;
     }
     folder_path.reverse();
+    let from = page.archive_path.as_deref();
+    let mut markdown = page.markdown.clone();
+    if let Some(from) = from {
+      // `![[image]]` is no link to a page.
+      let images = extract_markdown_image_refs(&markdown).into_iter();
+      let images = images
+        .filter(|image| resolve_archive_asset_path(Some(from), image, &plan.files).is_some())
+        .map(|image| {
+          let path = percent_decode(&image);
+          let path: Vec<String> = path.split('/').map(encode_segment).collect();
+          (image, path.join("/"))
+        })
+        .collect();
+      let plain = rewrite_markdown_image_refs(&markdown, &images);
+      if let Some(connected) = connect_imported(&plain, from, &links) {
+        markdown = connected;
+      }
+    }
     let mut assets = Vec::new();
-    for raw_ref in extract_markdown_image_refs(&page.markdown) {
-      if let Some(arch_path) =
-        resolve_archive_asset_path(page.archive_path.as_deref(), &raw_ref, &plan.files)
+    for raw_ref in extract_markdown_image_refs(&markdown) {
+      if let Some(arch_path) = resolve_archive_asset_path(from, &raw_ref, &plan.files)
         && let Some(bytes) = plan.files.get(&arch_path)
         && !bytes.is_empty()
       {
@@ -957,8 +992,9 @@ fn plan_to_imported_pages(plan: &ImportPlan) -> Vec<ImportedPageSpec> {
       }
     }
     out.push(ImportedPageSpec {
+      view_id: *view_id,
       title: page.title.clone(),
-      markdown: page.markdown.clone(),
+      markdown,
       folder_path,
       assets,
     });
@@ -1182,7 +1218,6 @@ fn read_relative_board_svg_from_disk(
     || trimmed.starts_with("http://")
     || trimmed.starts_with("https://")
     || trimmed.starts_with("data:")
-    || trimmed.starts_with("mica://")
     || trimmed.starts_with('/')
     || trimmed.starts_with('\\')
   {
@@ -1408,6 +1443,7 @@ pub fn parse_picked_file_bytes(
     {
       let md = format!("```mica-board\n{compact}\n```\n");
       return Ok(vec![ImportedPageSpec {
+        view_id: Uuid::new_v4(),
         title: if snap.title.trim().is_empty() {
           title
         } else {
@@ -1429,6 +1465,7 @@ pub fn parse_picked_file_bytes(
   })?;
   let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
   Ok(vec![ImportedPageSpec {
+    view_id: Uuid::new_v4(),
     title,
     markdown: stripped,
     folder_path: Vec::new(),
@@ -1779,9 +1816,14 @@ mod tests {
     assert_eq!(imported_md.len(), 2);
 
     // 3. Subtree ZIP export for folder contains only its descendants
-    let sub_bytes =
-      build_subtree_zip_bytes(folder_id, &views, &docs, ArchiveExportFormat::MarkdownZip)
-        .expect("build subtree zip");
+    let sub_bytes = build_subtree_zip_bytes(
+      folder_id,
+      &views,
+      &docs,
+      ArchiveExportFormat::MarkdownZip,
+      "",
+    )
+    .expect("build subtree zip");
     let imported_sub = parse_zip_archive_to_pages(&sub_bytes, false).expect("import subtree zip");
     assert_eq!(imported_sub.len(), 1);
     assert_eq!(imported_sub[0].title, "架构规范");
@@ -1997,6 +2039,7 @@ mod tests {
       &[cloud_view],
       &docs,
       ArchiveExportFormat::MarkdownZip,
+      "",
     )
     .expect("export cloud page ZIP by object_id");
     let reimported = parse_zip_archive_to_pages(&zip_bytes, false).unwrap();
@@ -2082,5 +2125,38 @@ mod tests {
       .expect("E2EE image block with file_id");
     assert!(img_block.data.get("url").is_none());
     assert!(img_block.data.get("e2ee_file").is_some());
+  }
+
+  #[test]
+  fn links_between_imported_notes_lead_to_the_new_pages() {
+    let file = |name: &str, text: &str| mica_interchange::ZipEntry {
+      name: name.into(),
+      data: text.as_bytes().to_vec(),
+    };
+    let zip = build_zip(&[
+      file(
+        "Notes/Home.md",
+        "[[Setup|安装]] ![[shot 1.png]] [x](../Guide/Setup.md) [[None]]",
+      ),
+      file("Guide/Setup.md", "回到 [[Home]]"),
+      file("Notes/shot 1.png", "png"),
+    ]);
+    let pages = parse_zip_archive_to_pages(&zip, false).unwrap();
+    let page = |title: &str| pages.iter().find(|p| p.title == title).unwrap();
+    let (home, setup) = (page("Home"), page("Setup"));
+    let to_setup = format!("/page/{}", setup.view_id);
+    assert!(home.markdown.contains(&format!("[安装]({to_setup})")));
+    assert!(home.markdown.contains(&format!("[x]({to_setup})")));
+    assert!(home.markdown.contains("None"), "{}", home.markdown);
+    assert_eq!(
+      setup.markdown,
+      format!("回到 [Home](/page/{})", home.view_id)
+    );
+    let [image] = &home.assets[..] else {
+      panic!("{:?}", home.markdown);
+    };
+    let stored = HashMap::from([(image.raw_ref.clone(), "blob".to_string())]);
+    let shown = rewrite_markdown_image_refs(&home.markdown, &stored);
+    assert!(shown.contains("(blob)"), "{shown}");
   }
 }

@@ -50,7 +50,7 @@ Mica 把「blob 落目标 → 建目标树 → 删源」做成原子 + blob 先�
 
 1. **枚举子树**:`WITH RECURSIVE subtree` 从 view_id 起(含自身),取全 View 行,pre-order。
 2. **预扫**:每个 document view 读 `current_payload`,收集引用的 `file_id`;检测页面链接
-   (`mica://page/<viewId>`)目标**不在子树内**的 → 跨工作区死链列表(供警告)。dry_run 到此返回。
+   (`/page/<viewId>`)目标**不在子树内**的 → 跨工作区死链列表(供警告)。dry_run 到此返回。
 3. **复制 blob(事务外,幂等)**:每个唯一 file_id → 取源 `files` 行 → 从源 `storage.download_url`
    GET 字节 → dest object_key = 把 `workspaces/{src}/` 换成 `workspaces/{dest}/` → `presign_put` +
    PUT。(复用 `import_url` 的 GET→PUT 模式。)记 (dest_object_key, name, mime, size)。
@@ -60,7 +60,7 @@ Mica 把「blob 落目标 → 建目标树 → 删源」做成原子 + blob 先�
      建 src_file_id → dest_file_id 映射。
    - pre-order 遍历子树:
      - document:重写 payload —— `block.data["file_id"]` 按 blob 映射换;页面链接
-       `mica://page/<srcViewId>` 对**子树内**目标换成 dest view id,子树外保留原样。然后 `insert_page`
+       `/page/<srcViewId>` 对**子树内**目标换成 dest view id,子树外保留原样。然后 `insert_page`
        式:建 `documents` 行(新 doc-id)+ `insert_root_snapshot`(重写后 payload)+ 建 `views`
        行(新 view id,dest 工作区,dest parent=映射或根 view 的 parent_view_id 入参)。
      - folder:只建 view(object_type='folder',dummy object_id,新 id,dest parent)。
@@ -87,6 +87,6 @@ Mica 把「blob 落目标 → 建目标树 → 删源」做成原子 + blob 先�
 ## 边界 / 已知取舍
 
 - v1 不做:跨服务器、本地工作区(#4)、自动拽被链页、保留版本历史。
-- 死链:子树内页面互链会 remap;指向源的链接保留 `mica://` 原样(会断,已警告)。
+- 死链:子树内页面互链会 remap;指向源的链接原样保留(会断,已警告)。
 - 图片共享:同一 blob 被多文档引用时,copy-into-dest 天然安全(目标建自己的副本,源副本留给源 GC)。
 - 移动 = 软删源(进回收站),不是硬删——用户可从回收站恢复;源 blob 宽限期内不被回收。

@@ -583,7 +583,7 @@ fn nested_part_archives_keep_same_path_namespaces_apart() {
 }
 /// Issue #144 (export side): internal page links inside TABLE cells must be
 /// relativised to `B.md` exactly like the ones in paragraphs — not left as
-/// `mica://page/…` which is dead in any external Markdown viewer.
+/// `/page/…` which is dead in any external Markdown viewer.
 #[test]
 fn table_cell_page_links_relativise_in_zip_export() {
   use std::collections::HashMap;
@@ -602,7 +602,7 @@ fn table_cell_page_links_relativise_in_zip_export() {
   let nodes = vec![node("a", "A"), node("b", "B")];
   let payloads: HashMap<_, _> = [(
     "doc-a".to_string(),
-    mica_md::compat::import_markdown("# A\n\n|H|\n|---|\n|[B](mica://page/b)|", "root-a"),
+    mica_md::compat::import_markdown("# A\n\n|H|\n|---|\n|[B](/page/b)|", "root-a"),
   )]
   .into();
   let entries = build_markdown_tree_zip(&nodes, None, &payloads, &HashMap::new());

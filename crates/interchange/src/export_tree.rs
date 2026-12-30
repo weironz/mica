@@ -15,7 +15,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mica_markdown::{document_title, with_page_title};
-use mica_md::{DocumentSnapshotPayload, compat::export_markdown_with_assets};
+use mica_md::{
+  DocumentSnapshotPayload,
+  compat::export_markdown_with_assets,
+  page_link::{encode_segment, fragment, page_href, page_id, rewrite_hrefs},
+};
 
 use crate::zip::ZipEntry;
 
@@ -265,6 +269,8 @@ pub struct TreeExport<'a> {
   /// (N3): the same `.md` files, assets and manifest, without the native
   /// blocks and comments only Mica reads.
   sidecars: bool,
+  /// Where the pages can be opened, for links to pages that are not in the archive.
+  site: String,
 }
 
 impl<'a> TreeExport<'a> {
@@ -294,7 +300,14 @@ impl<'a> TreeExport<'a> {
       asset_by_key: HashMap::new(),
       used_assets: HashSet::new(),
       sidecars: true,
+      site: String::new(),
     }
+  }
+
+  /// The server the pages come from: links to pages outside the archive name them there.
+  pub fn from_site(mut self, site: &str) -> Self {
+    self.site = site.trim_end_matches('/').to_string();
+    self
   }
 
   /// A Markdown export rather than a backup: no `.mica.json` beside the pages
@@ -445,8 +458,8 @@ impl<'a> TreeExport<'a> {
     let (node, depth) = (*node, folder.len());
     let mut entries: Vec<ZipEntry> = Vec::new();
     let mut payload = original.clone();
-    // Internal page links (`mica://page/<viewId>`) → relative `.md` links.
-    rewrite_page_links(&mut payload, depth, &self.path_by_view);
+    // Internal page links (`/page/<viewId>`) → relative `.md` links.
+    rewrite_page_links(&mut payload, depth, &self.path_by_view, &self.site);
 
     // Image assets used by this page (de-duplicated globally by dedup key).
     let rel = "../".repeat(depth);
@@ -514,7 +527,7 @@ impl<'a> TreeExport<'a> {
     //
     // Serialized from `original`, NOT from the rewritten `payload`: the markdown
     // needs internal links turned into relative `.md` paths, and this file needs
-    // the opposite — `mica://page/<viewId>` kept intact, because identity is the
+    // the opposite — `/page/<viewId>` kept intact, because identity is the
     // whole reason it exists. An importer remaps those through the manifest's
     // ids; a relative path would have thrown that away.
     //
@@ -655,81 +668,27 @@ pub fn md_fingerprint(bytes: &[u8]) -> String {
   format!("fnv1a64:{h:016x}")
 }
 
-/// Visit every inline-mark object in a payload in block order, mutably: the
-/// block's own `data.marks` array first, then each table cell's `marks`
-/// (paragraphs, table cells and any future container all store marks in the
-/// same `{ "href": … }` shape). The callback receives each mark in place.
-///
-/// This is the ONE entry point for "rewrite links across every inline mark" so
-/// the export side (relative `.md` links) and the import side (`mica://page/`
-/// links) cannot drift into two hand-written `data.marks` loops — a table cell
-/// is just another container, not a special case to remember at each call site.
-pub fn for_each_inline_mark_mut(
-  payload: &mut DocumentSnapshotPayload,
-  mut f: impl FnMut(&mut serde_json::Value),
-) {
-  for block in &mut payload.blocks {
-    if let Some(marks) = block
-      .data
-      .get_mut("marks")
-      .and_then(serde_json::Value::as_array_mut)
-    {
-      for mark in marks {
-        f(mark);
-      }
-    }
-    let Some(rows) = block
-      .data
-      .get_mut("rows")
-      .and_then(serde_json::Value::as_array_mut)
-    else {
-      continue;
-    };
-    for row in rows {
-      let Some(cells) = row.as_array_mut() else {
-        continue;
-      };
-      for cell in cells {
-        let Some(obj) = cell.as_object_mut() else {
-          continue;
-        };
-        if let Some(marks) = obj
-          .get_mut("marks")
-          .and_then(serde_json::Value::as_array_mut)
-        {
-          for mark in marks {
-            f(mark);
-          }
-        }
-      }
-    }
-  }
-}
-
-/// Rewrite internal page links (`mica://page/<viewId>`) in link marks to
+/// Rewrite internal page links (`/page/<viewId>`) in link marks to
 /// relative paths of the target page's `.md`, so the markdown is standard.
-/// Links to pages outside the archive keep their `mica://` href.
+/// Links to pages outside the archive name them on `site`.
 fn rewrite_page_links(
   payload: &mut DocumentSnapshotPayload,
   folder_depth: usize,
   path_by_view: &HashMap<String, String>,
+  site: &str,
 ) {
-  const SCHEME: &str = "mica://page/";
-  for_each_inline_mark_mut(payload, |mark| {
-    let Some(obj) = mark.as_object_mut() else {
-      return;
-    };
-    let Some(target) = obj
-      .get("href")
-      .and_then(serde_json::Value::as_str)
-      .and_then(|href| href.strip_prefix(SCHEME))
-      .and_then(|id| path_by_view.get(id))
-    else {
-      return;
-    };
-    let rel = format!("{}{target}", "../".repeat(folder_depth));
-    obj.insert("href".into(), serde_json::json!(rel));
-  });
+  for block in &mut payload.blocks {
+    rewrite_hrefs(&mut block.data, |href| {
+      let target = match path_by_view.get(page_id(href)?) {
+        Some(path) => {
+          let path: Vec<String> = path.split('/').map(encode_segment).collect();
+          "../".repeat(folder_depth) + &path.join("/")
+        }
+        None => format!("{site}{}", page_href(page_id(href)?)),
+      };
+      Some(target + fragment(href))
+    });
+  }
 }
 
 /// De-dup a `.md` path: append `-2`, `-3`… before the `.md` on collision.
@@ -898,8 +857,7 @@ mod tests {
       .iter_mut()
       .find(|b| !b.text.is_empty())
       .unwrap()
-      .data =
-      serde_json::json!({"marks":[{"type":"link","href":"mica://page/a","start":0,"end":3}]});
+      .data = serde_json::json!({"marks":[{"type":"link","href":"/page/a","start":0,"end":3}]});
     let entries = build_incremental_markdown_tree_zip(
       &nodes,
       &HashMap::from([("obj_b".into(), p)]),
@@ -928,8 +886,7 @@ mod tests {
       .iter_mut()
       .find(|b| !b.text.is_empty())
       .unwrap()
-      .data =
-      serde_json::json!({"marks":[{"type":"link","href":"mica://page/b","start":0,"end":3}]});
+      .data = serde_json::json!({"marks":[{"type":"link","href":"/page/b","start":0,"end":3}]});
     let payloads = HashMap::from([
       ("obj_a".into(), linked),
       ("obj_b".into(), payload("lowercase page")),
@@ -1231,7 +1188,7 @@ mod tests {
 
   /// The two files answer to different consumers and must NOT agree here: the
   /// Markdown needs a relative `.md` link a human/editor can follow, the JSON
-  /// needs the `mica://page/<id>` an importer can remap. Rewriting the JSON too
+  /// needs the `/page/<id>` an importer can remap. Rewriting the JSON too
   /// would throw away the identity the JSON exists to carry — and the bug would
   /// be invisible until somebody re-imported and found the links broken.
   /// N1: an export imported again comes back from its `.mica.json`, not from
@@ -1251,7 +1208,7 @@ mod tests {
     }
     if let Some(para) = p.blocks.iter_mut().find(|b| b.text == "see beta") {
       para.data = serde_json::json!({
-        "marks": [{ "type": "link", "href": "mica://page/b", "start": 4, "end": 8 }]
+        "marks": [{ "type": "link", "href": "/page/b", "start": 4, "end": 8 }]
       });
     }
     let original_ids: Vec<String> = p.blocks.iter().map(|b| b.id.clone()).collect();
@@ -1301,7 +1258,7 @@ mod tests {
       .iter()
       .find_map(|b| b.data["marks"][0]["href"].as_str())
       .unwrap();
-    assert_eq!(href, format!("mica://page/new-{beta}"));
+    assert_eq!(href, format!("/page/new-{beta}"));
   }
 
   /// An export can be edited by hand before it comes back (a folder mirror, a
@@ -1531,7 +1488,7 @@ mod tests {
     // A link mark on the root block pointing at page "b".
     if let Some(root) = p.blocks.iter_mut().find(|b| b.id == "block_root") {
       root.data = serde_json::json!({
-        "marks": [{ "type": "link", "href": "mica://page/b", "start": 0, "end": 3 }]
+        "marks": [{ "type": "link", "href": "/page/b", "start": 0, "end": 3 }]
       });
     }
     let mut payloads = HashMap::new();
@@ -1552,7 +1509,7 @@ mod tests {
       .iter()
       .find_map(|b| b["data"]["marks"][0]["href"].as_str())
       .expect("the link mark survived into the json");
-    assert_eq!(href, "mica://page/b", "the JSON must keep identity");
+    assert_eq!(href, "/page/b", "the JSON must keep identity");
   }
 
   #[test]

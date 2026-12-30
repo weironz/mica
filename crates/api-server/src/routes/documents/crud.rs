@@ -3,10 +3,12 @@ use axum::{
   extract::{Path, State},
   http::HeaderMap,
 };
-use mica_app_core::{AppState, documents::DocumentOperation, store};
+use mica_app_core::{AppState, documents::DocumentOperation, page_links, store};
 use mica_infra::{ApiError, ApiResult};
 use mica_md::compat::{export_markdown_with_assets, import_markdown, import_markdown_fragment};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::export::{blob_asset_map, rewire_blob_hrefs};
@@ -271,10 +273,12 @@ pub async fn import_document_markdown(
   )
   .await?;
 
+  let unresolved_links = page_links::unresolved(&state.db, workspace_id, document.id).await?;
   Ok(Json(DocumentBootstrapResponse {
     document,
     view,
     snapshot,
+    unresolved_links,
   }))
 }
 
@@ -466,6 +470,7 @@ pub async fn bootstrap_document(
     document,
     view,
     snapshot,
+    unresolved_links: Vec::new(),
   }))
 }
 
@@ -522,6 +527,9 @@ pub struct BatchReadRequest {
   /// summary + seq in ONE server round trip instead of N concurrent outline GETs).
   #[serde(default)]
   mode: Option<String>,
+  /// As in `GET …/markdown`: keep links to pages as they are stored.
+  #[serde(default)]
+  stored_links: bool,
 }
 
 /// One document's result. Exactly one of `markdown`, `outline`, or `error` is
@@ -574,9 +582,19 @@ pub async fn batch_read_documents(
   // ONE SQL statement for the entire batch (eliminates 2N per-doc DB round
   // trips). Documents missing or belonging to another workspace stay absent
   // from `loaded` and are reported inline as NotFound.
-  let loaded =
+  let mut loaded =
     store::current_payloads_with_seq_in_workspace(&state.db, workspace_id, &payload.document_ids)
       .await?;
+  if !outline_mode && !payload.stored_links {
+    let mut read = Vec::new();
+    for (document_id, document) in &mut loaded {
+      if let Ok((payload, _)) = document {
+        read.push((*document_id, payload));
+      }
+    }
+    let site = &state.config.app_base_url;
+    page_links::write_out(&state.db, site, workspace_id, read).await?;
+  }
 
   let mut documents = Vec::with_capacity(payload.document_ids.len());
   for document_id in payload.document_ids {
@@ -914,12 +932,14 @@ pub async fn update_document_markdown(
 
   if slim {
     let ops = derived_ops.into_inner().unwrap_or_default();
-    return Ok(Json(super::section_ops::slim_single_ack(
+    let mut ack = super::section_ops::slim_single_ack(
       applied.document.id,
       applied.update.seq,
       &applied.snapshot.payload,
       &ops,
-    )));
+    );
+    add_unresolved_links(&state.db, workspace_id, document_id, &mut ack).await?;
+    return Ok(Json(ack));
   }
 
   let full = serde_json::to_value(DocumentUpdateResponse {
@@ -929,6 +949,21 @@ pub async fn update_document_markdown(
   })
   .map_err(|error| ApiError::Internal(error.to_string()))?;
   Ok(Json(full))
+}
+
+/// Name the links to pages that do not exist in a write's reply, so that whoever wrote
+/// them can correct a path or create the page.
+pub(super) async fn add_unresolved_links(
+  db: &PgPool,
+  workspace_id: Uuid,
+  document_id: Uuid,
+  reply: &mut Value,
+) -> ApiResult<()> {
+  let links = page_links::unresolved(db, workspace_id, document_id).await?;
+  if !links.is_empty() {
+    reply["unresolved_links"] = json!(links);
+  }
+  Ok(())
 }
 
 /// Pure: derive the block ops that write [markdown] into a doc whose current

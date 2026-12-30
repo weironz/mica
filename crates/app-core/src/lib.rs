@@ -10,6 +10,7 @@ use uuid::Uuid;
 mod body_arena;
 pub mod comments;
 pub mod documents;
+pub mod page_links;
 pub mod replicas;
 pub mod rooms;
 pub mod search;

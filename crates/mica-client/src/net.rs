@@ -270,6 +270,13 @@ pub struct CloudGraphEdge {
   pub target: String,
 }
 
+/// Answer of `GET /api/pages/{view_id}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct PageLocation {
+  pub workspace_id: Uuid,
+  pub document_id: Uuid,
+}
+
 /// Payload returned by `GET /api/workspaces/{ws}/graph`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudGraphPayload {
@@ -1313,7 +1320,8 @@ impl CloudConnector {
     workspace_id: Uuid,
     document_id: Uuid,
   ) -> Result<String, String> {
-    let primary = format!("/api/workspaces/{workspace_id}/documents/{document_id}/markdown");
+    let primary =
+      format!("/api/workspaces/{workspace_id}/documents/{document_id}/markdown?stored_links=true");
     let body = match self.authed_get(&primary, API_TIMEOUT_SECS).await {
       Ok(b) => b,
       Err(err) if err.contains("404") => {
@@ -1329,6 +1337,34 @@ impl CloudConnector {
     let val: Value = serde_json::from_str(body.trim())
       .map_err(|e| format!("invalid document markdown response: {e}"))?;
     Ok(j_str(&val, "markdown"))
+  }
+
+  /// Where the page `view_id` is, if this account may open it.
+  pub async fn locate_page(&self, view_id: Uuid) -> Result<PageLocation, String> {
+    let path = format!("/api/pages/{view_id}");
+    let body = self.authed_get(&path, API_TIMEOUT_SECS).await?;
+    serde_json::from_str(&body).map_err(|err| err.to_string())
+  }
+
+  /// The documents that link to the page `view_id`.
+  pub async fn fetch_backlinks(
+    &self,
+    workspace_id: Uuid,
+    view_id: Uuid,
+  ) -> Result<Vec<Uuid>, String> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+      document_id: Uuid,
+    }
+    #[derive(serde::Deserialize)]
+    struct Response {
+      backlinks: Vec<Item>,
+    }
+    let path = format!("/api/workspaces/{workspace_id}/views/{view_id}/backlinks");
+    let body = self.authed_get(&path, API_TIMEOUT_SECS).await?;
+    let response: Response = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+    let found = response.backlinks.into_iter();
+    Ok(found.map(|item| item.document_id).collect())
   }
 
   /// The Markdown of many pages in one request, for display. Pages the server
@@ -1350,7 +1386,7 @@ impl CloudConnector {
     let body = self
       .authed_post_json(
         &format!("/api/workspaces/{workspace_id}/documents/batch-read"),
-        &json!({ "document_ids": document_ids }),
+        &json!({ "document_ids": document_ids, "stored_links": true }),
         API_TIMEOUT_SECS,
       )
       .await?;

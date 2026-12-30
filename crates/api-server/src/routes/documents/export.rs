@@ -7,7 +7,7 @@ use axum::{
   response::{IntoResponse, Response},
 };
 use mica_app_core::{
-  AppState,
+  AppState, page_links,
   store::{self},
 };
 use mica_infra::{ApiError, ApiResult};
@@ -50,6 +50,10 @@ pub struct MarkdownExportParams {
   /// `expected_seq` on their next write without an extra `GET /outline` RTT.
   #[serde(default)]
   include_seq: bool,
+  /// Keep links to pages as they are stored (`/page/<id>`). For Mica's own editor;
+  /// everyone else gets links to the pages' files (`./Setup.md`).
+  #[serde(default)]
+  stored_links: bool,
 }
 
 pub async fn export_document_markdown(
@@ -62,9 +66,14 @@ pub async fn export_document_markdown(
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
 
   ensure_document_in_workspace(&state.db, workspace_id, document_id).await?;
-  let (payload, seq) = store::current_payload_with_seq(&state.db, document_id)
+  let (mut payload, seq) = store::current_payload_with_seq(&state.db, document_id)
     .await?
     .ok_or(ApiError::NotFound)?;
+  if !params.stored_links {
+    let documents = vec![(document_id, &mut payload)];
+    let site = &state.config.app_base_url;
+    page_links::write_out(&state.db, site, workspace_id, documents).await?;
+  }
   let assets = blob_asset_map(&payload.blocks, workspace_id);
   let markdown = export_markdown_with_assets(&payload, &assets)
     .map_err(|error| ApiError::BadRequest(error.to_string()))?;
@@ -103,6 +112,7 @@ pub async fn export_document_zip(
   let mut payload = store::current_payload(&state.db, document_id)
     .await?
     .ok_or(ApiError::NotFound)?;
+  page_links::write_out_addresses(&state.config.app_base_url, &mut payload);
 
   // The page's name names the FILE, and since 2026-08-27 also leads the TEXT
   // (`docs/features/page-title-plan.md`). Hardcoding `document.md` had silently thrown
@@ -813,7 +823,8 @@ pub(super) async fn stream_tree(
   let views = fetch_workspace_views(&state.db, workspace_id).await?;
   let nodes = export_tree_nodes(&views);
   let root_str = root.map(|r| r.to_string());
-  let mut export = TreeExport::new(&nodes, root_str.as_deref());
+  let mut export =
+    TreeExport::new(&nodes, root_str.as_deref()).from_site(&state.config.app_base_url);
   if markdown_only {
     export = export.markdown_only();
   }
@@ -1368,7 +1379,7 @@ pub async fn export_workspace_markdown(
 ) -> ApiResult<Json<MarkdownExportResponse>> {
   let user_id = user_id_from_headers(&state, &headers).await?;
   ensure_workspace_member(&state.db, workspace_id, user_id).await?;
-  let markdown = workspace_markdown(&state.db, workspace_id, 1).await?;
+  let markdown = workspace_markdown(&state.db, &state.config.app_base_url, workspace_id, 1).await?;
   Ok(Json(MarkdownExportResponse {
     markdown,
     seq: None,
@@ -1398,7 +1409,7 @@ pub async fn export_all_markdown(
   let mut out = String::new();
   for (id, name) in workspaces {
     out.push_str(&format!("# {name}\n\n"));
-    let body = workspace_markdown(&state.db, id, 2).await?;
+    let body = workspace_markdown(&state.db, &state.config.app_base_url, id, 2).await?;
     if !body.is_empty() {
       out.push_str(&body);
       out.push_str("\n\n");
@@ -1416,6 +1427,7 @@ pub async fn export_all_markdown(
 /// page-tree order. `base_level` is the heading level of top-level pages.
 async fn workspace_markdown(
   db: &PgPool,
+  site: &str,
   workspace_id: Uuid,
   base_level: usize,
 ) -> ApiResult<String> {
@@ -1439,7 +1451,10 @@ async fn workspace_markdown(
   let mut out = String::new();
   for chunk in docs.chunks(EXPORT_PAYLOAD_CHUNK) {
     let chunk_ids: Vec<Uuid> = chunk.iter().map(|(view, _)| view.object_id).collect();
-    let payloads = store::current_payloads(db, &chunk_ids).await?;
+    let mut payloads = store::current_payloads(db, &chunk_ids).await?;
+    for payload in payloads.values_mut() {
+      page_links::write_out_addresses(site, payload);
+    }
     for &(view, depth) in chunk {
       let level = (base_level + depth).min(6);
       let payload = payloads.get(&view.object_id);
@@ -1535,6 +1550,7 @@ pub async fn export_document_html(
   // broken <img>, never a failed export.
   let data_uris = collect_asset_data_uris(&state, workspace_id, &payload.blocks).await?;
   set_image_srcs(&mut payload, &data_uris);
+  page_links::write_out_addresses(&state.config.app_base_url, &mut payload);
 
   let html = export_html_document(&payload, &title, q.width.unwrap_or(1160))
     .map_err(|error| ApiError::BadRequest(error.to_string()))?;

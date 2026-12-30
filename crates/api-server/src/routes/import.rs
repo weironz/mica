@@ -858,6 +858,7 @@ async fn run_import(state: &AppState, run: &Run, body: Bytes) -> ApiResult<()> {
     }
   }
 
+  let links = mica_interchange::ImportLinks::new(&plan, &|i| view_ids[i].to_string());
   for (idx, page) in plan.pages.iter().enumerate() {
     // Stop between pages when asked. Checked HERE rather than by aborting the
     // task, so we never stop with a document created but its content half
@@ -969,25 +970,7 @@ async fn run_import(state: &AppState, run: &Run, body: Bytes) -> ApiResult<()> {
       }
     }
 
-    // Relative .md links become internal page links — across EVERY inline mark
-    // (paragraphs AND table cells), via interchange's single traversal entry.
-    mica_interchange::for_each_inline_mark_mut(&mut payload, |mark| {
-      let Some(obj) = mark.as_object_mut() else {
-        return;
-      };
-      let Some(target) = obj
-        .get("href")
-        .and_then(|v| v.as_str())
-        .and_then(|href| resolve_ref(from, href, &plan.md_paths))
-        .and_then(|path| plan.page_by_path.get(&path))
-      else {
-        return;
-      };
-      obj.insert(
-        "href".into(),
-        json!(format!("mica://page/{}", view_ids[*target])),
-      );
-    });
+    links.connect(from, &mut payload);
 
     let document_id = insert_page(
       &state.db,
@@ -1227,7 +1210,7 @@ async fn has_comments(db: &PgPool, document_id: Uuid) -> ApiResult<bool> {
 
 /// One view id per planned page. Restoring one of our own backups keeps each
 /// page's original id when no view holds it (the source workspace was deleted,
-/// or this is another instance), so `mica://page/<id>` links from other pages
+/// or this is another instance), so `/page/<id>` links from other pages
 /// and workspaces, bookmarks and open tabs find the page again (N4). An id
 /// that is taken — the original still beside the restore, the same backup
 /// imported twice — or is not a UUID (a local-mode backup) gets a fresh one,

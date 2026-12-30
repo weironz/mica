@@ -1097,6 +1097,27 @@ impl E2eeVaultBridge {
     Ok(Some(doc))
   }
 
+  /// Replace the links of a stored page for which `f` returns another one. True when any
+  /// changed.
+  pub fn rewrite_links(
+    vault: &VaultStore,
+    origin: &str,
+    workspace_id: Uuid,
+    doc_id: Uuid,
+    key_manager: &E2eeKeyManager,
+    f: impl Fn(&str) -> Option<String>,
+  ) -> Result<bool, E2eeClientError> {
+    let doc = Self::load_doc_decrypted(vault, origin, workspace_id, doc_id, key_manager)?;
+    let Some(mut doc) = doc else {
+      return Ok(false);
+    };
+    if !doc.rewrite_links(f) {
+      return Ok(false);
+    }
+    Self::save_doc_ciphertext(vault, origin, workspace_id, doc_id, &doc, key_manager)?;
+    Ok(true)
+  }
+
   /// Load and decrypt a cached E2EE document from `store.db` into Markdown in memory.
   pub fn load_doc_markdown_decrypted(
     vault: &VaultStore,
@@ -1385,6 +1406,18 @@ mod tests {
         .get(&doc_id)
         .is_some_and(|md| md.contains("Alpha-99"))
     );
+
+    // Links of a stored page are rewritten under its key.
+    let link = "[目标](./绝密目标.md)";
+    E2eeVaultBridge::save_markdown_ciphertext(&vault, origin, ws_id, doc_id, link, &km).unwrap();
+    let to_page = |href: &str| {
+      assert_eq!(href, "./绝密目标.md");
+      Some(format!("/page/{view_id}"))
+    };
+    let changed = E2eeVaultBridge::rewrite_links(&vault, origin, ws_id, doc_id, &km, to_page);
+    assert!(changed.unwrap());
+    let read = E2eeVaultBridge::load_doc_markdown_decrypted(&vault, origin, ws_id, doc_id, &km);
+    assert_eq!(read.unwrap().trim(), format!("[目标](/page/{view_id})"));
 
     // Locked: doc load & decrypted export refuse with WorkspaceLocked, views show placeholder!
     km.lock_workspace(origin, ws_id, true);

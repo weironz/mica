@@ -11,12 +11,13 @@ use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use mica_app_core::{
-  AppState,
+  AppState, page_links,
   store::{self},
 };
 use mica_infra::{ApiError, ApiResult, Environment};
 use mica_markdown::{SAFE_HTML_CSP, export_html};
 use mica_md::compat::export_markdown;
+use mica_md::page_link::{fragment, page_id, rewrite_hrefs};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use uuid::Uuid;
@@ -606,6 +607,7 @@ pub async fn public_share_page(
       return not_found();
     };
     inline_blob_hrefs(&mut payload.blocks, share.workspace_id);
+    page_links::write_out_addresses(&state.config.app_base_url, &mut payload);
     if want_md {
       let Ok(md) = export_markdown(&payload) else {
         return not_found();
@@ -673,6 +675,17 @@ pub async fn public_share_page(
       return not_found();
     };
     inline_blob_hrefs(&mut payload.blocks, fshare.workspace_id);
+    // Links between pages of the folder stay inside the share.
+    let ext = if want_md { ".md" } else { "" };
+    for block in &mut payload.blocks {
+      rewrite_hrefs(&mut block.data, |href| {
+        let id: Uuid = page_id(href)?.parse().ok()?;
+        let page = subtree_pages.iter().find(|page| page.id == id)?;
+        let page = page.object_id;
+        Some(format!("/s/{lookup}{ext}?page={page}{}", fragment(href)))
+      });
+    }
+    page_links::write_out_addresses(&state.config.app_base_url, &mut payload);
     if want_md {
       let Ok(md) = export_markdown(&payload) else {
         return not_found();

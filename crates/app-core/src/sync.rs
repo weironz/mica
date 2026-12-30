@@ -214,6 +214,8 @@ pub(crate) struct FlatBase {
   pub root_id: String,
   pub content_text: String,
   pub link_targets: Vec<Uuid>,
+  /// Links that do not name their page by id yet (`crate::page_links`).
+  pub open_links: Vec<String>,
   pub file_ids: Vec<String>,
   pub front_matter: String,
   pub word_count: i32,
@@ -228,6 +230,7 @@ impl FlatBase {
     let root_id = doc.root_block_id();
     let content_text = content_text_from_blocks(&blocks, &root_id);
     let link_targets = link_targets_from_blocks(&blocks);
+    let open_links = mica_core::open_links(&blocks);
     let file_ids = file_ids_from_blocks(&blocks);
     let front_matter = front_matter_from_blocks(&blocks, &root_id);
     let counts = mica_core::word_count::count_blocks(&blocks);
@@ -238,6 +241,7 @@ impl FlatBase {
       root_id,
       content_text,
       link_targets,
+      open_links,
       file_ids,
       front_matter,
       word_count: counts.words.min(i32::MAX as u64) as i32,
@@ -265,12 +269,13 @@ pub(crate) async fn write_base_tx(
   base: &FlatBase,
 ) -> ApiResult<()> {
   sqlx::query(
-        "INSERT INTO document_yrs_base(document_id, state, state_vector, base_rid, content_text, link_targets, file_ids, word_count, char_count, front_matter, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp())
+        "INSERT INTO document_yrs_base(document_id, state, state_vector, base_rid, content_text, link_targets, open_links, file_ids, word_count, char_count, front_matter, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, clock_timestamp())
          ON CONFLICT (document_id) DO UPDATE SET
              state = excluded.state, state_vector = excluded.state_vector,
              base_rid = excluded.base_rid, content_text = excluded.content_text,
-             link_targets = excluded.link_targets, file_ids = excluded.file_ids,
+             link_targets = excluded.link_targets, open_links = excluded.open_links,
+             file_ids = excluded.file_ids,
              word_count = excluded.word_count, char_count = excluded.char_count,
              front_matter = excluded.front_matter,
              updated_at = clock_timestamp()",
@@ -281,6 +286,7 @@ pub(crate) async fn write_base_tx(
     .bind(base_rid)
     .bind(&base.content_text)
     .bind(&base.link_targets)
+    .bind(&base.open_links)
     .bind(&base.file_ids)
     .bind(base.word_count)
     .bind(base.char_count)
@@ -413,8 +419,8 @@ pub(crate) async fn archive_auto_version_tx(
 const BACKFILL_BATCH: i64 = 256;
 
 /// One-time startup backfill of the DERIVED columns on `document_yrs_base` —
-/// `content_text` (migration 0012), `link_targets` (0019), `file_ids` (0030) and
-/// `front_matter` (0047) — for rows the
+/// `content_text` (migration 0012), `link_targets` (0019), `file_ids` (0030),
+/// `front_matter` (0047) and `open_links` (0057) — for rows the
 /// migrations could only create empty, because deriving either needs the yrs
 /// decode, which is Rust, not SQL. Spawned once at startup, running alongside
 /// live traffic rather than ahead of it — every write is conditional on the
@@ -450,7 +456,7 @@ pub async fn backfill_derived_columns(db: &PgPool) -> ApiResult<usize> {
   loop {
     let rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
       "SELECT document_id, state FROM document_yrs_base
-             WHERE (content_text = '' OR link_targets IS NULL OR file_ids IS NULL OR word_count IS NULL OR char_count IS NULL OR front_matter IS NULL)
+             WHERE (content_text = '' OR link_targets IS NULL OR open_links IS NULL OR file_ids IS NULL OR word_count IS NULL OR char_count IS NULL OR front_matter IS NULL)
                AND document_id > $1
              ORDER BY document_id
              LIMIT $2",
@@ -518,6 +524,7 @@ pub async fn backfill_derived_columns(db: &PgPool) -> ApiResult<usize> {
                      word_count = $6,
                      char_count = $7,
                      front_matter = $8,
+                     open_links = $9,
                      updated_at = CASE WHEN $2 = '' OR content_text = $2
                                        THEN updated_at ELSE clock_timestamp() END
                  WHERE document_id = $1 AND state = $5",
@@ -530,6 +537,7 @@ pub async fn backfill_derived_columns(db: &PgPool) -> ApiResult<usize> {
       .bind(word_count)
       .bind(char_count)
       .bind(&front_matter)
+      .bind(mica_core::open_links(&blocks))
       .execute(&mut *tx)
       .await?;
       filled += 1;
@@ -622,8 +630,8 @@ pub async fn seed_base_tx(
   // Insert-only, unlike [write_base_tx]: a seed must never overwrite an
   // existing base — the conflict branch below re-reads the stored winner.
   let inserted = sqlx::query(
-        "INSERT INTO document_yrs_base(document_id, state, state_vector, base_rid, content_text, link_targets, file_ids, word_count, char_count, front_matter, updated_at)
-         VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, clock_timestamp())
+        "INSERT INTO document_yrs_base(document_id, state, state_vector, base_rid, content_text, link_targets, open_links, file_ids, word_count, char_count, front_matter, updated_at)
+         VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10, clock_timestamp())
          ON CONFLICT (document_id) DO NOTHING",
     )
     .bind(document_id)
@@ -631,6 +639,7 @@ pub async fn seed_base_tx(
     .bind(&state_vector)
     .bind(&flat.content_text)
     .bind(&flat.link_targets)
+    .bind(&flat.open_links)
     .bind(&flat.file_ids)
     .bind(flat.word_count)
     .bind(flat.char_count)

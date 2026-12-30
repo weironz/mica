@@ -550,7 +550,7 @@ mod tests {
           text: "你好 world".into(),
           data: json!({
             "marks": [
-              { "type": "link", "start": 0, "end": 2, "href": "mica://page/v2" }
+              { "type": "link", "start": 0, "end": 2, "href": "/page/v2" }
             ]
           }),
           children: vec![],

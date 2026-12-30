@@ -31,6 +31,8 @@ impl MicaMcp {
         body,
       )
       .await;
+    // Links to it are paths, and read differently now.
+    self.cache_clear();
     action_ack(moved, "moved", view_id)
   }
 
@@ -163,6 +165,8 @@ impl MicaMcp {
         body,
       )
       .await;
+    // Links to it are paths, and read differently now.
+    self.cache_clear();
     match renamed {
       Ok(_) => {
         let mut ack = json!({

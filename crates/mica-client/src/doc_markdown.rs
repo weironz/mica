@@ -5,7 +5,7 @@
 //! Page properties live on the root block (`data.front_matter`), beside the body
 //! rather than in it, so body-only `parse_body` / `serialize_body` drop them.
 
-use mica_core::{Block, MicaDoc};
+use mica_core::{Block, MicaDoc, page_link_targets};
 use mica_md::properties::{PropertyValue, upsert_property};
 use mica_md::{BlockIds, ParseMode, ParseOptions, SerializeOptions, serialize_body};
 use serde_json::Value;
@@ -63,6 +63,31 @@ pub fn markdown_from_blocks(root_id: &str, blocks: Vec<Block>) -> String {
     serialize_body(&body, &SerializeOptions::default())
   };
   mica_editor::join_front_matter(&front_matter, body)
+}
+
+/// The ids of the pages that `markdown` links to, each once.
+pub fn linked_pages(markdown: &str) -> Vec<String> {
+  if !markdown.contains("/page/") {
+    return Vec::new();
+  }
+  let blocks = doc_from_markdown(markdown, None).to_blocks();
+  let mut ids: Vec<String> = Vec::new();
+  for id in blocks.iter().flat_map(|b| page_link_targets(&b.data)) {
+    if !ids.contains(&id) {
+      ids.push(id);
+    }
+  }
+  ids
+}
+
+/// `markdown` with the links replaced for which `f` returns another one.
+pub fn rewrite_links(markdown: &str, f: impl Fn(&str) -> Option<String>) -> String {
+  let mut doc = doc_from_markdown(markdown, None);
+  if doc.rewrite_links(f) {
+    markdown_from_doc(&doc)
+  } else {
+    markdown.to_string()
+  }
 }
 
 fn front_matter_of(root: &Block) -> &str {

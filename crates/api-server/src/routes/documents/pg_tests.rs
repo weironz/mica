@@ -196,7 +196,7 @@ mod parent_guard_pg {
         // fixture was leaning on that.
         "data": {"marks": [
           {"type": "link", "start": 4, "end": 5,
-           "href": format!("mica://page/{view_b}")}
+           "href": format!("/page/{view_b}")}
         ]}
       }]),
     )
@@ -240,7 +240,7 @@ mod parent_guard_pg {
         "type": "paragraph",
         "text": "see B",
         "data": {"marks": [
-          {"type": "link", "start": 4, "end": 5, "href": format!("mica://page/{target}")}
+          {"type": "link", "start": 4, "end": 5, "href": format!("/page/{target}")}
         ]}
       }])
     };
@@ -279,7 +279,7 @@ mod parent_guard_pg {
         "type": "paragraph",
         "text": "see B",
         "data": {"marks": [
-          {"type": "link", "start": 4, "end": 5, "href": format!("mica://page/{view_b}")}
+          {"type": "link", "start": 4, "end": 5, "href": format!("/page/{view_b}")}
         ]}
       }]),
     )
@@ -319,7 +319,7 @@ mod parent_guard_pg {
         "text": "self",
         "data": {"marks": [
           {"type": "link", "start": 0, "end": 4,
-           "href": format!("mica://page/{view_id}")}
+           "href": format!("/page/{view_id}")}
         ]}
       }]),
     )
@@ -738,7 +738,7 @@ mod parent_guard_pg {
       serde_json::json!([{
         "id": "p", "type": "paragraph", "text": "see inner",
         "data": {"marks": [{"type": "link", "start": 4, "end": 9,
-                            "href": format!("mica://page/{inner}")}]}
+                            "href": format!("/page/{inner}")}]}
       }]),
     )
     .await;
@@ -813,7 +813,7 @@ mod parent_guard_pg {
       "text": "see T",
       "data": {"marks": [
         {"type": "link", "start": 4, "end": 5,
-         "href": format!("mica://page/{view_target}")}
+         "href": format!("/page/{view_target}")}
       ]}
     }]);
     // Seed three linking pages out of title order; the scan must still sort.

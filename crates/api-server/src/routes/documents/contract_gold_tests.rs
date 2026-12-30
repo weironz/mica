@@ -178,6 +178,7 @@ fn gold_document_bootstrap() {
         schema_version: 1,
         payload: payload_blocks(),
       },
+      unresolved_links: Vec::new(),
     }),
   );
 }

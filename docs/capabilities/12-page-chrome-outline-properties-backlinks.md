@@ -4,7 +4,7 @@
 
 ## 核心不变量
 
-1. **面包屑复制的是可读路径，复制链接才复制 `mica://page/<uuid>`**：二者职责严格分离，绝不混用。
+1. **面包屑复制的是可读路径，复制链接才复制页面网址 `https://<host>/page/<uuid>`**（本地工作区没有网址，只复制 `/page/<uuid>`）：二者职责严格分离，绝不混用。
 2. **属性面板直接读写文档根块 `front_matter`**：不另起旁路字段，所有类型推断与 YAML 读写由 L1 `mica_md::properties` 统一完成，导出 Markdown 自动带回 Front-Matter。
 3. **版本历史只读预览与块级 Diff**：查看历史版本绝不污染当前活动编辑会话，只有用户点击「恢复」并经二次确认后才写入新版本。
 
@@ -20,7 +20,8 @@
 ### 属性、大纲、反向链接与评论
 - **`CAP-12-04` YAML Front-Matter 属性面板**：挂载在标题正下方（由 `✓ 属性` 开关控制）；支持文本、数字、复选框、日期、标签列表 5 类属性及自动类型推断；支持折叠为紧凑摘要；点击标签直接拉起全局 `#tag` 搜索。在数据库视图中修改未打开页面的属性时，只提交这一项属性，绝不用本机缓存覆盖整页；加密页面在本机没有内容时提示先打开该页。
 - **`CAP-12-05` 右侧可调宽双栏边栏（大纲 / 评论）**：默认宽 `300px`（`220..480px` 可拖宽）；「大纲」实时提取文档所有 `H1–H6` 标题并按层级缩进，点击一键平滑跳转对应块；「评论」按未解决优先展示锚点评论卡片、支持引用定位、孤儿/已解决标记、行内回复、解决/重开与删除。
-- **`CAP-12-06` 页底反向链接（Backlinks）**：挂载在正文末尾，自动列出工作区内通过 `[[WikiLink]]` 或 `mica://page/<id>` 指向当前页的文档，点击直接跳转；0 条反链时完全隐藏不占空间。
+- **`CAP-12-06` 页底反向链接（Backlinks）**：挂载在正文末尾，自动列出工作区内链接到当前页的文档，点击直接跳转；0 条反链时完全隐藏不占空间。云端工作区由服务端给出完整结果；本地和加密工作区由客户端计算，加密工作区只包含本机已有的页面。
+- **`CAP-12-09` 页面网址**：网页版打开 `/page/<uuid>` 直接进入该页（在其他工作区时自动切换），地址栏随当前页面更新。找不到页面或没有权限时提示，不跳到别的页。
 
 ### 版本历史与检查点
 - **`CAP-12-07` 双栏块级 Diff 版本历史**：`980×640` 弹窗，左侧展示只读预览与块级 Diff（绿增 / 黄改 / 红删幽灵块 + 顶部图例），右侧按「今天 / 更早」分组展示时间线；支持手动命名保存检查点、一键「复制全文」与二次确认恢复。未加密云工作区的历史由服务端保存，刷新或换设备后仍在；保存前先等最新改动同步完成，服务器连不上时，桌面端存在本机并说明，网页端提示没有保存。
@@ -43,6 +44,7 @@
 | `CAP-12-01` / `02` / `03` 页面顶栏、路径复制、标题联动与页面菜单 | P0 | 全端 | ✅ | `cloud_sync::tests::breadcrumb_folder_resolver_never_falls_back_to_workspace_name` + `app_flows::regression_recycle_bin_hidden_copy_path_appearance_and_board_click_edit` + `app_flows::regression_page_more_menu_dismisses_on_outside_click_anchor_and_escape` + `editor_view::tests::untitled_page_titles_render_empty_input_for_gray_placeholder` + `app_flows::regression_untitled_placeholder_folder_rename_and_batch_delete` |
 | `CAP-12-04` Front-Matter 属性面板 | P1 | 全端 | ✅ | `property_panel::tests` |
 | `CAP-12-05` / `06` 右侧大纲/评论双标签与页底反链 | P1 | 桌面/Web | ✅ | `comments::tests`（选区锚点 UTF-16、线程映射）+ `right_sidebar.rs`；2026-11-30 对真实 api-server 跑通 新建/列出/回复/解决/删除 |
+| `CAP-12-09` 页面网址 | P0 | Web | ✅ | `e2e/web_e2e.mjs`（打开网址、复制链接、反链） |
 | `CAP-12-07` 双栏块级 Diff 版本历史 | P1 | 桌面/Web | ✅ | `version_history::tests` + `versions_net::tests` + `storage::tests::version_snapshots_increment_count_and_load_readonly_markdown` |
 
 ---
@@ -64,3 +66,4 @@
 - **2026-12-13（`CAP-12-06` 评论 `@成员` 自动补全）**：在新建评论弹窗（`comment_panel.rs`）与右侧评论回复框（`right_sidebar.rs`）中接入共享 `@成员` 提及候选浮层（`notifications_panel::mention_picker_view`），输入 `@` 即按显示名与邮箱前缀模糊匹配工作区成员，点击插入 `@名称 ` 并联动服务端 `@提及` 未读通知提醒。
 - **2026-12-22（`CAP-12-04` 属性丢失与正文清空）**：① 数据库视图修改本机未缓存的云端页属性时，旧实现以空正文整页覆盖，会清空云端正文，改为 `PATCH .../properties` 只写该属性（回归：`restore_tests::changing_a_property_of_an_unopened_cloud_page_sends_only_that_property`）；② 本地自动保存、加密页缓存、导出与分屏待办勾选统一保留 Front-Matter，此前经过正文序列化即丢失。
 - **2026-12-29（#223，`CAP-12-07`）**：网页端没有本地库，云页面保存检查点一直失败且没有提示。改用服务端已有的版本接口（`cloud_versions.rs`）；新增「复制全文」。
+- **2026-12-30（去掉 `mica://`，`CAP-12-06` / `CAP-12-09`）**：页面链接改为标准链接，每个页面有自己的网址。反向链接原先只看本机打开过的页面，云端因此漏报；改用服务端数据。

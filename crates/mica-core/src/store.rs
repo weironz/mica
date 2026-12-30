@@ -1533,6 +1533,38 @@ impl LocalStore {
     Ok(())
   }
 
+  /// Replace the links of a stored page for which `f` returns another one. The page keeps
+  /// its time and its history: nobody edited it. True when any changed.
+  pub fn rewrite_links(
+    &self,
+    origin: &str,
+    doc_id: &str,
+    client_id: u64,
+    f: impl Fn(&str) -> Option<String>,
+  ) -> Result<bool, StoreError> {
+    let Some(mut doc) = self.load_doc(origin, doc_id, client_id)? else {
+      return Ok(false);
+    };
+    if !doc.rewrite_links(f) {
+      return Ok(false);
+    }
+    let state = doc.encode_state();
+    let projections = derive_projections_from_doc(&doc);
+    self.conn.execute(
+      "UPDATE doc_snapshot SET state=?3, state_crc=?4, content_text=?5, link_targets=?6
+             WHERE origin=?1 AND doc_id=?2",
+      params![
+        origin,
+        doc_id,
+        state,
+        blob_crc(&state),
+        projections.content_text,
+        projections.link_targets
+      ],
+    )?;
+    Ok(true)
+  }
+
   /// Capture `state` (with its already-computed checksum) as an auto version if
   /// the cadence allows, then prune auto versions past retention. Named versions
   /// (label set) are never touched.

@@ -522,7 +522,7 @@ pub struct BacklinksResponse {
 
 /// `GET /api/workspaces/{workspace_id}/views/{view_id}/backlinks` — the pages in
 /// this workspace that link TO `view_id`, i.e. any live document whose blocks
-/// carry a `mica://page/<view_id>` link mark.
+/// carry a `/page/<view_id>` link mark.
 ///
 /// Answered from the maintained `document_yrs_base.link_targets` index
 /// (migration 0019), the same way search reads `content_text`. Cloud-only: the

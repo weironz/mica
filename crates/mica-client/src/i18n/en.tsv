@@ -852,6 +852,7 @@ Mica 云端公开存储	Mica cloud storage (public)
 已复制文件夹路径	Folder path copied
 已复制工作区路径	Workspace path copied
 当前工作区中找不到链接的页面	The linked page isn't in this workspace
+找不到链接的页面，或没有权限打开	The linked page wasn't found, or you don't have access to it
 已导出可打印 HTML/PDF 版本	Printable HTML/PDF exported
 本地库未初始化	The local library isn't ready
 本地剪藏服务已停用	The local clipper service is off

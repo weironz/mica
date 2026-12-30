@@ -1849,7 +1849,7 @@ mod local_backlinks {
         start: 0,
         end: text.chars().count() as u32,
         ty: "link".to_string(),
-        href: Some(format!("mica://page/{t}")),
+        href: Some(format!("/page/{t}")),
         title: None,
       })
       .collect();
@@ -2216,7 +2216,7 @@ mod local_data_correctness {
         start: 0,
         end: text.chars().count() as u32,
         ty: "link".to_string(),
-        href: Some(format!("mica://page/{t}")),
+        href: Some(format!("/page/{t}")),
         title: None,
       })
       .collect();
@@ -3264,7 +3264,7 @@ fn an_appended_edit_is_visible_to_search_and_links_straight_away() {
       start: 9,
       end: 21,
       ty: "link".to_string(),
-      href: Some("mica://page/v2".to_string()),
+      href: Some("/page/v2".to_string()),
       title: None,
     }],
   );
@@ -3418,7 +3418,7 @@ fn a_logged_link_reaches_the_backlink_panel_without_a_search_first() {
       start: 9,
       end: 12,
       ty: "link".to_string(),
-      href: Some("mica://page/v2".to_string()),
+      href: Some("/page/v2".to_string()),
       title: None,
     }],
   );
@@ -3623,4 +3623,36 @@ fn search_origin_scoped_restricts_to_single_workspace_when_requested() {
     global[0].workspace_id, "ws-1",
     "prefer_workspace should still rank ws-1 first in global search"
   );
+}
+
+#[test]
+fn rewriting_links_is_no_edit() {
+  let store = LocalStore::open_in_memory().unwrap();
+  let client = store.identity().unwrap().client_id;
+  let link = |href: &str| serde_json::json!({"marks": [{"type": "link", "start": 0, "end": 1, "href": href}]});
+  let blocks = [
+    Block::new("root", "page").with_children(vec!["a".into()]),
+    Block::new("a", "paragraph")
+      .with_text("x")
+      .with_data(link("./B.md")),
+  ];
+  let doc = MicaDoc::from_blocks_with_client_id("root", &blocks, Some(client));
+  store.save_doc("local", "d", &doc).unwrap();
+  let then = "UPDATE doc_snapshot SET updated_at=7";
+  store.conn.execute(then, []).unwrap();
+  let page = "00000000-0000-4000-8000-00000000000b";
+  let stored = |href: &str| (href == "./B.md").then(|| format!("/page/{page}"));
+
+  assert!(store.rewrite_links("local", "d", client, stored).unwrap());
+  assert!(!store.rewrite_links("local", "d", client, stored).unwrap());
+  let doc = store.load_doc("local", "d", client).unwrap().unwrap();
+  let href = &doc.get_block("a").unwrap().data["marks"][0]["href"];
+  assert_eq!(href, &serde_json::json!(format!("/page/{page}")));
+  let row = "SELECT updated_at, link_targets FROM doc_snapshot";
+  let (at, targets): (i64, String) = store
+    .conn
+    .query_row(row, [], |r| Ok((r.get(0)?, r.get(1)?)))
+    .unwrap();
+  assert_eq!(at, 7);
+  assert!(targets.contains(page), "{targets}");
 }

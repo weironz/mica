@@ -26,6 +26,8 @@ fn header() -> Rc<EditorHeaderProps> {
     on_open_folder: Rc::new(|_| {}),
     page_title: signal("Synced".to_owned()),
     page_link_view_id: signal(None),
+    page_address: Rc::new(|id| format!("/page/{id}")),
+    markdown_outside: Rc::new(String::new),
     is_favorite: signal(false),
     right_panel_open: signal(false),
     show_sidebar_toggle: None,

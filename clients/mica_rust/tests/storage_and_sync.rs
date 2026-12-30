@@ -681,7 +681,7 @@ fn cloud_workspaces_views_documents_and_vault_mirror_end_to_end() {
       .contains("authorization: bearer jwt-access-1")
   );
   assert!(reqs[4].starts_with(&format!(
-    "GET /api/workspaces/{ws1_id}/documents/{doc_id}/markdown "
+    "GET /api/workspaces/{ws1_id}/documents/{doc_id}/markdown?stored_links=true "
   )));
   assert!(reqs[5].starts_with(&format!(
     "PATCH /api/workspaces/{ws1_id}/documents/{doc_id}/markdown "

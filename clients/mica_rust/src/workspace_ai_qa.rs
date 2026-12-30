@@ -21,6 +21,7 @@ use std::{
 
 use mica_api_types::View;
 use mica_client::{PageTreeModel, storage::VaultStore};
+use mica_md::page_link::page_href;
 use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
@@ -88,6 +89,7 @@ pub enum QaScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QaCitation {
   pub index: usize,
+  pub view_id: Uuid,
   pub doc_id: Uuid,
   pub title: String,
   pub excerpt: String,
@@ -279,6 +281,7 @@ pub fn collect_custom_sources(
     let excerpt = summarize_doc_excerpt(md, &title, 360);
     out.push(QaCitation {
       index: out.len() + 1,
+      view_id: v.id,
       doc_id: v.object_id,
       title,
       excerpt,
@@ -303,7 +306,7 @@ pub fn retrieve_relevant_sources(
   let allowed_folders = folder_scope.map(|fid| collect_folder_descendants(views, fid));
 
   let mut seen_docs = HashSet::new();
-  let mut scored: Vec<(u32, Uuid, String, String)> = Vec::new();
+  let mut scored: Vec<(u32, &View, String, String)> = Vec::new();
 
   for v in views {
     if v.object_type == "folder" || v.is_deleted || !seen_docs.insert(v.object_id) {
@@ -365,7 +368,7 @@ pub fn retrieve_relevant_sources(
       .map(|p| p.replace('\n', " ").chars().take(220).collect::<String>())
       .unwrap_or_else(|| title.clone());
 
-    scored.push((score, v.object_id, title, best_excerpt));
+    scored.push((score, v, title, best_excerpt));
   }
 
   scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
@@ -373,9 +376,10 @@ pub fn retrieve_relevant_sources(
     .into_iter()
     .take(top_k)
     .enumerate()
-    .map(|(i, (score, doc_id, title, excerpt))| QaCitation {
+    .map(|(i, (score, page, title, excerpt))| QaCitation {
       index: i + 1,
-      doc_id,
+      view_id: page.id,
+      doc_id: page.object_id,
       title,
       excerpt,
       score,
@@ -460,8 +464,10 @@ pub fn format_turn_as_markdown(turn: &QaTurn) -> (String, String) {
     md.push_str(t!("\n## 参考来源\n\n"));
     for c in &turn.citations {
       md.push_str(&format!(
-        "- [{}] [{}](mica://page/{})\n",
-        c.index, c.title, c.doc_id
+        "- [{}] [{}]({})\n",
+        c.index,
+        c.title,
+        page_href(c.view_id)
       ));
     }
   }
@@ -1573,7 +1579,7 @@ mod tests {
     };
     let (title, md) = format_turn_as_markdown(&turn);
     assert!(title.starts_with("工作周报 ("));
-    assert!(md.contains("mica://page/"));
+    assert!(md.contains("](/page/"));
     assert!(md.contains("AI汇总"));
   }
 }

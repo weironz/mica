@@ -37,6 +37,7 @@
 
 ### Vault 本地文件模式与外部集成
 - **`CAP-15-04` 开放接口（CLI / HTTP API / MCP）**：文档读写同时通过 `mica-cli`、REST API 与 `mica-mcp` 暴露给外部脚本与 AI Agent（如 Claude Code / Antigravity），所有写入口遵守同一份树规则与 Markdown 规范。
+- **`CAP-15-07` 页面链接用标准 Markdown**：MCP、REST 与导出文件里的页面链接都是相对路径（`[标题](../目录/页面.md)`），只按路径找页面，不按名字猜。目标还不存在时原样保留，写入结果用 `unresolved_links` 列出，页面建好后自动连上。导入 Obsidian 笔记时 `[[页面#标题|别名]]` 转成标准链接。规则见 [导入导出](../features/export-import.md#page-links)。
 - **`CAP-15-05` 浏览器网页剪藏（Mica Web Clipper，Chrome / Edge / Firefox MV3）**：
   - 采用薄 TypeScript 外壳 + 复用同仓 Rust `crates/md-wasm`（`htmlToMarkdown` + `properties`），确保剪藏结果与编辑器粘贴/导出 100% 语法同源；
   - 默认仅申请 `activeTab`、`scripting`、`storage`、`contextMenus` 最小权限，按需动态申请用户自托管服务器域名权限（零 `<all_urls>` 全站警告）；
@@ -55,11 +56,13 @@
 | `CAP-15-04` CommonMark / GFM Round-Trip 记分牌 | P0 | 全端/后端 | ✅ | `crates/md-core` 测试套件与 [commonmark-scoreboard.md](../architecture/commonmark-scoreboard.md) |
 | `CAP-15-05` 浏览器网页剪藏与微信公众号采集（Web Clipper） | P1 | 扩展/后端 | ✅ | `Web-Clipper/tests/*.test.mjs`（真 `md-wasm` 联动 6/6）+ `mica-api-server` 413/413 + 2026-12-22 真机实测确认 |
 | `CAP-15-06` 导入不怕服务器重启 | P1 | 全端/后端 | ✅ | `an_import_goes_on_elsewhere_while_the_old_process_still_runs` + `a_shutdown_hands_the_import_over_at_once` + `an_import_that_cannot_go_on_is_closed` + `an_import_waits_for_the_server_and_creates_the_page_once` + `a_restart_of_the_server_does_not_end_the_watching` |
+| `CAP-15-07` 标准 Markdown 页面链接 | P0 | 全端/后端 | ✅ | `page_links_pg_tests`（真实 Postgres）、`interchange::wiki_link::tests`、`transfer::tests::links_between_imported_notes_lead_to_the_new_pages`、`e2e/web_e2e.mjs` |
 
 ---
 
 ## 演进记录
 
+- **2026-12-30（`CAP-15-07`，去掉 `mica://`）**：AI 通过 MCP 写入的文档无法互相链接，因为只认私有的 `mica://page/<id>`，而写入方拿不到也猜不到这种写法。改用相对路径；旧链接自动转换，不再产生新的 `mica://`。
 - **2026-12-29（`CAP-15-06`，导入续跑）**：服务端导入的压缩包原先只在内存里，重启即丢；现在运行期间存入对象存储，页面编号在写第一页前入库（迁移 0056），接手的进程据此跳过已有页面。写页面与「任务仍归本进程」的检查在同一事务里，旧进程恢复后也不会重复写。App 内导入改为等待服务器恢复，创建页面使用客户端指定的编号，重试前先确认是否已经建成。实测：3000 页导入途中正常重启与强制结束各一次，浏览器 120 页 120 图同样各一次，均无重复、无遗漏。
 - **2026-11-23**：沉淀导入导出、`.mica.zip` 无损备份、Notion 导入与 Markdown 往返不变量规格。
 - **2026-11-24**：实现「自包含画板 SVG」全链路互通——`crates/mica-board` 支持 `<metadata id="mica-board-v1">` 嵌入与提取；`crates/interchange` 在纯 Markdown ZIP（工作区/文件夹/单页）导出时将 `mica-board` 块物化为 `assets/<标题>.svg` 标准图片引用，并在 ZIP、本地目录及单文件 `.md` 导入时自动无损还原为可编辑 ` ```mica-board ` 块；Mica 备份（`.mica.zip`）保持原生 ` ```mica-board ` 不变；画板独立 SVG 导出/导入同步支持无损往返。

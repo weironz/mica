@@ -48,6 +48,11 @@ Spell it `true`/`false`, not `1`/`0` — anything else is a 400. The name comes
 from the document itself (`root.data['title']`) when it carries one, and from
 the view's name otherwise; `docs/features/page-title-plan.md` has the why.
 
+Links to other pages are relative paths in both directions (`[Setup](../Guide/Setup.md)`),
+read from the folder of the page. A write replies with `unresolved_links`, the paths that
+lead to no page yet; they connect once there is one. `?stored_links=true` returns links as
+they are stored (`/page/{view_id}`). See [Page links](../features/export-import.md#page-links).
+
 The workspace and whole-account exports below always carry each page's name —
 they only ever produce a file, never a body to write back. But note what they
 carry it AS: a **tree heading** whose level follows the page's depth, because
@@ -128,6 +133,7 @@ The single `/{view_id}/transfer` remains, and the MCP server uses it.
 | POST | `/workspaces/{ws}/views/{view_id}/restore` | Undo a trash, with its subtree |
 | GET | `/workspaces/{ws}/views/{view_id}/backlinks` | Pages linking here |
 | GET | `/workspaces/{ws}/graph` | Link graph |
+| GET | `/pages/{view_id}` | The workspace and document of a page (`/page/{view_id}` on the web) |
 | POST | `/workspaces/{ws}/documents` | Create a page |
 | POST | `/workspaces/{ws}/folders` | Create a folder |
 

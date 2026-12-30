@@ -24,6 +24,7 @@ mod parse;
 pub mod render;
 mod serialize;
 
+pub mod page_link;
 pub mod properties;
 pub mod schema;
 pub mod wire;

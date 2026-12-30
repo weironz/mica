@@ -574,14 +574,22 @@ impl ServerHandler for MicaMcp {
          NEVER repeat `# Page Title` at the top of the Markdown body. Inside GFM table cells, use \
          `<br>` for multi-line breaks (never raw newlines). Supported rich syntax: block math on \
          standalone `$$` lines, inline math `$...$` / `\\(...\\)`, GFM callouts \
-         (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`), `==highlight==`, ```mermaid diagrams, and \
-         `[[Page Name]]` / `[label](mica://page/<view_id>)` links (drive backlinks & graph). \
+         (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`), `==highlight==`, ```mermaid diagrams. \
          Avoid raw HTML layout tags (`<div>`, `<details>`, `<span style=...>`). For code fences, \
          pick accurate languages instead of defaulting to ```text — use ```log for syslog/dmesg/\
          journalctl/app logs AND terminal command outputs (ip, docker ps, ls, rdma, nvidia-smi, \
          status tables), ```bash ONLY for executable commands/scripts, ```ini / ```yaml / ```toml \
          / ```env / ```nginx for configs, ```http for HTTP messages, and ```text only for ASCII \
          diagrams.\n\
+         \n\
+         LINKS between pages (they drive backlinks & the graph) are ordinary Markdown links to the \
+         page's file, relative to the folder of the page you write: `[Setup](./Setup.md)`, \
+         `[Setup](../Guide/Setup.md)`, or from the top of the workspace `[Setup](/Guide/Setup.md)`. \
+         The file is the page's exact name + `.md`; write spaces and `( ) # % / ? |` in names as \
+         `%20` etc. `[[Page]]` is plain text, not a link. You may link to a page before you create \
+         it. A write replies with `unresolved_links`: links to pages that do not exist, so fix the \
+         path or create the page. When two pages of one folder share a name, or the page is in \
+         another workspace, link to its address (`https://…/page/<view_id>`).\n\
          \n\
          NAVIGATE fast: omit `workspace_id` on `mica_search` to search ACROSS ALL WORKSPACES \
          in ONE call (every hit carries `workspace_id`, `view_id`, `object_id`, `parent_view_id`, \
@@ -1755,6 +1763,14 @@ mod wire_tests {
       (
         "mica_transfer_view",
         json!({ "workspace_id": WS, "view_id": VIEW, "dest_workspace_id": dest }),
+      ),
+      (
+        "mica_rename",
+        json!({ "workspace_id": WS, "view_id": VIEW, "name": "New" }),
+      ),
+      (
+        "mica_move_document",
+        json!({ "workspace_id": WS, "view_id": VIEW }),
       ),
     ];
     for (tool, args) in changers {

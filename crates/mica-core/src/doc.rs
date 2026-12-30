@@ -982,6 +982,20 @@ impl MicaDoc {
     }
   }
 
+  /// Replace each link for which `f` returns another one. True when any changed.
+  pub fn rewrite_links(&mut self, f: impl Fn(&str) -> Option<String>) -> bool {
+    let mut blocks = self.to_blocks();
+    blocks.retain_mut(|block| mica_md::page_link::rewrite_hrefs(&mut block.data, &f));
+    let blocks_map = self.doc.get_or_insert_map(BLOCKS);
+    let mut txn = self.doc.transact_mut();
+    for block in &blocks {
+      if let Some(bm) = get_block_map(&txn, &blocks_map, &block.id) {
+        update_block(&mut txn, &bm, block);
+      }
+    }
+    !blocks.is_empty()
+  }
+
   /// Ensure `root_id` exists in `blocks` as a `"page"` block without removing
   /// any existing blocks, and initialize `meta.root` ONLY when it is currently
   /// unset/empty. Safe counterpart to `set_blocks` for lazy root creation.
