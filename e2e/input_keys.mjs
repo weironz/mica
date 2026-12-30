@@ -15,6 +15,7 @@ import { expect } from '@playwright/test';
  *      clicked while the page is still syncing keeps the focus.
  *   8. What is typed while a page is still syncing stays, and reaches the server,
  *      also when the browser tab goes away before the page synced.
+ *      A crash, which tells the page nothing, loses no more than the last moment.
  *   9. The source boxes of a formula and a Mermaid diagram take more than one key.
  */
 export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
@@ -205,6 +206,9 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     await page.route(/\/folders$/, route => route.fulfill({ status: 403, body: '{}' }));
     await at('new-folder-btn').click();
     await expect(at('app-toast')).toHaveText('新建文件夹失败：没有编辑权限');
+
+    // Last: it kills the page.
+    await verifyTypingBeforeCrash(page, ws, call);
   } finally {
     await ctx.close();
     await fetch(`${opts.base}/api/workspaces/${ws.id}`, { method: 'DELETE', headers });
@@ -334,4 +338,33 @@ async function verifySourceEditors(page, ws, call) {
   await expect.poll(async () =>
     (await call(`/workspaces/${ws.id}/documents/${view.object_id}/markdown`, 'GET')).markdown.trim(),
   { message: 'source editors', timeout: 10000 }).toBe(markdown.replace('\na\n', '\na+b+c\n').replace('LR', 'LR; A --> B'));
+}
+
+/** The page never syncs, and its process is killed: no `pagehide`, nothing to clean up in. */
+async function verifyTypingBeforeCrash(page, ws, call) {
+  const row = page.getByTestId(/^sidebar-row-\d+$/).filter({ hasText: 'Crash' });
+  const { view } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', { name: 'Crash', markdown: 'intro' });
+  await page.routeWebSocket(/\/documents\//, () => {});
+  await page.reload();
+  await row.click();
+  await expect(page.getByText('intro', { exact: true }).first()).toBeVisible();
+  await page.getByTestId('block-text-0').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' kept');
+  await page.waitForTimeout(600);
+  const saved = async () => (await call(`/workspaces/${ws.id}/documents/${view.object_id}/markdown`, 'GET')).markdown.trim();
+  expect(await saved()).toBe('intro');
+  // The browser brings a crashed tab back with its session storage.
+  const tab = await page.evaluate(() => sessionStorage.getItem('mica_tab_id'));
+  const url = page.url();
+  const crashed = page.waitForEvent('crash');
+  (await page.context().newCDPSession(page)).send('Page.crash').catch(() => {});
+  await crashed;
+  const back = await page.context().newPage();
+  await back.addInitScript(id => id && sessionStorage.setItem('mica_tab_id', id), tab);
+  await back.goto(url);
+  await expect.poll(saved, { message: 'typed before a crash', timeout: 15000 }).toBe('intro kept');
+  await back.waitForTimeout(1500);
+  expect(await saved()).toBe('intro kept');
+  expect(await back.evaluate(() => localStorage.getItem('mica_unsent_pages_v1'))).toBe('[]');
 }

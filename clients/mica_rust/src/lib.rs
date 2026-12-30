@@ -1080,7 +1080,14 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
       let seqs_d = disk_save_seqs.clone();
       let cloud_d = schedule_cloud_patch;
       let e2_d = e2ee_state.clone();
+      // Typing without a pause must not put the save off for good.
+      const MAX_UNSAVED_MS: f64 = 1000.0;
+      let unsaved_since: Rc<std::cell::Cell<Option<f64>>> = Rc::default();
       bridge.set_on_dirty(Rc::new(move || {
+        let since = unsaved_since.clone();
+        if since.get().is_none() {
+          since.set(Some(touch_selection::now_ms()));
+        }
         let epoch = doc_dirty_gen.get_untracked().wrapping_add(1);
         doc_dirty_gen.set(epoch);
         let Some(doc_id) = active_doc.get_untracked() else {
@@ -1099,12 +1106,16 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
         app_owner.run(move || {
           spawn(async move {
             timer(std::time::Duration::from_millis(300)).await;
-            if doc_dirty_gen.get_untracked() != epoch
+            let overdue = since
+              .get()
+              .is_some_and(|t| touch_selection::now_ms() - t >= MAX_UNSAVED_MS);
+            if (doc_dirty_gen.get_untracked() != epoch && !overdue)
               || active_origin.get_untracked() != orig
               || active_doc.get_untracked() != Some(doc_id)
             {
               return;
             }
+            since.set(None);
             let Some((front_matter, blocks)) = br_a.take_pending_export() else {
               return;
             };
@@ -1720,7 +1731,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     doc_sync.set_on_left_edit(Rc::new(move |origin, ws_id, doc_id, edit| {
       cs_left.save_page_edit(cs_left.toast, origin, ws_id, doc_id, edit);
     }));
-    cloud_session.keep_edits_across_restart(bridge.clone(), doc_sync.clone());
+    cloud_session.keep_edits_across_restart(bridge.clone(), doc_sync.clone(), doc_dirty_gen);
     views_watcher.set_on_session_expired(on_expired);
   }
 

@@ -146,6 +146,7 @@ fn handshake_needs_refresh(handshake: &CloudConnector, current: &CloudConnector)
 type SessionExpiredCallback = Rc<dyn Fn(String)>;
 /// `(cache_origin, workspace_id, document_id, edit)`
 type LeftEditCallback = Rc<dyn Fn(String, Uuid, Uuid, PageEdit)>;
+type SettledCallback = Rc<dyn Fn()>;
 /// `(cache_origin, workspace_id, key_epoch)`
 type E2eeKeyRequiredCallback = Rc<dyn Fn(String, Uuid, u32)>;
 
@@ -167,7 +168,7 @@ pub(crate) struct DocSyncController {
   e2ee_state: Option<crate::e2ee_views::E2eeAppState>,
   on_e2ee_key_required: Rc<RefCell<Option<E2eeKeyRequiredCallback>>>,
   on_left_edit: Rc<RefCell<Option<LeftEditCallback>>>,
-
+  on_unsynced_settled: Rc<RefCell<Option<SettledCallback>>>,
   on_session_expired: Rc<RefCell<Option<SessionExpiredCallback>>>,
 }
 
@@ -201,6 +202,7 @@ impl DocSyncController {
       e2ee_state: None,
       on_e2ee_key_required: Rc::new(RefCell::new(None)),
       on_left_edit: Rc::new(RefCell::new(None)),
+      on_unsynced_settled: Rc::new(RefCell::new(None)),
 
       on_session_expired: Rc::new(RefCell::new(None)),
     }
@@ -225,6 +227,49 @@ impl DocSyncController {
   /// Called with what was written on a page that was left before its synced document arrived.
   pub(crate) fn set_on_left_edit(&self, cb: LeftEditCallback) {
     *self.on_left_edit.borrow_mut() = Some(cb);
+  }
+
+  /// Called when [`Self::unsynced_edit`] has been merged or handed over.
+  pub(crate) fn set_on_unsynced_settled(&self, cb: SettledCallback) {
+    *self.on_unsynced_settled.borrow_mut() = Some(cb);
+  }
+
+  fn unsynced_settled(&self) {
+    let settled = self.on_unsynced_settled.borrow().clone();
+    if let Some(settled) = settled {
+      settled();
+    }
+  }
+
+  /// `(cache_origin, workspace_id, document_id, edit)` of what was written on the
+  /// open page while its synced document is still on the way.
+  pub(crate) fn unsynced_edit(&self) -> Option<(String, Uuid, Uuid, PageEdit)> {
+    let target = self.inner.borrow().target.clone()?;
+    let edit = self.bridge.pre_sync_edit()?;
+    Some((
+      target.cache_origin,
+      target.workspace_id,
+      target.document_id,
+      edit,
+    ))
+  }
+
+  /// Show the synced document. What was written before it arrived goes straight to
+  /// the outbox: until then it exists nowhere else.
+  fn show_synced(&self, state: &[u8], client_id: Option<u64>) -> bool {
+    let merging = self.bridge.has_pre_sync_edits();
+    let shown = self.bridge.load_crdt_doc(state, client_id).is_ok();
+    if shown && merging {
+      self.flush_now();
+      self.unsynced_settled();
+    }
+    shown
+  }
+
+  /// Store and send what is still waiting for a pause in typing.
+  pub(crate) fn flush_now(&self) {
+    let sgen = self.inner.borrow().session_gen;
+    self.flush_coalesced_diffs(sgen);
   }
 
   fn send_left_edit(&self) {
@@ -358,7 +403,7 @@ impl DocSyncController {
           }
         };
         if let Some((state, cid)) = hydrated
-          && self.bridge.load_crdt_doc(&state, cid).is_ok()
+          && self.show_synced(&state, cid)
         {
           self
             .docs_store
@@ -453,7 +498,7 @@ impl DocSyncController {
         inner.ready = has_cached;
       }
       if let Some(state) = initial_state
-        && self.bridge.load_crdt_doc(&state, client_id).is_ok()
+        && self.show_synced(&state, client_id)
       {
         self.doc_loading.set(false);
         self.doc_load_error.set(None);
@@ -626,6 +671,7 @@ impl DocSyncController {
   /// compaction, close the active socket, and cancel all timers.
   pub(crate) fn close(&self) {
     self.send_left_edit();
+    self.unsynced_settled();
     let current_gen = self.inner.borrow().session_gen;
     self.flush_coalesced_diffs(current_gen);
 
@@ -869,7 +915,7 @@ impl DocSyncController {
             state.map(|s| (s, cid, doc_id))
           };
           if let Some((state, cid, doc_id)) = loaded
-            && self.bridge.load_crdt_doc(&state, cid).is_ok()
+            && self.show_synced(&state, cid)
             && let Some(did) = doc_id
           {
             self.doc_loading.set(false);
@@ -910,7 +956,7 @@ impl DocSyncController {
                 .map(|d| (d.encode_state(), cid, doc_id))
             };
             if let Some((state, cid, doc_id)) = full
-              && self.bridge.load_crdt_doc(&state, cid).is_ok()
+              && self.show_synced(&state, cid)
               && let Some(did) = doc_id
             {
               self
@@ -1351,7 +1397,7 @@ impl DocSyncController {
         state.map(|s| (s, cid, doc_id))
       };
       if let Some((state, cid, doc_id)) = full
-        && self.bridge.load_crdt_doc(&state, cid).is_ok()
+        && self.show_synced(&state, cid)
         && let Some(did) = doc_id
       {
         self.doc_loading.set(false);

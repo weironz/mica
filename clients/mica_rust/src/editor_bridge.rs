@@ -641,10 +641,16 @@ impl MicaDocumentBridge {
   }
 
   fn take_pre_sync_edit(&self) -> Option<PageEdit> {
+    let edit = self.pre_sync_edit();
+    self.pre_sync_dirty.set(false);
+    edit
+  }
+
+  /// What was written since the page opened and is not merged into the synced document yet.
+  pub(crate) fn pre_sync_edit(&self) -> Option<PageEdit> {
     if !self.has_pre_sync_edits() {
       return None;
     }
-    self.pre_sync_dirty.set(false);
     let session = self.session.borrow();
     let resolver = self.image_asset_resolver.borrow().clone();
     let urls = resolver.map(|f| f(session.blocks())).unwrap_or_default();

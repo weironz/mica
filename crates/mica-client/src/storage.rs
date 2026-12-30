@@ -2002,6 +2002,7 @@ impl VaultStore {
 
 mod helpers;
 mod prefs;
+pub use prefs::{OTHER_TAB_GRACE_MS, UnsentOwner};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use helpers::resolve_default_vault_path;
