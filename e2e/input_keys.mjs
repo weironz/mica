@@ -11,6 +11,7 @@ import { expect } from '@playwright/test';
  *   4. Escape closes the template library and drops an unsaved table cell.
  *   5. Lines within a block are still lines after cut and paste.
  *   6. "New folder" opens a collapsed page list, and says so when it fails.
+ *   7. Home / End, alone or with Shift, reach the ends of the line in a table cell.
  */
 export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
   const call = async (path, method, body) => {
@@ -40,6 +41,7 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     await signInOnPage(page, opts.base, opts.email, opts.password);
     await at('workspace-switcher-btn').click();
     await at(/^workspace-item-\d+$/).filter({ hasText: ws.name }).click();
+    await verifyTableCellLineKeys(page, ws, call);
     await at(/^sidebar-row-\d+$/).filter({ hasText: 'Keys A' }).click();
     await at('toggle-split-pane-btn').click();
     await at('split-pane-rich-toggle-btn').click();
@@ -201,4 +203,62 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     await ctx.close();
     await fetch(`${opts.base}/api/workspaces/${ws.id}`, { method: 'DELETE', headers });
   }
+}
+
+/** The cell's text field is one pixel wide, so on its own it takes every character for a line. */
+async function verifyTableCellLineKeys(page, ws, call) {
+  const at = id => page.getByTestId(id);
+  const { view } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', {
+    name: 'Cell keys', markdown: '| a | b |\n| --- | --- |\n| abcdefgh | one<br>two<br>three |',
+  });
+  await at(/^sidebar-row-\d+$/).filter({ hasText: 'Cell keys' }).click();
+  const field = col => at(`table-cell-input-0-1-${col}`).locator('textarea')
+    .or(at(`table-cell-input-0-1-${col}`)).last();
+  const selection = col => field(col).evaluate(el => [el.selectionStart, el.selectionEnd]);
+  const press = async (col, ...steps) => {
+    for (const [key, expected] of steps) {
+      await page.keyboard.press(key);
+      await expect.poll(() => selection(col), `cell ${col}: ${key}`).toEqual(expected);
+    }
+  };
+
+  // Click between "abcd" and "efgh".
+  const cell = at('table-cell-0-1-0');
+  const middle = await cell.evaluate(el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const start = walker.currentNode.data.indexOf('abcdefgh');
+      if (start < 0) continue;
+      const range = document.createRange();
+      range.setStart(walker.currentNode, start + 4);
+      range.setEnd(walker.currentNode, start + 5);
+      const box = range.getBoundingClientRect();
+      return { x: box.left + 1, y: box.top + box.height / 2 };
+    }
+    return null;
+  });
+  await page.mouse.click(middle.x, middle.y);
+  await expect(field(0)).toBeFocused();
+  await expect.poll(() => selection(0)).toEqual([4, 4]);
+  await press(0,
+    ['End', [8, 8]], ['End', [8, 8]], ['Home', [0, 0]], ['ArrowRight', [1, 1]],
+    ['Shift+End', [1, 8]], ['Shift+Home', [0, 1]], ['Shift+ArrowRight', [1, 1]],
+    ['End', [8, 8]], ['Shift+ArrowLeft', [7, 8]], ['Shift+Home', [0, 8]],
+    ['Shift+ArrowRight', [1, 8]], ['Shift+ArrowLeft', [0, 8]], ['ArrowRight', [8, 8]]);
+  // Without a pause for the app to catch up between the keys.
+  for (const key of ['Home', 'ArrowRight', 'ArrowRight', 'Shift+End']) await page.keyboard.press(key);
+  await expect.poll(() => selection(0)).toEqual([2, 8]);
+
+  await page.keyboard.press('Tab');
+  await expect(field(1)).toBeFocused();
+  await press(1,
+    ['Control+End', [13, 13]], ['Home', [8, 8]], ['ArrowLeft', [7, 7]], ['Home', [4, 4]],
+    ['Shift+End', [4, 7]], ['End', [7, 7]]);
+  // Shift+Enter still breaks the line, and the new line has ends of its own.
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('new');
+  await press(1, ['Home', [8, 8]], ['End', [11, 11]]);
+  const saved = async () => (await call(
+    `/workspaces/${ws.id}/documents/${view.object_id}/markdown`, 'GET')).markdown;
+  await expect.poll(saved, { timeout: 10000 }).toContain('| abcdefgh | one<br>two<br>new<br>three |');
 }

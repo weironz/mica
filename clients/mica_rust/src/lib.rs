@@ -105,6 +105,7 @@ pub mod sidebar_drag_fx;
 pub mod single_instance;
 pub mod split_view;
 pub mod startup_prefs;
+pub(crate) mod table_cell_keys;
 pub mod table_view;
 pub mod tags;
 pub mod templates;

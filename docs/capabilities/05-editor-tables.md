@@ -40,6 +40,7 @@
   - 光标在单元格内或选中多格时，格式按钮和快捷键（加粗、斜体、删除线、高亮、行内代码）作用于所选文字或所选单元格，按钮高亮反映当前格式，单元格不失焦。
   - 此时格式栏的「正文 / 标题」一组换成左、中、右对齐三个按钮，作用于所在列或所选各列；光标离开表格后换回。
   - `Mod+Z` / `Mod+Y` 走文档历史：同一单元格的连续输入合并为一步，新增的行、对齐与格式各为一步。撤销掉焦点所在的行后，焦点移到最后一行。
+- **`CAP-05-09` 单元格内 `Home` / `End` 按逻辑行移动**：`Home` / `End` 把光标移到当前逻辑行（以 `Shift+Enter` 换行为界，自动折行不算）的开头 / 结尾，重复按不越行；加 `Shift` 则从选区不动的一端扩选到行首 / 行尾，之后的 `Shift+←` / `Shift+→`（及 `Ctrl` 按词）继续移动刚才移动的那一端。输入法组字期间不处理。
 
 ---
 
@@ -54,6 +55,7 @@
 - **反例 6（单元格点击与格内拖选始终跳到尾部）**：① `cell_box.on_press_down`/`on_mouse_move` 把窗口级 `e.page_position` 传入 `hit_offset` 后却减去 `text_box.on_layout` 的父级局部坐标 `frame.origin`，导致算出的 `lx/ly` 远超格宽并恒落到 `max_off`；② 鼠标抬起时触发的 `on_press` 又无条件将 `desired_sel`/`visual_sel` 覆写回 `(end, end)` 冲掉格内选区；③ 缺少 `TextLayout` 折行兜底与聚焦时 `set_selection` 同步。根治方案：统一用 `cell_box` 局部坐标 `e.position` 命中、接入 `synthesize_wrapped_lines` 兜底、支持双击选词与三击全选、指针按下后拦截 `on_press` 尾部覆写，并在透明 IME 代理 `on_focus` 时同步 `desired_sel`。
 - **反例 7（自适应列宽按截断权重算纯百分比，导致宽屏页短列空出 150px+ 死白）**：原 `compute_adaptive_table_layout` 把每列长度强行 `clamp(4.0, 64.0)` 并 `.powf(0.85)` 压缩后再算纯比例 `shares`，渲染时直接 `avail * share`；在 1300px+ 宽屏页面下，2 列键值表第一列和 3 列时间线前两列会被硬拉到 260–360px，留下大片空白并挤压长描述列。必须改为按真实 `max_content_px`（含行内代码胶囊内边距）结合实时 `avail` 做水位封顶分配，短列锁在单行内容宽附近，剩余空间全给长列。
 - **反例 8（单元格内的按键留给输入框自己处理）**：输入框自带的撤销只知道本格的打字，撤不回 `Enter` 新增的行；格式命令落到表格块上则什么也不改。单元格激活时，撤销、重做和格式必须由表格层接管。
+- **反例 9（单元格 `Home` / `End` 只移动一个字符）**：单元格的输入代理是 `1px` 宽的多行框，每个字符被软换行成单独一行，平台自带的 `Home` / `End` 只在视觉行内移动。单元格要支持 `Shift+Enter`，不能像正文代理那样改成单行；代理也不宜加宽，否则候选框会偏离光标。必须由单元格按逻辑行自己计算。平台的 `set_selection` 不带方向，因此还要自行记住选区不动的一端，否则 `Shift+Home` 后再按 `Shift+→` 会移动错误的一端。
 
 ---
 
@@ -81,6 +83,7 @@
 | `CAP-05-06` 单元格编辑与 Tab/Enter 导航 | P0 | 全端 | ✅ | `mica-editor::table_ops_through_editor_session_and_undo` + `app_flows::regression_capability_gaps_closed` |
 | `CAP-05-07` 全高实时列宽/右缘拖拽与左上锚点/右下扩展条 | P1 | 全端 | ✅ | `table_view::tests::compute_live_column_drag_handles_inner_dividers_overflow_and_right_edge` + `mica-editor::table_layout_supports_overflow_width_and_atomic_undo` + `app_flows::regression_table_default_fits_page_live_column_drag_and_right_edge_resize` |
 | `CAP-05-08` 单元格格式、对齐按钮与撤销 | P0 | 全端 | ✅ | `mica-editor::table_text_marks_toggle_over_a_text_range_and_over_cells` + `mica-editor::undo_reverts_cell_typing_as_one_step_and_an_added_row_as_another` + `app_flows::regression_table_cell_formatting_alignment_and_undo_act_on_the_table` |
+| `CAP-05-09` 单元格内 `Home` / `End` | P0 | 桌面/Web | ✅ | `table_cell_keys::tests::line_edges_stop_at_hard_breaks_and_count_utf16` + `app_flows::tables::regression_table_cell_home_end_reach_the_logical_line_edges` + `e2e/input_keys.mjs`（Chromium；Windows RichEdit 未实机验证） |
 
 ---
 
@@ -99,3 +102,4 @@
 - **2026-12-22（表格极轻暖灰斑马纹层次，`CAP-05-03`）**：在 `mica_theme.rs` 新增 `table_header_bg`（浅 `#F4F4F1` / 深 `#232323`）与 `table_stripe_bg`（浅 `#FAFAF8` / 深 `#1D1D1D`，自定义主题插件按 `surface_base`/`table_header_bg` 45% 自动混色派生），应用于 `table_view.rs` 偶数数据行、HTML/打印导出（`transfer.rs`）与公开分享页 CSS（`crates/markdown/src/lib.rs`），提升长表与多行参数表的横向可读性且不压低行内代码胶囊和蓝色选区对比度。
 - **2026-12-26（宽页表格 `max-content` 封顶自适应列宽优化 & 记录不做行高拖拽的边界决策，`CAP-05-01`）**：① `table_view.rs` 引入 `visual_cell_content_px`（区分 CJK、ASCII 窄/宽字符、加粗与行内代码胶囊内边距）与 `distribute_adaptive_col_pixels`（类 CSS `table-layout: auto` 水位封顶分配），并在 `live_col_pxs` 中对未自定义列宽的默认表格直接按实时 `base_grid_w` 动态分配，根治宽屏下 2 列键值表与 3 列时间线表短列拉出 150px+ 死白的问题，新增单元测试与全宽页 `app_flows` 回归测试；② 在能力规格中明确记录「刻意不支持手工拖拽表格行高（Row Height）」的架构与交互边界依据。
 - **2026-12-29（#219 / #221 / #226，`CAP-05-08`）**：单元格内格式按钮、快捷键和撤销此前都不生效；对齐只藏在左上角和列顶的菜单里。改为作用于表格，并在格式栏给出对齐按钮。另修：在末行非末列按 `Enter` 不新增行、光标消失（`CAP-05-06`）。
+- **2026-12-30（`CAP-05-09`）**：单元格内 `Home` / `End` 及 `Shift` 组合此前只移动一个字符（反例 9）。改由 `table_cell_keys.rs` 按逻辑行处理，输入代理的尺寸与位置不变。

@@ -49,6 +49,7 @@ use crate::{
   editor_bridge::MicaDocumentBridge,
   editor_keys::{EDITOR_KEYS, EditorKeyAction},
   mica_theme::palette,
+  table_cell_keys::{CellSelection, bind_cell_selection_keys},
   text_geometry::{
     caret_rect_for_offset, lines_usable_for_text, offset_at_point, selection_rects_for_range,
     synthesize_wrapped_lines,
@@ -1971,6 +1972,17 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
   let cell_text_drag_anchor: Signal<Option<u32>> = signal(None);
   let cell_input_ref = element_ref();
   let focus_return = use_context::<crate::focus_return::FocusReturn>();
+  let cell_sel = CellSelection {
+    text: live_text,
+    preedit: cell_preedit,
+    desired: desired_sel,
+    visual: visual_sel,
+    push_rev: sel_push_rev,
+    blink_reset_rev,
+    anchor: signal(init_sel.0),
+    backward: signal(false),
+    input: cell_input_ref,
+  };
   let layout_rev = signal(0u64);
   let cell_layout: Rc<RefCell<(Vec<TextLine>, Bounds<Points>)>> =
     Rc::new(RefCell::new((Vec::new(), Bounds::default())));
@@ -2453,6 +2465,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
           let br_sa = br_s.clone();
           let bid_n2 = bid_n.clone();
           let bid_sa = bid_n.clone();
+          bind_cell_selection_keys(cell_sel);
           // Progressive `Mod+A` inside a focused table cell:
           // 1st press selects all text inside the cell; 2nd press (when already
           // fully selected or cell is empty) expands to the entire table (and a
@@ -2469,6 +2482,8 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
               let (vs, ve) = visual_sel.get_untracked();
               let (lo, hi) = (vs.min(ve), vs.max(ve));
               if text_len > 0 && (lo > 0 || hi < text_len) {
+                cell_sel.anchor.set(0);
+                cell_sel.backward.set(false);
                 desired_sel.set((0, text_len));
                 visual_sel.set((0, text_len));
                 sel_push_rev.update(|v| *v = v.wrapping_add(1));
@@ -2554,6 +2569,7 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
                   return;
                 }
               }
+              cell_sel.platform_reported(reported);
               visual_sel.set(reported);
               blink_reset_rev.update(|v| *v = v.wrapping_add(1));
             })
@@ -2649,6 +2665,8 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
       (off, off, Some(off))
     };
     cell_text_drag_anchor.set(if mouse_drag { anchor } else { None });
+    cell_sel.anchor.set(sel_start);
+    cell_sel.backward.set(false);
     desired_sel.set((sel_start, sel_end));
     visual_sel.set((sel_start, sel_end));
     sel_push_rev.update(|v| *v = v.wrapping_add(1));

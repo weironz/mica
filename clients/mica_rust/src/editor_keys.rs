@@ -885,7 +885,7 @@ pub(crate) fn move_caret_horizontal(
   }
 }
 
-fn prev_word_boundary(text: &str, u16_off: u32) -> u32 {
+pub(crate) fn prev_word_boundary(text: &str, u16_off: u32) -> u32 {
   let prefix = utf16_slice(text, 0, u16_off);
   let chars: Vec<(usize, char)> = prefix.char_indices().collect();
   let mut i = chars.len();
@@ -903,7 +903,7 @@ fn prev_word_boundary(text: &str, u16_off: u32) -> u32 {
   utf16_len(&prefix[..byte_idx])
 }
 
-fn next_word_boundary(text: &str, u16_off: u32) -> u32 {
+pub(crate) fn next_word_boundary(text: &str, u16_off: u32) -> u32 {
   let total = utf16_len(text);
   let suffix = utf16_slice(text, u16_off, total);
   let chars: Vec<(usize, char)> = suffix.char_indices().collect();

@@ -884,3 +884,94 @@ fn regression_table_cell_formatting_alignment_and_undo_act_on_the_table() {
   let on = table(&mut app);
   assert!(on.contains("~~gone~~"), "{on}");
 }
+
+/// The cell's input proxy is one pixel wide, so the platform's own Home / End move by
+/// one character: the cell has to move by logical line itself.
+#[test]
+fn regression_table_cell_home_end_reach_the_logical_line_edges() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = "| a | b |\n| --- | --- |\n| abcdefgh | one<br>two<br>three |".into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("id:table-cell-0-1-1").unwrap();
+  app.settle();
+
+  // Clicks the middle of the cell (its second line, where it has three), presses
+  // `keys`, types `#`, and gives the table row that makes; undo then restores it.
+  let mut row_after = |col: usize, keys: &[&str]| {
+    let cell = format!("id:table-cell-0-1-{col}");
+    let input = format!("id:table-cell-input-0-1-{col}");
+    // Leaving the cell first keeps this from counting as a double tap.
+    app.press("id:table-cell-0-0-0").unwrap();
+    app.settle();
+    app.press(&cell).unwrap();
+    app.wait_for(&input).unwrap();
+    for key in keys {
+      app.press_key(key).unwrap();
+      app.settle();
+    }
+    app.type_text(&input, "#").unwrap();
+    app.settle();
+    for key in ["ctrl+a", "ctrl+a", "ctrl+c"] {
+      app.press_key(key).unwrap();
+      app.settle();
+    }
+    let copied = app
+      .screen()
+      .clipboard()
+      .expect("table copied")
+      .trim()
+      .to_owned();
+    app.press(&cell).unwrap();
+    app.wait_for(&input).unwrap();
+    app.press_key("ctrl+z").unwrap();
+    app.settle();
+    copied.lines().last().unwrap().to_owned()
+  };
+
+  let first = |text: &str| format!("| {text} | one<br>two<br>three |");
+  let second = |text: &str| format!("| abcdefgh | {text} |");
+  for (keys, want) in [
+    (&["home"][..], "#abcdefgh"),
+    (&["home", "end"], "abcdefgh#"),
+    (&["home", "shift+end"], "#"),
+    (&["end", "shift+home"], "#"),
+    // The end that moved last is the one that keeps moving.
+    (&["end", "shift+home", "shift+right"], "a#"),
+    (
+      &[
+        "end",
+        "shift+home",
+        "shift+right",
+        "shift+right",
+        "shift+left",
+      ],
+      "a#",
+    ),
+    (&["end", "shift+home", "shift+end"], "abcdefgh#"),
+    (&["end", "shift+home", "end"], "abcdefgh#"),
+  ] {
+    assert_eq!(row_after(0, keys), first(want), "{keys:?}");
+  }
+  for (keys, want) in [
+    (&["end", "home"][..], "one<br>#two<br>three"),
+    (&["end", "shift+home"], "one<br>#<br>three"),
+    (
+      &["end", "shift+home", "shift+left", "shift+home"],
+      "#<br>three",
+    ),
+    (
+      &["end", "shift+home", "shift+left", "home", "end"],
+      "one#<br>two<br>three",
+    ),
+  ] {
+    assert_eq!(row_after(1, keys), second(want), "{keys:?}");
+  }
+}
