@@ -209,9 +209,9 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
 async function verifyTableCellLineKeys(page, ws, call) {
   const at = id => page.getByTestId(id);
   const { view } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', {
-    name: 'Cell keys', markdown: '| a | b |\n| --- | --- |\n| abcdefgh | one<br>two<br>three |',
+    name: 'Line edges', markdown: '| a | b |\n| --- | --- |\n| abcdefgh | one<br>two<br>three |',
   });
-  await at(/^sidebar-row-\d+$/).filter({ hasText: 'Cell keys' }).click();
+  await at(/^sidebar-row-\d+$/).filter({ hasText: 'Line edges' }).click();
   const field = col => at(`table-cell-input-0-1-${col}`).locator('textarea')
     .or(at(`table-cell-input-0-1-${col}`)).last();
   const selection = col => field(col).evaluate(el => [el.selectionStart, el.selectionEnd]);
@@ -237,9 +237,14 @@ async function verifyTableCellLineKeys(page, ws, call) {
     }
     return null;
   });
-  await page.mouse.click(middle.x, middle.y);
-  await expect(field(0)).toBeFocused();
-  await expect.poll(() => selection(0)).toEqual([4, 4]);
+  // The synced document replaces the cached one shortly after the page opens, and takes the
+  // focus from a cell clicked before that: click until the cell keeps it.
+  await expect(async () => {
+    await page.mouse.click(middle.x, middle.y);
+    await page.waitForTimeout(700);
+    await expect(field(0)).toBeFocused({ timeout: 500 });
+    assert.deepEqual(await selection(0), [4, 4]);
+  }).toPass({ timeout: 20000 });
   await press(0,
     ['End', [8, 8]], ['End', [8, 8]], ['Home', [0, 0]], ['ArrowRight', [1, 1]],
     ['Shift+End', [1, 8]], ['Shift+Home', [0, 1]], ['Shift+ArrowRight', [1, 1]],
