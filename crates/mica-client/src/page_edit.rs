@@ -10,18 +10,28 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use mica_core::{Block, MicaDoc};
 use mica_editor::TableModel;
 use mica_md::{BlockIds, ParseMode, ParseOptions, SerializeOptions, parse_body, serialize_body};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// One edit: the Markdown copy before and after it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageEdit {
   pub before: String,
   pub after: String,
   /// Block data of the copy's uploaded images, by the address Markdown shows for
   /// them. Markdown has no place for the file id, nor an encrypted file's key.
   pub images: BTreeMap<String, Value>,
+}
+
+/// Edits to one page the server had not confirmed when the app closed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsentPage {
+  /// Account-scoped cache origin: only that account sends them.
+  pub origin: String,
+  pub workspace: Uuid,
+  pub document: Uuid,
+  pub edits: Vec<PageEdit>,
 }
 
 /// A copy of a page: its properties and its body blocks, in order.

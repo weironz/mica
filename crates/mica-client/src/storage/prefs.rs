@@ -1,6 +1,9 @@
 //! Persistent client preferences and saved server credentials on VaultStore.
 
 use super::*;
+use crate::page_edit::UnsentPage;
+
+const PREF_UNSENT_PAGES: &str = "mica_unsent_pages_v1";
 
 impl VaultStore {
   // ── Persistent Client Preferences (`AppPrefs`) ──────────────────────────
@@ -15,6 +18,49 @@ impl VaultStore {
     let mut prefs = self.lock_prefs()?;
     prefs.entries.insert(key.to_string(), value.to_string());
     prefs.flush()
+  }
+
+  /// Keep edits that were not sent before the app closed. Plaintext: never pass
+  /// pages of an encrypted workspace.
+  pub fn keep_unsent_pages(&self, pages: Vec<UnsentPage>) -> Result<(), String> {
+    if pages.is_empty() {
+      return Ok(());
+    }
+    let mut all = self.unsent_pages();
+    all.extend(pages);
+    self.write_unsent_pages(&all)
+  }
+
+  /// Remove and return the edits kept for `origin`.
+  pub fn take_unsent_pages(&self, origin: &str) -> Vec<UnsentPage> {
+    let (mine, rest): (Vec<_>, Vec<_>) = self
+      .unsent_pages()
+      .into_iter()
+      .partition(|page| page.origin == origin);
+    if !mine.is_empty() {
+      let _ = self.write_unsent_pages(&rest);
+    }
+    mine
+  }
+
+  fn unsent_pages(&self) -> Vec<UnsentPage> {
+    #[cfg(target_arch = "wasm32")]
+    let raw = crate::web_runtime::local_storage_get(PREF_UNSENT_PAGES);
+    #[cfg(not(target_arch = "wasm32"))]
+    let raw = self.get_pref(PREF_UNSENT_PAGES);
+    raw
+      .and_then(|raw| serde_json::from_str(&raw).ok())
+      .unwrap_or_default()
+  }
+
+  /// The web keeps these apart from the other preferences: every tab writes back
+  /// its own copy of those, and would drop what a closed tab left here.
+  fn write_unsent_pages(&self, pages: &[UnsentPage]) -> Result<(), String> {
+    let raw = serde_json::to_string(pages).map_err(|e| e.to_string())?;
+    #[cfg(target_arch = "wasm32")]
+    return crate::web_runtime::local_storage_set(PREF_UNSENT_PAGES, &raw);
+    #[cfg(not(target_arch = "wasm32"))]
+    self.set_pref(PREF_UNSENT_PAGES, &raw)
   }
 
   /// Remove a stored preference key.

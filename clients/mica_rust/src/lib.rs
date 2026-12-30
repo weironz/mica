@@ -1720,6 +1720,7 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     doc_sync.set_on_left_edit(Rc::new(move |origin, ws_id, doc_id, edit| {
       cs_left.save_page_edit(cs_left.toast, origin, ws_id, doc_id, edit);
     }));
+    cloud_session.keep_edits_across_restart(bridge.clone(), doc_sync.clone());
     views_watcher.set_on_session_expired(on_expired);
   }
 
