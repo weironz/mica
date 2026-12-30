@@ -18,6 +18,7 @@ use std::{
   rc::Rc,
 };
 
+use mica_client::page_edit::{PageCopy, PageEdit, apply_copy_change};
 use mica_core::MicaDoc;
 use mica_editor::{
   ClipboardPayload, DocPosition, DocSelection, EditorBlock, EditorCommand, EditorPatch,
@@ -103,8 +104,12 @@ pub struct MicaDocumentBridge {
   /// lands as an unintegratable causal gap in `pending_updates`.
   crdt_synced: std::cell::Cell<bool>,
   /// `true` when the user edited a synthetic pre-sync session before `SyncEffect::Ready`
-  /// arrived so `DocSyncController` can replay those edits onto the authoritative CRDT doc.
+  /// arrived; [`Self::load_crdt_doc`] merges those edits into the authoritative CRDT doc.
   pre_sync_dirty: std::cell::Cell<bool>,
+  /// The Markdown that session was loaded from.
+  pre_sync_base: RefCell<String>,
+  /// Such edits to the page [`Self::load_markdown`] replaced, until [`Self::take_left_edit`].
+  left_edit: RefCell<Option<PageEdit>>,
 
   // ── Reactive UI Signals ──────────────────────────────────────────────────
   /// Bumps ONLY when block count, IDs, or order change (`virtual_list` count/keys).
@@ -202,6 +207,8 @@ impl MicaDocumentBridge {
       pending_persist: std::cell::Cell::new(false),
       crdt_synced: std::cell::Cell::new(false),
       pre_sync_dirty: std::cell::Cell::new(false),
+      pre_sync_base: RefCell::new(markdown.to_owned()),
+      left_edit: RefCell::new(None),
       structure_rev: signal(0u64),
       block_kind_rev: signal(0u64),
       selection_sig: signal(sel),
@@ -529,8 +536,10 @@ impl MicaDocumentBridge {
   /// Replaces the entire document with `markdown` (e.g. when switching pages).
   /// Clears stale per-block signals and bumps `structure_rev` once.
   pub fn load_markdown(&self, markdown: &str) {
+    *self.left_edit.borrow_mut() = self.take_pre_sync_edit();
     self.crdt_synced.set(false);
     self.pre_sync_dirty.set(false);
+    *self.pre_sync_base.borrow_mut() = markdown.to_owned();
     self.replace_session(session_from_markdown(markdown), HashMap::new(), true);
   }
 
@@ -539,33 +548,57 @@ impl MicaDocumentBridge {
   /// local SQLite seed), preserving the exact server Yrs block IDs without
   /// triggering `on_persist` or `on_crdt_diff`.
   pub fn load_crdt_doc(&self, state: &[u8], client_id: Option<u64>) -> Result<(), String> {
-    let doc = MicaDoc::from_update_with_client_id(state, client_id).map_err(|e| e.to_string())?;
+    let mut doc =
+      MicaDoc::from_update_with_client_id(state, client_id).map_err(|e| e.to_string())?;
+    // What the user wrote in the cached copy meanwhile goes into the synced document, not
+    // over it: the copy can be older than the page.
+    let has_edits = self.has_pre_sync_edits();
+    let merged = has_edits
+      .then(|| {
+        let page = PageCopy::from_doc(&doc);
+        let cached = PageCopy::from_doc(session_from_markdown(&self.pre_sync_base.borrow()).doc());
+        // A page that is still blank on the server takes the copy whole.
+        let before = if page.is_blank() { page } else { cached };
+        let after = PageCopy::from_doc(self.session.borrow().doc());
+        apply_copy_change(&mut doc, &before, &after)
+      })
+      .flatten();
+    // Without a root block there was nothing to merge into.
+    let replay =
+      (has_edits && !doc.has_block(&doc.root_block_id())).then(|| self.export_markdown());
     let mut next_session = EditorSession::from_doc(doc);
-    // If hydrating from the same document content (e.g. cached view -> CRDT Ready)
-    // while the user already placed a caret, preserve that caret instead of
-    // yanking it back to `(0, 0)`. The blocks get the server's ids: remember which one
-    // each came from, so that editing inside a table can go on there as well.
+    // The caret stays in its text, and editing inside a table goes on there. Blocks get the
+    // server's ids, and the server may have others (empty paragraphs, which the cached
+    // Markdown drops): match them from both ends.
     let (preserved_sel, replaced_ids) = {
       let prev = self.session.borrow();
-      let prev_blocks = prev.blocks();
-      let next_blocks = next_session.blocks();
-      let same_text = prev_blocks.len() == next_blocks.len()
-        && prev_blocks
-          .iter()
-          .zip(next_blocks.iter())
-          .all(|(a, b)| a.kind == b.kind && a.text == b.text);
-      if same_text {
-        let replaced_ids = prev_blocks
-          .iter()
-          .zip(next_blocks.iter())
-          .filter(|(a, b)| a.kind != "table" || same_table_text(a, b))
-          .map(|(a, b)| (a.id.clone(), b.id.clone()))
-          .collect();
-        let sel = prev.selection().and_then(|s| s.clamp_and_snap(next_blocks));
-        (sel, replaced_ids)
-      } else {
-        (None, HashMap::new())
-      }
+      let (old, new) = (prev.blocks(), next_session.blocks());
+      let same = |(a, b): &(&EditorBlock, &EditorBlock)| {
+        a.kind == b.kind && a.text == b.text && (a.kind != "table" || same_table_text(a, b))
+      };
+      let shorter = old.len().min(new.len());
+      let head = old.iter().zip(new).take_while(same).count();
+      let tail = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take(shorter - head)
+        .take_while(same)
+        .count();
+      let moved_to = |i: usize| {
+        if i < head {
+          Some(i)
+        } else {
+          (i < old.len() && i >= old.len() - tail).then(|| i + new.len() - old.len())
+        }
+      };
+      let replaced_ids = (0..old.len())
+        .filter_map(|i| Some((old[i].id.clone(), new[moved_to(i)?].id.clone())))
+        .collect();
+      let sel = prev
+        .selection()
+        .and_then(|s| s.clone().map_blocks(moved_to)?.clamp_and_snap(new));
+      (sel, replaced_ids)
     };
     if let Some(sel) = preserved_sel {
       next_session.dispatch(EditorCommand::SetSelection {
@@ -575,6 +608,15 @@ impl MicaDocumentBridge {
     self.crdt_synced.set(true);
     self.pre_sync_dirty.set(false);
     self.replace_session(next_session, replaced_ids, false);
+    let send = self.on_crdt_diff.borrow().clone();
+    if let (Some(update), Some(send)) = (merged, send) {
+      send(update);
+    }
+    if let Some(md) = replay
+      && self.is_effectively_empty()
+    {
+      self.replay_pending_markdown(&md);
+    }
     Ok(())
   }
 
@@ -593,9 +635,41 @@ impl MicaDocumentBridge {
     self.crdt_synced.get()
   }
 
-  /// Returns and clears whether the user edited the buffer before CRDT sync attached.
-  pub fn take_pre_sync_dirty(&self) -> bool {
-    self.pre_sync_dirty.replace(false)
+  /// Whether the user edited a copy that the synced document has not replaced yet.
+  pub fn has_pre_sync_edits(&self) -> bool {
+    !self.crdt_synced.get() && self.pre_sync_dirty.get()
+  }
+
+  fn take_pre_sync_edit(&self) -> Option<PageEdit> {
+    if !self.has_pre_sync_edits() {
+      return None;
+    }
+    self.pre_sync_dirty.set(false);
+    let session = self.session.borrow();
+    let resolver = self.image_asset_resolver.borrow().clone();
+    let urls = resolver.map(|f| f(session.blocks())).unwrap_or_default();
+    let images = session
+      .blocks()
+      .iter()
+      .filter_map(|b| {
+        Some((
+          urls.get(b.data.get("file_id")?.as_str()?)?.clone(),
+          b.data.clone(),
+        ))
+      })
+      .collect();
+    Some(PageEdit {
+      before: self.pre_sync_base.borrow().clone(),
+      after: session.export_markdown(&urls),
+      images,
+    })
+  }
+
+  /// Edits to the page being left that never reached the synced document, whether or not the
+  /// next page is loaded already.
+  pub(crate) fn take_left_edit(&self) -> Option<PageEdit> {
+    let left = self.left_edit.take();
+    left.or_else(|| self.take_pre_sync_edit())
   }
 
   /// `true` when the document has no visible content (single empty paragraph or zero blocks).
@@ -716,7 +790,7 @@ impl MicaDocumentBridge {
 
   /// Merges an edit made on a Markdown copy of this page (split pane, popout
   /// window) into the live document. Returns the CRDT update to send, if any.
-  pub fn merge_page_edit(&self, edit: &mica_client::page_edit::PageEdit) -> Option<Vec<u8>> {
+  pub fn merge_page_edit(&self, edit: &PageEdit) -> Option<Vec<u8>> {
     let state = self.session.borrow().doc().encode_state();
     let mut doc = MicaDoc::from_update(&state).ok()?;
     let update = mica_client::page_edit::apply_page_edits(&mut doc, std::slice::from_ref(edit))?;

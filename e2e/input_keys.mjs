@@ -13,6 +13,7 @@ import { expect } from '@playwright/test';
  *   6. "New folder" opens a collapsed page list, and says so when it fails.
  *   7. Home / End, alone or with Shift, reach the ends of the line in a table cell, and a cell
  *      clicked while the page is still syncing keeps the focus.
+ *   8. What is typed while a page is still syncing stays, and reaches the server.
  */
 export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
   const call = async (path, method, body) => {
@@ -42,6 +43,7 @@ export async function verifyInputKeys(browser, opts, headers, signInOnPage) {
     await signInOnPage(page, opts.base, opts.email, opts.password);
     await at('workspace-switcher-btn').click();
     await at(/^workspace-item-\d+$/).filter({ hasText: ws.name }).click();
+    await verifyTypingBeforeSync(page, ws, call);
     await verifyTableCellLineKeys(page, ws, call);
     await at(/^sidebar-row-\d+$/).filter({ hasText: 'Keys A' }).click();
     await at('toggle-split-pane-btn').click();
@@ -271,4 +273,39 @@ async function verifyTableCellLineKeys(page, ws, call) {
   const saved = async () => (await call(
     `/workspaces/${ws.id}/documents/${view.object_id}/markdown`, 'GET')).markdown;
   await expect.poll(saved, { timeout: 10000 }).toContain('| abcdefgh | one<br>two<br>new<br>three |');
+}
+
+/** The synced document replaces the cached one shortly after a page opens, typing or not. */
+async function verifyTypingBeforeSync(page, ws, call) {
+  const at = id => page.getByTestId(id);
+  const row = name => at(/^sidebar-row-\d+$/).filter({ hasText: name });
+  const cdp = await page.context().newCDPSession(page);
+  const cases = [
+    ['Early prose', 'block-text-0', 'intro'], ['Early cell', 'table-cell-1-1-0', 'abcd'],
+    ['Early leave', 'block-text-0', 'intro'],
+  ];
+  const markdown = 'intro\n\n| a | b |\n| --- | --- |\n| abcd | two |';
+  for (const [name, target, text] of cases) {
+    const { view } = await call(`/workspaces/${ws.id}/documents/import/markdown`, 'POST', { name, markdown });
+    await expect(row(name)).toBeVisible();
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+    await row(name).click();
+    const point = await (await page.waitForFunction(([id, text]) => {
+      const box = document.querySelector(`[data-testid="${id}"]`);
+      const rect = box?.getBoundingClientRect();
+      return rect?.width > 0 && box.innerText.includes(text) && { x: rect.x + 30, y: rect.y + rect.height / 2 };
+    }, [target, text], { polling: 10 })).jsonValue();
+    await page.mouse.click(point.x, point.y);
+    await page.keyboard.type('XY');
+    if (name === 'Early leave') await row('Keys A').click();
+    await page.waitForTimeout(1500);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    if (name !== 'Early leave') await page.keyboard.type('Z');
+    const typed = name === 'Early leave' ? 'XY' : 'XYZ';
+    await expect.poll(async () => {
+      const saved = (await call(`/workspaces/${ws.id}/documents/${view.object_id}/markdown`, 'GET')).markdown;
+      return saved.includes(typed) && saved.replace(typed, '').trim() === markdown ? 'saved' : saved;
+    }, { message: name, timeout: 10000 }).toBe('saved');
+  }
+  await cdp.detach();
 }

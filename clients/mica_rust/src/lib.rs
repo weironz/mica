@@ -1716,6 +1716,10 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
     doc_sync.set_on_e2ee_key_required(Rc::new(move |cache_origin, ws_id, epoch| {
       cs_keys.fetch_missing_e2ee_key(cache_origin, ws_id, epoch);
     }));
+    let cs_left = cloud_session.clone();
+    doc_sync.set_on_left_edit(Rc::new(move |origin, ws_id, doc_id, edit| {
+      cs_left.save_page_edit(cs_left.toast, origin, ws_id, doc_id, edit);
+    }));
     views_watcher.set_on_session_expired(on_expired);
   }
 

@@ -22,6 +22,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
+use mica_client::page_edit::PageEdit;
 #[cfg(target_arch = "wasm32")]
 use mica_sync::{IdbMirrorOp, MemoryMirrorStorage};
 use mica_sync::{
@@ -82,6 +83,8 @@ struct ActiveTarget {
 struct DocSyncInner {
   session_gen: u64,
   target: Option<ActiveTarget>,
+  /// The login the page was opened with.
+  opened_by: Option<CloudConnector>,
   client_id: Option<u64>,
   engine: Option<SyncEngine>,
   e2ee_engine: Option<E2eeSyncEngine>,
@@ -141,6 +144,8 @@ fn handshake_needs_refresh(handshake: &CloudConnector, current: &CloudConnector)
 }
 
 type SessionExpiredCallback = Rc<dyn Fn(String)>;
+/// `(cache_origin, workspace_id, document_id, edit)`
+type LeftEditCallback = Rc<dyn Fn(String, Uuid, Uuid, PageEdit)>;
 /// `(cache_origin, workspace_id, key_epoch)`
 type E2eeKeyRequiredCallback = Rc<dyn Fn(String, Uuid, u32)>;
 
@@ -161,6 +166,7 @@ pub(crate) struct DocSyncController {
   doc_load_error: Signal<Option<String>>,
   e2ee_state: Option<crate::e2ee_views::E2eeAppState>,
   on_e2ee_key_required: Rc<RefCell<Option<E2eeKeyRequiredCallback>>>,
+  on_left_edit: Rc<RefCell<Option<LeftEditCallback>>>,
 
   on_session_expired: Rc<RefCell<Option<SessionExpiredCallback>>>,
 }
@@ -194,6 +200,7 @@ impl DocSyncController {
       doc_load_error,
       e2ee_state: None,
       on_e2ee_key_required: Rc::new(RefCell::new(None)),
+      on_left_edit: Rc::new(RefCell::new(None)),
 
       on_session_expired: Rc::new(RefCell::new(None)),
     }
@@ -213,6 +220,40 @@ impl DocSyncController {
   /// Called when the open encrypted page needs a key this device does not hold.
   pub(crate) fn set_on_e2ee_key_required(&self, cb: E2eeKeyRequiredCallback) {
     *self.on_e2ee_key_required.borrow_mut() = Some(cb);
+  }
+
+  /// Called with what was written on a page that was left before its synced document arrived.
+  pub(crate) fn set_on_left_edit(&self, cb: LeftEditCallback) {
+    *self.on_left_edit.borrow_mut() = Some(cb);
+  }
+
+  fn send_left_edit(&self) {
+    let Some(edit) = self.bridge.take_left_edit() else {
+      return;
+    };
+    let (target, opened_by) = {
+      let inner = self.inner.borrow();
+      (inner.target.clone(), inner.opened_by.clone())
+    };
+    let Some(target) = target else {
+      return; // A local page is saved as it is written.
+    };
+    // Another account must not send it.
+    if !opened_by.is_some_and(|login| login.same_session(&self.cloud_connector.borrow())) {
+      self
+        .cloud_status
+        .set(t!("云端登录已过期，修改没有保存到云端，请重新登录").to_string());
+      return;
+    }
+    let send = self.on_left_edit.borrow().clone();
+    if let Some(send) = send {
+      send(
+        target.cache_origin,
+        target.workspace_id,
+        target.document_id,
+        edit,
+      );
+    }
   }
 
   /// Hand the open page every key now held for its workspace, resuming sync if it
@@ -316,24 +357,13 @@ impl DocSyncController {
             None
           }
         };
-        if let Some((state, cid)) = hydrated {
-          let pre_sync_md = if self.bridge.take_pre_sync_dirty() {
-            let md = self.bridge.export_markdown();
-            (!md.trim().is_empty()).then_some(md)
-          } else {
-            None
-          };
-          if self.bridge.load_crdt_doc(&state, cid).is_ok() {
-            if let Some(pending_md) = pre_sync_md
-              && self.bridge.is_effectively_empty()
-            {
-              self.bridge.replay_pending_markdown(&pending_md);
-            }
-            self
-              .docs_store
-              .borrow_mut()
-              .insert(doc_id, self.bridge.export_markdown());
-          }
+        if let Some((state, cid)) = hydrated
+          && self.bridge.load_crdt_doc(&state, cid).is_ok()
+        {
+          self
+            .docs_store
+            .borrow_mut()
+            .insert(doc_id, self.bridge.export_markdown());
         }
       }
       return;
@@ -350,6 +380,7 @@ impl DocSyncController {
         workspace_id: ws_id,
         document_id: doc_id,
       });
+      inner.opened_by = Some(self.cloud_connector.borrow().clone());
       inner.client_id = client_id;
       inner.engine = None;
       inner.e2ee_engine = None;
@@ -508,7 +539,9 @@ impl DocSyncController {
 
   /// Local edits of the open page the server has not confirmed yet.
   pub(crate) fn pending_edits(&self) -> usize {
-    self.inner.borrow().pending_local_count()
+    let inner = self.inner.borrow();
+    let unmerged = inner.target.is_some() && self.bridge.has_pre_sync_edits();
+    inner.pending_local_count() + usize::from(unmerged)
   }
 
   /// Feed an incremental local yrs CRDT diff produced by [`MicaDocumentBridge`]
@@ -592,6 +625,7 @@ impl DocSyncController {
   /// Synchronously flush pending diffs, run `SyncEvent::FlushForExit` +
   /// compaction, close the active socket, and cancel all timers.
   pub(crate) fn close(&self) {
+    self.send_left_edit();
     let current_gen = self.inner.borrow().session_gen;
     self.flush_coalesced_diffs(current_gen);
 
@@ -834,23 +868,12 @@ impl DocSyncController {
             inner.ready = state.is_some();
             state.map(|s| (s, cid, doc_id))
           };
-          let pre_sync_md = if self.bridge.take_pre_sync_dirty() {
-            let md = self.bridge.export_markdown();
-            (!md.trim().is_empty()).then_some(md)
-          } else {
-            None
-          };
           if let Some((state, cid, doc_id)) = loaded
             && self.bridge.load_crdt_doc(&state, cid).is_ok()
             && let Some(did) = doc_id
           {
             self.doc_loading.set(false);
             self.doc_load_error.set(None);
-            if let Some(pending_md) = pre_sync_md
-              && self.bridge.is_effectively_empty()
-            {
-              self.bridge.replay_pending_markdown(&pending_md);
-            }
             let md = self.bridge.export_markdown();
             if let Some(orig) = self
               .inner
@@ -1327,23 +1350,12 @@ impl DocSyncController {
         }
         state.map(|s| (s, cid, doc_id))
       };
-      let pre_sync_md = if self.bridge.take_pre_sync_dirty() {
-        let md = self.bridge.export_markdown();
-        (!md.trim().is_empty()).then_some(md)
-      } else {
-        None
-      };
       if let Some((state, cid, doc_id)) = full
         && self.bridge.load_crdt_doc(&state, cid).is_ok()
         && let Some(did) = doc_id
       {
         self.doc_loading.set(false);
         self.doc_load_error.set(None);
-        if let Some(pending_md) = pre_sync_md
-          && self.bridge.is_effectively_empty()
-        {
-          self.bridge.replay_pending_markdown(&pending_md);
-        }
         self
           .docs_store
           .borrow_mut()
@@ -1851,6 +1863,153 @@ mod tests {
     assert!(!is_views_changed_frame("not-json"));
   }
 
+  fn type_at(bridge: &MicaDocumentBridge, block: usize, offset: u32, text: &str) {
+    let at = DocPosition::new(block, offset);
+    bridge.dispatch(EditorCommand::SetSelection {
+      selection: Some(DocSelection::from_positions(at, at)),
+    });
+    bridge.dispatch(EditorCommand::InsertText { text: text.into() });
+  }
+
+  fn collect_diffs(bridge: &MicaDocumentBridge) -> Rc<RefCell<Vec<Vec<u8>>>> {
+    let diffs: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let sent = diffs.clone();
+    bridge.set_on_crdt_diff(Rc::new(move |d| sent.borrow_mut().push(d)));
+    diffs
+  }
+
+  /// The server's document after it received `diffs`.
+  fn received(state: &[u8], diffs: &RefCell<Vec<Vec<u8>>>) -> String {
+    let mut doc = MicaDoc::from_update(state).unwrap();
+    for diff in diffs.borrow().iter() {
+      doc.apply_update(diff).unwrap();
+    }
+    assert!(!doc.has_pending_updates());
+    mica_client::doc_markdown::markdown_from_doc(&doc)
+  }
+
+  #[test]
+  fn regression_typing_before_the_synced_document_arrives_is_kept_and_sent() {
+    with_runtime(|| {
+      let block = |id: &str, text: &str| Block::new(id, "paragraph").with_text(text);
+      // Another device changed the last paragraph; Markdown drops the empty one.
+      let state = MicaDoc::from_blocks_with_client_id(
+        "root",
+        &[
+          Block::new("root", "page")
+            .with_children(["a", "b", "gap", "c"].map(String::from).to_vec()),
+          block("a", "alpha"),
+          block("b", "beta"),
+          block("gap", ""),
+          block("c", "gamma, theirs"),
+        ],
+        Some(1),
+      )
+      .encode_state();
+      let bridge = MicaDocumentBridge::from_markdown("");
+      let diffs = collect_diffs(&bridge);
+      bridge.load_markdown("alpha\n\nbeta\n\ngamma");
+      type_at(&bridge, 1, 4, " mine");
+      assert!(diffs.borrow().is_empty());
+
+      bridge.load_crdt_doc(&state, Some(42)).unwrap();
+      assert!(!bridge.has_pre_sync_edits());
+      // The caret is still where the user types.
+      bridge.dispatch(EditorCommand::InsertText { text: "!".into() });
+      let md = received(&state, &diffs);
+      assert!(md.contains("beta mine!"), "{md}");
+      assert!(md.contains("gamma, theirs"), "{md}");
+      assert_eq!(md.matches("alpha").count(), 1, "{md}");
+      assert_eq!(md, bridge.export_markdown());
+    });
+  }
+
+  #[test]
+  fn regression_a_cell_typed_before_the_synced_document_arrives_is_kept_and_sent() {
+    with_runtime(|| {
+      let cached = "intro\n\n| a | b |\n| --- | --- |\n| one | two |";
+      let theirs = cached.replace("two", "theirs");
+      let state = mica_client::doc_markdown::doc_from_markdown(&theirs, Some(1)).encode_state();
+      let bridge = MicaDocumentBridge::from_markdown("");
+      let diffs = collect_diffs(&bridge);
+      bridge.load_markdown(cached);
+      bridge.table_op_live(
+        1,
+        mica_editor::TableOp::SetCell {
+          row: 1,
+          col: 0,
+          cell: mica_editor::TableCell::plain("one mine"),
+        },
+      );
+      bridge.load_crdt_doc(&state, Some(42)).unwrap();
+      assert_eq!(received(&state, &diffs), theirs.replace("one", "one mine"));
+    });
+  }
+
+  #[test]
+  fn regression_typing_on_a_page_left_before_it_synced_is_handed_over() {
+    use nsh_core::prelude::signal;
+
+    with_runtime(|| {
+      let bridge = MicaDocumentBridge::from_markdown("");
+      let login = Rc::new(RefCell::new(CloudConnector::new(
+        crate::net::CloudConfig::default(),
+      )));
+      let ctrl = DocSyncController::new(
+        Rc::new(VaultStore::in_memory()),
+        bridge.clone(),
+        Rc::default(),
+        login.clone(),
+        signal(String::new()),
+        signal(SyncPhase::Offline),
+        signal(Vec::new()),
+        signal(String::new()),
+        signal(false),
+        signal(None),
+      );
+      let sent: Rc<RefCell<Vec<(Uuid, PageEdit)>>> = Rc::default();
+      let sink = sent.clone();
+      ctrl.set_on_left_edit(Rc::new(move |_, _, doc, edit| {
+        sink.borrow_mut().push((doc, edit));
+      }));
+      let (ws, first, second) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+      // What `open_cloud_doc` does around its socket.
+      let open = |doc: Uuid, md: &str| {
+        bridge.load_markdown(md);
+        ctrl.close();
+        let mut inner = ctrl.inner.borrow_mut();
+        inner.target = Some(ActiveTarget {
+          server_url: "http://127.0.0.1:1".into(),
+          cache_origin: "https://mica.example.test::u1".into(),
+          workspace_id: ws,
+          document_id: doc,
+        });
+        inner.opened_by = Some(login.borrow().clone());
+      };
+
+      open(first, "one");
+      type_at(&bridge, 0, 3, " mine");
+      assert_eq!(ctrl.pending_edits(), 1);
+      open(second, "two");
+      let (doc, edit) = sent.borrow_mut().pop().unwrap();
+      assert_eq!((doc, edit.before.as_str()), (first, "one"));
+      assert_eq!(edit.after.trim(), "one mine");
+      open(first, "one mine");
+      assert!(
+        sent.borrow().is_empty(),
+        "nothing was written on the second"
+      );
+
+      // Whoever signs in next does not send the last account's words.
+      type_at(&bridge, 0, 0, "x");
+      *login.borrow_mut() = CloudConnector::new(crate::net::CloudConfig::default());
+      ctrl.close();
+      open(second, "two");
+      assert!(sent.borrow().is_empty());
+      ctrl.close();
+    });
+  }
+
   #[test]
   fn two_editor_bridges_converge_concurrent_crdt_edits_via_diff() {
     with_runtime(|| {
@@ -1950,7 +2109,7 @@ mod tests {
         diffs.borrow().is_empty(),
         "synthetic from_markdown session must never emit orphan CRDT diffs"
       );
-      assert!(bridge.take_pre_sync_dirty());
+      assert!(bridge.has_pre_sync_edits());
 
       // 2. Hydrating an authoritative empty server doc binds CRDT lineage (`is_crdt_synced == true`).
       let mut server_doc = MicaDoc::from_blocks_with_client_id(
@@ -1962,7 +2121,7 @@ mod tests {
         .load_crdt_doc(&server_doc.encode_state(), Some(42))
         .unwrap();
       assert!(bridge.is_crdt_synced());
-      assert!(bridge.is_effectively_empty());
+      assert_eq!(bridge.export_markdown().trim(), "Typed before sync ready");
 
       // 3. Replaying content via `append_markdown_preserving_crdt` emits causally contiguous diffs
       //    that integrate cleanly into `server_doc` with ZERO pending updates!

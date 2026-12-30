@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mica_core::{Block, MicaDoc};
+use mica_editor::TableModel;
 use mica_md::{BlockIds, ParseMode, ParseOptions, SerializeOptions, parse_body, serialize_body};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -21,6 +22,58 @@ pub struct PageEdit {
   /// Block data of the copy's uploaded images, by the address Markdown shows for
   /// them. Markdown has no place for the file id, nor an encrypted file's key.
   pub images: BTreeMap<String, Value>,
+}
+
+/// A copy of a page: its properties and its body blocks, in order.
+#[derive(Clone, Debug, Default)]
+pub struct PageCopy {
+  front_matter: Option<Value>,
+  body: Vec<Block>,
+}
+
+impl PageCopy {
+  pub fn from_doc(doc: &MicaDoc) -> Self {
+    let mut blocks: HashMap<String, Block> = doc
+      .to_blocks()
+      .into_iter()
+      .map(|b| (b.id.clone(), b))
+      .collect();
+    let Some(root) = blocks.remove(&doc.root_block_id()) else {
+      return Self::default();
+    };
+    Self {
+      front_matter: front_matter(&root),
+      body: root
+        .children
+        .iter()
+        .filter_map(|id| blocks.remove(id))
+        .collect(),
+    }
+  }
+
+  /// Nothing but, at most, one empty paragraph.
+  pub fn is_blank(&self) -> bool {
+    match self.body.as_slice() {
+      [] => true,
+      [only] => only.kind == "paragraph" && only.text.trim().is_empty(),
+      _ => false,
+    }
+  }
+}
+
+/// Carry what changed between two states of a copy over to `doc`. Returns the CRDT update to
+/// send, or `None` when that changes nothing.
+pub fn apply_copy_change(
+  doc: &mut MicaDoc,
+  before: &PageCopy,
+  after: &PageCopy,
+) -> Option<Vec<u8>> {
+  let sv = doc.state_vector();
+  let ops = merge_copy(&doc.root_block_id(), &doc.to_blocks(), before, after);
+  apply_ops(doc, &ops);
+  (!ops.is_empty())
+    .then(|| doc.encode_diff(&sv).ok())
+    .flatten()
 }
 
 /// A change to one block, in the shape `POST …/documents/{id}/updates` takes.
@@ -55,12 +108,26 @@ const MAX_LCS_CELLS: usize = 4_000_000;
 /// both changed the same text, both versions are kept. Applying an edit that is
 /// already in the page changes nothing, so an unacknowledged send can be retried.
 pub fn merge_page_edit(root_id: &str, current: &[Block], edit: &PageEdit) -> Vec<BlockOp> {
+  merge_copy(
+    root_id,
+    current,
+    &split(&edit.before, &edit.images),
+    &split(&edit.after, &edit.images),
+  )
+}
+
+fn merge_copy(
+  root_id: &str,
+  current: &[Block],
+  before: &PageCopy,
+  after: &PageCopy,
+) -> Vec<BlockOp> {
   let Some(root) = current.iter().find(|b| b.id == root_id) else {
     return Vec::new();
   };
   let mut ops = Vec::new();
-  let (old_front, before) = split(&edit.before, &edit.images);
-  let (new_front, after) = split(&edit.after, &edit.images);
+  let (old_front, new_front) = (&before.front_matter, &after.front_matter);
+  let (before, after) = (&before.body, &after.body);
   if old_front != new_front {
     let mut data = object(&root.data);
     set_or_remove(&mut data, "front_matter", new_front.as_ref());
@@ -79,7 +146,7 @@ pub fn merge_page_edit(root_id: &str, current: &[Block], edit: &PageEdit) -> Vec
     .iter()
     .filter_map(|id| by_id.get(id.as_str()).copied())
     .collect();
-  let in_page = locate(&before, &page);
+  let in_page = locate(before, &page);
 
   // Which block of `before` each block of `after` came from.
   let mut origin: Vec<Option<usize>> = vec![None; after.len()];
@@ -181,29 +248,40 @@ pub fn apply_page_edit_ops(doc: &mut MicaDoc, edits: &[PageEdit]) -> Vec<BlockOp
   let mut applied = Vec::new();
   for edit in edits {
     let ops = merge_page_edit(&doc.root_block_id(), &doc.to_blocks(), edit);
-    applied.extend(ops.iter().cloned());
-    for op in ops {
-      match op {
-        BlockOp::InsertBlock {
-          block,
-          parent_id,
-          index,
-        } => doc.insert_block(&parent_id, index, &block),
-        BlockOp::UpdateBlock {
-          block_id,
-          kind,
-          text,
-          data,
-        } => doc.update_block_fields(&block_id, kind.as_deref(), text.as_deref(), Some(&data)),
-        BlockOp::DeleteBlock { block_id } => doc.delete_block(&block_id, true),
-      }
-    }
+    apply_ops(doc, &ops);
+    applied.extend(ops);
   }
   applied
 }
 
-/// A Markdown copy as its properties and its body blocks.
-fn split(markdown: &str, images: &BTreeMap<String, Value>) -> (Option<Value>, Vec<Block>) {
+fn apply_ops(doc: &mut MicaDoc, ops: &[BlockOp]) {
+  for op in ops {
+    match op {
+      BlockOp::InsertBlock {
+        block,
+        parent_id,
+        index,
+      } => doc.insert_block(parent_id, *index, block),
+      BlockOp::UpdateBlock {
+        block_id,
+        kind,
+        text,
+        data,
+      } => doc.update_block_fields(block_id, kind.as_deref(), text.as_deref(), Some(data)),
+      BlockOp::DeleteBlock { block_id } => doc.delete_block(block_id, true),
+    }
+  }
+}
+
+fn front_matter(root: &Block) -> Option<Value> {
+  root
+    .data
+    .get("front_matter")
+    .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+    .cloned()
+}
+
+fn split(markdown: &str, images: &BTreeMap<String, Value>) -> PageCopy {
   let mut blocks = mica_md::parse(
     markdown,
     &ParseOptions {
@@ -219,16 +297,17 @@ fn split(markdown: &str, images: &BTreeMap<String, Value>) -> (Option<Value>, Ve
     .iter()
     .position(|b| b.id == "root")
     .map(|at| blocks.remove(at));
-  let front_matter = root
-    .and_then(|r| r.data.get("front_matter").cloned())
-    .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()));
+  let front_matter = root.as_ref().and_then(front_matter);
   for block in blocks.iter_mut().filter(|b| b.kind == "image") {
     let known = block.data["url"].as_str().and_then(|url| images.get(url));
     if let Some(data) = known {
       block.data = data.clone();
     }
   }
-  (front_matter, blocks)
+  PageCopy {
+    front_matter,
+    body: blocks,
+  }
 }
 
 struct Merged {
@@ -255,7 +334,11 @@ fn merge_block(target: &Block, old: &Block, new: &Block) -> Merged {
   if old.kind != new.kind {
     next.kind = new.kind.clone();
   }
-  let (old_data, new_data) = (object(&old.data), object(&new.data));
+  let (old_data, new_data) = if [target, old, new].iter().all(|b| b.kind == "table") {
+    merge_tables(target, old, new)
+  } else {
+    (object(&old.data), object(&new.data))
+  };
   for key in old_data.keys().chain(new_data.keys()) {
     if key != "marks" && old_data.get(key) != new_data.get(key) {
       set_or_remove(&mut data, key, new_data.get(key));
@@ -274,6 +357,44 @@ fn merge_block(target: &Block, old: &Block, new: &Block) -> Merged {
     }),
     conflict: false,
   }
+}
+
+/// The table data before and after the edit, with what others wrote in the page's `target` put
+/// into the cells the edit left alone.
+fn merge_tables(
+  target: &Block,
+  old: &Block,
+  new: &Block,
+) -> (Map<String, Value>, Map<String, Value>) {
+  let [page, old, mut new] = [target, old, new].map(|b| TableModel::from_block_data(&b.data));
+  let shape = |t: &TableModel| (t.row_count(), t.columns());
+  let before = object(&old.to_block_data());
+  if new.rows != old.rows && shape(&page) == shape(&old) && shape(&old) == shape(&new) {
+    let cells = page
+      .rows
+      .into_iter()
+      .flatten()
+      .zip(old.rows.into_iter().flatten());
+    for (cell, (theirs, was)) in new.rows.iter_mut().flatten().zip(cells) {
+      if *cell == was || theirs.text.ends_with(&format!("\n{}", cell.text)) {
+        *cell = theirs;
+      } else if theirs != was && theirs.text != cell.text {
+        // Both rewrote the cell: keep both.
+        let shift = mica_editor::utf16_len(&theirs.text) + 1;
+        let mut both = theirs;
+        both.text = format!("{}\n{}", both.text, cell.text);
+        both
+          .marks
+          .extend(cell.marks.iter().cloned().map(|mut mark| {
+            mark.start += shift;
+            mark.end += shift;
+            mark
+          }));
+        *cell = both;
+      }
+    }
+  }
+  (before, object(&new.to_block_data()))
 }
 
 /// Find each block of the older copy in the page as it is now.

@@ -258,6 +258,21 @@ impl DocSelection {
     }
   }
 
+  /// The same selection after its blocks moved to `to(index)`; `None` when one is gone.
+  pub fn map_blocks(mut self, to: impl Fn(usize) -> Option<usize>) -> Option<Self> {
+    match &mut self {
+      Self::Caret { block_index, .. }
+      | Self::TextRange { block_index, .. }
+      | Self::BlockAtom { block_index }
+      | Self::TableCell { block_index, .. } => *block_index = to(*block_index)?,
+      Self::CrossBlock { anchor, focus } => {
+        anchor.node = to(anchor.node)?;
+        focus.node = to(focus.node)?;
+      }
+    }
+    Some(self)
+  }
+
   /// Clamp selection indices/offsets to `blocks` and snap off surrogate pairs
   /// and interior of inline `math` runs.
   pub fn clamp_and_snap(&self, blocks: &[EditorBlock]) -> Option<Self> {

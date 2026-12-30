@@ -166,3 +166,42 @@ fn operations_use_the_wire_shape_the_server_reads() {
   assert_eq!(wire[1]["type"], "insert_block");
   assert_eq!(wire[1]["index"], 1);
 }
+
+#[test]
+fn table_cells_written_on_both_sides_all_stay() {
+  let table =
+    |a: &str, b: &str, c: &str| format!("| h | i |\n| --- | --- |\n| {a} | {b} |\n| {c} | z |");
+  let old = table("a", "b", "c");
+  // Different cells, then the same one.
+  assert_eq!(
+    merged(&table("a", "theirs", "c"), &old, &table("a", "b", "mine")),
+    table("a", "theirs", "mine")
+  );
+  assert_eq!(
+    merged(&table("theirs", "b", "c"), &old, &table("mine", "b", "c")),
+    table("theirs<br>mine", "b", "c")
+  );
+}
+
+#[test]
+fn a_cell_edit_keeps_the_column_widths_markdown_cannot_carry() {
+  let md = "| h |\n| --- |\n| a |";
+  let mut doc = doc_from_markdown(md, Some(7));
+  let table = doc
+    .to_blocks()
+    .into_iter()
+    .find(|b| b.kind == "table")
+    .unwrap();
+  let mut data = table.data.clone();
+  data["width"] = 1.5.into();
+  doc.update_block_fields(&table.id, None, None, Some(&data));
+  let edit = PageEdit {
+    before: md.into(),
+    after: md.replace("| a |", "| ab |"),
+    ..Default::default()
+  };
+  apply_page_edits(&mut doc, &[edit]).unwrap();
+  let now = doc.get_block(&table.id).unwrap();
+  assert_eq!(now.data["width"], 1.5);
+  assert_eq!(markdown_from_doc(&doc), md.replace("| a |", "| ab |"));
+}
