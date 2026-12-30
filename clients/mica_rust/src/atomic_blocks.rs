@@ -49,6 +49,12 @@ pub(crate) fn adjacent_non_prose_signal(
   })
 }
 
+/// Kinds whose view follows its block's text by itself. It is not rebuilt for each
+/// change, which would close the source editor the user is typing in.
+pub(crate) fn follows_its_block(kind: &str) -> bool {
+  matches!(kind, "code_block" | "mermaid" | "math" | "math_block")
+}
+
 /// Render `block` with its registered atomic renderer; kinds that are not
 /// registered (paragraph, heading, list, quote, …) go to `prose`.
 pub(crate) fn render_atomic_block(

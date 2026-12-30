@@ -21,6 +21,7 @@ use crate::{
     BlockRenderEnv, LightboxContent, MATH_LIGHT_BG, OpenBoardWithBlockCallback, TRANSPARENT_RGBA,
     copy_with_reset, live_index,
   },
+  editor_bridge::MicaDocumentBridge,
   mica_icons,
   mica_theme::palette,
 };
@@ -504,11 +505,7 @@ pub(crate) fn render_mermaid_block_view(
   let lightbox = env.lightbox;
   let focused_code = env.focused_code_block;
   let block_id = block.id.clone();
-  let source = block.text.clone();
-  let src_zoom = source.clone();
-  let src_zoom_btn = source.clone();
-  let src_copy = source.clone();
-  let src_edit = source.clone();
+  let source = live_source(&bridge, &block);
 
   let editing = signal(false);
   let hovered = signal(false);
@@ -542,7 +539,7 @@ pub(crate) fn render_mermaid_block_view(
         .on_press(move || {
           lightbox.set(Some(LightboxContent::Mermaid {
             block_index: live_index(at),
-            source: src_zoom.clone(),
+            source: source.get_untracked(),
           }));
         })
         .child(inline_graphic(GraphicKind::Mermaid, source, dark_mode)),
@@ -550,8 +547,8 @@ pub(crate) fn render_mermaid_block_view(
     .child(when(
       move || hovered.get() || editing.get() || copied.get(),
       move || {
-        let sc = src_copy.clone();
-        let sz2 = src_zoom_btn.clone();
+        let sc = source.get_untracked();
+        let sz2 = source.get_untracked();
         view()
           .absolute()
           .top(px(8.0))
@@ -645,10 +642,8 @@ pub(crate) fn render_mermaid_block_view(
     ))
     .child(when(move || editing.get(), {
       let br_m = bridge.clone();
-      let se = src_edit.clone();
       move || {
         let br_m2 = br_m.clone();
-        let se2 = se.clone();
         view()
           .w_full()
           .px(px(14.0))
@@ -663,7 +658,7 @@ pub(crate) fn render_mermaid_block_view(
               .w_full()
               .h(px(140.0))
               .multiline(true)
-              .default_value(se2)
+              .value(move || source.get())
               .auto_focus(true)
               .placeholder("graph LR\n  A[Mica] --> B[Pure Rust]")
               .text_size(px(13.5))
@@ -766,7 +761,21 @@ impl GraphicKind {
   }
 }
 
-fn inline_graphic(kind: GraphicKind, source: String, dark_mode: Signal<bool>) -> impl IntoElement {
+/// The text of `block` as it is now, for a view that stays mounted while it changes.
+fn live_source(bridge: &Rc<MicaDocumentBridge>, block: &EditorBlock) -> Memo<String> {
+  let bridge = bridge.clone();
+  let (id, rev) = (block.id.clone(), bridge.block_rev_signal(&block.id));
+  computed(move || {
+    rev.get();
+    bridge.block_by_id(&id).map(|b| b.text).unwrap_or_default()
+  })
+}
+
+fn inline_graphic(
+  kind: GraphicKind,
+  source: Memo<String>,
+  dark_mode: Signal<bool>,
+) -> impl IntoElement {
   // Measure the content box inside the preview button, after its padding and editor gutters.
   let width = signal(1.0_f32);
   let (id, max_w, max_h) = match kind {
@@ -785,12 +794,13 @@ fn inline_graphic(kind: GraphicKind, source: String, dark_mode: Signal<bool>) ->
     })
     .child(dynamic(move || {
       let _ = crate::preview_render::preview_rev().get();
+      let source = source.get();
       if let Some((markup, natural)) = kind.render(&source, dark_mode.get()) {
         kind.image(&markup, id, move || {
           fit_graphic(natural, (width.get().min(max_w), max_h))
         })
       } else {
-        text(source.clone())
+        text(source)
           .max_w(relative(1.0))
           .text_size(px(13.0))
           .text_color(move || palette(dark_mode.get()).text_muted)
@@ -808,10 +818,9 @@ pub(crate) fn render_math_block_view(
 ) -> impl IntoElement {
   let dark_mode = env.dark_mode;
   let bridge = env.bridge.clone();
-  let source = block.text.clone();
+  let source = live_source(&bridge, &block);
   let lightbox = env.lightbox;
   let editing = signal(false);
-  let draft = signal(source.clone());
 
   view()
     .test_id("node-view-math")
@@ -849,7 +858,7 @@ pub(crate) fn render_math_block_view(
           .on_press(move || {
             lightbox.set(Some(LightboxContent::Math {
               block_index: live_index(at),
-              source: draft.get_untracked(),
+              source: source.get_untracked(),
             }))
           })
           .child(
@@ -877,11 +886,8 @@ pub(crate) fn render_math_block_view(
             .bg(move || palette(dark_mode.get()).surface_base)
             .text_size(px(13.0))
             .text_color(move || palette(dark_mode.get()).text_primary)
-            .value(move || draft.get())
-            .on_change(move |v: &str| {
-              draft.set(v.to_owned());
-              br_m2.update_block_source_at(live_index(at), v);
-            })
+            .value(move || source.get())
+            .on_change(move |v: &str| br_m2.update_block_source_at(live_index(at), v))
             .on_submit(move |_: &str| editing.set(false)),
         )
       }

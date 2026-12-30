@@ -163,6 +163,45 @@ fn virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch() {
     .unwrap();
 }
 
+/// Every change rebuilt the block, which closed the editor being typed in.
+#[test]
+fn regression_formula_and_mermaid_source_editors_stay_open_while_typing() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  app.press("id:ed-slash-open").unwrap();
+  app.press("id:slash-math").unwrap();
+  app.press("id:math-preview-btn").unwrap();
+  app.type_text("id:math-latex-input", "x^2+y").unwrap();
+  app.settle();
+  app
+    .wait_for("text:E = mc^2x^2+y")
+    .expect("the formula editor keeps every key");
+
+  app.press("id:new-page-btn").unwrap();
+  app.press("id:ed-slash-open").unwrap();
+  app.press("id:slash-code").unwrap();
+  app
+    .type_text("id:mica-editor-ime-sink", "graph LR")
+    .unwrap();
+  app.press("id:code-lang-btn").unwrap();
+  app.type_text("id:code-lang-search", "mermaid").unwrap();
+  app.press("id:code-lang-mermaid").unwrap();
+  app.hover("id:node-view-mermaid").unwrap();
+  app.press("id:mermaid-toggle-edit").unwrap();
+  app
+    .type_text("id:mermaid-source-editor", "; A --> B")
+    .unwrap();
+  app.settle();
+  app
+    .wait_for("text:graph LR; A --> B")
+    .expect("the Mermaid editor keeps every key");
+}
+
 #[test]
 fn formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone() {
   let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
@@ -1833,7 +1872,10 @@ fn regression_long_title_tab_truncates_copy_path_dual_mode_and_breadcrumb_rename
   app.settle();
 
   assert!(
-    !app.shows("id:ed-breadcrumb-title-input"),
+    !app
+      .screen()
+      .matches("id:ed-breadcrumb-title-input")
+      .unwrap(),
     "submitting breadcrumb inline rename with Enter must exit edit mode"
   );
   app.wait_for("id:ed-breadcrumb-title").unwrap();
@@ -1934,7 +1976,10 @@ fn regression_page_width_presets_custom_clamp_hint_and_page_menu_full_width() {
   app.press("id:settings-page-width-compact").unwrap();
   app.wait_for("紧凑 · 680 px").unwrap();
   assert!(
-    !app.shows("id:settings-page-width-clamp-hint"),
+    !app
+      .screen()
+      .matches("id:settings-page-width-clamp-hint")
+      .unwrap(),
     "compact 680px fits inside ~869px room and must not show clamp warning"
   );
 
@@ -2109,8 +2154,8 @@ fn regression_document_typography_line_height_spacing_doc_info_and_outline_dock(
 
   app.wait_for("欢迎使用 Mica").unwrap();
   // Document info bar is hidden by default.
-  assert!(!app.shows("id:editor-doc-info-bar"));
-  assert!(!app.shows("id:outline-left-dock"));
+  assert!(!app.screen().matches("id:editor-doc-info-bar").unwrap());
+  assert!(!app.screen().matches("id:outline-left-dock").unwrap());
 
   // Open Settings -> Appearance tab and toggle line height, paragraph spacing, doc info, and left outline dock.
   app.press("id:open-settings-btn").unwrap();
@@ -2134,7 +2179,7 @@ fn regression_document_typography_line_height_spacing_doc_info_and_outline_dock(
   app.press("id:settings-outline-dock-off").unwrap();
   app.press_key("escape").unwrap();
   app.settle();
-  assert!(!app.shows("id:outline-left-dock"));
+  assert!(!app.screen().matches("id:outline-left-dock").unwrap());
 }
 
 #[test]
@@ -2211,7 +2256,7 @@ fn regression_inline_math_renders_ratex_svg_and_opens_popover_on_click() {
     .unwrap();
   app.settle();
   assert!(
-    !app.shows("id:inline-math-popover"),
+    !app.screen().matches("id:inline-math-popover").unwrap(),
     "clicking plain text before an inline math SVG must close the popover"
   );
 }

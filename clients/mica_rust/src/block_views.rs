@@ -573,9 +573,9 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
         .px_6()
         .relative()
         .child({
-          // Keep `code_block` mounted across in-block typing / Enter / Backspace so
-          // rapid Backspace repeats never tear down and rebuild the whole code card,
-          // toolbar, overlays, or `text_ref`. Other block kinds keep their exact
+          // Keep code, Mermaid and math blocks mounted across in-block typing / Enter /
+          // Backspace so it never tears down and rebuilds the whole card, toolbar,
+          // overlays, or the source editor being typed in. Other block kinds keep their exact
           // per-block `rev_sig` rebuild path; kind or `li` changes still switch cleanly.
           let br_id_check = bridge.clone();
           let cell_render_key = computed(move || {
@@ -584,9 +584,10 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
             let rev_sig = br_id_check.block_rev_signal(&block_id);
             let rev = rev_sig.get();
             let block = br_id_check.block_by_id(&block_id)?;
-            let is_code = effective_block_kind(&block) == "code_block";
+            let kind = effective_block_kind(&block);
+            let mounted = crate::atomic_blocks::follows_its_block(kind).then(|| kind.to_owned());
             let li_bits = list_continuation_inset_px(&block).to_bits();
-            let has_inline_math = !is_code
+            let has_inline_math = mounted.is_none()
               && block_marks(&block)
                 .iter()
                 .any(|m| m.kind == "math" && m.end > m.start);
@@ -598,9 +599,9 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
             Some((
               epoch,
               block_id,
-              is_code,
+              if mounted.is_some() { 0 } else { rev },
+              mounted,
               li_bits,
-              if is_code { 0 } else { rev },
               math_theme_rev,
             ))
           });

@@ -39,6 +39,7 @@
 - **反例 7（放大图片套用固定灰白弹窗外壳导致四周大量空白边距）**：早期图片与 Mermaid 共用 `86%×82%` `surface_overlay` + 46px 顶栏弹窗，导致图片放大后四周出现大块无用灰白背景。根治方案：图片灯箱改为全编辑区无框透明舞台直接浮于暗色聚光遮罩之上，小图保持 1:1 清晰尺寸、大图按视口余量等比例贴合居中。
 
 - **反例 8（宽图两端被裁切）**：横向 Mermaid 和长公式按桌面固定宽度绘制时，会超出手机编辑卡片。正文和灯箱均按实际布局宽度缩小，保持图形比例。放大后可在灯箱内平移查看细节。
+- **反例 9（敲第一个键源码框就关闭）**：公式和 Mermaid 每改一个字就整块重建，「正在编辑」的状态随之丢失，只能输入一个字。源码框打开时块必须保持挂载，预览跟着源码更新。
 
 ---
 
@@ -49,9 +50,9 @@
 | `CAP-07-01` 多入口插入与云端/本地上传 | P0 | 桌面/Web | ✅ | `mica_client::net::tests::build_and_parse_file_blob_url_round_trip` + `image_blocks.rs` |
 | `CAP-07-02` `file_id` 解析、自然宽高比、紧凑浮条、对齐与拖拽缩放 | P0 | 全端 | ✅ | `image_blocks::tests::{resolve_cloud_file_id_builds_permanent_blob_url,resolve_server_relative_blob_path_prepends_origin_and_recognizes_file_id,set_image_source_by_id_preserves_width_align_and_caption}` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` |
 | `CAP-07-03` 选中/右侧光标换行/无框灯箱/位图复制/选区复制与菜单 | P0 | 全端 | ✅ | `block_views::tests::compute_image_lightbox_fit_preserves_small_images_and_fits_large_without_card_margin` + `image_blocks::tests::build_document_image_urls_maps_file_ids_for_selection_copy` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_image_context_menu_actions_survive_menu_close` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox`（位图复制已切至 `nsh_core` 原生 `set_clipboard_image`） |
-| `CAP-07-04` 块级公式渲染与点击编辑 | P1 | 全端 | ✅ | `app_flows::formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone` |
+| `CAP-07-04` 块级公式渲染与点击编辑 | P1 | 全端 | ✅ | `app_flows::regression_formula_and_mermaid_source_editors_stay_open_while_typing` + `app_flows::formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone` |
 | `CAP-07-05` 行内公式原子渲染与光标保护 | P1 | 全端 | ✅ | L2 内核 `math_atom_run_detection_and_caret_snapping` + `inline_math::tests::*` + `app_flows::regression_inline_math_renders_ratex_svg_and_opens_popover_on_click`（正文/标题/列表/分屏预览行内直出基线对齐 RaTeX SVG，点击弹出 `inline-math-popover`） |
-| `CAP-07-06` / `07` / `08` Mermaid 主题渲染、灯箱缩放与源码编辑 | P0 | 全端 | ✅ | `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` |
+| `CAP-07-06` / `07` / `08` Mermaid 主题渲染、灯箱缩放与源码编辑 | P0 | 全端 | ✅ | `app_flows::regression_formula_and_mermaid_source_editors_stay_open_while_typing` + `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` |
 
 ---
 
@@ -68,3 +69,4 @@
 - **2026-12-12（图片放大灯箱底部快捷工具栏 `CAP-07-03`）**：`LightboxContent::Image` 携带 `block_id` 与 `ResolvedImage`，图片无框放大灯箱底部悬浮工具栏（`lightbox-bottom-bar`）在缩放/重置控制右侧新增**下载图片**（`lightbox-download-btn`，直连桌面另存为/Web 下载）、**复制图片**（`lightbox-copy-btn`，直连位图剪贴板并闪烁绿色对勾确认）与**删除图片**（`lightbox-delete-btn`，删除对应图片块并自动关闭灯箱；阅读模式下自动隐藏删除按钮以坚守只读契约），由 `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` 回归验证。
 - **2026-12-13（端到端加密工作区 `MCEF` 密文图片上传与内存解密渲染 `CAP-07-01/03`）**：在 `e2ee_v1` 工作区中插入、替换或转存图片时，客户端生成随机 `file_id` 与 `FileDek` 本地执行 `MCEF` 分块加密后经 `/files/presign` → PUT → `/files/complete(file_id, is_encrypted=true)` 上传密文（服务端零明文与零文件名/MIME 泄露，桌面 CAS 仅落 `MCEF` 密文）；展示与灯箱/复制/下载通过鉴权接口 `/files/{file_id}/encrypted-blob` 或 CAS 密文在内存中即时解密渲染并显示 `🔒 端到端加密` 徽标，工作区锁定时自动清空内存图片缓存（由 `e2ee_flows::e2ee_mcef_image_block_pipeline_stores_only_ciphertext_in_cas_and_purges_on_lock` 回归验证）。
 - **2026-12-19（行内 `$...$` 数学公式正文与表格直出 RaTeX SVG 渲染 `CAP-07-05`）**：新增 `clients/mica_rust/src/inline_math.rs`，将正文段落、标题、列表、引用、表格单元格（`table_view.rs`，且光标移入公式内部时自动展开可编辑 LaTeX 源码）及右侧分屏预览（含预览表格单元格）中的行内 `$...$` 公式由原先的蓝色文本胶囊升级为基于 `nsh_core` 内联附件与 `MathSvg` 精确基线对齐的 RaTeX 矢量 SVG（`id:inline-math-svg`）；结合 `Text::on_text_layout` (`TextGeometry`) 与 `InlineMathLayoutMap` 维护模型 UTF-16 ↔ 视觉 `U+FFFC` 偏移映射，保证点击公式弹出 `inline-math-popover`、悬停手型指针、拖拽选区、页内查找高亮、光标及协作者光标全部精准对齐，并将 `preview_render` 公式缓存上限提升至 512 项以覆盖长篇技术文档（由 `inline_math::tests::*` 与 `app_flows::regression_inline_math_renders_ratex_svg_and_opens_popover_on_click` 回归验证）。
+- **2026-12-30（`CAP-07-04` / `08`）**：公式和 Mermaid 源码框可以连续输入，不再敲一个键就关闭（反例 9）。
