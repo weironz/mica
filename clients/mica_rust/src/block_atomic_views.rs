@@ -6,7 +6,7 @@
 use crate::i18n::{text, ui};
 use std::{cell::RefCell, rc::Rc};
 
-use mica_editor::EditorBlock;
+use mica_editor::{DocSelection, EditorBlock};
 use nsh_base::{button, input};
 use nsh_core::{
   SubmitBehavior,
@@ -841,32 +841,63 @@ pub(crate) fn render_math_block_view(
         .w_full()
         .items_center()
         .justify_center()
-        .on_press(move || editing.set(!editing.get_untracked()))
+        .on_press({
+          let (br_sel, touch) = (bridge.clone(), env.last_pointer_is_touch);
+          move || {
+            editing.set(!editing.get_untracked());
+            // Selected as a whole, so Backspace, Delete, copy and cut act on it.
+            br_sel.set_selection(DocSelection::block_atom(live_index(at)));
+            if !touch.get_untracked() {
+              br_sel.request_focus();
+            }
+          }
+        })
         .accessibility_label(ui("编辑 LaTeX 公式"))
         .child(inline_graphic(GraphicKind::Math, source, dark_mode)),
     )
     .child(
-      view().w_full().items_end().child(
-        button()
-          .test_id("math-zoom-btn")
-          .accessibility_label(ui("放大查看公式"))
-          .px_2()
-          .min_h(px(28.0))
-          .justify_center()
-          .rounded(px(5.0))
-          .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-          .on_press(move || {
-            lightbox.set(Some(LightboxContent::Math {
-              block_index: live_index(at),
-              source: source.get_untracked(),
-            }))
-          })
-          .child(
-            text("放大")
-              .text_size(px(12.0))
-              .text_color(move || palette(dark_mode.get()).text_muted),
-          ),
-      ),
+      view()
+        .w_full()
+        .flex_row()
+        .justify_end()
+        .child({
+          let br_del = bridge.clone();
+          button()
+            .test_id("math-delete-btn")
+            .accessibility_label(ui("删除公式"))
+            .px_2()
+            .min_h(px(28.0))
+            .justify_center()
+            .rounded(px(5.0))
+            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+            .on_press(move || br_del.delete_block_at(live_index(at)))
+            .child(
+              text("删除")
+                .text_size(px(12.0))
+                .text_color(move || palette(dark_mode.get()).text_muted),
+            )
+        })
+        .child(
+          button()
+            .test_id("math-zoom-btn")
+            .accessibility_label(ui("放大查看公式"))
+            .px_2()
+            .min_h(px(28.0))
+            .justify_center()
+            .rounded(px(5.0))
+            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+            .on_press(move || {
+              lightbox.set(Some(LightboxContent::Math {
+                block_index: live_index(at),
+                source: source.get_untracked(),
+              }))
+            })
+            .child(
+              text("放大")
+                .text_size(px(12.0))
+                .text_color(move || palette(dark_mode.get()).text_muted),
+            ),
+        ),
     )
     .child(when(move || editing.get(), {
       let br_m = bridge.clone();

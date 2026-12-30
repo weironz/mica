@@ -386,12 +386,15 @@ pub fn render_virtual_block_row(env: BlockRenderEnv, at: Position) -> impl IntoE
       return true;
     }
     if let Some(sel) = bridge_sel.selection_signal().get() {
-      !sel.is_collapsed()
+      // A block selected as a whole; tables and images mark that themselves.
+      let whole = matches!(sel, DocSelection::BlockAtom { .. });
+      (whole || !sel.is_collapsed())
         && idx >= sel.start_pos().node
         && idx <= sel.end_pos().node
-        && bridge_sel
-          .block_at(idx)
-          .is_some_and(|b| is_non_prose_block(&b))
+        && bridge_sel.block_at(idx).is_some_and(|b| {
+          is_non_prose_block(&b)
+            && !(whole && matches!(effective_block_kind(&b), "table" | "image"))
+        })
     } else {
       false
     }

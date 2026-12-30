@@ -18,7 +18,7 @@
 - **`CAP-07-03` 单击选中、右侧点击光标换行、无框灯箱、位图复制与菜单**：单击图片或其右侧空白区域选中整块并获得编辑器焦点（蓝框高亮并在图片最右侧显示闪烁光标 `image-trailing-caret`，按 `Enter` 直接在下方插入新段落换行，支持 `Mod+C` 复制位图、`Mod+X` 剪切、`Backspace`/`Delete` 删除）；双击图片或点击「全屏查看」直接以无边框、无多余背景填充的全视口暗色聚光灯箱展示图片（小图保持 1:1 清晰尺寸、大图等比贴合视口，底部极简缩放胶囊 + 右上角悬浮关闭按钮，点击图片外暗色遮罩可关闭）；`⋯` 浮条按钮与右键菜单共享完整操作项（存储位置提示、全屏查看、编辑图注、左/中/右三段对齐选择、替换图片、转存到 Mica、复制图片、剪切图片、粘贴替换、复制公开链接、在浏览器打开、下载/另存为与删除）；多块/选区复制时将 `file_id` 解析为永久 `/blob` 链接写入 Markdown 与 HTML。
 
 ### 数学公式（LaTeX / RaTeX）
-- **`CAP-07-04` 块级数学公式（`math_block`）**：使用 `mica_md::render::render_math_svg` 渲染高清矢量公式，正文按卡片可用宽度等比显示。点击公式展开 LaTeX 源码输入框，回车收起。点击常驻的「放大」可进入与 Mermaid 相同的缩放灯箱。浅/深色主题自动切换前景色与柔和底色。
+- **`CAP-07-04` 块级数学公式（`math_block`）**：使用 `mica_md::render::render_math_svg` 渲染高清矢量公式，正文按卡片可用宽度等比显示。点击公式展开 LaTeX 源码输入框，回车收起。点击常驻的「放大」可进入与 Mermaid 相同的缩放灯箱。浅/深色主题自动切换前景色与柔和底色。点击公式同时选中整块并高亮，按 `Backspace` / `Delete` 删除，可撤销；卡片右下角另有「删除」按钮，供触屏使用。源码框里的 `Backspace` 只改源码。
 - **`CAP-07-05` 行内数学公式与原子选区保护**：行内 `$...$` 公式在正文段落、标题、列表与分屏预览中直接以 RaTeX 矢量 SVG 内联附件渲染（与周边文字基线对齐，自动跟随字号、浅/深色主题与扩展主题前景色，Web 端按需懒加载 `math.wasm` 前及非法 LaTeX 语法时优雅降级为可编辑蓝色源码胶囊）；点击公式弹出实时预览与源码编辑浮层（`inline-math-popover`），左右方向键跨过整个公式，禁止光标落入公式隐藏源码内部盲打；光标紧贴公式右侧按 `Backspace` 删除整段公式；选区高亮、页内查找高亮与光标定位按模型↔视觉 UTF-16 偏移精确映射。
 
 ### Mermaid 图表
@@ -40,6 +40,7 @@
 
 - **反例 8（宽图两端被裁切）**：横向 Mermaid 和长公式按桌面固定宽度绘制时，会超出手机编辑卡片。正文和灯箱均按实际布局宽度缩小，保持图形比例。放大后可在灯箱内平移查看细节。
 - **反例 9（敲第一个键源码框就关闭）**：公式和 Mermaid 每改一个字就整块重建，「正在编辑」的状态随之丢失，只能输入一个字。源码框打开时块必须保持挂载，预览跟着源码更新。
+- **反例 10（选中了却看不出来）**：在下一行按 `Backspace` 会先选中公式，但没有高亮，用户以为没反应；点击公式又只打开源码框，找不到删除办法。整块选中必须有可见高亮。
 
 ---
 
@@ -50,7 +51,7 @@
 | `CAP-07-01` 多入口插入与云端/本地上传 | P0 | 桌面/Web | ✅ | `mica_client::net::tests::build_and_parse_file_blob_url_round_trip` + `image_blocks.rs` |
 | `CAP-07-02` `file_id` 解析、自然宽高比、紧凑浮条、对齐与拖拽缩放 | P0 | 全端 | ✅ | `image_blocks::tests::{resolve_cloud_file_id_builds_permanent_blob_url,resolve_server_relative_blob_path_prepends_origin_and_recognizes_file_id,set_image_source_by_id_preserves_width_align_and_caption}` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox` |
 | `CAP-07-03` 选中/右侧光标换行/无框灯箱/位图复制/选区复制与菜单 | P0 | 全端 | ✅ | `block_views::tests::compute_image_lightbox_fit_preserves_small_images_and_fits_large_without_card_margin` + `image_blocks::tests::build_document_image_urls_maps_file_ids_for_selection_copy` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_image_context_menu_actions_survive_menu_close` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox`（位图复制已切至 `nsh_core` 原生 `set_clipboard_image`） |
-| `CAP-07-04` 块级公式渲染与点击编辑 | P1 | 全端 | ✅ | `app_flows::regression_formula_and_mermaid_source_editors_stay_open_while_typing` + `app_flows::formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone` |
+| `CAP-07-04` 块级公式渲染与点击编辑 | P1 | 全端 | ✅ | `app_flows::regression_a_formula_can_be_selected_and_deleted` + `app_flows::regression_formula_and_mermaid_source_editors_stay_open_while_typing` + `app_flows::formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone` |
 | `CAP-07-05` 行内公式原子渲染与光标保护 | P1 | 全端 | ✅ | L2 内核 `math_atom_run_detection_and_caret_snapping` + `inline_math::tests::*` + `app_flows::regression_inline_math_renders_ratex_svg_and_opens_popover_on_click`（正文/标题/列表/分屏预览行内直出基线对齐 RaTeX SVG，点击弹出 `inline-math-popover`） |
 | `CAP-07-06` / `07` / `08` Mermaid 主题渲染、灯箱缩放与源码编辑 | P0 | 全端 | ✅ | `app_flows::regression_formula_and_mermaid_source_editors_stay_open_while_typing` + `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` |
 
@@ -70,3 +71,4 @@
 - **2026-12-13（端到端加密工作区 `MCEF` 密文图片上传与内存解密渲染 `CAP-07-01/03`）**：在 `e2ee_v1` 工作区中插入、替换或转存图片时，客户端生成随机 `file_id` 与 `FileDek` 本地执行 `MCEF` 分块加密后经 `/files/presign` → PUT → `/files/complete(file_id, is_encrypted=true)` 上传密文（服务端零明文与零文件名/MIME 泄露，桌面 CAS 仅落 `MCEF` 密文）；展示与灯箱/复制/下载通过鉴权接口 `/files/{file_id}/encrypted-blob` 或 CAS 密文在内存中即时解密渲染并显示 `🔒 端到端加密` 徽标，工作区锁定时自动清空内存图片缓存（由 `e2ee_flows::e2ee_mcef_image_block_pipeline_stores_only_ciphertext_in_cas_and_purges_on_lock` 回归验证）。
 - **2026-12-19（行内 `$...$` 数学公式正文与表格直出 RaTeX SVG 渲染 `CAP-07-05`）**：新增 `clients/mica_rust/src/inline_math.rs`，将正文段落、标题、列表、引用、表格单元格（`table_view.rs`，且光标移入公式内部时自动展开可编辑 LaTeX 源码）及右侧分屏预览（含预览表格单元格）中的行内 `$...$` 公式由原先的蓝色文本胶囊升级为基于 `nsh_core` 内联附件与 `MathSvg` 精确基线对齐的 RaTeX 矢量 SVG（`id:inline-math-svg`）；结合 `Text::on_text_layout` (`TextGeometry`) 与 `InlineMathLayoutMap` 维护模型 UTF-16 ↔ 视觉 `U+FFFC` 偏移映射，保证点击公式弹出 `inline-math-popover`、悬停手型指针、拖拽选区、页内查找高亮、光标及协作者光标全部精准对齐，并将 `preview_render` 公式缓存上限提升至 512 项以覆盖长篇技术文档（由 `inline_math::tests::*` 与 `app_flows::regression_inline_math_renders_ratex_svg_and_opens_popover_on_click` 回归验证）。
 - **2026-12-30（`CAP-07-04` / `08`）**：公式和 Mermaid 源码框可以连续输入，不再敲一个键就关闭（反例 9）。
+- **2026-12-30（`CAP-07-04`）**：公式可以点击选中后删除，并增加「删除」按钮（反例 10）。

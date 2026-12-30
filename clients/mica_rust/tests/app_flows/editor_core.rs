@@ -203,6 +203,42 @@ fn regression_formula_and_mermaid_source_editors_stay_open_while_typing() {
 }
 
 #[test]
+fn regression_a_formula_can_be_selected_and_deleted() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  let shows = |app: &Headless, id: &str| app.screen().matches(id).unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+  for key in ["Backspace", "Delete"] {
+    app.press("id:ed-slash-open").unwrap();
+    app.press("id:slash-math").unwrap();
+    app.wait_for("id:node-view-math").unwrap();
+    app.press("id:math-preview-btn").unwrap();
+    app.wait_for("id:block-selection-overlay").unwrap();
+    app.press_key(key).unwrap();
+    app.settle();
+    assert!(!shows(&app, "id:node-view-math"), "{key}");
+    app.press_key("Ctrl+z").unwrap();
+    app.wait_for("id:node-view-math").unwrap();
+    app.press("id:math-delete-btn").unwrap();
+    app.settle();
+    assert!(!shows(&app, "id:node-view-math"));
+  }
+
+  // Backspace in the source box edits the source only.
+  app.press("id:ed-slash-open").unwrap();
+  app.press("id:slash-math").unwrap();
+  app.press("id:math-preview-btn").unwrap();
+  app.type_text("id:math-latex-input", "x").unwrap();
+  app.press_key("Backspace").unwrap();
+  app.settle();
+  assert!(shows(&app, "id:node-view-math"));
+}
+
+#[test]
 fn formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone() {
   let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
   config.viewport = size(px(1280.0), px(820.0));

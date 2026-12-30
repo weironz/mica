@@ -146,6 +146,7 @@ Android 笔记库路径无效	The Android note library path is invalid
 Mermaid 源码编辑器	Mermaid source editor
 编辑 LaTeX 公式	Edit LaTeX formula
 放大查看公式	Enlarge formula
+删除公式	Delete formula
 输入 LaTeX 公式，例如 \\sum_{i=1}^n i^2	Enter a LaTeX formula, e.g. \\sum_{i=1}^n i^2
 纯文本	Plain text
 Log (日志)	Log
