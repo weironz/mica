@@ -65,7 +65,7 @@ fn fullstack_rust_end_to_end_workspace_editor_and_board_flows() {
   app.wait_for("新建工作区").unwrap();
   app.wait_for("导入工作区").unwrap();
   assert!(
-    !app.shows("id:ws-import-zip"),
+    !app.screen().matches("id:ws-import-zip").unwrap(),
     "workspace import options should be collapsed by default"
   );
   app.press("id:ws-import-toggle").unwrap();

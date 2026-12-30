@@ -307,7 +307,7 @@ fn regression_sidebar_shows_the_open_page_after_a_switch_and_table_spacing_is_co
   //    top-level folder `sidebar-row-0` is visible while its child page `sidebar-row-1` is hidden.
   app.wait_for("id:sidebar-row-0").unwrap();
   assert!(
-    !app.shows("id:sidebar-row-1"),
+    !app.screen().matches("id:sidebar-row-1").unwrap(),
     "sidebar folders must default to collapsed when opening a workspace"
   );
 
@@ -897,7 +897,7 @@ fn regression_mobile_editor_toolbar_scrolls_format_bar_and_moves_overflow_to_mor
   app.press("id:ed-more").unwrap();
   app.wait_for("id:page-more-menu").unwrap();
   assert!(
-    !app.shows("id:page-menu-board"),
+    !app.screen().matches("id:page-menu-board").unwrap(),
     "standalone workspace board item must not appear in page more menu"
   );
   app.wait_for("id:page-menu-copy-link").unwrap();
@@ -1193,7 +1193,7 @@ fn about_update_actions_center_their_labels_and_fit_the_dialog() {
     app.press("id:about-check-update-btn").unwrap();
     app.wait_for("已是最新版本").unwrap();
     app.press("id:about-close-btn").unwrap();
-    assert!(!app.shows("id:about-modal"));
+    assert!(!app.screen().matches("id:about-modal").unwrap());
   }
 }
 
@@ -1206,7 +1206,7 @@ fn regression_sidebar_update_button_shows_when_update_available_and_triggers_act
 
   app.wait_for("update-clicks-0").unwrap();
   assert!(
-    !app.shows("id:sidebar-update-btn"),
+    !app.screen().matches("id:sidebar-update-btn").unwrap(),
     "bottom-left update button must stay hidden when no update is available"
   );
 
@@ -1459,8 +1459,8 @@ fn batch_trash_open_pages(keep_welcome_tab: bool) -> Headless {
 fn sidebar_batch_trash_switches_all_copies_to_the_only_surviving_tab() {
   let mut app = batch_trash_open_pages(true);
   app.wait_for("id:doc-tab-0 >> text:欢迎使用 Mica").unwrap();
-  assert!(!app.shows("id:doc-tab-1"));
-  assert!(!app.shows("id:home-screen"));
+  assert!(!app.screen().matches("id:doc-tab-1").unwrap());
+  assert!(!app.screen().matches("id:home-screen").unwrap());
   app.wait_for("核心能力").unwrap(); // Body heading unique to the surviving page.
 }
 
@@ -1468,9 +1468,9 @@ fn sidebar_batch_trash_switches_all_copies_to_the_only_surviving_tab() {
 fn sidebar_batch_trash_of_last_open_pages_clears_tabs_and_shows_home() {
   let mut app = batch_trash_open_pages(false);
   app.wait_for("id:home-screen").unwrap();
-  assert!(!app.shows("id:doc-tab-0"));
-  assert!(!app.shows("id:page-title-input"));
-  assert!(!app.shows("id:mica-editor-ime-sink"));
+  assert!(!app.screen().matches("id:doc-tab-0").unwrap());
+  assert!(!app.screen().matches("id:page-title-input").unwrap());
+  assert!(!app.screen().matches("id:mica-editor-ime-sink").unwrap());
 }
 
 #[test]
@@ -1502,7 +1502,7 @@ fn sidebar_trash_of_background_page_removes_it_from_the_active_tabs_history() {
   app.right_click("id:sidebar-row-1").unwrap();
   app.press("id:ctx-delete").unwrap();
   app.wait_for("id:doc-tab-0 >> text:保留页面").unwrap();
-  assert!(!app.shows("id:doc-tab-1"));
+  assert!(!app.screen().matches("id:doc-tab-1").unwrap());
   app.press("id:nav-back-btn").unwrap();
   app.wait_for("id:doc-tab-0 >> text:保留页面").unwrap();
   app.wait_for("保留页面正文").unwrap();
@@ -1629,7 +1629,7 @@ fn regression_sidebar_drag_slot_receiving_zone_and_dwell_expand() {
   // Root folder `sidebar-row-0` starts collapsed; create a root sibling page `sidebar-row-1`
   // so the editor switches away from "欢迎使用 Mica" and "欢迎使用 Mica" is completely hidden.
   app.wait_for("id:sidebar-row-0").unwrap();
-  assert!(!app.shows("id:sidebar-row-1"));
+  assert!(!app.screen().matches("id:sidebar-row-1").unwrap());
   app.press("id:sidebar-root-drop-zone").unwrap();
   app.press("id:new-page-btn").unwrap();
   app.wait_for("id:sidebar-row-1").unwrap();
@@ -2423,7 +2423,10 @@ fn regression_overview_breadcrumb_last_folder_click_to_rename() {
   app.press_key("escape").unwrap();
   app.settle();
   assert!(
-    !app.shows("id:overview-breadcrumb-rename-input"),
+    !app
+      .screen()
+      .matches("id:overview-breadcrumb-rename-input")
+      .unwrap(),
     "Escape must exit overview folder breadcrumb rename"
   );
   app
@@ -2448,7 +2451,10 @@ fn regression_overview_breadcrumb_last_folder_click_to_rename() {
   app.press("id:overview-crumb-0").unwrap();
   app.settle();
   assert!(
-    !app.shows("id:overview-breadcrumb-current"),
+    !app
+      .screen()
+      .matches("id:overview-breadcrumb-current")
+      .unwrap(),
     "root `全部页面` crumb must remain non-editable"
   );
 }
@@ -2463,7 +2469,7 @@ fn regression_split_view_open_toggle_swap_and_close() {
   let mut app = Headless::start(config).unwrap();
   app.wait_for("id:toggle-split-pane-btn").unwrap();
   assert!(
-    !app.shows("id:split-right-pane"),
+    !app.screen().matches("id:split-right-pane").unwrap(),
     "split pane must start closed by default"
   );
 
@@ -2586,7 +2592,7 @@ fn regression_database_views_and_global_tags_with_graph_filtering() {
   app.press("id:db-new-record-btn").unwrap();
   app.wait_for("id:page-title-input").unwrap();
   assert!(
-    !app.shows("id:sidebar-tags-section"),
+    !app.screen().matches("id:sidebar-tags-section").unwrap(),
     "sidebar must stay clean without inline `# 标签` pill block"
   );
 
@@ -2881,7 +2887,7 @@ fn regression_issue_210_search_result_click_auto_expands_sidebar_tree() {
   // At startup `知识库` folder is collapsed, so its child page `欢迎使用 Mica`
   // is NOT yet a visible sidebar row (`sidebar-row-1` does not exist).
   assert!(
-    !app.shows("id:sidebar-row-1"),
+    !app.screen().matches("id:sidebar-row-1").unwrap(),
     "child page inside collapsed folder should start hidden in sidebar"
   );
 
@@ -3224,7 +3230,7 @@ fn regression_move_to_workspace_button_stays_reachable_in_a_short_window() {
 
   app.press("目标甲").unwrap();
   app.wait_for("id:destination-tree-picker").unwrap();
-  assert!(!app.shows("id:transfer-error"));
+  assert!(!app.screen().matches("id:transfer-error").unwrap());
   assert_button_inside(&app);
   app.press("id:transfer-confirm-btn").unwrap();
   app
@@ -3234,7 +3240,7 @@ fn regression_move_to_workspace_button_stays_reachable_in_a_short_window() {
     )
     .unwrap();
   assert!(
-    !app.shows("id:sidebar-row-0"),
+    !app.screen().matches("id:sidebar-row-0").unwrap(),
     "the page left this workspace"
   );
 }

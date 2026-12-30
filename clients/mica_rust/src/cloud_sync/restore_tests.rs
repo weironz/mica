@@ -562,7 +562,7 @@ fn cached_startup_reconnects_both_sockets_after_a_late_handshake_401() {
   }
   fixture.join().unwrap();
   app.wait_for("暂无云端工作区").unwrap();
-  assert!(!app.shows("id:cloud-relogin-banner"));
+  assert!(!app.screen().matches("id:cloud-relogin-banner").unwrap());
 }
 
 #[test]
@@ -622,14 +622,14 @@ fn opening_a_second_cached_page_during_the_me_retry_keeps_it_online() {
   // fetch verifies authentication independently of which body is displayed.
   reply(pending_page, "200 OK", r#"{"markdown":"第二页缓存正文"}"#);
   app.wait_for("第二页缓存正文").unwrap();
-  assert!(!app.shows("id:cloud-relogin-banner"));
+  assert!(!app.screen().matches("id:cloud-relogin-banner").unwrap());
   reply(
     pending_me,
     "200 OK",
     &serde_json::json!({"id":user,"display_name":"A"}).to_string(),
   );
   app.wait_for("暂无云端工作区").unwrap();
-  assert!(!app.shows("id:cloud-relogin-banner"));
+  assert!(!app.screen().matches("id:cloud-relogin-banner").unwrap());
   fixture.join().unwrap();
 }
 

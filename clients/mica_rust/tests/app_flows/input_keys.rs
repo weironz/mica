@@ -55,14 +55,23 @@ fn regression_split_pane_editor_answers_navigation_and_editing_keys() {
   typed(&mut app, "3");
   shows(&mut app, "a3lpha2");
   press(&mut app, &["ctrl+z"]);
-  assert!(!app.shows("id:split-ed-root >> text:a3lpha2"), "undo");
+  assert!(
+    !app
+      .screen()
+      .matches("id:split-ed-root >> text:a3lpha2")
+      .unwrap(),
+    "undo"
+  );
   press(&mut app, &["ctrl+y"]);
   shows(&mut app, "a3lpha2");
   press(&mut app, &["ctrl+a"]);
   typed(&mut app, "4");
   shows(&mut app, "4");
   assert!(
-    !app.shows("id:split-ed-root >> text:bravo"),
+    !app
+      .screen()
+      .matches("id:split-ed-root >> text:bravo")
+      .unwrap(),
     "select all covers the page"
   );
 }

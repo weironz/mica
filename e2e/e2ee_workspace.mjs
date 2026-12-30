@@ -324,15 +324,17 @@ export async function verifyE2eeWorkspaceLifecycle(browser, opts, headers, signI
     await page.keyboard.press('Control+Shift+k');
     await expect(page.getByTestId('command-palette-modal')).toBeVisible({ timeout: 10000 });
     await fillNshInput(page, 'command-palette-input', '问答');
-    await page.getByTestId('cmd-palette-item-cmd-ai-qa').click();
-    await expect(page.getByTestId('workspace-ai-qa-modal')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByTestId('ai-qa-e2ee-blocked-banner')).toBeVisible();
     const aiRequests = [];
     const onReq = (req) => {
       if (new URL(req.url()).pathname.startsWith('/api/ai')) aiRequests.push(req.url());
     };
     page.on('request', onReq);
-    await page.getByTestId('ai-qa-submit-btn').click();
+    await page.getByTestId('cmd-palette-item-cmd-ai-qa').click();
+    await expect(page.getByTestId('workspace-ai-qa-modal')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('ai-qa-e2ee-blocked-banner')).toBeVisible();
+    await expect(page.getByTestId('ai-qa-input')).toHaveCount(0);
+    await expect(page.getByTestId('ai-qa-submit-btn')).toHaveCount(0);
+    await page.keyboard.press('Enter');
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await expect(page.getByTestId('ai-qa-e2ee-blocked-banner')).toBeVisible();
     page.off('request', onReq);

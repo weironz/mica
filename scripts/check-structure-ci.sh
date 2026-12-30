@@ -36,4 +36,10 @@ else
   echo 'WARN  structure: no parent history; running absolute and ratchet checks only' >&2
   bash scripts/check-file-size.sh
 fi
+# `shows` compares text only: `!app.shows("id:..")` passes whatever is on screen.
+if grep -rlzE '\.shows\(\s*(&format!\(\s*)?"((id|label|role|view|text|nth):|[^"]* >> )' \
+  clients/mica_rust/src clients/mica_rust/tests --include='*.rs'; then
+  echo 'ERROR structure: use app.screen().matches(..) for selectors, not app.shows(..)' >&2
+  exit 1
+fi
 python3 scripts/check-capabilities-matrix.py

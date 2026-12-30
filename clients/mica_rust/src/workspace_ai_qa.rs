@@ -1377,8 +1377,12 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                   col
                 })),
             )
-            .child(
-              // Bottom quick presets + input bar
+            // Bottom quick presets + input bar: nothing to ask with in an encrypted workspace.
+            .child(when(
+              move || !e2_check.is_workspace_encrypted(active_workspace_id.get()),
+              move || {
+              let p = palette(dark_mode.get());
+              let (submit_enter, submit_click) = (submit_enter.clone(), submit_click.clone());
               view()
                 .w_full()
                 .px(px(12.0))
@@ -1386,13 +1390,8 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                 .border_t_1()
                 .border_color(p.border_subtle)
                 .gap(px(8.0))
-                .child(when(
-                  {
-                    let e2 = e2_check.clone();
-                    move || !e2.is_workspace_encrypted(active_workspace_id.get())
-                  },
-                  move || {
-                    let p_in = palette(dark_mode.get());
+                .child({
+                    let p_in = p;
                     let sw = submit_weekly.clone();
                     let sr = submit_retro.clone();
                     view()
@@ -1441,8 +1440,7 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                               .text_color(p_in.text_primary),
                           ),
                       )
-                  },
-                ))
+                })
                 .child(
                   view()
                     .w_full()
@@ -1463,7 +1461,6 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                         .bg(p.surface_sunken)
                         .text_size(px(12.5))
                         .text_color(p.text_primary)
-                        .disabled(move || e2_check.is_workspace_encrypted(active_workspace_id.get()))
                         .value(move || state.question.get())
                         .on_change(move |v: &str| state.question.set(v.to_owned()))
                         .on_submit(move |_: &str| submit_enter(None)),
@@ -1485,8 +1482,9 @@ pub fn workspace_ai_qa_modal(props: WorkspaceAiQaProps) -> impl IntoElement {
                             .text_color(p.on_primary),
                         ),
                     ),
-                ),
-            ),
+                )
+              },
+            )),
         )
     },
   )

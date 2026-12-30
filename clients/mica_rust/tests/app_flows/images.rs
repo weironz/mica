@@ -366,7 +366,7 @@ fn regression_image_compact_hover_toolbar_and_frameless_lightbox() {
   app.wait_for("id:lightbox-download-btn").unwrap();
   app.wait_for("id:lightbox-copy-btn").unwrap();
   assert!(
-    !app.shows("id:lightbox-delete-btn"),
+    !app.screen().matches("id:lightbox-delete-btn").unwrap(),
     "lightbox-delete-btn must stay hidden in reading mode"
   );
   app.press("id:lightbox-close-btn").unwrap();

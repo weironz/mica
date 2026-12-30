@@ -224,7 +224,10 @@ impl Component for IdentityHarness {
 fn e2ee_lock_screen_offers_the_backup_code_when_the_identity_is_elsewhere() {
   let mut app = start::<IdentityHarness>();
   app.wait_for("id:e2ee-locked-pane").unwrap();
-  assert!(!app.shows("id:e2ee-identity-card"), "nothing known yet");
+  assert!(
+    !app.screen().matches("id:e2ee-identity-card").unwrap(),
+    "nothing known yet"
+  );
 
   app.press("id:test-elsewhere").unwrap();
   app.wait_for("id:e2ee-identity-restore-input").unwrap();
@@ -308,7 +311,7 @@ fn e2ee_a_pairing_can_only_be_approved_once_its_code_is_known() {
   ] {
     let mut app = start::<ApprovalHarness>();
     app.wait_for("id:e2ee-approve-check-0").unwrap();
-    assert!(!app.shows("id:e2ee-approve-confirm"));
+    assert!(!app.screen().matches("id:e2ee-approve-confirm").unwrap());
     app.press("id:e2ee-approve-check-0").unwrap();
     app.wait_for("482 - 917").unwrap();
     assert!(

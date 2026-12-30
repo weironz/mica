@@ -491,23 +491,23 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
   app.wait_for("登录到 Mica").unwrap();
   app.wait_for("云端协作知识库").unwrap();
   assert!(
-    !app.shows("id:world-env-list"),
+    !app.screen().matches("id:world-env-list").unwrap(),
     "Web must not show multi-host environment list"
   );
   assert!(
-    !app.shows("id:world-tab-local"),
+    !app.screen().matches("id:world-tab-local").unwrap(),
     "Web must not show local mode tab"
   );
   assert!(
-    !app.shows("id:world-tab-cloud"),
+    !app.screen().matches("id:world-tab-cloud").unwrap(),
     "Web must not show world tabs switcher"
   );
   assert!(
-    !app.shows("id:world-server-chevron"),
+    !app.screen().matches("id:world-server-chevron").unwrap(),
     "Web same-origin must not show server dropdown"
   );
   assert!(
-    !app.shows("id:world-switcher-close"),
+    !app.screen().matches("id:world-switcher-close").unwrap(),
     "Unauthenticated Web sign-in must not be dismissible"
   );
   assert!(!app.shows("本地离线库"), "Web must not mention local vault");
@@ -569,15 +569,24 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
     .unwrap();
   menu_app.wait_for("id:account-menu-signout-btn").unwrap();
   assert!(
-    !menu_app.shows("id:account-quick-switch-card"),
+    !menu_app
+      .screen()
+      .matches("id:account-quick-switch-card")
+      .unwrap(),
     "Web account menu must hide multi-environment quick switcher"
   );
   assert!(
-    !menu_app.shows("id:account-switch-world-btn"),
+    !menu_app
+      .screen()
+      .matches("id:account-switch-world-btn")
+      .unwrap(),
     "Web account menu must hide '管理服务器…'"
   );
   assert!(
-    !menu_app.shows("id:account-menu-update-btn"),
+    !menu_app
+      .screen()
+      .matches("id:account-menu-update-btn")
+      .unwrap(),
     "Web account menu must hide '检查更新'"
   );
   assert!(
@@ -640,11 +649,17 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
   web_menu_app.wait_for("当前版本 v0.14.11").unwrap();
   web_menu_app.wait_for("id:about-close-btn").unwrap();
   assert!(
-    !web_menu_app.shows("id:about-check-update-btn"),
+    !web_menu_app
+      .screen()
+      .matches("id:about-check-update-btn")
+      .unwrap(),
     "Web About modal must hide '检查更新'"
   );
   assert!(
-    !web_menu_app.shows("id:about-install-update-btn"),
+    !web_menu_app
+      .screen()
+      .matches("id:about-install-update-btn")
+      .unwrap(),
     "Web About modal must hide install-update button"
   );
   assert!(
@@ -659,7 +674,10 @@ fn regression_web_cloud_only_hides_local_workspace_controls() {
   web_menu_app.press("id:app-menu-group-help").unwrap();
   web_menu_app.wait_for("id:app-menu-about").unwrap();
   assert!(
-    !web_menu_app.shows("id:app-menu-check-update"),
+    !web_menu_app
+      .screen()
+      .matches("id:app-menu-check-update")
+      .unwrap(),
     "Web help menu must hide '检查更新'"
   );
 }
@@ -963,15 +981,15 @@ fn reading_mode_allows_code_block_copy_button_and_keyboard_copy_while_staying_re
   app.press("id:code-block-editor").unwrap();
   app.wait_for("id:code-copy-btn").unwrap();
   assert!(
-    !app.shows("id:code-lang-btn"),
+    !app.screen().matches("id:code-lang-btn").unwrap(),
     "reading mode must hide editable language picker button"
   );
   assert!(
-    !app.shows("id:code-ai-btn"),
+    !app.screen().matches("id:code-ai-btn").unwrap(),
     "reading mode must hide AI rewrite button"
   );
   assert!(
-    !app.shows("id:code-more-btn"),
+    !app.screen().matches("id:code-more-btn").unwrap(),
     "reading mode must hide code block edit more menu"
   );
   app.press("id:code-copy-btn").unwrap();

@@ -180,6 +180,9 @@ span` b
   第一次写 yrs 写侧的红测试时,它"通过"了——因为连不上库,函数直接 return。
   只有塞了一行 println 探针才发现连接根本没建立。
   **别把这种绿当验证过。** 断言之前先确认前置条件真的成立。
+- **`!app.shows("id:…")` 永远为真。** `shows` 只比对屏幕文字，不认选择器；56 处这样的
+  断言一直空过，改对后当场暴露一处真问题。选择器用 `app.screen().matches(…)`，
+  `scripts/check-structure-ci.sh` 会拦旧写法。
 - **`cargo check` 不编译测试目标。** 改了公共结构体,`check` 全绿,
   `cargo test` 才暴露测试里的构造点少字段。发版前跑 `--all-targets`。
 - **CI 只跑纯 crate 的测试**(无数据库)。带 DB 的路径没有 CI 兜底,

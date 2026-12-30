@@ -27,7 +27,7 @@ fn e2ee_create_workspace_wizard_settings_lock_and_pairing_sas_flow() {
   app.press("id:workspace-switcher-btn").unwrap();
   app.wait_for("id:ws-create-trigger").unwrap();
   assert!(
-    !app.shows("id:ws-create-e2ee-trigger"),
+    !app.screen().matches("id:ws-create-e2ee-trigger").unwrap(),
     "standalone encrypted workspace menu row must be unified into ws-create flow"
   );
   app.press("id:ws-create-trigger").unwrap();
@@ -211,7 +211,10 @@ fn e2ee_web_unlock_disabled_blocks_browser_and_enabling_allows_recovery_unlock()
   app.press("id:test-allow-web-unlock").unwrap();
   app.wait_for("id:e2ee-unlock-submit").unwrap();
   assert!(
-    !app.shows("id:e2ee-remember-keychain-toggle"),
+    !app
+      .screen()
+      .matches("id:e2ee-remember-keychain-toggle")
+      .unwrap(),
     "Web clients must never show the desktop OS keychain remember toggle"
   );
   app.press("id:test-fill-valid-code").unwrap();
@@ -617,11 +620,11 @@ fn regression_e2ee_workspace_blocks_workspace_ai_qa_zero_knowledge() {
   app.wait_for("id:workspace-ai-qa-modal").unwrap();
   app.wait_for("id:ai-qa-e2ee-blocked-banner").unwrap();
   assert!(
-    !app.shows("id:ai-qa-input"),
+    !app.screen().matches("id:ai-qa-input").unwrap(),
     "e2ee_v1 workspace must never render Workspace AI Q&A prompt input"
   );
   assert!(
-    !app.shows("id:ai-qa-submit-btn"),
+    !app.screen().matches("id:ai-qa-submit-btn").unwrap(),
     "e2ee_v1 workspace must never render Workspace AI Q&A submit button"
   );
 }

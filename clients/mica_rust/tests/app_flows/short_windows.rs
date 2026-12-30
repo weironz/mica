@@ -71,7 +71,7 @@ fn regression_context_menus_fit_a_short_window() {
     assert_inside_window(&app, "sidebar-context-menu", height);
     app.press_key("escape").unwrap();
     app.settle();
-    assert!(!app.shows("id:sidebar-context-menu"));
+    assert!(!app.screen().matches("id:sidebar-context-menu").unwrap());
 
     app.press("id:ed-breadcrumb-folder-0").unwrap();
     app.wait_for("id:overview-card-menu-0").unwrap();
@@ -82,8 +82,8 @@ fn regression_context_menus_fit_a_short_window() {
     // The last row still works, and a press beside the menu closes it.
     app.press("id:ov-ctx-delete").unwrap();
     app.settle();
-    assert!(!app.shows("id:overview-item-menu"));
-    assert!(!app.shows("id:overview-card-0"));
+    assert!(!app.screen().matches("id:overview-item-menu").unwrap());
+    assert!(!app.screen().matches("id:overview-card-0").unwrap());
   }
 }
 
@@ -106,7 +106,7 @@ fn regression_workspace_row_menu_opens_beside_its_row() {
   // Its own button closes it again.
   app.press("id:ws-row-menu-0").unwrap();
   app.settle();
-  assert!(!app.shows("id:ws-row-action-menu"));
+  assert!(!app.screen().matches("id:ws-row-action-menu").unwrap());
 }
 
 #[test]
@@ -156,5 +156,5 @@ fn regression_image_menu_fits_a_short_window() {
   assert_inside_window(&app, "image-context-menu", height);
   app.press("id:img-menu-delete").unwrap();
   app.settle();
-  assert!(!app.shows("id:image-card"));
+  assert!(!app.screen().matches("id:image-card").unwrap());
 }
