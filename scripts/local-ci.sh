@@ -4,6 +4,7 @@
 #   just ci                # everything below
 #   just ci rust           # root workspace (L1+L2+server+CLI+MCP)
 #   just ci client         # pure-Rust L3 client (clients/mica_rust)
+#   just ci web            # the browser suite of the release gate (scripts/web-e2e.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib-local.sh
@@ -13,7 +14,7 @@ export CARGO_PROFILE_DEV_DEBUG=${CARGO_PROFILE_DEV_DEBUG:-0}
 export CARGO_PROFILE_TEST_DEBUG=${CARGO_PROFILE_TEST_DEBUG:-0}
 
 part=${1:-all}
-case "$part" in all | rust | client) ;; *) fail "unknown part '$part' (all | rust | client)" ;; esac
+case "$part" in all | rust | client | web) ;; *) fail "unknown part '$part' (all | rust | client | web)" ;; esac
 
 note "Rust dependency vulnerabilities and warnings"
 bash scripts/check-rust-audit.sh
@@ -86,10 +87,13 @@ if [ "$part" = all ] || [ "$part" = client ]; then
   cargo build --manifest-path clients/mica_rust/Cargo.toml --bin mica-rust
 fi
 
+if [ "$part" = all ] || [ "$part" = web ]; then
+  bash scripts/web-e2e.sh
+fi
+
 cat <<'EOF'
 
   ALL GREEN (100% Fullstack Rust). Optional host/stack checks:
-    - Web WASM bundle build ............... bash scripts/build-web-rust.sh
     - SDK readiness (mica-md + npm) ....... just sdk-check
     - container stack boot ................ just docker-build <tag>
 EOF

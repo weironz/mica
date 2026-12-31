@@ -82,7 +82,7 @@ flowchart LR
 3. **容器全栈与浏览器端到端（`ci.yml::container`）**：
    - 直接下载阶段一产出的 **`web-bundle-<sha>`** 与 **`server-bins-<sha>`**，通过 `Dockerfile.{web,api,cli}`（后两者走 `runtime-prebuilt` target）构建三份 CI 镜像并拉起容器栈；
    - 运行 `scripts/web-entry-cache-check.sh http://127.0.0.1` 校验缓存头、WASM MIME 与 CSP；
-   - 使用缓存的 Playwright Chromium 运行 `e2e/web_e2e.mjs` 全栈真实浏览器测试（涵盖登录、新建/编辑、共享、工作区设置、移动端触屏等流程）。
+   - 使用缓存的 Playwright Chromium 运行 `e2e/suite.mjs` 列出的全部真实浏览器测试（登录、新建/编辑、共享、工作区设置、移动端触屏，以及 `bad_timing.mjs` 的坏网络时序）。本地用 `just ci web` 跑同一份清单，问题应在推送前发现，不留到发版。
 
 > 迁移 SQL 必须在工作区保持**原始 LF 字节**（`check-migration-bytes.sh` 在 CI 与镜像构建期强制校验），原因见 [0.13.67 故障记录](release-0.13.67-failure.md)。
 

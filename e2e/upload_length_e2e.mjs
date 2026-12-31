@@ -1,7 +1,7 @@
 // Browser Fetch supplies Content-Length itself. A presigned PUT must bind that
 // real byte count to the value the API accepted, before RustFS stores bytes.
 import { createHash } from 'node:crypto';
-import { chromium } from '@playwright/test';
+import { launchBrowser } from './browser.mjs';
 
 const arg = (name, fallback) => {
   const index = process.argv.indexOf(`--${name}`);
@@ -26,17 +26,7 @@ async function json(path, token, body, method = 'POST') {
   return value;
 }
 
-async function launch() {
-  try { return await chromium.launch(); }
-  catch (bundled) {
-    for (const channel of ['chrome', 'msedge']) {
-      try { return await chromium.launch({ channel }); } catch { /* next */ }
-    }
-    throw bundled;
-  }
-}
-
-const browser = await launch();
+const browser = await launchBrowser();
 const page = await browser.newPage();
 let workspace;
 let token;

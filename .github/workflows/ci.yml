@@ -678,17 +678,8 @@ jobs:
           else
             (cd e2e && npx playwright install-deps chromium)
           fi
-          node e2e/cdp_eval_test.mjs
-          node e2e/web_e2e.mjs --base http://127.0.0.1 --email e2e@mica.test --password E2ePassword123! --register
-          node e2e/upload_length_e2e.mjs --api http://127.0.0.1 --site http://127.0.0.1 \
-            --email e2e@mica.test --password E2ePassword123!
-          export MICA_E2E_BASE=http://127.0.0.1
-          export MICA_E2E_EMAIL=e2e@mica.test
-          export MICA_E2E_PASSWORD=E2ePassword123!
-          node e2e/extension_registry.mjs target/extension_registry_browser_bindings
-          node e2e/extension_themes.mjs
-          node e2e/extension_templates.mjs
-          node e2e/extension_timeline.mjs
+          node e2e/suite.mjs --base http://127.0.0.1 --email e2e@mica.test --password E2ePassword123! \
+            --registry target/extension_registry_browser_bindings
       - name: Preserve mobile Word export for desktop acceptance
         uses: actions/upload-artifact@v6
         with:

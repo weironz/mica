@@ -50,7 +50,7 @@
 - 门禁要证明测试**真的跑了**：指定测试用 `scripts/lib-receipt.sh` 的 `cargo_receipt`（通过数低于下限即失败），DB 测试走 `mica_infra::test_database_url()`，被 `.gitignore` 藏起的源码文件由 `scripts/check-ignored-sources.sh` 拒绝。见 [开发教训 §3](docs/dev/lessons.md)。
 - 改动完成后自动推送 `main`，无需逐步请示（特性分支开发除外）；**发版须等用户明确要求**。用户要求发版后，版本 bump → 门禁 → tag / 构建 → 部署 → 验证连续做完。
 - 默认递增补丁号，minor 由用户决定；版本一致性与两份锁文件（`Cargo.lock` + `clients/mica_rust/Cargo.lock`）由 `scripts/manifest-version.sh` 和 `scripts/release-tree-check.sh` 校验。发布步骤以 [发布文档](docs/ops/release.md) 为准，命令见 `just --list`，不得绕过发布门禁。
-- **GitHub Actions 使用官方 runner，保持手动入口**：正式发布从 `main` 手动启动一次 `Ship`，后续 CI、打标签、发布、部署和验证由工作流接续。额度用完或 Actions 不可用时走本地流程（`just ci`、`just release`、`just ship` 等）。常规推送 `main` 前运行本地 CI（`just ci` / `just ci rust` / `just ci client`）。
+- **GitHub Actions 使用官方 runner，保持手动入口**：正式发布从 `main` 手动启动一次 `Ship`，后续 CI、打标签、发布、部署和验证由工作流接续。额度用完或 Actions 不可用时走本地流程（`just ci`、`just release`、`just ship` 等）。常规推送 `main` 前运行本地 CI（`just ci` / `just ci rust` / `just ci client`）；改到界面或同步时必须再跑 `just ci web`（与发版门禁同一份浏览器测试，见 [开发环境](docs/dev/dev-environment.md)）。
 - 部署后验证 `/api/health` 版本，并冒烟测试本版实际改动。
 - 发版时同步路线图：未完成项留在 [roadmap.md](docs/plans/roadmap.md)，完成项移入 [roadmap-done.md](docs/plans/roadmap-done.md)；明确不做的条目删除，理由写入提交信息。
 

@@ -63,7 +63,7 @@ test:
     cargo test -p mica-core --features store
     cargo test --manifest-path clients/mica_rust/Cargo.toml
 
-[doc("Run the CI gates locally (part: all | rust | client)")]
+[doc("Run the CI gates locally (part: all | rust | client | web)")]
 ci part="all":
     bash scripts/local-ci.sh {{part}}
 

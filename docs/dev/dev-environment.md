@@ -131,11 +131,21 @@ just release-check                 # 它会指出还有哪一处没跟上
 cargo test --manifest-path clients/mica_rust/Cargo.toml --lib restore_tests
 ```
 
-**需要真后端** —— `e2e/web_e2e.mjs` 用真实 Chromium 跑 Web 客户端,要整个栈起着,并先构建过 Web 包:
+**发版门禁的全部浏览器测试** —— 只需要能连上的 Postgres,自己构建 Web 包与 API、起临时环境、跑完停掉:
 
 ```sh
-just dev && just dev-web                                  # 账号 demo@mica.dev / password123
-bash scripts/web-e2e.sh demo@mica.dev password123
+just ci web                                               # 改了界面或同步,推送前必跑
+bash scripts/web-e2e.sh --only bad_timing                 # 只跑其中一个脚本
+MICA_E2E_SKIP_BUILD=1 bash scripts/web-e2e.sh             # Web 包与 API 已是最新
+```
+
+清单只有一份(`e2e/suite.mjs`),CI 的 `container` 任务也跑它;浏览器版本、安全策略与 CI 相同,版本不对会拒绝运行。
+`e2e/bad_timing.mjs` 让同步晚到、回复过时且乱序、连接断开、别人同时在改、完全断网,再把主要操作各走一遍。
+新增会受网络时序影响的功能时,在这里加一个用例。单独跑一种网络、一个用例:
+
+```sh
+MICA_E2E_BASE=<地址> MICA_E2E_EMAIL=<账号> MICA_E2E_PASSWORD=<密码> \
+  node e2e/bad_timing.mjs "old replies" "by turns"        # MICA_E2E_TRACE=1 打印请求
 ```
 
 桌面与 Web 跑同一份 Rust 文档核心(`mica-core`)。改编辑规则只改 mica-core,两端同时生效;
