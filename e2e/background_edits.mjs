@@ -8,7 +8,8 @@ import { expect } from '@playwright/test';
  *   2. A page created while the page list is still loading stays open and listed.
  *   3. A database table shows the properties of pages this browser never opened,
  *      both as they are on the server and right after an edit in the table.
- *   4. A page can be moved to another workspace from a short window.
+ *   4. A page created elsewhere before the sidebar's live connection is up is listed.
+ *   5. A page can be moved to another workspace from a short window.
  */
 export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage) {
   const run = Date.now();
@@ -100,6 +101,22 @@ export async function verifyBackgroundEdits(browser, opts, headers, signInOnPage
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await expect(rows).toHaveCount(3);
     await expect(title).toHaveValue(name);
+
+    // The list is read, a page is created elsewhere, and only then the connection opens.
+    const late = await ctx.newPage();
+    let connect;
+    const listed = new Promise(resolve => { connect = resolve; });
+    await late.routeWebSocket(/\/ws\/workspaces\/[^/]+\/views/, async socket => {
+      await listed;
+      socket.connectToServer();
+    });
+    await late.goto(`${opts.base}/page/${main.id}`);
+    await expect(late.getByTestId('block-text-0')).toHaveText('Main body');
+    await late.waitForLoadState('networkidle');
+    const missed = await add(ws.id, `Missed ${run}`, 'Missed body');
+    connect();
+    await expect(late.getByTestId(/^sidebar-row-\d+$/).filter({ hasText: missed.name })).toBeVisible();
+    await late.close();
 
     // Only the plain page is opened here; the one with properties never is.
     await switchTo(other.name);

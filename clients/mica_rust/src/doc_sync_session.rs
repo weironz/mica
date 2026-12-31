@@ -1916,6 +1916,9 @@ impl ViewsWsWatcher {
           match ev {
             WsEvent::Opened => {
               watcher.inner.borrow_mut().reconnect_attempt = 0;
+              // Nobody told us about the changes made before we were listening: since the
+              // list was read, or while the connection was down.
+              watcher.schedule_refresh(sgen, server_url.clone(), cache_origin.clone(), ws_id);
             }
             WsEvent::Text(raw) => {
               if is_views_changed_frame(&raw) {

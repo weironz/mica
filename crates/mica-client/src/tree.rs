@@ -192,8 +192,19 @@ impl PageTreeModel {
     model
   }
 
+  /// A listing can be older than an edit made here ([`Self::record_edited`]): the edit
+  /// time only moves forward.
   pub fn replace_views(&mut self, views: Vec<View>) {
-    self.views = views.into_iter().map(|v| (v.id, v)).collect();
+    let old = std::mem::take(&mut self.views);
+    self.views = views
+      .into_iter()
+      .map(|mut v| {
+        if let Some(old) = old.get(&v.id) {
+          v.updated_at = v.updated_at.max(old.updated_at);
+        }
+        (v.id, v)
+      })
+      .collect();
     self.expanded_folders.retain(|id| {
       self
         .views
@@ -661,6 +672,11 @@ mod tests {
     assert_eq!(tree.get(b.id).unwrap().updated_at, b.updated_at);
     // A slow clock never moves a page back.
     tree.record_edited(a.object_id, b.updated_at - chrono::Duration::hours(1));
+    assert_eq!(tree.get(a.id).unwrap().updated_at, later);
+
+    // The server's list was read before the edit reached it.
+    let listed = vec![a.clone(), b.clone()];
+    tree.replace_views(listed);
     assert_eq!(tree.get(a.id).unwrap().updated_at, later);
   }
 
