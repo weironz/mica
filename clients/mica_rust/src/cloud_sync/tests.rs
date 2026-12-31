@@ -349,6 +349,17 @@ fn pending_view_ops_defers_refresh_until_all_mutations_finish_and_protects_title
   );
   assert!(ops.in_flight == 0);
 
+  // Duplicating a page lists the pages itself: only what others did meanwhile counts.
+  ops.begin_op();
+  let mark = ops.mark();
+  assert!(!ops.others_since(mark));
+  ops.begin_op();
+  assert!(ops.others_since(mark), "a folder is being created");
+  assert!(ops.others_since(ops.mark()), "it was already being created");
+  ops.end_op();
+  assert!(ops.others_since(mark), "it was created meanwhile");
+  ops.end_op();
+
   // A page list requested before or during a change here can miss that change.
   let mark = ops.mark();
   assert!(!ops.changed_since(mark));

@@ -473,6 +473,44 @@ async function verifyNetwork(browser, headers, name) {
     }, ['introXY', 'introXY'], 'both on the server');
   });
 
+  await check('create a folder while a page is being duplicated', async ({ disturb, settle }) => {
+    await add('Twin', 'intro');
+    await row('Twin').waitFor({ timeout: 25000 });
+    const known = new Set((await views()).map(v => v.id));
+    // The list that comes with the copy is read before the folder exists and arrives after.
+    let copied = false;
+    let release;
+    const folderMade = new Promise(done => { release = done; });
+    await page.route('**/clone', async route => { await route.continue(); copied = true; });
+    await page.route('**/views', async route => {
+      if (!copied || route.request().method() !== 'GET') return route.fallback();
+      copied = false;
+      const response = await route.fetch();
+      await folderMade;
+      await route.fulfill({ response });
+    });
+    await disturb();
+    const asked = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/clone'));
+    const listed = asked.then(() => page.waitForRequest(r => r.method() === 'GET' && r.url().endsWith('/views')));
+    await menu('Twin', 'ctx-duplicate');
+    await listed;
+    await sleep(300);
+    await at('new-folder-btn').click();
+    await at(/^sidebar-row-\d+$/).locator('input').waitFor();
+    await page.keyboard.type('Shelf', { delay: 30 });
+    await page.keyboard.press('Enter');
+    await row('Shelf').waitFor();
+    release();
+    for (let i = 0; i < 15; i += 1) {
+      await sleep(100);
+      assert.equal(await row('Shelf').count(), 1, 'the folder stays in the sidebar');
+    }
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await settle();
+    await eventually(async () => (await views()).filter(v => !known.has(v.id)).length, 2, 'both on the server');
+    await eventually(() => row('Twin').count(), 2, 'the copy is in the sidebar');
+  });
+
   await check('create a folder and a page in it', async ({ disturb, opened, settle }) => {
     const folders = async () => (await views()).filter(v => v.object_type === 'folder');
     const before = (await folders()).length;

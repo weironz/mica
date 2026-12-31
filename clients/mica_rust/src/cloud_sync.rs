@@ -394,6 +394,12 @@ impl PendingViewOps {
     self.in_flight > 0 || self.rev != mark
   }
 
+  /// The same, asked by a mutation that lists the pages itself: others that ran
+  /// at `mark` or started since.
+  pub(crate) fn others_since(&self, mark: u64) -> bool {
+    self.in_flight > 1 || self.rev != mark
+  }
+
   pub(crate) fn defer_if_busy(
     &mut self,
     server_url: String,

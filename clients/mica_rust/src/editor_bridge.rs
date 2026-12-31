@@ -703,11 +703,15 @@ impl MicaDocumentBridge {
   }
 
   pub(crate) fn set_source_open(&self, block_id: &str, open: bool, focused: bool) {
+    // A click can reach the view of the cached block after the synced one took its place.
+    let id = self
+      .replaced_block_id(block_id)
+      .unwrap_or_else(|| block_id.to_owned());
     let mut sources = self.open_sources.borrow_mut();
     if open {
-      sources.insert(block_id.to_owned(), focused);
+      sources.insert(id, focused);
     } else {
-      sources.remove(block_id);
+      sources.remove(&id);
     }
   }
 
@@ -3242,6 +3246,25 @@ mod tests {
       b.title_selection_start().set(Some(0));
       b.load_markdown("another");
       assert_eq!(b.title_selection_start().get_untracked(), None);
+    });
+  }
+
+  #[test]
+  fn a_formula_opened_just_as_the_synced_page_arrives_stays_open() {
+    with_runtime(|| {
+      let formula = "$$\na\n$$";
+      let state = EditorSession::from_markdown(formula).doc().encode_state();
+      let b = MicaDocumentBridge::from_markdown("");
+      b.load_markdown(formula);
+      let cached = b.block_at(0).unwrap().id;
+      b.load_crdt_doc(&state, Some(7)).unwrap();
+      let synced = b.block_at(0).unwrap().id;
+      assert_ne!(cached, synced);
+      // The view of the cached block is still on the screen and takes the click.
+      b.set_source_open(&cached, true, false);
+      assert!(b.is_source_open(&synced));
+      b.set_source_open(&cached, false, false);
+      assert!(!b.is_source_open(&synced));
     });
   }
 

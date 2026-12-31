@@ -462,6 +462,7 @@ impl CloudSessionHandles {
           async move { c.clone_view(ws_id, view_id, None, Some(&n)).await }
         })
         .await?;
+        let views_mark = h.pending_view_ops.borrow().mark();
         let (live_views, _) =
           with_auto_refresh(&mut conn, move |c| async move { c.list_views(ws_id).await }).await?;
         let trashed_views =
@@ -469,7 +470,7 @@ impl CloudSessionHandles {
             .await
             .map(|(v, _)| v)
             .unwrap_or_default();
-        Ok::<_, String>((report, live_views, trashed_views))
+        Ok::<_, String>((report, live_views, trashed_views, views_mark))
       }
       .await;
       if h.active_auth_epoch.get_untracked() != auth_epoch
@@ -479,7 +480,19 @@ impl CloudSessionHandles {
         return;
       }
       match res {
-        Ok((report, live_views, trashed_views)) => {
+        Ok((report, live_views, trashed_views, views_mark)) => {
+          if !report.new_name.is_empty() {
+            h.bridge
+              .set_status_flash(tf!("已创建副本：{}", "Duplicated: {}", report.new_name));
+          }
+          if h.pending_view_ops.borrow().others_since(views_mark) {
+            // This list can miss a page or folder made here meanwhile. The refresh that
+            // follows this operation brings the copy.
+            h.pending_view_ops
+              .borrow_mut()
+              .mark_deferred_refresh(srv_url, origin, ws_id);
+            return;
+          }
           let mut merged = live_views;
           for mut t in trashed_views {
             t.is_deleted = true;
@@ -513,10 +526,6 @@ impl CloudSessionHandles {
             h.tree.borrow_mut().replace_views(merged);
           }
           (h.sync_tree_snapshots)();
-          if !report.new_name.is_empty() {
-            h.bridge
-              .set_status_flash(tf!("已创建副本：{}", "Duplicated: {}", report.new_name));
-          }
         }
         Err(err) => {
           if is_session_expired_error(&err) {
