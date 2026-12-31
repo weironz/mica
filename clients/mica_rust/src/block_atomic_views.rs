@@ -702,6 +702,9 @@ pub fn parse_svg_aspect_size(svg_markup: &str, max_w: f32, max_h: f32) -> (f32, 
   (vw * scale, vh * scale)
 }
 
+/// A diagram takes the width of its card, up to this height.
+const MERMAID_MAX_H: f32 = 640.0;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GraphicKind {
   Mermaid,
@@ -719,7 +722,7 @@ impl GraphicKind {
     match self {
       Self::Mermaid => {
         let markup = render_mermaid_svg_for_theme(source, dark)?;
-        let size = parse_svg_aspect_size(&markup, 960.0, 520.0);
+        let size = parse_svg_aspect_size(&markup, f32::INFINITY, MERMAID_MAX_H);
         Some((markup, size))
       }
       Self::Math => {
@@ -797,7 +800,7 @@ fn inline_graphic(
   // Measure the content box inside the preview button, after its padding and editor gutters.
   let width = signal(1.0_f32);
   let (id, max_w, max_h) = match kind {
-    GraphicKind::Mermaid => ("mermaid-preview-image", 860.0, 460.0),
+    GraphicKind::Mermaid => ("mermaid-preview-image", f32::INFINITY, MERMAID_MAX_H),
     GraphicKind::Math => ("math-preview-image", 560.0, 160.0),
   };
   view()

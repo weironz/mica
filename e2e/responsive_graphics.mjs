@@ -10,6 +10,16 @@ const markdown = [
   'A[Application] --> B[Request validation] --> C[Workspace permissions] --> D[Document processor] --> E[Persistent storage] --> F[Web notification]',
   '```',
   '',
+  // The shape of the diagram in issue 227: width to spare while its height was capped.
+  '```mermaid',
+  'flowchart LR',
+  'subgraph up[上游数据源（写/同步）]', 'A[采购/工单/装机交付]', 'B["Agent / BMC / LLDP<br/>自动发现"]', 'C[云厂商 API / K8s API]', 'end',
+  'D[("CMDB<br/>配置项 + 关系图谱<br/>(Single Source of Truth)")]',
+  'subgraph down[下游消费系统（读/订阅）]', 'E["监控与告警<br/>(Prometheus SD / Alerting)"]', 'F["自动化与编排<br/>(Ansible / Terraform)"]',
+  'G["安全与访问<br/>(堡垒机 / 权限审计)"]', 'H["故障定位与成本<br/>(影响面分析 / 账单分摊)"]', 'end',
+  'A --> D', 'B --> D', 'C --> D', 'D --> E', 'D --> F', 'D -->|权限| G', 'D --> H',
+  '```',
+  '',
   '$$',
   String.raw`2\,\text{颗 CPU}\times 64\,\text{个物理核心}\times 2\,\text{（超线程）}=256\,\text{个逻辑核心}`,
   '$$',
@@ -19,7 +29,41 @@ async function openFixture(page, title, narrow) {
   const row = page.getByTestId(/^sidebar-row-\d+$/).filter({ hasText: title });
   if (narrow && !(await row.isVisible())) await page.getByTestId('toggle-sidebar-btn').tap();
   await row.click();
-  await page.getByTestId('mermaid-preview-btn').waitFor({ state: 'visible' });
+  await page.getByTestId('mermaid-preview-btn').first().waitFor({ state: 'visible' });
+}
+
+async function setPageWidth(page, preset) {
+  await page.getByTestId('open-settings-btn').click();
+  await page.getByTestId('settings-tab-appearance').click();
+  await page.getByTestId(`settings-page-width-${preset}`).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('settings-tab-appearance')).toBeHidden();
+}
+
+// Issue 227: a white sheet on the grey card, and empty strips beside the diagram.
+async function checkDiagramOnCard(page) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await setPageWidth(page, 'wide');
+  const frame = page.getByTestId('mermaid-preview-btn').nth(1);
+  const image = frame.locator('img');
+  await expect.poll(async () => (await frame.boundingBox()).width).toBeGreaterThan(900);
+  const bounds = await measureGraphic(image, frame, 'diagram on its card');
+  const alpha = await image.evaluate(img => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+    const context = canvas.getContext('2d');
+    context.drawImage(img, 0, 0);
+    return context.getImageData(1, 1, 1, 1).data[3];
+  });
+  const card = await frame.boundingBox();
+  if (process.env.SHOT) await frame.screenshot({ path: process.env.SHOT });
+  await setPageWidth(page, 'standard');
+  await page.setViewportSize(viewport);
+  const problems = [
+    alpha !== 0 && `the diagram paints its own background (alpha ${alpha})`,
+    bounds.width < card.width - 40 && `${Math.round(bounds.width)}px wide on a card of ${Math.round(card.width)}px`,
+  ].filter(Boolean);
+  assert.deepEqual(problems, []);
 }
 
 async function measureGraphic(image, frame, label) {
@@ -46,7 +90,7 @@ async function measureGraphic(image, frame, label) {
 async function checkLightbox(page, kind, cdp) {
   const activate = button => cdp ? button.tap() : button.click();
   const trigger = kind === 'mermaid' ? 'mermaid-preview-btn' : 'math-zoom-btn';
-  await activate(page.getByTestId(trigger));
+  await activate(page.getByTestId(trigger).first());
   const modal = page.getByTestId('mica-lightbox-modal');
   const image = modal.getByTestId('lightbox-graphic-image').locator('img');
   const stage = modal.getByTestId('lightbox-pan-stage');
@@ -83,6 +127,7 @@ export async function verifyResponsiveGraphics(desktop, opts, headers, signInOnP
   assert(imported.ok, `import graphic fixtures: HTTP ${imported.status}`);
   await desktop.reload();
   await openFixture(desktop, title, false);
+  await checkDiagramOnCard(desktop);
 
   const mobile = await desktop.context().browser().newContext({
     viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
@@ -93,7 +138,7 @@ export async function verifyResponsiveGraphics(desktop, opts, headers, signInOnP
     await signInOnPage(phone, opts.base, opts.email, opts.password);
     await openFixture(phone, title, true);
     for (const kind of ['mermaid', 'math']) {
-      const preview = p => p.getByTestId(`${kind}-preview-btn`);
+      const preview = p => p.getByTestId(`${kind}-preview-btn`).first();
       const wide = await measureGraphic(preview(desktop).locator('img'), preview(desktop), `desktop ${kind}`);
       const narrow = await measureGraphic(preview(phone).locator('img'), preview(phone), `mobile ${kind}`);
       assert(wide.width > narrow.width * 1.25,

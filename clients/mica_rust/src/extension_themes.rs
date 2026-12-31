@@ -879,7 +879,8 @@ mod tests {
           "../../../examples/extensions/paper/themes/paper.json"
         ));
         let dark = crate::preview_render::mermaid_host_theme(true);
-        assert_eq!(dark.canvas, "#27241F");
+        assert_eq!(dark.canvas, "#312D27"); // the card behind the diagram
+        assert_eq!(dark.surface, "#27241F");
         assert_eq!(font_stack(true), "\"Segoe UI\", sans-serif");
         let paper = crate::preview_render::render_mermaid_cached(source, false).unwrap();
         assert_ne!(paper, standard);

@@ -22,7 +22,7 @@
 - **`CAP-07-05` 行内数学公式与原子选区保护**：行内 `$...$` 公式在正文段落、标题、列表与分屏预览中直接以 RaTeX 矢量 SVG 内联附件渲染（与周边文字基线对齐，自动跟随字号、浅/深色主题与扩展主题前景色，Web 端按需懒加载 `math.wasm` 前及非法 LaTeX 语法时优雅降级为可编辑蓝色源码胶囊）；点击公式弹出实时预览与源码编辑浮层（`inline-math-popover`），左右方向键跨过整个公式，禁止光标落入公式隐藏源码内部盲打；光标紧贴公式右侧按 `Backspace` 删除整段公式；选区高亮、页内查找高亮与光标定位按模型↔视觉 UTF-16 偏移精确映射。
 
 ### Mermaid 图表
-- **`CAP-07-06` 主题同步矢量渲染**：语言为 `mermaid` 的代码块渲染为 Mermaid SVG 预览卡片，实时注入当前宿主机浅/深色 `MermaidHostTheme`；语法错误时优雅降级显示源码而不崩溃。
+- **`CAP-07-06` 主题同步矢量渲染**：语言为 `mermaid` 的代码块渲染为 Mermaid SVG 预览卡片，实时注入当前宿主机浅/深色 `MermaidHostTheme`；图本身不画底色，直接落在卡片底色上，连线文字和图表区的底色与卡片一致；图按卡片可用宽度显示，高度不超过 640px，小图最多放大到 1.5 倍；语法错误时优雅降级显示源码而不崩溃。
 - **`CAP-07-07` 点击全屏放大与缩放查看**：点击 Mermaid 图表卡片（或悬停工具条「放大」）打开全屏缩放灯箱，图表在正文内按卡片可用宽度等比显示。灯箱打开和重置时按舞台宽高居中适配。手机可点「＋」「−」或双指捏合缩放、单指平移，桌面也可用滚轮缩放。缩放范围为适配尺寸的 `25%–600%`，灯箱内可展开源码实时修改。
 - **`CAP-07-08` 卡片内联源码切换与复制**：悬停显示「放大」「复制」「源码 / 收起源码」按钮；展开源码使用非受控代码编辑器并互斥正文焦点，编辑实时刷新图表。
 
@@ -41,6 +41,7 @@
 - **反例 8（宽图两端被裁切）**：横向 Mermaid 和长公式按桌面固定宽度绘制时，会超出手机编辑卡片。正文和灯箱均按实际布局宽度缩小，保持图形比例。放大后可在灯箱内平移查看细节。
 - **反例 9（敲第一个键源码框就关闭）**：公式和 Mermaid 每改一个字就整块重建，「正在编辑」的状态随之丢失，只能输入一个字。源码框打开时块必须保持挂载，预览跟着源码更新。
 - **反例 10（选中了却看不出来）**：在下一行按 `Backspace` 会先选中公式，但没有高亮，用户以为没反应；点击公式又只打开源码框，找不到删除办法。整块选中必须有可见高亮。
+- **反例 11（灰卡片上一张白纸）**：Mermaid 图自带白色底，网页版会把它画出来，和灰色卡片不协调；同时高度上限太低，页面较宽时图被缩小，两侧空出一截。图的底色必须透明，图要用满卡片宽度（[#227](https://github.com/weironz/mica/issues/227)）。
 
 ---
 
@@ -53,7 +54,7 @@
 | `CAP-07-03` 选中/右侧光标换行/无框灯箱/位图复制/选区复制与菜单 | P0 | 全端 | ✅ | `block_views::tests::compute_image_lightbox_fit_preserves_small_images_and_fits_large_without_card_margin` + `image_blocks::tests::build_document_image_urls_maps_file_ids_for_selection_copy` + `app_flows::regression_code_auto_lang_fast_backspace_image_caret_and_indent_buttons` + `app_flows::regression_image_context_menu_actions_survive_menu_close` + `app_flows::regression_image_compact_hover_toolbar_and_frameless_lightbox`（位图复制已切至 `nsh_core` 原生 `set_clipboard_image`） |
 | `CAP-07-04` 块级公式渲染与点击编辑 | P1 | 全端 | ✅ | `app_flows::regression_a_formula_can_be_selected_and_deleted` + `app_flows::regression_formula_and_mermaid_source_editors_stay_open_while_typing` + `app_flows::formula_preview_retains_inline_edit_and_zooms_the_rendered_graphic_on_a_phone` |
 | `CAP-07-05` 行内公式原子渲染与光标保护 | P1 | 全端 | ✅ | L2 内核 `math_atom_run_detection_and_caret_snapping` + `inline_math::tests::*` + `app_flows::regression_inline_math_renders_ratex_svg_and_opens_popover_on_click`（正文/标题/列表/分屏预览行内直出基线对齐 RaTeX SVG，点击弹出 `inline-math-popover`） |
-| `CAP-07-06` / `07` / `08` Mermaid 主题渲染、灯箱缩放与源码编辑 | P0 | 全端 | ✅ | `app_flows::regression_formula_and_mermaid_source_editors_stay_open_while_typing` + `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` |
+| `CAP-07-06` / `07` / `08` Mermaid 主题渲染、灯箱缩放与源码编辑 | P0 | 全端 | ✅ | `app_flows::regression_formula_and_mermaid_source_editors_stay_open_while_typing` + `app_flows::virtualized_editor_code_overlay_mermaid_lightbox_and_page_switch` + `e2e/responsive_graphics.mjs` |
 
 ---
 
@@ -72,3 +73,4 @@
 - **2026-12-19（行内 `$...$` 数学公式正文与表格直出 RaTeX SVG 渲染 `CAP-07-05`）**：新增 `clients/mica_rust/src/inline_math.rs`，将正文段落、标题、列表、引用、表格单元格（`table_view.rs`，且光标移入公式内部时自动展开可编辑 LaTeX 源码）及右侧分屏预览（含预览表格单元格）中的行内 `$...$` 公式由原先的蓝色文本胶囊升级为基于 `nsh_core` 内联附件与 `MathSvg` 精确基线对齐的 RaTeX 矢量 SVG（`id:inline-math-svg`）；结合 `Text::on_text_layout` (`TextGeometry`) 与 `InlineMathLayoutMap` 维护模型 UTF-16 ↔ 视觉 `U+FFFC` 偏移映射，保证点击公式弹出 `inline-math-popover`、悬停手型指针、拖拽选区、页内查找高亮、光标及协作者光标全部精准对齐，并将 `preview_render` 公式缓存上限提升至 512 项以覆盖长篇技术文档（由 `inline_math::tests::*` 与 `app_flows::regression_inline_math_renders_ratex_svg_and_opens_popover_on_click` 回归验证）。
 - **2026-12-30（`CAP-07-04` / `08`）**：公式和 Mermaid 源码框可以连续输入，不再敲一个键就关闭（反例 9）。
 - **2026-12-30（`CAP-07-04`）**：公式可以点击选中后删除，并增加「删除」按钮（反例 10）。
+- **2026-12-31（`CAP-07-06`）**：Mermaid 图不再自带白底，并用满卡片宽度（反例 11）。

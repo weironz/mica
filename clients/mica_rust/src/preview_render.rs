@@ -87,8 +87,9 @@ fn bump_preview_rev() {
 pub fn mermaid_host_theme(dark_mode: bool) -> MermaidHostTheme {
   let mut theme = MermaidHostTheme {
     dark: dark_mode,
-    canvas: if dark_mode { "#18181b" } else { "#ffffff" }.into(),
-    surface: if dark_mode { "#27272a" } else { "#f4f4f5" }.into(),
+    // The card's `surface_raised`; nodes stand out from it.
+    canvas: if dark_mode { "#202020" } else { "#f7f7f5" }.into(),
+    surface: if dark_mode { "#2f2f2f" } else { "#ffffff" }.into(),
     surface_alt: if dark_mode { "#3f3f46" } else { "#e4e4e7" }.into(),
     text: if dark_mode { "#f4f4f5" } else { "#18181b" }.into(),
     subtle_text: if dark_mode { "#a1a1aa" } else { "#71717a" }.into(),
@@ -99,8 +100,8 @@ pub fn mermaid_host_theme(dark_mode: bool) -> MermaidHostTheme {
     success: "#22c55e".into(),
   };
   for (role, field) in [
-    ("surface", &mut theme.canvas),
-    ("sidebar", &mut theme.surface),
+    ("sidebar", &mut theme.canvas),
+    ("surface", &mut theme.surface),
     ("overlay", &mut theme.surface_alt),
     ("text", &mut theme.text),
     ("text_muted", &mut theme.subtle_text),

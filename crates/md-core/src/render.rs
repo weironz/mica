@@ -11,9 +11,9 @@
 pub struct MermaidHostTheme {
   /// Dark appearance?
   pub dark: bool,
-  /// Page background.
+  /// Colour the diagram lies on. Edge labels and chart areas are filled with it.
   pub canvas: String,
-  /// Surface colour.
+  /// Fill of the nodes.
   pub surface: String,
   /// Alternate surface colour.
   pub surface_alt: String,
@@ -129,9 +129,14 @@ pub fn render_mermaid_svg_with_id(
   theme: Option<&MermaidHostTheme>,
 ) -> Option<String> {
   use merman::render::{
-    HeadlessRenderer, HostThemeAppearance, HostThemeProfile, HostThemeRoles, SvgPipeline,
+    HeadlessRenderer, HostThemeAppearance, HostThemeProfile, HostThemeRoles,
+    RootBackgroundPostprocessor, SvgPipeline,
   };
-  let pipeline = SvgPipeline::resvg_safe();
+  let mut pipeline = SvgPipeline::resvg_safe();
+  if theme.is_some() {
+    // Mermaid's root is white. The host paints the card behind the diagram.
+    pipeline = pipeline.with_postprocessor(RootBackgroundPostprocessor::new("transparent"));
+  }
   let renderer = HeadlessRenderer::new()
     .with_strict_parsing()
     .with_diagram_id(id);
