@@ -2836,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "mica-rust"
-version = "0.15.26"
+version = "0.15.27"
 dependencies = [
  "base64 0.22.1",
  "chrono",
