@@ -87,6 +87,20 @@ fn kept_anchor(anchor: u32, sel: (u32, u32)) -> u32 {
   if anchor == sel.1 { sel.1 } else { sel.0 }
 }
 
+/// The caret after an edit at `sel` turned `prev` into `next`. The platform reports the
+/// text first and the caret after it; a cell that is drawn anew in between starts from here.
+pub(crate) fn caret_after_edit(prev: &str, sel: (u32, u32), next: &str) -> u32 {
+  let (prev_len, len) = (utf16_len(prev), utf16_len(next));
+  let end = sel.1.min(prev_len);
+  let kept_tail = utf16_slice(prev, end, prev_len);
+  let caret = len.saturating_sub(prev_len - end);
+  if utf16_slice(next, caret, len) == kept_tail {
+    caret
+  } else {
+    sel.0.min(len) // Deleted forwards.
+  }
+}
+
 fn line_start(text: &str, offset: u32) -> u32 {
   let before = utf16_slice(text, 0, offset);
   before.rfind('\n').map_or(0, |i| utf16_len(&before[..=i]))
@@ -156,6 +170,16 @@ mod tests {
     assert_eq!((line_start(text, 7), line_end(text, 7)), (5, 7));
     assert_eq!((line_start(text, 8), line_end(text, 8)), (8, 8));
     assert_eq!((line_start("", 0), line_end("", 0)), (0, 0));
+  }
+
+  #[test]
+  fn regression_the_caret_follows_the_text_before_the_platform_reports_it() {
+    assert_eq!(caret_after_edit("one", (3, 3), "oneX"), 4);
+    assert_eq!(caret_after_edit("a中😀b", (4, 4), "a中😀文字b"), 6);
+    assert_eq!(caret_after_edit("abcd", (1, 3), "aXd"), 2, "replaced");
+    assert_eq!(caret_after_edit("abc", (3, 3), "ab"), 2, "backspace");
+    assert_eq!(caret_after_edit("abc", (1, 1), "ac"), 1, "delete");
+    assert_eq!(caret_after_edit("abc", (0, 3), ""), 0);
   }
 
   #[test]

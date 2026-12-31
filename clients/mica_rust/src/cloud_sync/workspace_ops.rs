@@ -166,6 +166,7 @@ impl CloudSessionHandles {
     // Folders start collapsed, except the ones around the page a switch opens: the
     // sidebar has to show where that page is (#225).
     let mut next_tree = PageTreeModel::new(views.clone());
+    next_tree.keep_edit_times_of(&self.tree.borrow());
     if !is_startup && let Some(page) = opening_page {
       next_tree.reveal(page.id);
     }

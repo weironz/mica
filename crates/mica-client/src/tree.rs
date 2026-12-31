@@ -196,21 +196,27 @@ impl PageTreeModel {
   /// time only moves forward.
   pub fn replace_views(&mut self, views: Vec<View>) {
     let old = std::mem::take(&mut self.views);
-    self.views = views
-      .into_iter()
-      .map(|mut v| {
-        if let Some(old) = old.get(&v.id) {
-          v.updated_at = v.updated_at.max(old.updated_at);
-        }
-        (v.id, v)
-      })
-      .collect();
+    self.views = views.into_iter().map(|v| (v.id, v)).collect();
+    self.keep_edit_times(&old);
     self.expanded_folders.retain(|id| {
       self
         .views
         .get(id)
         .is_some_and(|v| !v.is_deleted && v.object_type == "folder")
     });
+  }
+
+  /// Take over the edit times of the tree this one replaces.
+  pub fn keep_edit_times_of(&mut self, replaced: &Self) {
+    self.keep_edit_times(&replaced.views);
+  }
+
+  fn keep_edit_times(&mut self, old: &HashMap<Uuid, View>) {
+    for (id, view) in &mut self.views {
+      if let Some(old) = old.get(id) {
+        view.updated_at = view.updated_at.max(old.updated_at);
+      }
+    }
   }
 
   pub fn upsert_view(&mut self, view: View) {
@@ -676,8 +682,11 @@ mod tests {
 
     // The server's list was read before the edit reached it.
     let listed = vec![a.clone(), b.clone()];
-    tree.replace_views(listed);
+    tree.replace_views(listed.clone());
     assert_eq!(tree.get(a.id).unwrap().updated_at, later);
+    let mut next = PageTreeModel::new(listed);
+    next.keep_edit_times_of(&tree);
+    assert_eq!(next.get(a.id).unwrap().updated_at, later);
   }
 
   #[test]

@@ -171,6 +171,27 @@ impl EditorSession {
     }
   }
 
+  /// [`Self::from_doc`] after `change`, which the user can undo as one step.
+  pub fn from_doc_with_change<R>(
+    mut doc: MicaDoc,
+    change: impl FnOnce(&mut MicaDoc) -> R,
+  ) -> (Self, R) {
+    let mut history = EditorHistoryTracker::new();
+    let mut changed = None;
+    history.record_structural_edit(
+      &mut doc,
+      HistorySelection::None,
+      |doc| changed = Some(change(doc)),
+      || HistorySelection::None,
+    );
+    let mut session = Self::from_doc(doc);
+    session.history = history;
+    (
+      session,
+      changed.expect("record_structural_edit applies the edit"),
+    )
+  }
+
   /// Parse Markdown through `mica_md` (single Markdown source of truth) and
   /// open a session over the resulting [`MicaDoc`].
   pub fn from_markdown(markdown: &str) -> Self {

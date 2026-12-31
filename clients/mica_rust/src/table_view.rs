@@ -49,7 +49,7 @@ use crate::{
   editor_bridge::MicaDocumentBridge,
   editor_keys::{EDITOR_KEYS, EditorKeyAction},
   mica_theme::palette,
-  table_cell_keys::{CellSelection, bind_cell_selection_keys},
+  table_cell_keys::{CellSelection, bind_cell_selection_keys, caret_after_edit},
   text_geometry::{
     caret_rect_for_offset, lines_usable_for_text, offset_at_point, selection_rects_for_range,
     synthesize_wrapped_lines,
@@ -2613,6 +2613,8 @@ fn render_table_cell(ctx: TableCellCtx) -> impl IntoElement {
               cell_text_drag_anchor.set(None);
               let prev = live_text.get_untracked();
               let next_marks = splice_cell_marks(&prev, &live_marks.get_untracked(), v);
+              let caret = caret_after_edit(&prev, visual_sel.get_untracked(), v);
+              visual_sel.set((caret, caret));
               live_text.set(v.to_owned());
               live_marks.set(next_marks.clone());
               cell_preedit.set(None);

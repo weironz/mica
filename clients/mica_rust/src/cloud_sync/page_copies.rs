@@ -297,6 +297,7 @@ impl CloudSessionHandles {
       .filter(|id| {
         self.active_doc.get_untracked() != Some(*id)
           && !edits.has_edits(scope.0, &scope.1, *id)
+          && !self.typing.has_left_updates_of(&scope.1, *id)
           && !self.vault.has_unsynced_edits(&scope.1, *id)
       })
       .filter_map(|id| copies.request(id, docs.get(&id).map(String::as_str)))

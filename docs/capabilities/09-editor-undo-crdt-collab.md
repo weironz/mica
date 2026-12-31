@@ -21,7 +21,7 @@
 - **`CAP-09-04` 远端合并不丢光标（`SelectionReconcile`）**：
   - 远端在光标所在块之前插入/删除块，或在光标所在块内修改文字时，按 `block_id` 与文本 diff 自动重映射本地选区起止偏移。
   - 若远端删除了本地光标所在的块，按旧文档邻接关系优先跳到后继存活块开头，再回退到前驱存活块末尾（不机械停留在已移位的旧数字下标）。
-- **`CAP-09-05` 离线优先与失败重试**：断网时所有本地编辑照常写入本地 SQLite / IndexedDB 持久化与同步 outbox；网络恢复后按指数退避自动重连重放，写队列失败必须明确向用户报错而非静默吞掉编辑。
+- **`CAP-09-05` 离线优先与失败重试**：断网时所有本地编辑照常写入本地 SQLite / IndexedDB 持久化与同步 outbox；网络恢复后按指数退避自动重连重放，写队列失败必须明确向用户报错而非静默吞掉编辑，并在恢复连接或切换页面时自动重试。离开的页面若还有服务器没确认的改动，由后台连接补发，不用再打开那一页。
 - **`CAP-09-06` 同页协作光标**：正文按块 ID 和 UTF-16 偏移，在实际排版行上显示远端连接的光标和名称。表格、代码等独立编辑控件只收到块级位置，标记显示在块边。移到其他块、离开房间、切页或连接断开时移除旧标记。
 - **`CAP-09-07` 服务端多副本协作**：同一数据库上运行多个 API 副本时，连到不同副本的人仍能实时看到彼此的修改（含加密页面）、在线人数和光标；某个副本停止或通知中断后，打开着的页面自动补齐缺失内容，已离开者的光标随之消失。
 - **`CAP-09-08` 同步完成前写的内容不丢**：打开云端页面先显示缓存，同步文档随后到达。此前在正文或表格里写的内容并入同步文档并发给服务端，别的设备改过的地方不被旧缓存覆盖；同一段文字或同一单元格两边都改过时，两份都留。光标留在原来的文字里，接着打的字不换位置。同步完成前就切到别的页面，改动仍会发给原页面；换了账号则不发，并提示没有保存。每次按键当场记在本机（桌面 `typing.db`，网页 IndexedDB），保存好或服务器确认后才删：程序崩溃、被强制结束或后台页面被系统清掉，最后一个字也在。本地页面下次启动时补上；云端页面在登录同一账号后自动补发，不用再打开那一页。标签页崩溃时，其他开着的标签页立即接手，不会和还开着的标签页重复发送。加密页面的记录用工作区密钥加密后才写入。
@@ -40,6 +40,9 @@
 - **反例 6（退出时没有收尾）**：应用没有监听退出，关掉标签页时还没同步完的字、桌面端最后 300ms 内的编辑都只在内存里。退出时必须同步落盘；网页端用单独的存储键，不和别的标签页各自持有的设置快照互相覆盖。
 - **反例 7（保存只等停顿）**：每次按键都重新计时，不停打字就一直不保存，崩溃时丢掉的是整段而不是最后几个字。等停顿的保存必须有上限（本地页面 1 秒）。
 - **反例 8（崩溃只丢一点点）**：隔一段时间存一次总有空档，靠等待时间猜别的标签页还在不在又让补发变慢。按键必须当场记下；标签页是否还在由浏览器的 Web Locks 判断，不用计时（只有纯 HTTP 站点没有这个能力，退回等 30 秒没有动静）。
+- **反例 9（离开页面就没人发了）**：重新打开有本机副本的页面，立刻可写，改动先进本机队列；连接还没建立就切走，队列要等下次打开这一页才发，其他设备一直看不到。离开页面时必须把没确认的改动交给后台补发，确认后才删记录。加密页面在首次拉取前不知道服务器缺什么，不能算作已送达。
+- **反例 10（同步文档没有撤销记录）**：同步前打的字并入同步文档后，撤销历史从空白开始，`Mod+Z` 撤不掉刚打的字。并入必须记为可撤销的一步。
+- **反例 11（创建副本漏掉刚写的字）**：副本由服务器按自己的内容复制。请求前必须等这个工作区的改动送达；等不到就说明原因，不给一份缺内容的副本。
 
 ---
 
@@ -51,9 +54,9 @@
 | `CAP-09-03` 增量 yrs 合并与无回声 | P0 | 全端 | ✅ | `mica-editor::crdt_two_peer_remote_merge_preserves_local_caret_and_undo` + `mica-core::root_invariant` + `mica-editor::ensure_root_in_doc_never_wipes_existing_blocks_when_root_missing` + `mica_rust::doc_sync_session::tests::synthetic_markdown_session_suppresses_crdt_diff_until_load_crdt_doc_binds_lineage` |
 | `CAP-09-04` 远端合并选区重定位 | P0 | 全端 | ✅ | `mica-editor::reconcile_selection_tracks_remote_insert_and_block_shift` |
 | `CAP-09-06` 同页协作光标 | P1 | Web ✅ / 桌面 🟡 | Chromium 双会话已实测，桌面通过无头回归 | `e2e/web_e2e.mjs` 场景 4、`remote_cursor_moves_between_prose_blocks_and_leaves` |
-| `CAP-09-08` 同步完成前写的内容不丢 | P0 | 全端 | ✅ | `doc_sync_session::tests::regression_typing_before_the_synced_document_arrives_is_kept_and_sent` + `doc_sync_session::tests::regression_a_cell_typed_before_the_synced_document_arrives_is_kept_and_sent` + `doc_sync_session::tests::regression_typing_on_a_page_left_before_it_synced_is_handed_over` + `mica-client::table_cells_written_on_both_sides_all_stay` + `continuous_save::regression_a_local_page_is_saved_while_typing_goes_on` + `continuous_save::regression_the_last_key_before_a_crash_is_there_after_a_restart` + `typing_log::tests::regression_the_last_key_before_a_crash_is_kept_on_a_synced_page` + `typing_log::tests::regression_the_last_key_before_a_crash_is_kept_on_a_syncing_page` + `typing_log::tests::an_encrypted_page_is_logged_only_sealed` + `e2e/input_keys.mjs`（Chromium，CPU 限速 6 倍） |
+| `CAP-09-08` 同步完成前写的内容不丢 | P0 | 全端 | ✅ | `doc_sync_session::tests::regression_typing_before_the_synced_document_arrives_is_kept_and_sent` + `doc_sync_session::tests::regression_a_cell_typed_before_the_synced_document_arrives_is_kept_and_sent` + `doc_sync_session::tests::regression_typing_on_a_page_left_before_it_synced_is_handed_over` + `mica-client::table_cells_written_on_both_sides_all_stay` + `continuous_save::regression_a_local_page_is_saved_while_typing_goes_on` + `continuous_save::regression_the_last_key_before_a_crash_is_there_after_a_restart` + `typing_log::tests::regression_the_last_key_before_a_crash_is_kept_on_a_synced_page` + `typing_log::tests::regression_the_last_key_before_a_crash_is_kept_on_a_syncing_page` + `typing_log::tests::an_encrypted_page_is_logged_only_sealed` + `e2e/input_keys.mjs`（Chromium，CPU 限速 6 倍）+ `editor_bridge::tests::regression_what_was_typed_before_the_page_synced_can_be_undone` + `e2e/bad_timing.mjs` |
 | `CAP-09-07` 服务端多副本协作 | P1 | 服务端 | ✅ | `an_update_reaches_the_other_replica_once` + `an_encrypted_update_reaches_the_other_replica` + `whatever_was_missed_makes_the_clients_catch_up` + `presence_is_shared_and_removed` |
-| `CAP-09-05` 本地 SQLite / IndexedDB 离线存储与云同步重试 | P0 | 桌面/Web | ✅ | `storage_and_sync`（`cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence` 多轮断连/重启 SQLite outbox/退避与并发合并回归）+ `doc_sync_session::tests::per_page_sync_receipt_tracks_pending_offline_and_server_ack` + 真实 Chromium `e2e/web_e2e.mjs` `[5]` & `[18]`（断网编辑 → `mica_sync_v1` outbox → 关页重连 → 服务端 Postgres Markdown API 收敛确认） |
+| `CAP-09-05` 本地 SQLite / IndexedDB 离线存储与云同步重试 | P0 | 桌面/Web | ✅ | `storage_and_sync`（`cap_09_05_multi_cycle_disconnect_backoff_outbox_and_remote_convergence` 多轮断连/重启 SQLite outbox/退避与并发合并回归）+ `doc_sync_session::tests::per_page_sync_receipt_tracks_pending_offline_and_server_ack` + 真实 Chromium `e2e/web_e2e.mjs` `[5]` & `[18]`（断网编辑 → `mica_sync_v1` outbox → 关页重连 → 服务端 Postgres Markdown API 收敛确认）+ `e2e/bad_timing.mjs` |
 
 ---
 
@@ -65,6 +68,7 @@
 
 ## 演进记录
 
+- **2026-12-31（坏时机测试，`CAP-09-01`/`05`/`08`）**：新增 `e2e/bad_timing.mjs`，在六种网络下把主要操作各走一遍，查出并修复反例 9、10、11，以及编辑尚未计入「已改动」时，迟到的旧正文会盖掉刚打的字。
 - **2026-12-29（`CAP-09-07`，API 多副本）**：协作房间原先只在单个进程内广播。现在页面更新由数据库触发器（迁移 0055）随写入通知其他副本，在线状态由副本经 PostgreSQL NOTIFY 转发；监听连接断开时改用 `try_recv` 识别，重连后让打开的页面重新对齐。k3s 上 2 个 API 副本、4 个浏览器边编辑边滚动升级，请求无失败，按键全部保存。
 - **2026-11-30**：将当前文档房间的远端位置接入虚拟列表行，使用本地正文光标的排版坐标绘制。
 

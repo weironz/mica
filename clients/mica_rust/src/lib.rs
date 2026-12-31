@@ -1437,6 +1437,8 @@ fn render_mica_app(vault: VaultStore, in_memory_test: bool) -> impl IntoElement 
                 if !ds_a.is_ready_for(&orig, ws_id, doc_id)
                   && !br_a.is_crdt_synced()
                   && doc_dirty_gen.get_untracked() == dirty_snap
+                  // Counted only after a pause in typing, unlike the edit itself.
+                  && !br_a.has_pre_sync_edits()
                   && (needs_remote_load || remote_md != md)
                 {
                   br_a.load_markdown(&remote_md);

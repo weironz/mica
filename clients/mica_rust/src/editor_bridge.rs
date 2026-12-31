@@ -596,7 +596,9 @@ impl MicaDocumentBridge {
   /// Replaces the entire document with `markdown` (e.g. when switching pages).
   /// Clears stale per-block signals and bumps `structure_rev` once.
   pub fn load_markdown(&self, markdown: &str) {
-    *self.left_edit.borrow_mut() = self.take_pre_sync_edit();
+    if let Some(edit) = self.take_pre_sync_edit() {
+      *self.left_edit.borrow_mut() = Some(edit);
+    }
     self.crdt_synced.set(false);
     self.pre_sync_dirty.set(false);
     *self.pre_sync_base.borrow_mut() = markdown.to_owned();
@@ -608,25 +610,25 @@ impl MicaDocumentBridge {
   /// local SQLite seed), preserving the exact server Yrs block IDs without
   /// triggering `on_persist` or `on_crdt_diff`.
   pub fn load_crdt_doc(&self, state: &[u8], client_id: Option<u64>) -> Result<(), String> {
-    let mut doc =
-      MicaDoc::from_update_with_client_id(state, client_id).map_err(|e| e.to_string())?;
+    let doc = MicaDoc::from_update_with_client_id(state, client_id).map_err(|e| e.to_string())?;
     // What the user wrote in the cached copy meanwhile goes into the synced document, not
     // over it: the copy can be older than the page.
     let has_edits = self.has_pre_sync_edits();
-    let merged = has_edits
-      .then(|| {
-        let page = PageCopy::from_doc(&doc);
+    // Without a root block there is nothing to merge into.
+    let replay =
+      (has_edits && !doc.has_block(&doc.root_block_id())).then(|| self.export_markdown());
+    let (mut next_session, merged) = if has_edits {
+      EditorSession::from_doc_with_change(doc, |doc| {
+        let page = PageCopy::from_doc(doc);
         let cached = PageCopy::from_doc(session_from_markdown(&self.pre_sync_base.borrow()).doc());
         // A page that is still blank on the server takes the copy whole.
         let before = if page.is_blank() { page } else { cached };
         let after = PageCopy::from_doc(self.session.borrow().doc());
-        apply_copy_change(&mut doc, &before, &after)
+        apply_copy_change(doc, &before, &after)
       })
-      .flatten();
-    // Without a root block there was nothing to merge into.
-    let replay =
-      (has_edits && !doc.has_block(&doc.root_block_id())).then(|| self.export_markdown());
-    let mut next_session = EditorSession::from_doc(doc);
+    } else {
+      (EditorSession::from_doc(doc), None)
+    };
     // The caret stays in its text, and editing inside a table goes on there. Blocks get the
     // server's ids, and the server may have others (empty paragraphs, which the cached
     // Markdown drops): match them from both ends.
@@ -3240,6 +3242,43 @@ mod tests {
       b.title_selection_start().set(Some(0));
       b.load_markdown("another");
       assert_eq!(b.title_selection_start().get_untracked(), None);
+    });
+  }
+
+  #[test]
+  fn regression_what_was_typed_before_the_page_synced_can_be_undone() {
+    with_runtime(|| {
+      let state = EditorSession::from_markdown("original")
+        .doc()
+        .encode_state();
+      let b = MicaDocumentBridge::from_markdown("");
+      b.load_markdown("original");
+      b.focus_block(0, 8);
+      b.dispatch(EditorCommand::InsertText { text: "!".into() });
+      b.load_crdt_doc(&state, Some(7)).unwrap();
+      assert_eq!(b.export_markdown().trim(), "original!");
+      b.undo();
+      assert_eq!(b.export_markdown().trim(), "original");
+      b.redo();
+      assert_eq!(b.export_markdown().trim(), "original!");
+    });
+  }
+
+  /// The page being left hands its edit over only once the next one is loaded.
+  #[test]
+  fn regression_an_edit_to_the_page_being_left_survives_a_second_load() {
+    with_runtime(|| {
+      let b = MicaDocumentBridge::from_markdown("");
+      b.load_markdown("original");
+      b.focus_block(0, 8);
+      b.dispatch(EditorCommand::InsertText { text: "!".into() });
+      b.load_markdown("original");
+      b.load_markdown("another page");
+      let edit = b.take_left_edit().expect("kept");
+      assert_eq!(
+        (edit.before.trim(), edit.after.trim()),
+        ("original", "original!")
+      );
     });
   }
 

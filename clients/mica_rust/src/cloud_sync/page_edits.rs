@@ -40,14 +40,30 @@ struct PageEdits {
 }
 
 impl PageEditQueue {
-  /// Queue `edit`. Returns `true` when the caller has to start sending.
-  fn push(&mut self, key: PageKey, workspace: Uuid, edit: PageEdit) -> bool {
+  /// Queue `edit`.
+  fn push(&mut self, key: PageKey, workspace: Uuid, edit: PageEdit) {
     // Another login cannot send these any more.
     self.pages.retain(|(login, ..), _| *login == key.0);
     let page = self.pages.entry(key).or_default();
     page.workspace = workspace;
     append(&mut page.waiting, edit);
-    !self.closing && !std::mem::replace(&mut page.sending, true)
+  }
+
+  /// Returns `true` when the caller has to start sending.
+  fn start(&mut self, key: &PageKey) -> bool {
+    !self.closing
+      && self
+        .pages
+        .get_mut(key)
+        .is_some_and(|page| !std::mem::replace(&mut page.sending, true))
+  }
+
+  /// The pages of `login` with edits, and their workspaces.
+  fn of(&self, login: Option<u64>) -> Vec<(PageKey, Uuid)> {
+    let own = self.pages.iter().filter(|((l, ..), _)| *l == login);
+    own
+      .map(|(key, page)| (key.clone(), page.workspace))
+      .collect()
   }
 
   /// Every edit the server has not confirmed. What was on its way may have
@@ -114,7 +130,7 @@ impl PageEditQueue {
       .collect()
   }
 
-  /// Keep `edits` that could not be sent; the next edit takes them along.
+  /// Keep `edits` that could not be sent until sending starts again.
   fn put_back(&mut self, key: &PageKey, edits: Vec<PageEdit>) {
     if let Some(page) = self.pages.get_mut(key) {
       let newer = std::mem::replace(&mut page.waiting, edits);
@@ -151,9 +167,18 @@ impl CloudSessionHandles {
       Rc::new(move || {
         ds.replay_left();
         h.send_left_behind();
-        h.send_left_updates(&ds);
+        h.send_left_updates(&ds, &h.active_origin.get_untracked());
       })
     };
+    {
+      let (h, ds) = (self.clone(), doc_sync.clone());
+      doc_sync.set_on_unconfirmed(Rc::new(move |origin| {
+        if h.is_cloud_signed_in.get_untracked() {
+          h.retry_page_edits();
+          h.send_left_updates(&ds, &origin);
+        }
+      }));
+    }
     #[cfg(target_arch = "wasm32")]
     let look_around = self.typing.watch_other_tabs(take_over.clone());
     #[cfg(not(target_arch = "wasm32"))]
@@ -230,15 +255,14 @@ impl CloudSessionHandles {
   }
 
   /// Updates only merge into the document they were made in: sync each page they
-  /// are for in the background, unless it is the open one.
-  fn send_left_updates(&self, open: &DocSyncController) {
+  /// are for in the background, unless it is the open one, which sends its own.
+  fn send_left_updates(&self, open: &DocSyncController, origin: &str) {
     const GIVE_UP_AFTER: usize = 2000;
-    let origin = self.active_origin.get_untracked();
-    if !self.is_cloud_signed_in.get_untracked() || !is_cloud_origin(&origin) {
+    if !self.is_cloud_signed_in.get_untracked() || !is_cloud_origin(origin) {
       return;
     }
     let login = self.active_auth_epoch.get_untracked();
-    for page in self.typing.pages_with_left_updates(&origin) {
+    for page in self.typing.pages_with_left_updates(origin) {
       let is_open = {
         let (open, page) = (open.clone(), page.clone());
         move || open.is_active_for(&page.origin, page.workspace, page.document)
@@ -248,6 +272,16 @@ impl CloudSessionHandles {
       }
       let h = self.clone();
       self.spawn_on_app(async move {
+        let stop = || {
+          is_open()
+            || !h.is_cloud_signed_in.get_untracked()
+            || h.active_auth_epoch.get_untracked() != login
+        };
+        // The page that was left may be the next one opened.
+        if stop() {
+          h.sending_left.borrow_mut().remove(&page);
+          return;
+        }
         let sync = h.app_owner.run(|| {
           DocSyncController::new(
             h.vault.clone(),
@@ -274,8 +308,9 @@ impl CloudSessionHandles {
         // Reconnects on its own; a page that is gone never gets there.
         for _ in 0..GIVE_UP_AFTER {
           timer(SEND_INTERVAL).await;
-          let sent = !h.typing.has_left_updates(&page) && sync.server_has_everything();
-          if sent || is_open() || h.active_auth_epoch.get_untracked() != login {
+          // It may have been open again meanwhile.
+          sync.replay_known();
+          if !h.typing.has_left_updates_of(&page.origin, page.document) || stop() {
             break;
           }
         }
@@ -308,11 +343,63 @@ impl CloudSessionHandles {
     }
     let login = self.active_auth_epoch.get_untracked();
     let key = (login, origin.clone(), doc_id);
-    let start = self.page_edits.borrow_mut().push(key.clone(), ws_id, edit);
+    self.page_edits.borrow_mut().push(key.clone(), ws_id, edit);
     self.keep_unsent();
-    if !start {
-      return true;
+    self.send_page_edits(toast, key, ws_id);
+    true
+  }
+
+  /// Whether the server has every edit to the pages of `ws_id`. Waits for it: an action
+  /// that has the server copy a page would miss the last keystrokes.
+  pub(super) async fn server_catches_up(&self, origin: &str, ws_id: Uuid) -> bool {
+    const STEPS: usize = 40;
+    // A page that is gone never catches up.
+    let listed = |doc_id| {
+      let tree = self.tree.borrow();
+      tree
+        .all_live_rows()
+        .iter()
+        .any(|row| row.object_id == doc_id)
+    };
+    let behind = || {
+      let login = self.active_auth_epoch.get_untracked();
+      let left = self.typing.pages_with_left_updates(origin);
+      self.doc_sync.pending_edits() > 0
+        || left
+          .iter()
+          .any(|page| page.workspace == ws_id && listed(page.document))
+        || self
+          .page_edits
+          .borrow()
+          .of(login)
+          .iter()
+          .any(|((.., doc_id), ws)| *ws == ws_id && listed(*doc_id))
+    };
+    for _ in 0..STEPS {
+      if !behind() {
+        return true;
+      }
+      timer(SEND_INTERVAL).await;
     }
+    !behind()
+  }
+
+  /// Send again what could not be sent.
+  fn retry_page_edits(&self) {
+    let waiting = self
+      .page_edits
+      .borrow()
+      .of(self.active_auth_epoch.get_untracked());
+    for (key, ws_id) in waiting {
+      self.send_page_edits(self.toast, key, ws_id);
+    }
+  }
+
+  fn send_page_edits(&self, toast: crate::toast::ToastHost, key: PageKey, ws_id: Uuid) {
+    if !self.page_edits.borrow_mut().start(&key) {
+      return;
+    }
+    let (login, origin, doc_id) = key.clone();
     let server = self.server_url.get_untracked();
     let mut conn = self.cloud_connector.borrow().clone();
     let h = self.clone();
@@ -351,13 +438,15 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&server, false);
           }
-          toast.show(tf!("修改没有保存到云端，下次编辑此页时会重试：{err}", "This change was not saved to the cloud. It will be retried the next time you edit the page: {err}"));
+          toast.show(tf!(
+            "修改还没有保存到云端，稍后会自动重试：{err}",
+            "This change is not saved to the cloud yet. It will be retried automatically: {err}"
+          ));
           return;
         }
         timer(SEND_INTERVAL).await;
       }
     });
-    true
   }
 
   /// Wipe the encryption keys of every account but `keep` from memory.
@@ -423,19 +512,17 @@ mod tests {
   fn edits_go_out_in_order_one_send_at_a_time_and_survive_a_failure() {
     let mut queue = PageEditQueue::default();
     let key = (Some(1), "o".to_string(), Uuid::nil());
-    assert!(queue.push(key.clone(), Uuid::nil(), edit("a", "ab")));
+    queue.push(key.clone(), Uuid::nil(), edit("a", "ab"));
+    assert!(queue.start(&key));
     let first = queue.take(&key).unwrap();
-    assert!(
-      !queue.push(key.clone(), Uuid::nil(), edit("ab", "abc")),
-      "already sending"
-    );
-    assert!(!queue.push(key.clone(), Uuid::nil(), edit("abc", "abcd")));
+    queue.push(key.clone(), Uuid::nil(), edit("ab", "abc"));
+    assert!(!queue.start(&key), "already sending");
+    queue.push(key.clone(), Uuid::nil(), edit("abc", "abcd"));
 
     queue.put_back(&key, first);
-    assert!(
-      queue.push(key.clone(), Uuid::nil(), edit("other", "x")),
-      "retry starts"
-    );
+    queue.push(key.clone(), Uuid::nil(), edit("other", "x"));
+    assert_eq!(queue.of(Some(1)), [(key.clone(), Uuid::nil())]);
+    assert!(queue.start(&key), "retry starts");
     assert_eq!(
       queue.take(&key).unwrap(),
       vec![edit("a", "abcd"), edit("other", "x")]
@@ -445,7 +532,8 @@ mod tests {
     // Someone else signed in: the first account's leftovers are gone.
     queue.push(key.clone(), Uuid::nil(), edit("a", "b"));
     let other = (Some(2), "o".to_string(), Uuid::nil());
-    assert!(queue.push(other, Uuid::nil(), edit("a", "b")));
+    queue.push(other.clone(), Uuid::nil(), edit("a", "b"));
+    assert!(queue.start(&other));
     assert!(queue.take(&key).is_none());
   }
 
@@ -460,10 +548,8 @@ mod tests {
     queue.take(&page(3)).unwrap();
     assert!(queue.take(&page(3)).is_none());
     queue.closing = true;
-    assert!(
-      !queue.push(page(1), Uuid::nil(), edit("xyz", "xyz!")),
-      "no new send"
-    );
+    queue.push(page(1), Uuid::nil(), edit("xyz", "xyz!"));
+    assert!(!queue.start(&page(1)), "no new send");
     let unsent = queue.unsent();
     assert_eq!(unsent.len(), 1);
     assert_eq!(unsent[0].edits, vec![edit("x", "xyz!")]);

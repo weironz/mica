@@ -5,7 +5,7 @@
 
 use std::{
   cell::{Cell, RefCell},
-  collections::{BTreeMap, HashMap},
+  collections::{BTreeMap, HashMap, HashSet},
   rc::Rc,
 };
 
@@ -36,7 +36,7 @@ impl PageId {
   }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Record {
   page: PageId,
   /// [`Entry::Update`]: merging it twice changes nothing, so any tab may.
@@ -98,7 +98,8 @@ pub(crate) struct TypingLog {
   next_seq: Rc<Cell<u64>>,
   drafts: Rc<RefCell<Vec<Draft>>>,
   edits: Rc<RefCell<KeptEdits>>,
-  /// Of gone runs, not handed out yet.
+  /// Of gone runs, not handed out yet, and every update of a synced document the
+  /// server has not confirmed, this run's included.
   left: Rc<RefCell<Vec<(EntryKey, Record)>>>,
 }
 
@@ -136,7 +137,7 @@ impl TypingLog {
   /// returned function looks for tabs not known yet.
   #[cfg(target_arch = "wasm32")]
   pub(crate) fn watch_other_tabs(&self, arrived: Rc<dyn Fn()>) -> impl Fn() + 'static {
-    let known: Rc<RefCell<std::collections::HashSet<Uuid>>> = Rc::default();
+    let known: Rc<RefCell<HashSet<Uuid>>> = Rc::default();
     let log = self.clone();
     let watch = Rc::new(move |run| {
       if !known.borrow_mut().insert(run) {
@@ -183,10 +184,21 @@ impl TypingLog {
   // ── Writing ───────────────────────────────────────────────────────────────
 
   fn write(&self, page: &PageId, seq: u64, entry: &Entry) {
+    if let Some(record) = self.record(page, entry) {
+      self.store_record(seq, &record);
+    }
+  }
+
+  fn store_record(&self, seq: u64, record: &Record) {
+    if let Ok(body) = serde_json::to_string(record) {
+      self.store.put(seq, &body);
+    }
+  }
+
+  /// `None` when it cannot be sealed: never in the clear.
+  fn record(&self, page: &PageId, entry: &Entry) -> Option<Record> {
     let is_update = matches!(entry, Entry::Update(_));
-    let Ok(json) = serde_json::to_string(entry) else {
-      return;
-    };
+    let json = serde_json::to_string(entry).ok()?;
     let (sealed, entry) = if self.e2ee.is_workspace_encrypted(page.workspace) {
       let op = Uuid::new_v4();
       let sealed = self.e2ee.key_manager.encrypt_doc_update_b64(
@@ -196,32 +208,35 @@ impl TypingLog {
         op,
         json.as_bytes(),
       );
-      let Ok((_, envelope)) = sealed else {
-        return; // Never in the clear.
-      };
-      (Some(op), envelope)
+      (Some(op), sealed.ok()?.1)
     } else {
       (None, json)
     };
-    let record = Record {
+    Some(Record {
       page: page.clone(),
       is_update,
       sealed,
       entry,
-    };
-    if let Ok(body) = serde_json::to_string(&record) {
-      self.store.put(seq, &body);
-    }
+    })
+  }
+
+  fn new_seq(&self) -> u64 {
+    self.next_seq.replace(self.next_seq.get() + 1)
   }
 
   fn append(&self, page: &PageId, entry: &Entry) -> u64 {
-    let seq = self.next_seq.replace(self.next_seq.get() + 1);
+    let seq = self.new_seq();
     self.write(page, seq, entry);
     seq
   }
 
   pub(crate) fn forget(&self, keys: &[EntryKey]) {
     self.store.remove(keys);
+    let keys: HashSet<_> = keys.iter().collect();
+    self
+      .left
+      .borrow_mut()
+      .retain(|(key, _)| !keys.contains(key));
   }
 
   fn forget_own(&self, seqs: &[u64]) {
@@ -238,8 +253,12 @@ impl TypingLog {
 
   /// An edit of the synced document. [`Self::forget`] it once the server has it.
   pub(crate) fn note_update(&self, page: &PageId, update: &[u8]) -> EntryKey {
-    let seq = self.append(page, &Entry::Update(STANDARD.encode(update)));
-    (self.store.run(), seq)
+    let key = (self.store.run(), self.new_seq());
+    if let Some(record) = self.record(page, &Entry::Update(STANDARD.encode(update))) {
+      self.store_record(key.1, &record);
+      self.left.borrow_mut().push((key, record));
+    }
+    key
   }
 
   /// An edit of a local page, or of a cloud page that is still syncing. `epoch`
@@ -382,11 +401,11 @@ impl TypingLog {
   #[cfg(target_arch = "wasm32")]
   fn add_left(&self, entries: Vec<StoredEntry>, wanted: impl Fn(&Record) -> bool) {
     let mut left = self.left.borrow_mut();
-    let have: std::collections::HashSet<_> = left.iter().map(|(key, _)| *key).collect();
+    let have: HashSet<_> = left.iter().map(|(key, _)| *key).collect();
     left.extend(parse(entries).filter(|(key, record)| !have.contains(key) && wanted(record)));
   }
 
-  /// Run `then` once [`Self::take_left_updates`] can answer for `page`.
+  /// Run `then` once [`Self::left_updates`] can answer for `page`.
   pub(crate) fn when_updates_are_read(&self, page: PageId, then: impl FnOnce() + 'static) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -404,27 +423,26 @@ impl TypingLog {
     }
   }
 
-  /// The CRDT updates left for `page`, in order.
-  pub(crate) fn take_left_updates(&self, page: &PageId) -> Vec<(EntryKey, Vec<u8>)> {
-    let mut taken = Vec::new();
-    self.left.borrow_mut().retain(|(key, record)| {
-      if record.page != *page {
-        return true;
-      }
-      match self.unseal(record) {
-        Some(Entry::Update(update)) => {
-          taken.push((*key, STANDARD.decode(update).unwrap_or_default()));
-          false
-        }
-        _ => true,
-      }
-    });
-    taken
+  /// The updates of `page` the server has not confirmed, in order, but for those in
+  /// `known`. [`Self::forget`] them once it has.
+  pub(crate) fn left_updates(&self, page: &PageId, known: &[EntryKey]) -> Vec<(EntryKey, Vec<u8>)> {
+    let known: HashSet<_> = known.iter().collect();
+    let left = self.left.borrow();
+    left
+      .iter()
+      .filter(|(key, r)| r.is_update && r.page == *page && !known.contains(key))
+      .filter_map(|(key, record)| match self.unseal(record)? {
+        Entry::Update(update) => Some((*key, STANDARD.decode(update).ok()?)),
+        _ => None,
+      })
+      .collect()
   }
 
-  pub(crate) fn has_left_updates(&self, page: &PageId) -> bool {
+  pub(crate) fn has_left_updates_of(&self, origin: &str, document: Uuid) -> bool {
     let left = self.left.borrow();
-    left.iter().any(|(_, r)| r.is_update && r.page == *page)
+    left
+      .iter()
+      .any(|(_, r)| r.is_update && r.page.origin == origin && r.page.document == document)
   }
 
   /// The pages of `origin` that updates are left for and that can be read now.
@@ -755,7 +773,7 @@ mod tests {
         )
       );
       assert_eq!(left(&next), [("secret".into(), "secrets".into())]);
-      let updates = next.take_left_updates(&id);
+      let updates = next.left_updates(&id, &[]);
       assert_eq!(updates[0].1, b"secret update");
     });
   }
@@ -784,8 +802,9 @@ mod tests {
     dir: &Dir,
     vault: &Rc<VaultStore>,
     e2ee: &E2eeAppState,
-  ) -> (Rc<MicaDocumentBridge>, DocSyncController) {
+  ) -> (Rc<MicaDocumentBridge>, DocSyncController, TypingLog) {
     use nsh_core::prelude::signal;
+    let log = dir.log(e2ee);
     let bridge = MicaDocumentBridge::from_markdown("");
     let sync = DocSyncController::new(
       vault.clone(),
@@ -800,7 +819,7 @@ mod tests {
       signal(None),
     )
     .with_e2ee_state(e2ee.clone())
-    .with_typing_log(dir.log(e2ee));
+    .with_typing_log(log.clone());
     let ds = sync.clone();
     bridge.set_on_crdt_diff(Rc::new(move |update| ds.push_local_diff(update)));
     let id = page(CLOUD);
@@ -812,20 +831,31 @@ mod tests {
       "Tester".into(),
     );
     assert!(bridge.is_crdt_synced());
-    (bridge, sync)
+    (bridge, sync, log)
   }
 
   fn the_last_key_survives(e2ee: &E2eeAppState, vault: VaultStore) {
     let (dir, vault) = (Dir::new(), Rc::new(vault));
-    let (bridge, _crashed) = synced_run(&dir, &vault, e2ee);
+    let (bridge, _crashed, _) = synced_run(&dir, &vault, e2ee);
     type_at_end(&bridge, " two");
 
-    let (bridge, sync) = synced_run(&dir, &vault, e2ee);
+    let (bridge, sync, log) = synced_run(&dir, &vault, e2ee);
     assert_eq!(bridge.export_markdown().trim(), "one two");
-    assert!(!sync.server_has_everything(), "still to be sent");
+    let id = page(CLOUD);
+    let unsent = || log.left_updates(&id, &[]).len();
+    assert_eq!(unsent(), " two".len(), "still to be sent");
     // The replayed edit and new ones do not get into each other's way.
     type_at_end(&bridge, " three");
-    let (bridge, _sync) = synced_run(&dir, &vault, e2ee);
+
+    // Leaving the page before the server has them hands them over at once.
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = asked.clone();
+    sync.set_on_unconfirmed(Rc::new(move |origin| seen.borrow_mut().push(origin)));
+    sync.close();
+    assert_eq!(asked.take(), [CLOUD]);
+    assert_eq!(unsent(), " two three".len());
+
+    let (bridge, ..) = synced_run(&dir, &vault, e2ee);
     assert_eq!(bridge.export_markdown().trim(), "one two three");
   }
 

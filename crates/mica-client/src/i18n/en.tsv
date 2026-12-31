@@ -300,6 +300,7 @@ Mica 本地工作区	Mica local workspace
 加密工作区已锁定，请先解锁后再导入页面	This encrypted workspace is locked. Unlock it before importing pages
 暂无页面	No pages yet
 同步云端工作区失败	Could not sync cloud workspaces
+还有改动没同步到服务器	Some changes haven't reached the server yet
 当前页还有改动没同步到服务器	This page has changes that haven't reached the server yet
 已保存检查点	Checkpoint saved
 没能存到服务器，检查点已存在本机	Could not save to the server. The checkpoint is on this device

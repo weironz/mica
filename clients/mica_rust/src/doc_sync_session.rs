@@ -129,7 +129,7 @@ impl DocSyncInner {
     self.pending_diffs.is_empty()
       && match (&self.engine, &self.e2ee_engine) {
         (Some(engine), _) => engine.outbox_empty(),
-        (_, Some(engine)) => engine.pending_count() == 0,
+        (_, Some(engine)) => engine.is_bootstrapped() && engine.pending_count() == 0,
         _ => false,
       }
   }
@@ -166,6 +166,8 @@ fn handshake_needs_refresh(handshake: &CloudConnector, current: &CloudConnector)
 }
 
 type SessionExpiredCallback = Rc<dyn Fn(String)>;
+/// `cache_origin`.
+type UnconfirmedCallback = Rc<dyn Fn(String)>;
 /// `(cache_origin, workspace_id, document_id, edit)`; whether it will be sent.
 type LeftEditCallback = Rc<dyn Fn(String, Uuid, Uuid, PageEdit) -> bool>;
 /// `(cache_origin, workspace_id, key_epoch)`
@@ -189,6 +191,7 @@ pub(crate) struct DocSyncController {
   e2ee_state: Option<crate::e2ee_views::E2eeAppState>,
   on_e2ee_key_required: Rc<RefCell<Option<E2eeKeyRequiredCallback>>>,
   on_left_edit: Rc<RefCell<Option<LeftEditCallback>>>,
+  on_unconfirmed: Rc<RefCell<Option<UnconfirmedCallback>>>,
   typing: Option<TypingLog>,
   on_session_expired: Rc<RefCell<Option<SessionExpiredCallback>>>,
 }
@@ -223,6 +226,7 @@ impl DocSyncController {
       e2ee_state: None,
       on_e2ee_key_required: Rc::new(RefCell::new(None)),
       on_left_edit: Rc::new(RefCell::new(None)),
+      on_unconfirmed: Rc::default(),
       typing: None,
 
       on_session_expired: Rc::new(RefCell::new(None)),
@@ -248,6 +252,19 @@ impl DocSyncController {
   /// Called with what was written on a page that was left before its synced document arrived.
   pub(crate) fn set_on_left_edit(&self, cb: LeftEditCallback) {
     *self.on_left_edit.borrow_mut() = Some(cb);
+  }
+
+  /// Called with the cache origin when a page was left or the connection is back: edits
+  /// to pages that are not open may still have to get to the server.
+  pub(crate) fn set_on_unconfirmed(&self, cb: UnconfirmedCallback) {
+    *self.on_unconfirmed.borrow_mut() = Some(cb);
+  }
+
+  fn send_unconfirmed(&self, origin: Option<String>) {
+    let send = self.on_unconfirmed.borrow().clone();
+    if let (Some(send), Some(origin)) = (send, origin) {
+      send(origin);
+    }
   }
 
   /// Record every edit in `typing` until the server has it.
@@ -287,16 +304,23 @@ impl DocSyncController {
   pub(crate) fn replay_left(&self) {
     if let (Some(typing), Some((sgen, page))) = (&self.typing, self.replayable()) {
       let ds = self.clone();
-      typing.when_updates_are_read(page, move || ds.replay_read(sgen));
+      self.replay_known();
+      typing.when_updates_are_read(page, move || {
+        if ds.inner.borrow().session_gen == sgen {
+          ds.replay_known();
+        }
+      });
     }
   }
 
-  fn replay_read(&self, sgen: u64) {
+  /// [`Self::replay_left`] without looking for what other tabs left.
+  pub(crate) fn replay_known(&self) {
     let Some(typing) = &self.typing else { return };
-    let Some((_, page)) = self.replayable().filter(|(now, _)| *now == sgen) else {
+    let Some((sgen, page)) = self.replayable() else {
       return;
     };
-    let (keys, updates): (Vec<_>, Vec<_>) = typing.take_left_updates(&page).into_iter().unzip();
+    let left = typing.left_updates(&page, &self.inner.borrow().logged);
+    let (keys, updates): (Vec<_>, Vec<_>) = left.into_iter().unzip();
     let slices: Vec<&[u8]> = updates.iter().map(Vec::as_slice).collect();
     if slices.is_empty() {
       return;
@@ -341,10 +365,6 @@ impl DocSyncController {
     self.apply_effects(sgen, effects);
     self.apply_e2ee_effects(sgen, ws_epoch, sealed_effects);
     self.forget_confirmed();
-  }
-
-  pub(crate) fn server_has_everything(&self) -> bool {
-    self.inner.borrow().server_has_everything()
   }
 
   /// Drop the log of edits the server has.
@@ -770,7 +790,9 @@ impl DocSyncController {
 
   /// [`Self::shut_down`], and show the page as no longer synced.
   pub(crate) fn close(&self) {
+    let left = self.inner.borrow().page_id().map(|page| page.origin);
     self.shut_down();
+    self.send_unconfirmed(left);
     self.presence_users.set(Vec::new());
     self.sync_badge.set(String::new());
   }
@@ -1680,8 +1702,13 @@ impl DocSyncController {
     } else {
       phase
     };
+    let was = self.sync_phase.get_untracked();
     self.sync_phase.set(shown);
     self.update_badge(shown, peer_count);
+    if shown == SyncPhase::Synced && was != SyncPhase::Synced {
+      let origin = self.inner.borrow().page_id().map(|page| page.origin);
+      self.send_unconfirmed(origin);
+    }
   }
 
   fn show_unsynced(&self, reason: String) {

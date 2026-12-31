@@ -453,6 +453,9 @@ impl CloudSessionHandles {
     self.spawn_on_app(async move {
       let _guard = guard;
       let res = async {
+        if !h.server_catches_up(&origin, ws_id).await {
+          return Err(t!("还有改动没同步到服务器").to_string());
+        }
         let name_c = desired_name.clone();
         let (report, _) = with_auto_refresh(&mut conn, move |c| {
           let n = name_c.clone();

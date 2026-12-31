@@ -253,6 +253,12 @@ impl E2eeSyncEngine {
     &self.compaction
   }
 
+  /// Whether the server's state is known. Before that, the cached copy may hold edits
+  /// the server lacks and [`Self::pending_count`] does not count.
+  pub fn is_bootstrapped(&self) -> bool {
+    self.bootstrapped
+  }
+
   pub fn pending_count(&self) -> usize {
     self.pending.len()
   }
@@ -1290,8 +1296,10 @@ mod tests {
     for expected_updates in [2, 2] {
       let doc = MicaDoc::from_update(&cached).unwrap();
       let mut again = engine(ids, 1, vec![(1, same_key(&key))], doc, cfg);
+      assert!(!again.is_bootstrapped(), "unsent edits are not known yet");
       let open = again.on_connected();
       settle(&mut again, &mut server, open);
+      assert!(again.is_bootstrapped());
       assert_eq!(server.updates.len(), expected_updates);
       assert_eq!(again.pending_count(), 0);
     }
