@@ -13,11 +13,14 @@ use crate::{WorkspaceEntry, net::CloudConnector};
 use super::outage::Outage;
 use super::{
   CloudSessionHandles, ViewOpGuard, cache_workspace_writers, is_cloud_origin, is_page_view,
-  is_session_expired_error, with_auto_refresh,
+  is_session_expired_error, too_many_requests, with_auto_refresh,
 };
 
 /// Why the server did not do what was asked, in words the user can act on.
 fn failure_reason(err: &str) -> String {
+  if let Some(busy) = too_many_requests(err) {
+    return busy;
+  }
   match CloudConnector::error_http_status(err) {
     Some(403) => t!("没有编辑权限").to_string(),
     Some(code) => tf!("服务器返回错误 {code}", "The server returned error {code}"),
@@ -1083,6 +1086,10 @@ mod tests {
     assert_eq!(
       failure_reason(&format!("{post}HTTP 500")),
       "服务器返回错误 500"
+    );
+    assert_eq!(
+      failure_reason(&format!("{post}HTTP 429")),
+      "操作太频繁或服务器正忙，请稍等片刻再试"
     );
     assert_eq!(
       failure_reason(&format!("{post}network error: JsValue(TypeError)")),

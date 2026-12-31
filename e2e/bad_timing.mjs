@@ -5,62 +5,13 @@
 // A case passes when, after the network recovers, the server and the screen both hold
 // exactly what was done. Every case runs even if another one failed.
 import assert from 'node:assert/strict';
+import { badNetwork, disturbance, NETWORKS } from './bad_network.mjs';
 import { launchBrowser } from './browser.mjs';
 
 const { MICA_E2E_BASE: base, MICA_E2E_EMAIL: email, MICA_E2E_PASSWORD: password } = process.env;
 if (!base || !email || !password) throw new Error('Set MICA_E2E_BASE, MICA_E2E_EMAIL and MICA_E2E_PASSWORD');
 const [onlyNetwork, onlyCase] = process.argv.slice(2);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
-
-const NETWORKS = {
-  // The control: what fails here is not about timing.
-  good: {},
-  // Live connections open late: pages show their cached or REST copy first.
-  'late sync': { socketDelay: 1500 },
-  // Replies are what the server had when asked, and arrive late and out of order.
-  'old replies': { replyDelays: [1400, 200], socketDelay: 300 },
-  // Connections go silent for a moment, lose what was sent meanwhile, and close.
-  'lost connections': { cutEvery: 900 },
-  // Someone else changes the same page and the same workspace at the same time.
-  'busy colleague': { socketDelay: 700, colleague: true },
-  // No network at all from just after the page opened until everything is done.
-  offline: { offline: true, only: /^(write|tick|undo|keep typing|compose|paste)/ },
-};
-
-/** Puts a browser context behind a network that `fault` describes; `null` is a good one. */
-async function badNetwork(context) {
-  const network = { fault: null, cut: async () => {} };
-  const sockets = new Set();
-  let replies = 0;
-  await context.route('**/api/**', async route => {
-    const delays = network.fault?.replyDelays;
-    try {
-      if (!delays) return await route.continue();
-      const response = await route.fetch();
-      await sleep(delays[replies++ % delays.length]);
-      await route.fulfill({ response });
-    } catch { /* the page went away */ }
-  });
-  await context.routeWebSocket(/\/ws\/workspaces\//, async socket => {
-    if (network.fault?.socketDelay) await sleep(network.fault.socketDelay);
-    const server = socket.connectToServer();
-    const link = { silent: false };
-    sockets.add(link);
-    socket.onMessage(message => { if (!link.silent) server.send(message); });
-    server.onMessage(message => { if (!link.silent) socket.send(message); });
-    link.close = () => {
-      sockets.delete(link);
-      return Promise.allSettled([server.close(), socket.close({ code: 1012 })]);
-    };
-  });
-  network.cut = async () => {
-    const now = [...sockets];
-    for (const link of now) link.silent = true;
-    await sleep(250);
-    await Promise.all(now.map(link => link.close()));
-  };
-  return network;
-}
 
 /** Typing in one block: some keys right after the page shows, the rest once it settled. */
 const typing = (markdown, expected, target, more = {}) => ({ markdown, expected, target, ...more });
@@ -158,8 +109,7 @@ async function verifyNetwork(browser, headers, name) {
   const check = async (what, body) => {
     const fault = NETWORKS[name];
     if ((onlyCase && !what.includes(onlyCase)) || (fault.only && !fault.only.test(what))) return;
-    let running = true;
-    let cutting;
+    const bad = disturbance(context, network, fault);
     try {
       // Start from a page that is synced, on a good network.
       network.fault = null;
@@ -167,27 +117,7 @@ async function verifyNetwork(browser, headers, name) {
       await row('Home').click({ timeout: 25000 });
       await eventually(lines, ['body'], 'start page', 25000);
       await at('ed-sync-status-synced').waitFor({ timeout: 25000 });
-      await body({
-        // From here on the network is bad.
-        async disturb() {
-          network.fault = fault;
-          if (fault.cutEvery) {
-            cutting = (async () => {
-              for (let i = 0; i < 4 && running; i += 1) { await network.cut(); await sleep(fault.cutEvery); }
-            })();
-          }
-        },
-        // The page is on the screen: whatever comes next happens without a network.
-        async opened() {
-          if (fault.offline) await context.setOffline(true);
-        },
-        async settle() {
-          await cutting;
-          await sleep(2200);
-          if (fault.offline) await context.setOffline(false);
-          network.fault = null;
-        },
-      });
+      await body(bad);
       assert.deepEqual(errors, [], 'page errors');
       console.log(`  ok   ${name}: ${what}`);
     } catch (error) {
@@ -195,10 +125,7 @@ async function verifyNetwork(browser, headers, name) {
       console.log(`  FAIL ${name}: ${what}\n      ${error.message.split('\n').slice(0, 8).join('\n      ')}`);
       if (process.env.MICA_E2E_SHOTS) await page.screenshot({ path: `${process.env.MICA_E2E_SHOTS}/${name}-${what}.png`.replaceAll(' ', '_') });
       errors.length = 0;
-      running = false;
-      await cutting;
-      await context.setOffline(false);
-      network.fault = null;
+      await bad.stop();
       await page.goto('about:blank');
       await page.goto(`${base}/`);
       await row('Home').waitFor({ timeout: 25000 }).catch(() => switchTo(ws));

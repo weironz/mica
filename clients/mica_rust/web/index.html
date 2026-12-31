@@ -401,6 +401,10 @@
     if (skelView) skelView.hidden = mode !== "skel";
   };
 
+  // Same words as `readable_error` in the app, for the server's limit on sign-ins.
+  const failed = (status, fallback) => status === 429
+    ? L("操作太频繁或服务器正忙，请稍等片刻再试", "Too many requests, or the server is busy. Try again in a moment")
+    : fallback;
   const setBanner = (kind, msg) => {
     if (!authBanner) return;
     if (!msg) {
@@ -584,7 +588,7 @@
       if (resp.ok || resp.status === 204) {
         setBanner("ok", L("如果该邮箱已注册，我们已发送密码重置邮件，请查收。", "If that email has an account, we have sent a password reset message."));
       } else {
-        setBanner("err", L(`发送失败（HTTP ${resp.status}）`, `Could not send (HTTP ${resp.status})`));
+        setBanner("err", failed(resp.status, L(`发送失败（HTTP ${resp.status}）`, `Could not send (HTTP ${resp.status})`)));
       }
     } catch (err) {
       setBanner("err", L("网络请求失败：", "Network request failed: ") + String(err?.message ?? err));
@@ -626,7 +630,7 @@
       try { data = text ? JSON.parse(text) : null; } catch {}
       if (!resp.ok) {
         const msg = data?.error || data?.message || L(`请求失败（HTTP ${resp.status}）`, `Request failed (HTTP ${resp.status})`);
-        setBanner("err", msg);
+        setBanner("err", failed(resp.status, msg));
         return;
       }
       if (registerMode && data && data.verified === false && !data.access_token) {

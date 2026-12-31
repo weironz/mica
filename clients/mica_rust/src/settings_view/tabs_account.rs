@@ -1,6 +1,7 @@
 //! Settings Tabs 1-3: Shortcuts, Account, and API Tokens.
 
 use super::*;
+use crate::cloud_sync::readable_error;
 use crate::i18n::{t, text, tf, ui};
 
 // ── Tab 1: 快捷键 (25 rows in 3 groups) ──────────────────────────────────────
@@ -429,7 +430,7 @@ fn cloud_signed_in_section(
                       account_msg_err.set(false);
                     }
                     Err(e) => {
-                      account_msg.set(e);
+                      account_msg.set(readable_error(e));
                       account_msg_err.set(true);
                     }
                   }));
@@ -458,7 +459,7 @@ fn cloud_signed_in_section(
                           account_msg_err.set(false);
                         }
                         Err(e) => {
-                          account_msg.set(e);
+                          account_msg.set(readable_error(e));
                           account_msg_err.set(true);
                         }
                       }));
@@ -550,7 +551,7 @@ fn cloud_signed_in_section(
                         account_msg_err.set(false);
                       }
                       Err(e) => {
-                        account_msg.set(e);
+                        account_msg.set(readable_error(e));
                         account_msg_err.set(true);
                       }
                     }),
@@ -615,7 +616,7 @@ fn cloud_signed_in_section(
                         account_msg_err.set(false);
                       }
                       Err(e) => {
-                        account_msg.set(e);
+                        account_msg.set(readable_error(e));
                         account_msg_err.set(true);
                       }
                     }),
@@ -713,7 +714,7 @@ fn cloud_signed_in_section(
                               delete_confirm_open.set(false);
                             }
                             Err(e) => {
-                              account_msg.set(e);
+                              account_msg.set(readable_error(e));
                               account_msg_err.set(true);
                             }
                           }),
@@ -798,7 +799,7 @@ fn totp_and_sessions_cards(
                   if let Some(cb) = &start_cb {
                     cb(Rc::new(move |res| {
                       if let Err(e) = res {
-                        account_msg.set(e);
+                        account_msg.set(readable_error(e));
                         account_msg_err.set(true);
                       }
                     }));
@@ -901,7 +902,7 @@ fn totp_and_sessions_cards(
                                 account_msg_err.set(false);
                               }
                               Err(e) => {
-                                account_msg.set(e);
+                                account_msg.set(readable_error(e));
                                 account_msg_err.set(true);
                               }
                             }),
@@ -961,7 +962,7 @@ fn totp_and_sessions_cards(
                                 account_msg_err.set(false);
                               }
                               Err(e) => {
-                                account_msg.set(e);
+                                account_msg.set(readable_error(e));
                                 account_msg_err.set(true);
                               }
                             }),
@@ -1049,7 +1050,7 @@ fn totp_and_sessions_cards(
                             account_msg_err.set(false);
                           }
                           Err(e) => {
-                            account_msg.set(e);
+                            account_msg.set(readable_error(e));
                             account_msg_err.set(true);
                           }
                         }),
@@ -1340,7 +1341,7 @@ pub(super) fn tokens_tab(
                     selected_workspaces.set(Vec::new());
                     created_secret.set(Some(sec));
                   }
-                  Err(e) => token_err.set(e),
+                  Err(e) => token_err.set(readable_error(e)),
                 }),
               );
             } else {
@@ -1707,7 +1708,7 @@ pub(super) fn tokens_tab(
                               ws_ids,
                               Rc::new(move |res| match res {
                                 Ok(()) => editing_token_id.set(None),
-                                Err(e) => token_err.set(e),
+                                Err(e) => token_err.set(readable_error(e)),
                               }),
                             );
                           }
@@ -1737,7 +1738,7 @@ pub(super) fn tokens_tab(
                         tdo2.clone(),
                         Rc::new(move |res| {
                           if let Err(e) = res {
-                            token_err.set(e);
+                            token_err.set(readable_error(e));
                           }
                         }),
                       );

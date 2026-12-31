@@ -21,6 +21,7 @@ const scripts = [
   ['cdp_eval_test'],
   ['web_e2e', '--base', o.base, ...account, '--register'],
   ['bad_timing'],
+  ['bad_timing_encrypted'],
   ['upload_length_e2e', '--api', o.base, '--site', o.base, ...account],
   ['extension_registry', ...(o.registry ? [o.registry] : [])],
   ['extension_themes'],

@@ -961,7 +961,7 @@ pub(crate) fn build_world_and_account_states(
           }
           match outcome {
             Ok(()) => world_info.set(t!("重置密码邮件已发送，请检查收件箱。").to_string()),
-            Err(e) => world_error.set(e),
+            Err(e) => world_error.set(cloud_sync::readable_error(e)),
           }
           world_busy.set(false);
         });

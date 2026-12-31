@@ -355,6 +355,18 @@ pub async fn push_cloud_document(
   Ok(rotated)
 }
 
+/// What to say when the server limits requests: too many from here, or more
+/// password checks at once than it takes. The status is the same for both.
+fn too_many_requests(err: &str) -> Option<String> {
+  (CloudConnector::error_http_status(err) == Some(429))
+    .then(|| t!("操作太频繁或服务器正忙，请稍等片刻再试").to_string())
+}
+
+/// `err` as shown to the user.
+pub(crate) fn readable_error(err: String) -> String {
+  too_many_requests(&err).unwrap_or(err)
+}
+
 /// Coordinates in-flight optimistic view mutations (delete, batch-trash,
 /// rename, reorder, empty-trash) against incoming `/ws/.../views` refresh
 /// broadcasts so an intermediate `GET /views` can never resurrect newly deleted
@@ -1062,6 +1074,7 @@ impl CloudSessionHandles {
           h.apply_bootstrap(url, logged_email, conn, boot, false, views_mark)
         }
         Err(err) => {
+          let err = readable_error(err);
           h.cloud_status
             .set(tf!("登录失败：{err}", "Could not sign in: {err}"));
           h.world_error.set(err);
@@ -1221,6 +1234,7 @@ impl CloudSessionHandles {
           if is_session_expired_error(&err) {
             h.mark_cloud_session_expired(&origin, interactive);
           } else {
+            let err = readable_error(err);
             h.cloud_status
               .set(tf!("连接云端失败：{err}", "Could not connect: {err}"));
             if interactive || (!h.allow_local && !h.is_cloud_signed_in.get_untracked()) {
@@ -1287,7 +1301,7 @@ impl CloudSessionHandles {
             .set(t!("注册成功，请查收验证邮件完成激活后再登录").to_string());
           h.cloud_status.set(t!("已发送注册验证邮件").to_string());
         }
-        Err(err) => h.world_error.set(err),
+        Err(err) => h.world_error.set(readable_error(err)),
       }
       h.world_busy.set(false);
     });

@@ -821,6 +821,8 @@ async function main() {
     const text = msg.text();
     // Expected cold-boot cookie probe (`POST /api/auth/refresh` returns 401 before login).
     if (text.includes('401 (Unauthorized)')) return;
+    // The sign-in this script has refused on purpose.
+    if (text.includes('429 (Too Many Requests)')) return;
     consoleErrors.push(text);
   });
   pageA.on('pageerror', (err) => pageErrors.push(String(err)));
@@ -841,6 +843,11 @@ async function main() {
     assert.equal(loginLogoCount, 1, 'instant HTML login shell SVG must have dedicated #ml-main gradient defs');
     await fillTestInput(pageA, 'world-auth-email', opts.email);
     await fillTestInput(pageA, 'world-auth-password', opts.password);
+    // The server limits sign-ins: say what to do, not the status code.
+    await pageA.route('**/api/auth/login', (route) =>
+      route.fulfill({ status: 429, body: 'the server is busy; try again in a moment' }), { times: 1 });
+    await pageA.locator('[data-testid="world-auth-submit"]').click();
+    await expect(pageA.locator('#mica-auth-banner')).toHaveText('操作太频繁或服务器正忙，请稍等片刻再试');
     await pageA.locator('[data-testid="world-auth-submit"]').click();
     await waitForSyncBadge(pageA, 25000);
     await pageA.locator('#mica-splash').waitFor({ state: 'detached', timeout: 10000 });

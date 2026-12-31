@@ -288,6 +288,7 @@ Mica 本地工作区	Mica local workspace
 账号加密身份刚在另一台设备上改变，请刷新后重试	Your account encryption identity was just changed on another device. Refresh and try again
 云端登录已过期，修改没有保存到云端，请重新登录	Your cloud session has expired, so this change was not saved to the cloud. Sign in again
 云端拒绝了登录凭证，且此会话没有刷新凭证	The cloud rejected the sign-in, and this session has no refresh token
+操作太频繁或服务器正忙，请稍等片刻再试	Too many requests, or the server is busy. Try again in a moment
 没有编辑权限	You don't have permission to edit
 没有收到服务器的回应，请检查网络后重试	No response from the server. Check your connection and try again
 云端重命名	Rename in the cloud

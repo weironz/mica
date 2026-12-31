@@ -140,7 +140,7 @@ MICA_E2E_SKIP_BUILD=1 bash scripts/web-e2e.sh             # Web 包与 API 已�
 ```
 
 清单只有一份(`e2e/suite.mjs`),CI 的 `container` 任务也跑它;浏览器版本、安全策略与 CI 相同,版本不对会拒绝运行。
-`e2e/bad_timing.mjs` 让同步晚到、回复过时且乱序、连接断开、别人同时在改、完全断网,再把主要操作各走一遍。
+`e2e/bad_timing.mjs`（加密工作区为 `e2e/bad_timing_encrypted.mjs`，由第二个浏览器解锁后读出服务器上的内容）让同步晚到、回复过时且乱序、连接断开、别人同时在改、完全断网,再把主要操作各走一遍。
 新增会受网络时序影响的功能时,在这里加一个用例。单独跑一种网络、一个用例:
 
 ```sh
