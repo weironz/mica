@@ -354,7 +354,9 @@ async function verifyTypingBeforeCrash(page, ws, call) {
   };
   const crash = async tab => {
     const crashed = tab.waitForEvent('crash');
-    (await context.newCDPSession(tab)).send('Page.crash').catch(() => {});
+    // Not `Page.crash`: that dumps core, and the process lives on, with its locks, until the
+    // system's crash collector has read it all.
+    (await context.newCDPSession(tab)).send('Page.navigate', { url: 'chrome://kill' }).catch(() => {});
     await crashed;
   };
   const create = async name => {
