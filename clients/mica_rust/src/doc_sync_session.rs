@@ -768,9 +768,19 @@ impl DocSyncController {
     self.apply_effects(sgen, effects);
   }
 
+  /// [`Self::shut_down`], and show the page as no longer synced.
+  pub(crate) fn close(&self) {
+    self.shut_down();
+    self.presence_users.set(Vec::new());
+    self.sync_badge.set(String::new());
+  }
+
   /// Synchronously flush pending diffs, run `SyncEvent::FlushForExit` +
   /// compaction, close the active socket, and cancel all timers.
-  pub(crate) fn close(&self) {
+  ///
+  /// Changes nothing on screen: it also runs while the browser discards the page, when an
+  /// icon that is shown anew counts as a network connection and violates the CSP.
+  pub(crate) fn shut_down(&self) {
     if self.send_left_edit() {
       self.drafts_handed_over();
     }
@@ -838,8 +848,6 @@ impl DocSyncController {
     if let Some(ws) = old_ws {
       ws.close();
     }
-    self.presence_users.set(Vec::new());
-    self.sync_badge.set(String::new());
   }
 
   fn flush_coalesced_diffs(&self, expected_gen: u64) {

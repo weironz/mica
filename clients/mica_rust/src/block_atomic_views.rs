@@ -507,10 +507,11 @@ pub(crate) fn render_mermaid_block_view(
   let block_id = block.id.clone();
   let source = live_source(&bridge, &block);
 
-  let editing = signal(false);
+  let editing = signal(bridge.is_source_open(&block_id));
   let hovered = signal(false);
   let copied = signal(false);
   let copy_gen = signal(0u64);
+  let br_menu = bridge.clone();
 
   view()
     .test_id("node-view-mermaid")
@@ -615,9 +616,10 @@ pub(crate) fn render_mermaid_block_view(
               .border_color(move || palette(dark_mode.get()).border_normal)
               .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
               .on_press({
-                let bid_m = block_id.clone();
+                let (bid_m, br_open) = (block_id.clone(), br_menu.clone());
                 move || {
                   let next = !editing.get_untracked();
+                  br_open.set_source_open(&bid_m, next, true);
                   editing.set(next);
                   if next {
                     focused_code.set(Some(bid_m.clone()));
@@ -642,8 +644,10 @@ pub(crate) fn render_mermaid_block_view(
     ))
     .child(when(move || editing.get(), {
       let br_m = bridge.clone();
+      let id = block.id.clone();
       move || {
         let br_m2 = br_m.clone();
+        let (got, lost) = source_focus(&br_m, &id);
         view()
           .w_full()
           .px(px(14.0))
@@ -659,7 +663,9 @@ pub(crate) fn render_mermaid_block_view(
               .h(px(140.0))
               .multiline(true)
               .value(move || source.get())
-              .auto_focus(true)
+              .auto_focus(br_m.is_source_focused(&id))
+              .on_focus(got)
+              .on_blur(lost)
               .placeholder("graph LR\n  A[Mica] --> B[Pure Rust]")
               .text_size(px(13.5))
               .line_height(px(21.0))
@@ -761,6 +767,18 @@ impl GraphicKind {
   }
 }
 
+/// Note whether the source input of `block_id` has the focus.
+fn source_focus(
+  bridge: &Rc<MicaDocumentBridge>,
+  block_id: &str,
+) -> (impl Fn() + 'static, impl Fn() + 'static) {
+  let noting = |focused: bool| {
+    let (bridge, id) = (bridge.clone(), block_id.to_owned());
+    move || bridge.source_focus_changed(&id, focused)
+  };
+  (noting(true), noting(false))
+}
+
 /// The text of `block` as it is now, for a view that stays mounted while it changes.
 fn live_source(bridge: &Rc<MicaDocumentBridge>, block: &EditorBlock) -> Memo<String> {
   let bridge = bridge.clone();
@@ -820,7 +838,8 @@ pub(crate) fn render_math_block_view(
   let bridge = env.bridge.clone();
   let source = live_source(&bridge, &block);
   let lightbox = env.lightbox;
-  let editing = signal(false);
+  let editing = signal(bridge.is_source_open(&block.id));
+  let block_id = block.id.clone();
 
   view()
     .test_id("node-view-math")
@@ -843,8 +862,11 @@ pub(crate) fn render_math_block_view(
         .justify_center()
         .on_press({
           let (br_sel, touch) = (bridge.clone(), env.last_pointer_is_touch);
+          let id = block_id.clone();
           move || {
-            editing.set(!editing.get_untracked());
+            let next = !editing.get_untracked();
+            br_sel.set_source_open(&id, next, false);
+            editing.set(next);
             // Selected as a whole, so Backspace, Delete, copy and cut act on it.
             br_sel.set_selection(DocSelection::block_atom(live_index(at)));
             if !touch.get_untracked() {
@@ -903,6 +925,8 @@ pub(crate) fn render_math_block_view(
       let br_m = bridge.clone();
       move || {
         let br_m2 = br_m.clone();
+        let (got, lost) = source_focus(&br_m, &block_id);
+        let (br_done, id) = (br_m.clone(), block_id.clone());
         view().w_full().pt_2().child(
           input()
             .test_id("math-latex-input")
@@ -919,7 +943,13 @@ pub(crate) fn render_math_block_view(
             .text_color(move || palette(dark_mode.get()).text_primary)
             .value(move || source.get())
             .on_change(move |v: &str| br_m2.update_block_source_at(live_index(at), v))
-            .on_submit(move |_: &str| editing.set(false)),
+            .auto_focus(br_m.is_source_focused(&block_id))
+            .on_focus(got)
+            .on_blur(lost)
+            .on_submit(move |_: &str| {
+              br_done.set_source_open(&id, false, false);
+              editing.set(false);
+            }),
         )
       }
     }))

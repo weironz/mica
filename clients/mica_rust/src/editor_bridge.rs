@@ -83,6 +83,8 @@ pub struct MicaDocumentBridge {
   id_to_index: RefCell<HashMap<String, usize>>,
   /// `old id -> new id` of the unchanged blocks the last [`Self::load_crdt_doc`] replaced.
   replaced_ids: RefCell<HashMap<String, String>>,
+  /// The formulas and diagrams whose source is open, and whether it has the focus.
+  open_sources: RefCell<HashMap<String, bool>>,
   /// Per-block word counts for O(1) incremental updates on in-block typing.
   block_word_counts: RefCell<Vec<mica_core::WordCount>>,
   /// Cached total document word/char count kept in sync with `block_word_counts`.
@@ -227,6 +229,7 @@ impl MicaDocumentBridge {
       cached_kinds: RefCell::new(kinds),
       id_to_index: RefCell::new(id_to_index),
       replaced_ids: RefCell::new(HashMap::new()),
+      open_sources: RefCell::new(HashMap::new()),
       block_word_counts: RefCell::new(per_block_wc),
       total_word_count: std::cell::Cell::new(total_wc),
       heading_ids: RefCell::new(heading_ids),
@@ -687,6 +690,32 @@ impl MicaDocumentBridge {
       .cloned()
   }
 
+  /// Whether the source of the formula or diagram `block_id` is open. Kept here and not in
+  /// its view, which is drawn anew when the synced document arrives.
+  pub(crate) fn is_source_open(&self, block_id: &str) -> bool {
+    self.open_sources.borrow().contains_key(block_id)
+  }
+
+  pub(crate) fn is_source_focused(&self, block_id: &str) -> bool {
+    self.open_sources.borrow().get(block_id) == Some(&true)
+  }
+
+  pub(crate) fn set_source_open(&self, block_id: &str, open: bool, focused: bool) {
+    let mut sources = self.open_sources.borrow_mut();
+    if open {
+      sources.insert(block_id.to_owned(), focused);
+    } else {
+      sources.remove(block_id);
+    }
+  }
+
+  /// The source input of `block_id` got or lost the focus.
+  pub(crate) fn source_focus_changed(&self, block_id: &str, focused: bool) {
+    if let Some(now) = self.open_sources.borrow_mut().get_mut(block_id) {
+      *now = focused;
+    }
+  }
+
   /// `true` when the active session shares CRDT lineage with the cloud `SyncEngine`.
   pub fn is_crdt_synced(&self) -> bool {
     self.crdt_synced.get()
@@ -795,6 +824,12 @@ impl MicaDocumentBridge {
         idx_map.insert(id.clone(), i);
       }
     }
+    let sources = self.open_sources.take().into_iter();
+    self.open_sources.replace(
+      sources
+        .filter_map(|(id, focused)| Some((replaced_ids.get(&id)?.clone(), focused)))
+        .collect(),
+    );
     *self.replaced_ids.borrow_mut() = replaced_ids;
     *self.cached_ids.borrow_mut() = ids;
     *self.cached_kinds.borrow_mut() = kinds;

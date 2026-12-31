@@ -180,7 +180,7 @@ impl CloudSessionHandles {
       h.page_edits.borrow_mut().closing = true;
       bridge.flush_pending_persist();
       // Hands over what was written on a page that never finished syncing.
-      doc_sync.close();
+      doc_sync.shut_down();
       // Seals the encrypted pages' edits into their cached copies.
       h.lock_other_accounts(None);
       async {}

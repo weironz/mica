@@ -15,7 +15,8 @@ use nsh_testing::{Headless, windowed_root};
 
 const CACHED: &str = "before\n\n\
   | a | b |\n| --- | --- |\n| abcdefgh | second |\n\n\
-  ```rust\nfn main() {}\n```\n";
+  ```rust\nfn main() {}\n```\n\n\
+  $$\na\n$$\n\n```mermaid\ngraph LR\n```\n";
 
 fn header() -> Rc<EditorHeaderProps> {
   let nothing: Rc<dyn Fn()> = Rc::new(|| {});
@@ -77,6 +78,7 @@ fn header() -> Rc<EditorHeaderProps> {
 /// content, `f8` for one where another device changed the table.
 #[component]
 fn SyncedPageHarness() -> impl IntoElement {
+  mica_rust::preview_render::init_preview_owner(Owner::current());
   let bridge = MicaDocumentBridge::from_markdown(CACHED);
   for (key, synced) in [
     ("f9", CACHED.to_owned()),
@@ -182,4 +184,17 @@ fn code_block_keeps_the_caret_when_the_synced_document_arrives() {
   app.type_text("id:mica-editor-ime-sink", "Z").unwrap();
   app.settle();
   app.wait_for("fnZ main() {}").unwrap();
+}
+
+/// Formulas and diagrams have their own input, drawn below the picture. That it keeps the
+/// focus as well is covered in the browser.
+#[test]
+fn regression_open_sources_stay_open_when_the_synced_document_arrives() {
+  let mut app = start();
+  app.press("id:math-preview-btn").unwrap();
+  press(&mut app, &["f9"]);
+  assert!(shows(&app, "id:math-latex-input"));
+  app.press("id:math-preview-btn").unwrap();
+  press(&mut app, &["f9"]);
+  assert!(!shows(&app, "id:math-latex-input"), "closed by the user");
 }
