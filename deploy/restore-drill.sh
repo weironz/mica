@@ -22,21 +22,14 @@
 # Exits non-zero on: unreadable archive, any restore error, or a database that
 # comes back structurally complete but empty of readable content.
 #
-# WHY THIS ONE STAYS SHELL (2026-08-02). The backup orchestration moved into
-# `mica backup` because "partial success" had no type in bash: a missing leg
-# logged a WARN and still exited 0, and production went months with no off-site
-# copy of its database. There is no such shape here — three assertions, each
-# either true or false, with no middle state to lose.
+# This covers the database only. The off-site copies belong to Databasus
+# (PostgreSQL) and Zerobyte (RustFS objects, Markdown mirror), and Zerobyte's
+# Auto Check verifies its own repositories — see docs/ops/backup.md.
 #
-# And it runs on the HOST, driving `docker exec` + `psql` against a throwaway
-# database beside the live one. mica lives inside the backup container, so
-# folding this in would mean shipping another binary to the node to buy type
-# safety over "run three queries, compare three numbers".
-#
-# It used to have company: node-deploy-policy.sh, the node-side deploy fence,
-# stayed in shell for the same reason. That one is gone (2026-08-25 — deploying
-# is ansible/deploy.yml now, and the fence it enforced was retired with it; see
-# docs/ops/cd-plan.md §4.1). This is the only script left in deploy/.
+# WHY SHELL: it runs on the HOST, driving `docker exec` + `psql` against a
+# throwaway database beside the live one. `mica` on the node lives inside the
+# backup container, so folding this in would mean shipping another binary there
+# to run three queries and compare three numbers.
 set -euo pipefail
 
 DUMP=${1:?usage: restore-drill.sh /data/mica/<dump>.sql.gz}
@@ -112,14 +105,5 @@ SQL
 [ "$errs" -eq 0 ]     || { echo "FAIL: restore reported $errs error(s)"; exit 1; }
 [ "$docs" -gt 0 ]     || { echo "FAIL: no documents in the restored database"; exit 1; }
 [ "$readable" -gt 0 ] || { echo "FAIL: restored, but no page reads back with content"; exit 1; }
-
-echo "== 3. object-storage side: rustic check =="
-# The other half of the same gap: the OSS repository can rot silently, and prune
-# is what amplifies it. Only discoverable by asking.
-if docker ps --format '{{.Names}}' | grep -q "^mica-backup-1$"; then
-  docker exec mica-backup-1 rustic check </dev/null 2>&1 | tail -12
-else
-  echo "   (mica-backup-1 not running — skipped)"
-fi
 
 echo "== PASS: $docs documents, $readable readable pages, 0 restore errors =="
