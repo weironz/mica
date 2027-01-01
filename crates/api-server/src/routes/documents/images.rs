@@ -119,7 +119,7 @@ pub async fn drop_image(
 /// them (sha256-dedup, like any upload) and point the image block at the new
 /// `file_id` with ONE targeted `UpdateBlock` op — never a whole-doc rewrite, so
 /// unsupported/foreign blocks elsewhere in the doc are left untouched. Shared by
-/// the `mica-cli rehost-images` sweep and any future client "re-host all" action.
+/// the `mica rehost-images` sweep and any future client "re-host all" action.
 pub async fn rehost_image(
   State(state): State<AppState>,
   headers: HeaderMap,

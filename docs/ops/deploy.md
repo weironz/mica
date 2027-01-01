@@ -1,5 +1,15 @@
 # Deployment
 
+**Without Docker:** every release after 0.15.27 has `mica-server-X.Y.Z-linux-x64.tar.gz`
+with the server, the web app, an nginx configuration and a systemd unit. Its
+[README](../../deploy/server-package/README.md) covers installing and upgrading.
+
+**Upgrading from 0.15.27 or earlier:** the programs were renamed, the images were
+not. In the `mica-api` image `mica-api-server` is now `mica-server`; in the `mica-cli`
+image `mica-cli` is now `mica`. Change your own scripts that run them, such as
+`docker exec … mica-cli backup run`, and a `RUST_LOG` that names `mica_api_server`
+(now `mica_server`).
+
 Two compose files ship in `deploy/`:
 
 - **`docker-compose.yml`** — the canonical production stack, behind an existing
@@ -151,7 +161,7 @@ binary and run automatically at startup.
 
 > Local dev (host-run api on :8080, python http.server on :8090) collides with
 > the prod stack on :9000 — stop it first on a shared machine:
-> `pkill -x mica-api-server; docker compose down`.
+> `pkill -x mica-server; docker compose down`.
 
 ## Upgrades
 

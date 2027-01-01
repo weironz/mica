@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Build every GitHub-release asset THIS machine can build, into dist/vX.Y.Z/.
 #   Mica-Setup-X.Y.Z.exe                   Windows (pure-Rust mica-rust.exe + Inno Setup)
-#   mica-cli-X.Y.Z-windows-x64.exe         Windows
-#   mica-cli-X.Y.Z-linux-x64  (static)     Linux natively; Windows/macOS via Docker
-#   mica-cli-X.Y.Z-macos-arm64             macOS
+#   mica-X.Y.Z-windows-x64.exe             Windows
+#   mica-X.Y.Z-linux-x64  (static)         Linux natively; Windows/macOS via Docker
+#   mica-X.Y.Z-macos-arm64                 macOS
+#   mica-cli-X.Y.Z-*                       the same files, for `mica-cli update` up to 0.15.27
 #   Mica-X.Y.Z-linux-amd64.deb             --deb or MICA_BUILD_LINUX_DEB=1
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -34,19 +35,19 @@ rust_pin=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 
 build_cli_native() {
   local suffix=$1 bin=$2 target=${3:-}
-  note "mica-cli ($suffix)"
+  note "mica ($suffix)"
   if [ -n "$target" ]; then
     rustup target add "$target" >/dev/null
-    cargo build --locked -p mica-cli --release --target "$target"
-    cp "target/$target/release/$bin" "$out/mica-cli-$version-$suffix"
+    cargo build --locked -p mica --release --target "$target"
+    cp "target/$target/release/$bin" "$out/mica-$version-$suffix"
   else
-    cargo build --locked -p mica-cli --release
-    cp "target/release/$bin" "$out/mica-cli-$version-$suffix"
+    cargo build --locked -p mica --release
+    cp "target/release/$bin" "$out/mica-$version-$suffix"
   fi
 }
 
 build_cli_linux_docker() {
-  local builder="mica-cli-musl-builder:$rust_pin"
+  local builder="mica-musl-builder:$rust_pin"
   if ! docker image inspect "$builder" >/dev/null 2>&1; then
     note "builder image $builder"
     printf '%s\n' \
@@ -55,13 +56,13 @@ build_cli_linux_docker() {
       " && rm -rf /var/lib/apt/lists/* && rustup target add x86_64-unknown-linux-musl" \
       | docker build -t "$builder" -
   fi
-  note "mica-cli (linux-x64, static, in $builder)"
+  note "mica (linux-x64, static, in $builder)"
   local repo; repo=$(pwd)
   case "$repo" in /[a-z]/*) repo="$(echo "${repo:1:1}" | tr a-z A-Z):${repo:2}" ;; esac
   MSYS_NO_PATHCONV=1 docker run --rm -v "$repo:/src" -w /src \
     -e CARGO_TARGET_DIR=/src/target/docker-musl -e "RUSTUP_TOOLCHAIN=$rust_pin" \
-    "$builder" cargo build --locked -p mica-cli --release --target x86_64-unknown-linux-musl
-  cp target/docker-musl/x86_64-unknown-linux-musl/release/mica-cli "$out/mica-cli-$version-linux-x64"
+    "$builder" cargo build --locked -p mica --release --target x86_64-unknown-linux-musl
+  cp target/docker-musl/x86_64-unknown-linux-musl/release/mica "$out/mica-$version-linux-x64"
 }
 
 verify_static() {
@@ -87,26 +88,26 @@ case "$os" in
       note "installer smoke test (install + launch)"
       powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-installer.ps1 "$(cygpath -w "$out/Mica-Setup-$version.exe")" -ExpectedVersion "$version"
     fi
-    build_cli_native windows-x64.exe mica-cli.exe
+    build_cli_native windows-x64.exe mica.exe
     if docker info >/dev/null 2>&1; then
       build_cli_linux_docker
-      verify_static "$out/mica-cli-$version-linux-x64"
+      verify_static "$out/mica-$version-linux-x64"
     else
       note "Docker is not running: the Linux CLI is left for a Linux machine"
     fi
     ;;
   linux)
     if command -v musl-gcc >/dev/null 2>&1; then
-      build_cli_native linux-x64 mica-cli x86_64-unknown-linux-musl
+      build_cli_native linux-x64 mica x86_64-unknown-linux-musl
     elif docker info >/dev/null 2>&1; then
       build_cli_linux_docker
     else
       fail "need musl-tools or Docker to build the static Linux CLI"
     fi
-    verify_static "$out/mica-cli-$version-linux-x64"
+    verify_static "$out/mica-$version-linux-x64"
     ;;
   macos)
-    build_cli_native macos-arm64 mica-cli
+    build_cli_native macos-arm64 mica
     ;;
   *) fail "unsupported host $(uname -s)" ;;
 esac
@@ -124,8 +125,12 @@ if [ "$android" = 1 ]; then
   cp "$stage_android/$apk" "$out/"
 fi
 
+for f in "$out/mica-$version-"*; do
+  if [ -e "$f" ]; then cp "$f" "$out/mica-cli-${f##*/mica-}"; fi
+done
+
 for manifest in sha256-windows.txt sha256-windows-installer.txt sha256-linux.txt sha256-macos.txt \
-                sha256-linux-desktop.txt sha256-android.txt; do
+                sha256-linux-desktop.txt sha256-linux-server.txt sha256-android.txt; do
   : > "$out/$manifest"
   for f in "$out"/*; do
     name=${f##*/}

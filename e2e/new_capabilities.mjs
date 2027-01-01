@@ -17,7 +17,7 @@ async function fillNshInput(page, testId, value) {
 /**
  * End-to-end black-box Playwright verification of Mica's new product
  * capabilities running in real Chromium WebAssembly against live Postgres +
- * mica-api-server:
+ * mica-server:
  *   1. Split View (open right pane, Phase 3 WYSIWYG rich editor toggle, close).
  *   2. Page Templates gallery (apply built-in 会议纪要 template).
  *   3. Structured Database Views Phase 1 + Phase 2:

@@ -2,7 +2,8 @@ name: Release
 
 # Build & publish pure-Rust Mica release artifacts:
 #   * Windows desktop installer (clients/mica_rust -> Mica-Setup-X.Y.Z.exe)
-#   * mica-cli binaries (Windows / Linux static / optional macOS)
+#   * mica binaries (Windows / Linux static / optional macOS)
+#   * Server package for Linux without Docker (mica-server-X.Y.Z-linux-x64.tar.gz)
 #   * Docker images (mica-api, mica-web pure-Rust WASM, mica-cli)
 #   * Optional Linux .deb (clients/mica_rust -> Mica-X.Y.Z-linux-amd64.deb)
 
@@ -60,7 +61,7 @@ on:
         type: string
         default: ''
       cli_artifact_prefix:
-        description: 'Prebuilt mica-cli artifact prefix uploaded by CI for the same SHA (expects <prefix>-windows and <prefix>-linux)'
+        description: 'Prebuilt mica artifact prefix uploaded by CI for the same SHA (expects <prefix>-windows and <prefix>-linux)'
         type: string
         default: ''
       android_artifact:
@@ -262,13 +263,13 @@ jobs:
       matrix: ${{ fromJson(needs.draft.outputs.cli-matrix) }}
     runs-on: ${{ (inputs.cli_artifact_prefix != '' && matrix.osname != 'macos') && 'ubuntu-latest' || matrix.os }}
     steps:
-      - name: Download prebuilt mica-cli from CI
+      - name: Download prebuilt mica from CI
         if: ${{ inputs.cli_artifact_prefix != '' && matrix.osname != 'macos' }}
         uses: actions/download-artifact@v7
         with:
           name: ${{ inputs.cli_artifact_prefix }}-${{ matrix.osname }}
           path: out
-      - name: Verify prebuilt mica-cli checksum
+      - name: Verify prebuilt mica checksum
         if: ${{ inputs.cli_artifact_prefix != '' && matrix.osname != 'macos' }}
         shell: bash
         working-directory: out
@@ -278,7 +279,7 @@ jobs:
           CLI_OSNAME: ${{ matrix.osname }}
         run: |
           set -euo pipefail
-          bin="mica-cli-${APP_VERSION}-${CLI_SUFFIX}"
+          bin="mica-${APP_VERSION}-${CLI_SUFFIX}"
           manifest="sha256-${CLI_OSNAME}.txt"
           test -s "$bin" || { echo "::error::Missing prebuilt CLI binary $bin"; exit 1; }
           test -s "$manifest" || { echo "::error::Missing checksum manifest $manifest"; exit 1; }
@@ -326,31 +327,103 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: ${{ inputs.cli_artifact_prefix == '' || matrix.osname == 'macos' }}
         with:
-          shared-key: mica-cli-${{ matrix.osname }}-release
-      - name: Build mica-cli
+          shared-key: mica-${{ matrix.osname }}-release
+      - name: Build mica
         if: ${{ inputs.cli_artifact_prefix == '' || matrix.osname == 'macos' }}
         shell: bash
         run: |
           if [ -n "${{ matrix.target }}" ]; then
-            cargo build --locked -p mica-cli --release --target "${{ matrix.target }}"
+            cargo build --locked -p mica --release --target "${{ matrix.target }}"
             mkdir -p out
-            cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "out/mica-cli-${{ needs.draft.outputs.version }}-${{ matrix.suffix }}"
+            cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "out/mica-${{ needs.draft.outputs.version }}-${{ matrix.suffix }}"
           else
-            cargo build --locked -p mica-cli --release
+            cargo build --locked -p mica --release
             mkdir -p out
-            cp "target/release/${{ matrix.bin }}" "out/mica-cli-${{ needs.draft.outputs.version }}-${{ matrix.suffix }}"
+            cp "target/release/${{ matrix.bin }}" "out/mica-${{ needs.draft.outputs.version }}-${{ matrix.suffix }}"
           fi
+          # The name `mica-cli update` asks for up to 0.15.27.
+          cp "out/mica-${{ needs.draft.outputs.version }}-${{ matrix.suffix }}" "out/mica-cli-${{ needs.draft.outputs.version }}-${{ matrix.suffix }}"
       - name: Write checksum manifest
         if: ${{ inputs.cli_artifact_prefix == '' || matrix.osname == 'macos' }}
         shell: bash
         working-directory: out
-        run: sha256sum mica-cli-* > "sha256-${{ matrix.osname }}.txt"
+        run: sha256sum mica-* > "sha256-${{ matrix.osname }}.txt"
       - uses: actions/upload-artifact@v6
         with:
-          name: mica-cli-${{ matrix.suffix }}
+          name: mica-${{ matrix.suffix }}
           path: out/*
           if-no-files-found: error
       - name: Attach CLI binary + checksums to draft release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish }}
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.draft.outputs.tag }}
+          draft: true
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: out/*
+
+  # The server and web app of the Docker images, for machines without Docker.
+  server:
+    needs: draft
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.6-alpine
+        env:
+          POSTGRES_USER: mica
+          POSTGRES_PASSWORD: mica
+          POSTGRES_DB: mica_package
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U mica" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.draft.outputs.sha }}
+      - name: Download the web bundle from CI
+        if: ${{ inputs.web_bundle_artifact != '' }}
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.web_bundle_artifact }}
+          path: deploy/web
+      - name: Download the server from CI
+        if: ${{ inputs.server_bins_artifact != '' }}
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.server_bins_artifact }}
+          path: deploy/prebuilt
+      - uses: ./.github/actions/setup-rust
+        if: ${{ inputs.web_bundle_artifact == '' }}
+      - name: Build the web bundle (without CI's)
+        if: ${{ inputs.web_bundle_artifact == '' }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends brotli clang
+          rustup target add wasm32-unknown-unknown
+          bash scripts/install-web-tools.sh
+          bash scripts/build-web-rust.sh
+      - name: Build the server (without CI's)
+        if: ${{ inputs.server_bins_artifact == '' }}
+        run: |
+          docker build -f deploy/Dockerfile.api -t mica-api:package .
+          mkdir -p deploy/prebuilt
+          container=$(docker create mica-api:package)
+          docker cp "$container:/usr/local/bin/mica-server" deploy/prebuilt/mica-server
+          docker rm "$container"
+      - name: Package and run it
+        env:
+          DATABASE_URL: postgres://mica:mica@127.0.0.1:5432/mica_package
+          VERSION: ${{ needs.draft.outputs.version }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nginx binutils
+          bash scripts/package-server.sh "$VERSION" deploy/prebuilt/mica-server deploy/web out
+          bash scripts/test-server-package.sh "out/mica-server-$VERSION-linux-x64.tar.gz"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mica-server-linux-x64
+          path: out/*
+          if-no-files-found: error
+      - name: Attach to draft release
         if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish }}
         uses: softprops/action-gh-release@v3
         with:
@@ -412,7 +485,7 @@ jobs:
             out/sha256-linux-desktop.txt
 
   publish:
-    needs: [draft, windows, cli, images, linux-deb, android]
+    needs: [draft, windows, cli, server, images, linux-deb, android]
     if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.publish) }}
     runs-on: ubuntu-latest
     concurrency:
@@ -447,6 +520,7 @@ jobs:
             case "$1" in
               Mica-*-android.apk) echo sha256-android.txt ;;
               Mica-*-linux-*.deb) echo sha256-linux-desktop.txt ;;
+              mica-server-*-linux-*) echo sha256-linux-server.txt ;;
               *-linux-*) echo sha256-linux.txt ;;
               *-macos-*) echo sha256-macos.txt ;;
               Mica-Setup-*) echo sha256-windows-installer.txt ;;
@@ -480,8 +554,11 @@ jobs:
 
           for asset in \
             "Mica-Setup-${VERSION}.exe" \
+            "mica-${VERSION}-windows-x64.exe" \
+            "mica-${VERSION}-linux-x64" \
             "mica-cli-${VERSION}-windows-x64.exe" \
-            "mica-cli-${VERSION}-linux-x64"; do
+            "mica-cli-${VERSION}-linux-x64" \
+            "mica-server-${VERSION}-linux-x64.tar.gz"; do
             grep -qxF "$asset" <<<"$assets" \
               || { echo "::error::Required asset missing from draft release: $asset"; exit 1; }
             verify_asset "$asset"
@@ -490,7 +567,7 @@ jobs:
             verify_asset "Mica-${VERSION}-android.apk"
           fi
           for opt in \
-            "mica-cli-${VERSION}-macos-arm64" \
+            "mica-${VERSION}-macos-arm64" \
             "Mica-${VERSION}-linux-amd64.deb"; do
             if grep -qxF "$opt" <<<"$assets"; then
               verify_asset "$opt"

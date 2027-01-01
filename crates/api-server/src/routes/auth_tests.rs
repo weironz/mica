@@ -122,7 +122,7 @@ mod tests {
 /// where one is always provisioned — would be a silent lie, not a convenience.
 ///
 ///   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-///   cargo test -p mica-api-server refresh_pg
+///   cargo test -p mica-server refresh_pg
 #[cfg(test)]
 mod refresh_pg {
   use super::*;

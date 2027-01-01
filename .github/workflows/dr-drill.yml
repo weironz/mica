@@ -179,7 +179,7 @@ jobs:
           # both permissions, so naming it twice bought nothing and cost a
           # "which one is this?" every time.
           #
-          # These are the ENV VAR names mica-cli reads on the node — unrelated to
+          # These are the ENV VAR names mica reads on the node — unrelated to
           # what the secret is called here. docs/ops/backup.md still recommends a
           # bucket-scoped RAM key for the backup role; using the machine-creating
           # key means one credential both reads all your data AND can create or
@@ -193,7 +193,7 @@ jobs:
             OSS_SECRET_ACCESS_KEY="$OSS_SECRET_ACCESS_KEY" \
             IMAGE="$IMAGE" MICA_DIR="$MICA_DIR" RESTORE_DIR="$RESTORE_DIR" bash -euo pipefail -s <<'EOSSH'
           mkdir -p "$MICA_DIR"
-          docker run --rm -v "$MICA_DIR":/restore --entrypoint /usr/local/bin/mica-cli \
+          docker run --rm -v "$MICA_DIR":/restore --entrypoint /usr/local/bin/mica \
             -e RUSTIC_PASSWORD -e OSS_ACCESS_KEY_ID -e OSS_SECRET_ACCESS_KEY \
             -e OSS_BUCKET=mica-backup-cloudcele \
             -e OSS_ENDPOINT=https://oss-cn-shenzhen.aliyuncs.com \
@@ -259,7 +259,7 @@ jobs:
             -v "$RESTORE_DIR":/restore --entrypoint sh "$IMAGE" -c '
               set -eu
               export $(grep -E "^OSS_" /e /s -h | xargs)
-              mica-cli backup restore-config --out /tmp/discard >/dev/null 2>&1 || true
+              mica backup restore-config --out /tmp/discard >/dev/null 2>&1 || true
               rustic restore latest /restore --filter-label _pgdump'
           D="$RESTORE_DIR"/var/lib/mica/export/_pgdump/mica.sql
           # The same two markers ansible/deploy.yml validates its own restore
@@ -283,7 +283,7 @@ jobs:
           ssh root@"$DR_HOST" IMAGE="$IMAGE" MICA_DIR="$MICA_DIR" RESTORE_DIR="$RESTORE_DIR" bash -euo pipefail -s <<'EOSSH'
           docker run --rm --network mica_default \
             --env-file "$MICA_DIR"/.env --env-file "$MICA_DIR"/.env.secrets \
-            --entrypoint /usr/local/bin/mica-cli "$IMAGE" backup restore-objects
+            --entrypoint /usr/local/bin/mica "$IMAGE" backup restore-objects
           EOSSH
 
       # "It came up" is not the assertion. `nonempty` is the one that matters: a

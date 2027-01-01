@@ -70,7 +70,7 @@
 │  · md-core / markdown (CommonMark/GFM/HTML/高亮)                              │
 │  · mica-board (模型/导图布局/A* 路由/draw.io/无头 SVG)                         │
 │  · merman (Mermaid) · ratex-* (公式) · mica-api-types · interchange          │
-│  · api-server · app-core · infra · mica-cli · mica-mcp                       │
+│  · api-server · app-core · infra · mica · mica-mcp                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 

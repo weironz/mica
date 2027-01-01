@@ -13,7 +13,7 @@
 // missing one in CI — is a hard failure, never a silent pass.
 //
 //   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-//   cargo test -p mica-api-server transfer_flow_pg
+//   cargo test -p mica-server transfer_flow_pg
 use super::transfer::{
   BatchTransferRequest, CloneRequest, TransferRequest, batch_transfer_views, clone_view,
   transfer_view,

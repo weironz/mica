@@ -129,8 +129,11 @@ grep -q 'binaryen >= 118' "$fixture/out5b" || { cat "$fixture/out5b"; echo 'FAIL
 img_repo="$fixture/img-repo"
 img_log="$fixture/img-calls.log"
 img_push_count="$fixture/img-push-count"
-mkdir -p "$img_repo/scripts" "$fixture/img-bin"
-cp "$source_root/scripts/release-images.sh" "$source_root/scripts/lib-local.sh" "$img_repo/scripts/"
+mkdir -p "$img_repo/scripts" "$img_repo/deploy" "$fixture/img-bin" "$fixture/images/html"
+cp "$source_root/scripts/release-images.sh" "$source_root/scripts/package-server.sh" "$source_root/scripts/lib-local.sh" "$img_repo/scripts/"
+cp -R "$source_root/deploy/server-package" "$source_root/deploy/nginx.conf" "$img_repo/deploy/"
+echo server > "$fixture/images/mica-server"
+echo page > "$fixture/images/html/index.html"
 cat > "$img_repo/scripts/manifest-version.sh" <<EOF
 #!/usr/bin/env bash
 echo "$version"
@@ -159,6 +162,8 @@ case "\$1" in
     if [ "\$n" = 1 ]; then echo "transient timeout" >&2; exit 1; fi
     exit 0
     ;;
+  create) echo container ;;
+  cp) tar -C "$fixture/images" -cf - "\$(basename "\$2")" ;;
   *) exit 0 ;;
 esac
 EOF
@@ -177,6 +182,11 @@ git -C "$img_repo" tag "v$version"
 grep -q '^build-web-rust$' "$img_log" || { echo 'FAIL: first release-images run skipped build-web-rust' >&2; exit 1; }
 [ -s "$img_repo/dist/v$version/.images-built" ] && [ -s "$img_repo/dist/v$version/.images-pushed" ] \
   || { echo 'FAIL: release-images did not write both .images-built and .images-pushed' >&2; exit 1; }
+(cd "$img_repo/dist/v$version" && sha256sum -c sha256-linux-server.txt >/dev/null) \
+  && tar -tzf "$img_repo/dist/v$version/mica-server-$version-linux-x64.tar.gz" > "$fixture/package" \
+  && grep -qx "mica-server-$version/mica-server" "$fixture/package" \
+  && grep -qx "mica-server-$version/web/index.html" "$fixture/package" \
+  || { echo 'FAIL: release-images did not package the server and web app of the images' >&2; exit 1; }
 
 # Resume with .images-built present: must skip build-web-rust and docker build, only push.
 : > "$img_log"

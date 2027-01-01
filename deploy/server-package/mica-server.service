@@ -1,0 +1,16 @@
+[Unit]
+Description=Mica server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/mica/server.env
+ExecStart=/opt/mica/mica-server
+DynamicUser=yes
+Restart=on-failure
+RestartSec=5
+# Keeps the search index in memory (MICA_SEARCH_INDEX_MLOCK).
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target

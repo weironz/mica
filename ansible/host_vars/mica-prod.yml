@@ -44,7 +44,7 @@ mica_env:
   OSS_ROOT: "mica"
   BACKUP_HOUR: "3"
   # Do not trigger a full backup immediately during daytime deploys; rely on
-  # the 03:00 schedule (and manual `mica-cli backup run` when needed).
+  # the 03:00 schedule (and manual `mica backup run` when needed).
   BACKUP_ON_START: "0"
   # Host directory for the Markdown export mirror so Zerobyte can mount it `:ro`
   # and relay incrementally to Aliyun OSS `mica-backup/mica-md`.

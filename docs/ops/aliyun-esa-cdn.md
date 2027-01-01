@@ -17,7 +17,7 @@ Mica 纯 Rust Web 端在生产环境由 [deploy/nginx.conf](../../deploy/nginx.c
 
 ## 二、源站缓存契约与流量边界
 
-在配置 ESA 之前，需先理解源站（Traefik + Nginx + `mica-api-server`）已经定义好的精确缓存契约与流量路径（见 [deploy/nginx.conf](../../deploy/nginx.conf) 与 [crates/api-server/src/routes/files.rs](../../crates/api-server/src/routes/files.rs)）：
+在配置 ESA 之前，需先理解源站（Traefik + Nginx + `mica-server`）已经定义好的精确缓存契约与流量路径（见 [deploy/nginx.conf](../../deploy/nginx.conf) 与 [crates/api-server/src/routes/files.rs](../../crates/api-server/src/routes/files.rs)）：
 
 | 路径 / 资源匹配 | 源站 `Cache-Control` 行为 | CDN 处理原则 | 说明 |
 | --- | --- | --- | --- |

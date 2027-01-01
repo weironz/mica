@@ -80,17 +80,21 @@ assert_version() {
 }
 case "$(host_os)" in
   linux)
-    cli="mica-cli-$version-linux-x64"
+    cli="mica-$version-linux-x64"
     fetch "$cli"
     chmod +x "$work/$cli"
     assert_version "$(XDG_CONFIG_HOME="$work/profile" timeout 15 "$work/$cli" --version)"
+    fetch "mica-cli-$version-linux-x64"
+    server="mica-server-$version-linux-x64.tar.gz"
+    fetch "$server"
+    tar -tzf "$work/$server" "mica-server-$version/mica-server" >/dev/null
     deb="Mica-$version-linux-amd64.deb"
     if grep -Fx "$deb" <<< "$assets" > /dev/null; then
       fetch "$deb"
       assert_version "$(dpkg-deb -f "$work/$deb" Version)"
       mkdir -p "$work/install" "$work/profile"
       dpkg-deb -x "$work/$deb" "$work/install"
-      app="$work/install/usr/bin/mica"
+      app="$work/install/usr/bin/mica-desktop"
       desktop_version=$(XDG_CONFIG_HOME="$work/profile" timeout 15 "$app" --version)
       desktop_suffix=${desktop_version#"Mica $version"}
       [[ "$desktop_version" != "$desktop_suffix" && ( -z "$desktop_suffix" || "$desktop_suffix" =~ ^\+[0-9]+$ ) ]] \
@@ -116,7 +120,7 @@ case "$(host_os)" in
   windows)
     [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] \
       || fail "Windows installation canary must run on a disposable GitHub-hosted runner"
-    cli="mica-cli-$version-windows-x64.exe"
+    cli="mica-$version-windows-x64.exe"
     setup="Mica-Setup-$version.exe"
     fetch "$cli"; fetch "$setup"
     assert_version "$(timeout 15 "$work/$cli" --version)"

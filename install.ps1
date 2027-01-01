@@ -5,7 +5,7 @@
 # Re-run any time to update to the latest release. To pin a version:
 #   $env:MICA_VERSION='0.5.4'; irm https://raw.githubusercontent.com/weironz/mica/main/install.ps1 | iex
 #
-# Installs mica-cli.exe to %LOCALAPPDATA%\Mica\bin and puts it on your PATH.
+# Installs mica.exe to %LOCALAPPDATA%\Mica\bin and puts it on your PATH.
 # Downloads the prebuilt binary from the GitHub release — nothing is built.
 
 $ErrorActionPreference = 'Stop'
@@ -14,29 +14,31 @@ $ErrorActionPreference = 'Stop'
 
 $repo = 'weironz/mica'
 $installDir = Join-Path $env:LOCALAPPDATA 'Mica\bin'
-$exe = Join-Path $installDir 'mica-cli.exe'
-$ua = @{ 'User-Agent' = 'mica-cli-installer' }  # GitHub's API 403s a request with no UA.
+$exe = Join-Path $installDir 'mica.exe'
+$ua = @{ 'User-Agent' = 'mica-installer' }  # GitHub's API 403s a request with no UA.
 
-# Resolve the download URL: an explicit MICA_VERSION derives it by convention,
-# otherwise ask the API for the latest release and match the asset (robust
-# against a naming change).
+# The release to install: MICA_VERSION, or the latest.
 if ($env:MICA_VERSION) {
   $version = $env:MICA_VERSION -replace '^v', ''
-  $url = "https://github.com/$repo/releases/download/v$version/mica-cli-$version-windows-x64.exe"
+  $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/tags/v$version" -Headers $ua
 } else {
   $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -Headers $ua
   $version = $rel.tag_name -replace '^v', ''
-  $asset = $rel.assets | Where-Object { $_.name -like 'mica-cli-*-windows-x64.exe' } | Select-Object -First 1
-  if (-not $asset) { throw "no windows-x64 binary in release $($rel.tag_name)" }
-  $url = $asset.browser_download_url
 }
+# Up to 0.15.27 the command was called mica-cli, and so were its release assets.
+$asset = foreach ($name in "mica-$version-windows-x64.exe", "mica-cli-$version-windows-x64.exe") {
+  $rel.assets | Where-Object { $_.name -eq $name }
+}
+$asset = $asset | Select-Object -First 1
+if (-not $asset) { throw "no windows-x64 binary in release $($rel.tag_name)" }
+$url = $asset.browser_download_url
 
-Write-Host "Installing mica-cli $version -> $exe"
+Write-Host "Installing mica $version -> $exe"
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 
 # Download beside the target first, then swap it in. Writing straight to $exe
 # fails with "being used by another process" whenever an MCP client has
-# mica-cli running — the normal state for anyone actually using it, so
+# mica running — the normal state for anyone actually using it, so
 # "re-run to update" used to break exactly when it mattered. Windows refuses to
 # OVERWRITE a running image but is happy to RENAME it: move the old one aside
 # and put the new one in its place. The running process keeps its handle to the
@@ -62,7 +64,7 @@ Get-ChildItem -Path "$exe.old*" -ErrorAction SilentlyContinue |
   Remove-Item -Force -ErrorAction SilentlyContinue
 
 # Add the install dir to the USER PATH once (idempotent), and to THIS session so
-# `mica-cli` works without reopening the terminal.
+# `mica` works without reopening the terminal.
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($userPath -split ';') -notcontains $installDir) {
   $joined = if ([string]::IsNullOrEmpty($userPath)) { $installDir } else { "$userPath;$installDir" }
@@ -74,5 +76,11 @@ if (($env:Path -split ';') -notcontains $installDir) { $env:Path = "$env:Path;$i
 & $exe --version
 Write-Host ""
 Write-Host "Installed. Next:"
-Write-Host "  mica-cli auth login --server https://your-server.example.com --email you@example.com"
+Write-Host "  mica auth login --server https://your-server.example.com --email you@example.com"
 Write-Host "Re-run this line any time to update."
+$previous = Join-Path $installDir 'mica-cli.exe'
+if (Test-Path $previous) {
+  Write-Host ""
+  Write-Host "mica-cli is now called mica. The old $previous is still there:"
+  Write-Host "point scripts and MCP client configs at $exe, then delete it."
+}

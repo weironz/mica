@@ -2,7 +2,7 @@
 
 > 对应实现：[crates/api-server/src/metrics.rs](../../crates/api-server/src/metrics.rs) · 监控示例栈：[deploy/monitoring/README.md](../../deploy/monitoring/README.md) · 使用统计设计：[docs/features/usage-statistics.md](../features/usage-statistics.md)
 
-本文档是 `mica-api-server` 暴露的 `/metrics` 端点的权威参考，覆盖采集架构、网络暴露边界、完整指标字典、常用 PromQL 查询与推荐告警规则。
+本文档是 `mica-server` 暴露的 `/metrics` 端点的权威参考，覆盖采集架构、网络暴露边界、完整指标字典、常用 PromQL 查询与推荐告警规则。
 
 ---
 
@@ -27,7 +27,7 @@
 
 | 指标名 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
-| `mica_build_info` | Gauge | `version` | 当前运行的 `mica-api-server` 版本号（恒为 `1`） |
+| `mica_build_info` | Gauge | `version` | 当前运行的 `mica-server` 版本号（恒为 `1`） |
 | `mica_process_resident_bytes` | Gauge | — | 进程常驻内存 RSS 字节数（Linux `/proc/self/status`） |
 | `mica_process_open_fds` | Gauge | — | 进程当前打开文件描述符数（Linux `/proc/self/fd`） |
 

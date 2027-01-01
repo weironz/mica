@@ -147,7 +147,7 @@
 | [bootstrap.md](dev/bootstrap.md) | 新开发机从零搭建(Windows) |
 | [dev-environment.md](dev/dev-environment.md) | 开发环境与辅助工具 |
 | [api.md](dev/api.md) | HTTP API |
-| [cli.md](dev/cli.md) | mica-cli |
+| [cli.md](dev/cli.md) | mica |
 | [mcp-server.md](dev/mcp-server.md) | MCP 服务架构与设计说明（stdio + 内置 HTTP `/mcp` + OAuth 2.1） |
 | [mcp-connect.md](dev/mcp-connect.md) | AI Agent 快速接入指南（远程 HTTP `/mcp` / Antigravity / Claude / Codex / 本机 stdio） |
 

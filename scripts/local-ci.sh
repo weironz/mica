@@ -69,7 +69,7 @@ if [ "$part" = all ] || [ "$part" = rust ]; then
   rm -rf target/plugin-examples
   note "MCP server: page edits against a real API"
   DATABASE_URL=$(fresh_database mica_mcp_ci) python3 scripts/test-mcp-edits.py \
-    --cli target/debug/mica-cli --api target/debug/mica-api-server
+    --cli target/debug/mica --api target/debug/mica-server
   note "rust: mica-core gated SQLite store"
   cargo_receipt 1 cargo test -p mica-core --features store
   note "rust: mica-md shipped examples"

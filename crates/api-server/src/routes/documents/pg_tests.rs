@@ -8,7 +8,7 @@
 // a silent pass.
 //
 //   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-//   cargo test -p mica-api-server parent_guard_pg
+//   cargo test -p mica-server parent_guard_pg
 use super::search::scan_backlinks;
 #[cfg(test)]
 use super::*;
@@ -133,7 +133,7 @@ mod parent_guard_pg {
   /// refused with 409 before any op runs; the current `seq` passes the guard.
   ///
   ///   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-  ///   cargo test -p mica-api-server expected_seq
+  ///   cargo test -p mica-server expected_seq
   #[tokio::test]
   async fn a_stale_expected_seq_is_a_conflict_and_the_current_one_passes() {
     let Some(db) = pool().await else { return };
@@ -172,7 +172,7 @@ mod parent_guard_pg {
   /// the parent-guard tests: green without a DB locally, hard-fail in CI.
   ///
   ///   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-  ///   cargo test -p mica-api-server backlinks_pg
+  ///   cargo test -p mica-server backlinks_pg
   #[tokio::test]
   async fn backlinks_are_the_inverse_of_forward_page_links() {
     let Some(db) = pool().await else { return };
@@ -1450,7 +1450,7 @@ mod parent_guard_pg {
   }
 
   /// Scale measurement, not a regression gate — `#[ignore]`, run by hand:
-  ///   DATABASE_URL=... cargo test -p mica-api-server bench_search -- --ignored --nocapture
+  ///   DATABASE_URL=... cargo test -p mica-server bench_search -- --ignored --nocapture
   /// Seeds ~10k documents of ~2KB CJK each across 30 workspaces (set-based
   /// SQL, one statement per table), then times the legacy `content_text
   /// ILIKE` statement against the BodyIndex path, and cleans up after itself.
@@ -2938,7 +2938,7 @@ mod parent_guard_pg {
 ///
 ///   $env:MICA_BENCH_DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica_bench"
 ///   $env:MICA_BENCH_WORKSPACE="<uuid>"
-///   cargo test -p mica-api-server backlink_scan_cost -- --ignored --nocapture
+///   cargo test -p mica-server backlink_scan_cost -- --ignored --nocapture
 #[tokio::test]
 #[ignore = "needs a restored production snapshot; see the doc comment"]
 async fn backlink_scan_cost() {

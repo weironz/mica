@@ -71,7 +71,7 @@ Mica stores **only the latest state**, and the one history API that exists is
   `doc_snapshot_backup` (`store.rs:145`) via `checkpoint_doc`/`rollback_doc`
   (one-level undo, not versioning); `squash` (`store.rs:624`) **deletes** the
   update logs. FFI exposes no version methods.
-- **The only working history is external:** `mica-cli export` (live content via
+- **The only working history is external:** `mica export` (live content via
   `current_payload`) + user-run restic/rustic → a coarse, whole-workspace,
   Markdown-lossy, per-run mirror with no in-editor restore.
 

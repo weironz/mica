@@ -620,7 +620,7 @@
             wait: "{{ not ansible_check_mode }}"
             wait_timeout: 240
 
-        # The backup sidecar runs mica-cli, so it is keyed to the SAME
+        # The backup sidecar runs mica, so it is keyed to the SAME
         # MICA_VERSION and drifts unless a version roll moves it too — it sat on
         # willdockerhub/mica-cli:v0.3 for many releases because deploy skipped
         # it. Refresh it ONLY where it already exists, so a deploy never turns

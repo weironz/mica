@@ -7,7 +7,7 @@
 //! - `POST .../batch-create` with `create_parents`, `on_conflict`, and folder-only guard
 //!
 //!   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-//!   cargo test -p mica-api-server mcp_v2_pg
+//!   cargo test -p mica-server mcp_v2_pg
 
 use axum::{
   Json,

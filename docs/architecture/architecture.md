@@ -45,7 +45,7 @@ flowchart TB
   end
 
   subgraph Tools["独立工具进程 / 对外 SDK"]
-    Cli["crates/cli (mica-cli)"]
+    Cli["crates/cli (mica)"]
     Mcp["crates/mcp-server (MCP 代理)"]
     Wasm["crates/md-wasm (对外 mica-md-js SDK)"]
   end
@@ -85,11 +85,11 @@ flowchart TB
 | **共享引擎 (L1)** | `crates/markdown` | 服务端 crate 调用 `md-core` 的薄门面，不放语法逻辑 | Rust 库 |
 | **共享引擎 (L1)** | `crates/interchange` | 纯逻辑归档导入导出规划（`.mica.zip` 无损备份、Markdown ZIP、Notion ZIP） | Rust 库（前后端共用） |
 | **共享引擎 (L1)** | `crates/api-types` | REST 载荷 DTO（crate `mica-api-types`），服务端/CLI/客户端共用一份定义 | Rust 库 |
-| **后端 · 云端服务** | `crates/api-server` | Axum HTTP + WebSocket 入口，按域组织在 `src/routes/<域>/`，内嵌 `migrations/` 启动自动迁移 | `mica-api-server` 二进制 |
+| **后端 · 云端服务** | `crates/api-server` | Axum HTTP + WebSocket 入口，按域组织在 `src/routes/<域>/`，内嵌 `migrations/` 启动自动迁移 | `mica-server` 二进制 |
 | **后端 · 云端业务** | `crates/app-core` | 文档/同步领域服务与 `AppState`（进程内 `BodyIndex` 全文搜索、协作房间管理） | Rust 库 |
 | **后端 · 基础设施** | `crates/infra` | 环境变量配置、PostgreSQL 连接池、错误映射、邮件发送 | Rust 库 |
-| **独立工具 / SDK** | `crates/cli` | `mica-cli` 命令行工具（备份、导出、管理及宿主 `mica-cli mcp`） | `mica-cli` 二进制 |
-| **独立工具 / SDK** | `crates/mcp-server` | 给 AI 客户端使用的 MCP 工具面（走 REST + PAT，不直连数据库） | 库（由 `mica-cli mcp` 运行） |
+| **独立工具 / SDK** | `crates/cli` | `mica` 命令行工具（备份、导出、管理及宿主 `mica mcp`） | `mica` 二进制 |
+| **独立工具 / SDK** | `crates/mcp-server` | 给 AI 客户端使用的 MCP 工具面（走 REST + PAT，不直连数据库） | 库（由 `mica mcp` 运行） |
 | **独立工具 / SDK** | `crates/md-wasm` | `md-core` 的 `wasm-bindgen` 绑定，对外提供 `packages/mica-md-js` | npm / WASM SDK |
 
 ### 前端壳 `clients/mica_rust/src/` 内部模块划分

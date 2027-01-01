@@ -36,7 +36,7 @@
   - 边界：关闭 App 或网页会结束 App 内的导入。服务端没有配置对象存储，或升级改变了压缩包的解析方式时，任务标为「已中断」并说明原因，已导入的页面保留。
 
 ### Vault 本地文件模式与外部集成
-- **`CAP-15-04` 开放接口（CLI / HTTP API / MCP）**：文档读写同时通过 `mica-cli`、REST API 与 `mica-mcp` 暴露给外部脚本与 AI Agent（如 Claude Code / Antigravity），所有写入口遵守同一份树规则与 Markdown 规范。
+- **`CAP-15-04` 开放接口（CLI / HTTP API / MCP）**：文档读写同时通过 `mica`、REST API 与 `mica-mcp` 暴露给外部脚本与 AI Agent（如 Claude Code / Antigravity），所有写入口遵守同一份树规则与 Markdown 规范。
 - **`CAP-15-07` 页面链接用标准 Markdown**：MCP、REST 与导出文件里的页面链接都是相对路径（`[标题](../目录/页面.md)`），只按路径找页面，不按名字猜。目标还不存在时原样保留，写入结果用 `unresolved_links` 列出，页面建好后自动连上。导入 Obsidian 笔记时 `[[页面#标题|别名]]` 转成标准链接。规则见 [导入导出](../features/export-import.md#page-links)。
 - **`CAP-15-05` 浏览器网页剪藏（Mica Web Clipper，Chrome / Edge / Firefox MV3）**：
   - 采用薄 TypeScript 外壳 + 复用同仓 Rust `crates/md-wasm`（`htmlToMarkdown` + `properties`），确保剪藏结果与编辑器粘贴/导出 100% 语法同源；
@@ -54,7 +54,7 @@
 | `CAP-15-02` 文件夹/工作区 `.mica.zip` 与 Markdown ZIP 导出 | P0 | 桌面/Web | ✅ | `transfer::tests::mica_zip_backup_and_markdown_zip_round_trip` |
 | `CAP-15-03` Markdown / 文件夹 / ZIP / Notion 导入 | P0 | 桌面/Web | ✅ | `transfer::tests::import_folder_walks_nested_markdown_and_wraps_root` + `markdown_export_and_import_round_trip` |
 | `CAP-15-04` CommonMark / GFM Round-Trip 记分牌 | P0 | 全端/后端 | ✅ | `crates/md-core` 测试套件与 [commonmark-scoreboard.md](../architecture/commonmark-scoreboard.md) |
-| `CAP-15-05` 浏览器网页剪藏与微信公众号采集（Web Clipper） | P1 | 扩展/后端 | ✅ | `Web-Clipper/tests/*.test.mjs`（真 `md-wasm` 联动 6/6）+ `mica-api-server` 413/413 + 2026-12-22 真机实测确认 |
+| `CAP-15-05` 浏览器网页剪藏与微信公众号采集（Web Clipper） | P1 | 扩展/后端 | ✅ | `Web-Clipper/tests/*.test.mjs`（真 `md-wasm` 联动 6/6）+ `mica-server` 413/413 + 2026-12-22 真机实测确认 |
 | `CAP-15-06` 导入不怕服务器重启 | P1 | 全端/后端 | ✅ | `an_import_goes_on_elsewhere_while_the_old_process_still_runs` + `a_shutdown_hands_the_import_over_at_once` + `an_import_that_cannot_go_on_is_closed` + `an_import_waits_for_the_server_and_creates_the_page_once` + `a_restart_of_the_server_does_not_end_the_watching` |
 | `CAP-15-07` 标准 Markdown 页面链接 | P0 | 全端/后端 | ✅ | `page_links_pg_tests`（真实 Postgres）、`interchange::wiki_link::tests`、`transfer::tests::links_between_imported_notes_lead_to_the_new_pages`、`e2e/web_e2e.mjs` |
 

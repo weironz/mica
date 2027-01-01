@@ -7,7 +7,7 @@ source scripts/lib-local.sh
 version=$(bash scripts/manifest-version.sh)
 bash scripts/check-migration-tracking.sh
 
-for package in mica-api-server mica-cli; do
+for package in mica-server mica; do
   lock=$(sed -n "/^name = \"$package\"$/{n;s/^version = \"\(.*\)\"$/\1/p;}" Cargo.lock)
   [ "$lock" = "$version" ] || fail "Cargo.lock: $package is '$lock', expected '$version'"
 done

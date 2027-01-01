@@ -24,10 +24,14 @@ assets=$(cut -f1 <<<"$assets_tsv")
 
 required=(
   "Mica-Setup-$version.exe"
+  "mica-$version-windows-x64.exe"
+  "mica-$version-linux-x64"
+  # The names `mica-cli update` asks for up to 0.15.27.
   "mica-cli-$version-windows-x64.exe"
   "mica-cli-$version-linux-x64"
+  "mica-server-$version-linux-x64.tar.gz"
 )
-[ "${REQUIRE_MACOS:-}" = 1 ] && required+=("mica-cli-$version-macos-arm64")
+[ "${REQUIRE_MACOS:-}" = 1 ] && required+=("mica-$version-macos-arm64")
 if [ "${MICA_BUILD_ANDROID:-}" = 1 ] || grep -qxF "Mica-$version-android.apk" <<<"$assets"; then
   required+=("Mica-$version-android.apk")
 fi
@@ -87,8 +91,8 @@ verify_asset() { # $1 = asset name
 for a in "${required[@]}"; do
   verify_asset "$a"
 done
-if grep -qxF "mica-cli-$version-macos-arm64" <<<"$assets"; then
-  verify_asset "mica-cli-$version-macos-arm64"
+if grep -qxF "mica-$version-macos-arm64" <<<"$assets"; then
+  verify_asset "mica-$version-macos-arm64"
 else
   note "note: no macOS CLI attached (not required; REQUIRE_MACOS=1 to insist)"
 fi

@@ -22,7 +22,7 @@ pub struct HealthResponse {
 pub async fn health() -> Json<HealthResponse> {
   Json(HealthResponse {
     status: "ok",
-    service: "mica-api-server",
+    service: "mica-server",
     version: env!("CARGO_PKG_VERSION"),
     registration_open: None,
   })
@@ -55,7 +55,7 @@ pub async fn ready(State(state): State<AppState>) -> ApiResult<Json<HealthRespon
 
   Ok(Json(HealthResponse {
     status: "ready",
-    service: "mica-api-server",
+    service: "mica-server",
     version: env!("CARGO_PKG_VERSION"),
     registration_open: Some(registration_open(&state).await),
   }))

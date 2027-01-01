@@ -9,7 +9,7 @@
 //! Regenerating after an intentional shape change:
 //!
 //! ```text
-//! MICA_UPDATE_GOLDEN=1 cargo test -p mica-api-server contract_gold
+//! MICA_UPDATE_GOLDEN=1 cargo test -p mica-server contract_gold
 //! ```
 //!
 //! …and then updating the cli / mcp tests to match, in the same commit.
@@ -34,7 +34,7 @@ pub(crate) fn check(name: &str, value: &serde_json::Value) {
   let gold = std::fs::read_to_string(&path).unwrap_or_else(|error| {
     panic!(
       "reading {}: {error} — the gold files are committed, not generated on \
-       the fly. Run `MICA_UPDATE_GOLDEN=1 cargo test -p mica-api-server \
+       the fly. Run `MICA_UPDATE_GOLDEN=1 cargo test -p mica-server \
        contract_gold` to create or refresh them",
       path.display()
     )

@@ -87,8 +87,8 @@ Mica 是一个 Markdown 工作区。笔记以 Markdown 存储——存在你自�
 
 **Android** — 启用 Android 的发布版本附带 `Mica-*-android.apk`，支持 Android 8.0 及以上版本。从 Flutter 版升级前，请同步或导出需要保留的本地笔记和草稿。Rust 版使用新的本地数据库，重新登录后可打开已同步的文档。
 
-**命令行** —— 每个 release 都附带 Windows / Linux / macOS 三个平台的 `mica-cli`。
-它走同一套 API,并承载 MCP 服务(`mica-cli mcp`)。见 [docs/dev/cli.md](docs/dev/cli.md)。
+**命令行** —— 每个 release 都附带 Windows / Linux / macOS 三个平台的 `mica`。
+它走同一套 API,并承载 MCP 服务(`mica mcp`)。见 [docs/dev/cli.md](docs/dev/cli.md)。
 
 **Web** —— 自托管纯 Rust WebAssembly 客户端（支持 Chrome / Firefox / Safari），见下。
 
@@ -175,7 +175,7 @@ crates/
   infra              配置、连接池、错误与邮件基础设施
 
   # 独立工具 / 对外 SDK
-  cli                mica-cli（备份/导出/管理及宿主 `mica-cli mcp`）
+  cli                mica（备份/导出/管理及宿主 `mica mcp`）
   mcp-server         架在 REST API 上的 MCP 工具面
   md-wasm            md-core 的 wasm-bindgen 绑定，供 packages/mica-md-js 使用
 packages/

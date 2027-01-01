@@ -71,7 +71,7 @@ assert wbg_versions, "wasm-bindgen missing from clients/mica_rust/Cargo.lock"
 h.update(f"WBG:{','.join(sorted(wbg_versions))}\n".encode("utf-8"))
 
 # 3. Root Cargo.lock: all external packages + mica-md / mica-md-wasm dependency graphs.
-# Unrelated workspace crates (e.g. mica-api-server version bump on Ship) are excluded.
+# Unrelated workspace crates (e.g. mica-server version bump on Ship) are excluded.
 root_lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
 lock_entries = []
 for pkg in root_lock.get("package", []):

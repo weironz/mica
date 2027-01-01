@@ -96,9 +96,12 @@ Android 8.0 and later. Before updating from the Flutter app, sync or export
 local-only notes and drafts you want to keep. The Rust app uses a new local
 store. Sign in again to open your synced documents.
 
-**CLI** — `mica-cli` binaries for Windows, Linux and macOS are attached to every
-release. It drives the same API and hosts the MCP server (`mica-cli mcp`). See
+**CLI** — `mica` binaries for Windows, Linux and macOS are attached to every
+release. It drives the same API and hosts the MCP server (`mica mcp`). See
 [docs/dev/cli.md](docs/dev/cli.md).
+
+**Server** — run it with Docker (below), or without: releases include
+`mica-server-*-linux-x64.tar.gz` with [instructions](deploy/server-package/README.md).
 
 **Web** — self-hosted pure-Rust WebAssembly client (Chrome, Firefox, Safari), see below.
 
@@ -229,7 +232,7 @@ crates/
   infra              config, DB pool, errors, mailer
 
   # Standalone Tools & External SDK
-  cli                mica-cli (backup/export/admin + hosts `mica-cli mcp`)
+  cli                mica (backup/export/admin + hosts `mica mcp`)
   mcp-server         MCP tool surface over the REST API
   md-wasm            wasm-bindgen binding of md-core for packages/mica-md-js
 packages/

@@ -107,10 +107,10 @@ bench-desktop *args:
 
 # ------------------------------------------------------- local artifacts
 
-[doc("1/4  mica-cli binary for this host -> target/release/")]
+[doc("1/4  mica binary for this host -> target/release/")]
 build-cli:
-    cargo build --locked -p mica-cli --release
-    @echo "-> target/release/mica-cli"
+    cargo build --locked -p mica --release
+    @echo "-> target/release/mica"
 
 [doc("2/4  Pure-Rust Windows desktop installer -> clients/mica_rust/installer/Output/ (needs Inno Setup)")]
 build-installer version:
@@ -124,8 +124,8 @@ build-web:
 
 [doc("4/4  api-server binary for this host -> target/release/")]
 build-api:
-    cargo build --release -p mica-api-server
-    @echo "-> target/release/mica-api-server"
+    cargo build --release -p mica-server
+    @echo "-> target/release/mica-server"
 
 [doc("Build cli + web + api")]
 build-all: build-cli build-web build-api

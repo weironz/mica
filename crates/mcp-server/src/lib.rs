@@ -4,7 +4,7 @@
 //! or storage access of its own. "Backup/restore" here is just export/import —
 //! real backups are the job of external tools pointed at the exports.
 //!
-//! Shipped as `mica-cli mcp` (this crate is a library; the CLI resolves the
+//! Shipped as `mica mcp` (this crate is a library; the CLI resolves the
 //! server URL + PAT through its usual chain — env, flags, saved login — and
 //! calls [serve_stdio]). Read-only mode makes every write tool refuse at call
 //! time while the read tools stay listed.
@@ -66,7 +66,7 @@ struct MicaMcp {
   pat: String,
   read_only: bool,
   /// Whether `mica_add_image(file_path=...)` is allowed to read files from the
-  /// host filesystem. `true` for local stdio `mica-cli mcp`, `false` for the
+  /// host filesystem. `true` for local stdio `mica mcp`, `false` for the
   /// remote HTTP `/mcp` endpoint so remote callers can never read server files.
   allow_local_files: bool,
   /// Warm read cache: document_id → its full Markdown (Phase 2). An agent working
@@ -656,9 +656,9 @@ impl ServerHandler for MicaMcp {
 
 /// Serve the Mica MCP server over stdio until the client disconnects.
 ///
-/// A LIBRARY entry rather than a binary: `mica-cli mcp` is the shipped front
+/// A LIBRARY entry rather than a binary: `mica mcp` is the shipped front
 /// door (one artifact per platform instead of two — CI only ever published
-/// mica-cli anyway, so a standalone mica-mcp binary was a build users could
+/// mica anyway, so a standalone mica-mcp binary was a build users could
 /// not download). The caller resolves [base]/[pat] from its own config chain;
 /// this crate no longer reads the environment.
 pub async fn serve_stdio(base: String, pat: String, read_only: bool) -> anyhow::Result<()> {

@@ -7,7 +7,7 @@ pub fn init_tracing() {
   // tokens to its logs. RUST_LOG still overrides for anyone who wants more,
   // and the trace layer redacts the token before recording the URI even then.
   let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-    EnvFilter::new("mica_api_server=info,mica_app_core=info,mica_infra=info,tower_http=info")
+    EnvFilter::new("mica_server=info,mica_app_core=info,mica_infra=info,tower_http=info")
   });
 
   tracing_subscriber::registry()

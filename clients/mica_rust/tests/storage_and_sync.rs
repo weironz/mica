@@ -306,7 +306,7 @@ fn cloud_connector_health_and_login_against_local_http_server() {
     // 1. Health check success
     let (health_url, health_handle) = spawn_one_shot_http_server(
       "200 OK",
-      r#"{"status":"ok","service":"mica-api-server","version":"0.14.11"}"#.to_string(),
+      r#"{"status":"ok","service":"mica-server","version":"0.14.11"}"#.to_string(),
     );
     let connector = CloudConnector::new(CloudConfig {
       server_url: format!("{health_url}/"),

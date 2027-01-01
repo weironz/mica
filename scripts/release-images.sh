@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build mica-api / mica-web / mica-cli images for vX.Y.Z and push them to ACR + Docker Hub.
+# Build the server package and the mica-api / mica-web / mica-cli images for vX.Y.Z and push them to ACR + Docker Hub.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib-local.sh
@@ -57,6 +57,16 @@ else
   done
   printf '%s\n' "$sha" > "$out/.images-built"
 fi
+
+# The same server and web app, for machines without Docker.
+parts=$(mktemp -d)
+trap 'rm -rf "$parts"' EXIT
+for part in api:/usr/local/bin/mica-server web:/usr/share/nginx/html; do
+  container=$(docker create "$acr/mica-${part%%:*}:v$version")
+  MSYS_NO_PATHCONV=1 docker cp "$container:${part#*:}" - | tar -xf - -C "$parts"
+  docker rm "$container" >/dev/null
+done
+bash scripts/package-server.sh "$version" "$parts/mica-server" "$parts/html" "$out"
 
 if [ "${PUSH:-1}" = 1 ]; then
   for img in api web cli; do

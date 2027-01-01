@@ -1,18 +1,18 @@
 [package]
-name = "mica-cli"
+name = "mica"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "mica-cli"
+name = "mica"
 path = "src/main.rs"
 
 # A thin, pure HTTP client over the Mica REST API — the symmetric CLI to the MCP
 # server. Backup is deliberately NOT built in (that was a mistake: it coupled us
 # to `rustic_core` and re-invented what mature tools do better). Instead,
-# `mica-cli export` mirrors every workspace to Markdown + images and you point an
+# `mica export` mirrors every workspace to Markdown + images and you point an
 # external backup tool (restic / rclone / borg / cron) at the output.
 [dependencies]
 anyhow.workspace = true

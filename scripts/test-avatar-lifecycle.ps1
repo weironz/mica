@@ -16,7 +16,7 @@ $api = $null
 $s3 = $null
 $result = 1
 try {
-  if (-not $SkipBuild) { & cargo build -p mica-api-server; if ($LASTEXITCODE) { throw 'build failed' } }
+  if (-not $SkipBuild) { & cargo build -p mica-server; if ($LASTEXITCODE) { throw 'build failed' } }
   # The database is minted fresh by name above; nothing here drops a
   # pre-existing database.
   & docker exec mica-test-pg createdb -U mica $DbName
@@ -43,7 +43,7 @@ try {
   $env:AVATAR_TEST_API="http://127.0.0.1:$ApiPort"
   $bun=(Get-Command bun).Source
   $s3=Start-Process $bun -ArgumentList 'run',(Join-Path $Repo 'scripts/test-avatar-s3.mjs') -WorkingDirectory $Run -RedirectStandardOutput (Join-Path $Run 's3.log') -RedirectStandardError (Join-Path $Run 's3.err') -PassThru
-  $api=Start-Process (Join-Path $BinRoot 'debug\mica-api-server.exe') -WorkingDirectory $Run -RedirectStandardOutput (Join-Path $Run 'api.log') -RedirectStandardError (Join-Path $Run 'api.err') -PassThru
+  $api=Start-Process (Join-Path $BinRoot 'debug\mica-server.exe') -WorkingDirectory $Run -RedirectStandardOutput (Join-Path $Run 'api.log') -RedirectStandardError (Join-Path $Run 'api.err') -PassThru
   $ready=$false
   for($i=0;$i -lt 150;$i++) {
     try { $null=Invoke-RestMethod "$env:AVATAR_TEST_API/api/health"; $ready=$true; break } catch { Start-Sleep -Milliseconds 200 }

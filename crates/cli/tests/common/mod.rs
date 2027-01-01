@@ -1,6 +1,6 @@
 //! A loopback fake Mica API for BINARY-level CLI tests (#112, #118).
 //!
-//! These tests run the real `mica-cli` executable against a real TCP socket:
+//! These tests run the real `mica` executable against a real TCP socket:
 //! the exit code and the stdout/stderr split are the contract, so nothing short
 //! of spawning the binary can observe them. The handler gets the request line
 //! and returns the whole response.
@@ -122,7 +122,7 @@ fn write_reply(mut stream: TcpStream, reply: Reply) -> std::io::Result<()> {
 /// the test. The file does not exist: `Config::load` treats that as defaults.
 pub fn isolated_config() -> std::path::PathBuf {
   let dir = std::env::temp_dir().join(format!(
-    "mica-cli-it-{}-{:?}",
+    "mica-it-{}-{:?}",
     std::process::id(),
     std::thread::current().id()
   ));
@@ -132,7 +132,7 @@ pub fn isolated_config() -> std::path::PathBuf {
 
 /// Write [contents] to a fresh temp file and return its path.
 pub fn temp_file(name: &str, contents: &str) -> std::path::PathBuf {
-  let dir = std::env::temp_dir().join(format!("mica-cli-it-{}", std::process::id()));
+  let dir = std::env::temp_dir().join(format!("mica-it-{}", std::process::id()));
   std::fs::create_dir_all(&dir).expect("create temp dir");
   let path = dir.join(name);
   std::fs::write(&path, contents).expect("write temp file");
@@ -147,7 +147,7 @@ pub struct Run {
 
 /// Run the freshly built binary with the loopback server and an isolated config.
 pub fn run_cli(server: &FakeServer, args: &[&str]) -> Run {
-  let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mica-cli"));
+  let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mica"));
   command
     .arg("--server")
     .arg(server.base())
@@ -158,7 +158,7 @@ pub fn run_cli(server: &FakeServer, args: &[&str]) -> Run {
     .env_remove("MICA_PAT")
     .env_remove("MICA_TOKEN")
     .args(args);
-  let output = command.output().expect("spawn mica-cli");
+  let output = command.output().expect("spawn mica");
   Run {
     status: output.status.code().expect("binary exited with a signal"),
     stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

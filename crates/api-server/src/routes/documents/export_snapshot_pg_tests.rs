@@ -9,7 +9,7 @@
 // nothing rendered — and the write in between is the real REST markdown route.
 //
 //   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-//   cargo test -p mica-api-server an_image_added_after_the_inventory_pass
+//   cargo test -p mica-server an_image_added_after_the_inventory_pass
 use super::{MarkdownUpdateMode, UpdateMarkdownRequest, update_document_markdown};
 use axum::{
   Json,

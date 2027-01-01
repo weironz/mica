@@ -20,7 +20,7 @@ if [ "${MICA_E2E_SKIP_BUILD:-0}" != 1 ]; then
   cargo build --locked -p mica-client --target wasm32-unknown-unknown --example extension_registry_browser
   wasm-bindgen --target web --out-name registry --out-dir "$bindings" \
     target/wasm32-unknown-unknown/debug/examples/extension_registry_browser.wasm
-  cargo build -p mica-api-server
+  cargo build -p mica-server
 fi
 [ -d e2e/node_modules ] || (cd e2e && npm ci --no-audit --no-fund)
 if [ -z "${CHROME_EXECUTABLE:-}" ]; then
@@ -28,7 +28,7 @@ if [ -z "${CHROME_EXECUTABLE:-}" ]; then
   (cd e2e && npx playwright install chromium) || true
 fi
 
-api=target/debug/mica-api-server
+api=target/debug/mica-server
 [ "$(host_os)" = windows ] && api=$api.exe
 note "web e2e: run"
 node e2e/local_stack.mjs --api "$api" --web deploy/web --database "$(fresh_database mica_web_e2e)" \

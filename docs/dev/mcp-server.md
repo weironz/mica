@@ -8,10 +8,10 @@
 
 同一套 `MicaMcp` 工具路由同时支撑两种运行形态，工具集合、schema 与 `instructions` 100% 一致：
 
-1. **本机 stdio（`mica-cli mcp`）**
-   - `crates/mcp-server` 作为库静态编入 `mica-cli`，每个平台只发布一个二进制（无独立 `mica-mcp` 可执行文件）。
+1. **本机 stdio（`mica mcp`）**
+   - `crates/mcp-server` 作为库静态编入 `mica`，每个平台只发布一个二进制（无独立 `mica-mcp` 可执行文件）。
    - `allow_local_files = true`：允许 `mica_add_image(file_path=…)` 读取调用者本机磁盘图片并去重上传。
-   - 通过 CLI 配置链解析地址与令牌（`MICA_API_BASE_URL` / `MICA_SERVER`、`MICA_PAT` 或 `mica-cli auth login`），`--read-only` / `MICA_MCP_READ_ONLY=1` 在调用时拒绝全部写工具。
+   - 通过 CLI 配置链解析地址与令牌（`MICA_API_BASE_URL` / `MICA_SERVER`、`MICA_PAT` 或 `mica auth login`），`--read-only` / `MICA_MCP_READ_ONLY=1` 在调用时拒绝全部写工具。
 2. **服务端同域内置 Streamable HTTP（`POST /mcp`）**
    - 挂载在 `api-server` 主端口（[crates/api-server/src/routes/mcp.rs](../../crates/api-server/src/routes/mcp.rs) + [crates/mcp-server/src/http_rpc.rs](../../crates/mcp-server/src/http_rpc.rs)），无需额外 sidecar，也不启用 `rmcp` 的 HTTP transport 依赖树。
    - **无状态单请求分发**：每次 `POST /mcp`（请求体上限 `2 MiB`）通过一对 `64 KiB` 内存 `tokio::io::duplex` 喂给 `rmcp` 会话并由 RAII `AbortOnDrop` 守卫包裹（客户端断连即刻取消后台任务）；非 `POST` 方法返回 `405 Method Not Allowed`。

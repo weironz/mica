@@ -95,6 +95,7 @@ pub struct ViewFilter {
 impl Client {
   pub fn new(base: impl Into<String>, token: Option<String>) -> Result<Self> {
     let base = base.into().trim_end_matches('/').to_string();
+    // The name servers list this client under in the account's sign-in sessions.
     let user_agent = concat!("mica-cli/", env!("CARGO_PKG_VERSION"));
     let http = reqwest::blocking::Client::builder()
       .user_agent(user_agent)
@@ -138,7 +139,7 @@ impl Client {
       // people to change one they had already set correctly.
       bail!(
         "unauthorized (401) — the token was rejected. Pass --token, set MICA_PAT, \
-         or run `mica-cli auth login`"
+         or run `mica auth login`"
       );
     }
     let body = resp.text().unwrap_or_default();

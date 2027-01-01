@@ -681,7 +681,7 @@ pub fn run(client: &Client, args: &ExportArgs) -> Result<Stats> {
     summary.retain(|entry| entry["id"].as_str() != Some(&w.id.to_string()));
     summary.push(serde_json::json!({"id":w.id, "name":w.name, "dir":dir, "files":desired_all.iter().filter(|p| p.starts_with(&dir)).count()}));
   }
-  let manifest = serde_json::json!({"tool":concat!("mica-cli/",env!("CARGO_PKG_VERSION")),
+  let manifest = serde_json::json!({"tool":concat!("mica/",env!("CARGO_PKG_VERSION")),
     "exported_at":chrono::Utc::now().to_rfc3339(), "workspaces":summary});
   stats.written += usize::from(write_changed(
     &out,

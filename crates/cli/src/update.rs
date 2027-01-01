@@ -1,4 +1,4 @@
-//! `mica-cli update` — replace this binary with the latest published release.
+//! `mica update` — replace this binary with the latest published release.
 //!
 //! It exists because the documented way to update was "paste the installer line
 //! into a shell again". That works, but it is a URL you have to have handy and a
@@ -63,10 +63,22 @@ fn asset_suffix() -> Result<&'static str> {
     ("linux", "x86_64") => "linux-x64",
     ("macos", "aarch64") => "macos-arm64",
     (os, arch) => bail!(
-      "no prebuilt mica-cli for {os}/{arch} — build from source: \
-       cargo build --release -p mica-cli"
+      "no prebuilt mica for {os}/{arch} — build from source: \
+       cargo build --release -p mica"
     ),
   })
+}
+
+/// The release asset holding `target` for this platform.
+///
+/// Up to 0.15.27 this command was called `mica-cli`, and so were its assets.
+fn asset_name(target: &semver::Version) -> Result<String> {
+  let name = if *target <= semver::Version::new(0, 15, 27) {
+    "mica-cli"
+  } else {
+    "mica"
+  };
+  Ok(format!("{name}-{target}-{}", asset_suffix()?))
 }
 
 /// Ask GitHub which release is current. Returns the version WITHOUT the `v`.
@@ -100,7 +112,7 @@ fn parse_version(raw: &str) -> Result<semver::Version> {
     .with_context(|| format!("{raw:?} is not a release version (want X.Y.Z)"))
 }
 
-/// The first version-shaped word in `--version` output (`mica-cli 0.13.64`).
+/// The first version-shaped word in `--version` output (`mica 0.13.64`).
 fn version_in(text: &str) -> Option<semver::Version> {
   text
     .split_whitespace()
@@ -132,7 +144,7 @@ pub fn run(
   let http = reqwest::blocking::Client::builder()
     // GitHub's API 403s a request with no User-Agent — the same trap
     // install.ps1 calls out.
-    .user_agent(concat!("mica-cli/", env!("CARGO_PKG_VERSION")))
+    .user_agent(concat!("mica/", env!("CARGO_PKG_VERSION")))
     // Connection-level only: a client-wide timeout also covers the download
     // body, which is how 120s used to cut off transfers that were merely slow
     // (see DOWNLOAD_TIMEOUT for the other half of this split).
@@ -146,7 +158,7 @@ pub fn run(
 
   if target == current && !force {
     if !json {
-      println!("mica-cli {current} is already the latest release.");
+      println!("mica {current} is already the latest release.");
     }
     return Ok(UpdateOutcome {
       from: current.to_string(),
@@ -161,13 +173,13 @@ pub fn run(
   // one without a word.
   if target < current && !force {
     bail!(
-      "mica-cli {current} is NEWER than {target} — refusing to downgrade. \
+      "mica {current} is NEWER than {target} — refusing to downgrade. \
        Pass --force to install {target} anyway."
     );
   }
   if check_only {
     if !json {
-      println!("mica-cli {current} -> {target} available. Run `mica-cli update` to install it.");
+      println!("mica {current} -> {target} available. Run `mica update` to install it.");
     }
     return Ok(UpdateOutcome {
       from: current.to_string(),
@@ -177,10 +189,10 @@ pub fn run(
     });
   }
 
-  let asset = format!("mica-cli-{target}-{}", asset_suffix()?);
+  let asset = asset_name(&target)?;
   let url = format!("https://github.com/{REPO}/releases/download/v{target}/{asset}");
   if !json {
-    println!("mica-cli {current} -> {target}");
+    println!("mica {current} -> {target}");
   }
 
   // Staged BESIDE the target, so the rename below is a same-filesystem move —
@@ -468,10 +480,12 @@ mod tests {
   /// so before a user finds out.
   #[test]
   fn the_asset_name_has_the_published_shape() {
-    let name = format!("mica-cli-0.13.28-{}", asset_suffix().unwrap());
-    assert!(name.starts_with("mica-cli-0.13.28-"));
+    let name = |version: &str| asset_name(&parse_version(version).unwrap()).unwrap();
+    assert!(name("0.15.28").starts_with("mica-0.15.28-"));
+    // Going back to a release from before the rename.
+    assert!(name("0.15.27").starts_with("mica-cli-0.15.27-"));
     assert!(
-      !name.ends_with('-'),
+      !name("0.15.28").ends_with('-'),
       "an empty suffix would make the download url a 404"
     );
   }
@@ -484,7 +498,7 @@ mod tests {
   /// precisely the users who keep an MCP client running.
   #[test]
   fn displaced_names_do_not_collide() {
-    let exe = Path::new("C:/x/mica-cli.exe");
+    let exe = Path::new("C:/x/mica.exe");
     let mut seen = std::collections::HashSet::new();
     for _ in 0..64 {
       seen.insert(displaced_name(exe));
@@ -499,12 +513,12 @@ mod tests {
   /// binary's stem, or `sweep_displaced` will never find it again.
   #[test]
   fn a_displaced_binary_is_swept_by_its_own_prefix() {
-    let exe = Path::new("C:/x/mica-cli.exe");
+    let exe = Path::new("C:/x/mica.exe");
     let aside = displaced_name(exe);
     assert_eq!(aside.parent(), exe.parent());
     let name = aside.file_name().unwrap().to_string_lossy().to_string();
     assert!(
-      name.starts_with("mica-cli.old-"),
+      name.starts_with("mica.old-"),
       "{name} would not match the sweep prefix"
     );
   }
@@ -531,17 +545,14 @@ mod tests {
   #[test]
   fn a_version_prefix_is_not_that_version() {
     let want = parse_version("0.13.5").unwrap();
-    assert_eq!(version_in("mica-cli 0.13.5\n").unwrap(), want);
-    assert_ne!(version_in("mica-cli 0.13.55\n").unwrap(), want);
+    assert_eq!(version_in("mica 0.13.5\n").unwrap(), want);
+    assert_ne!(version_in("mica 0.13.55\n").unwrap(), want);
   }
 
   #[test]
   fn version_in_reads_the_announced_version_and_rejects_the_rest() {
-    assert_eq!(
-      version_in("mica-cli 0.13.64\n").unwrap().to_string(),
-      "0.13.64"
-    );
-    assert_eq!(version_in("mica-cli v1.2.3").unwrap().to_string(), "1.2.3");
+    assert_eq!(version_in("mica 0.13.64\n").unwrap().to_string(), "0.13.64");
+    assert_eq!(version_in("mica v1.2.3").unwrap().to_string(), "1.2.3");
     assert_eq!(
       version_in("0.14.0-rc.1\n").unwrap().to_string(),
       "0.14.0-rc.1"
@@ -569,18 +580,18 @@ mod tests {
   #[test]
   fn checksum_for_matches_the_whole_asset_name() {
     let manifest = "1111111111111111111111111111111111111111111111111111111111111111  Mica-Setup-0.13.64.exe\n\
-                    2222222222222222222222222222222222222222222222222222222222222222  mica-cli-0.13.64-windows-x64.exe\n\
-                    3333333333333333333333333333333333333333333333333333333333333333  mica-cli-0.13.64-linux-x64\n";
+                    2222222222222222222222222222222222222222222222222222222222222222  mica-0.13.64-windows-x64.exe\n\
+                    3333333333333333333333333333333333333333333333333333333333333333  mica-0.13.64-linux-x64\n";
     assert_eq!(
-      checksum_for(manifest, "mica-cli-0.13.64-windows-x64.exe").unwrap(),
+      checksum_for(manifest, "mica-0.13.64-windows-x64.exe").unwrap(),
       "2222222222222222222222222222222222222222222222222222222222222222"
     );
     assert_eq!(
-      checksum_for(manifest, "mica-cli-0.13.64-linux-x64").unwrap(),
+      checksum_for(manifest, "mica-0.13.64-linux-x64").unwrap(),
       "3333333333333333333333333333333333333333333333333333333333333333"
     );
     assert!(
-      checksum_for(manifest, "mica-cli-0.13.65-windows-x64.exe").is_none(),
+      checksum_for(manifest, "mica-0.13.65-windows-x64.exe").is_none(),
       "a version that is not in the manifest has no checksum"
     );
     assert!(checksum_for("", "anything").is_none());
@@ -610,7 +621,7 @@ mod tests {
   #[test]
   fn sha256_of_hashes_the_file_contents() {
     let path = std::env::temp_dir().join(format!(
-      "mica-cli-sha-test-{}-{:x}.bin",
+      "mica-sha-test-{}-{:x}.bin",
       std::process::id(),
       std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

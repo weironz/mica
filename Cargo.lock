@@ -2301,40 +2301,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "mica-api-server"
+name = "mica"
 version = "0.15.27"
 dependencies = [
  "anyhow",
- "argon2",
- "async-trait",
- "axum",
- "base64 0.22.1",
  "chrono",
- "futures-util",
- "hmac",
- "jsonwebtoken",
+ "clap",
  "mica-api-types",
- "mica-app-core",
- "mica-board",
- "mica-core",
- "mica-crypto",
- "mica-infra",
  "mica-interchange",
- "mica-markdown",
  "mica-mcp-server",
- "mica-md",
- "rand_core 0.6.4",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
- "sha1 0.11.0",
  "sha2 0.11.0",
- "sqlx",
  "tokio",
- "tokio-tungstenite",
- "tower",
- "tower-http",
- "tracing",
  "uuid",
 ]
 
@@ -2400,25 +2381,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "yrs",
-]
-
-[[package]]
-name = "mica-cli"
-version = "0.15.27"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "mica-api-types",
- "mica-interchange",
- "mica-mcp-server",
- "reqwest",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -2617,6 +2579,44 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "toml",
+]
+
+[[package]]
+name = "mica-server"
+version = "0.15.27"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hmac",
+ "jsonwebtoken",
+ "mica-api-types",
+ "mica-app-core",
+ "mica-board",
+ "mica-core",
+ "mica-crypto",
+ "mica-infra",
+ "mica-interchange",
+ "mica-markdown",
+ "mica-mcp-server",
+ "mica-md",
+ "rand_core 0.6.4",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.0",
+ "sqlx",
+ "tokio",
+ "tokio-tungstenite",
+ "tower",
+ "tower-http",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

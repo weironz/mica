@@ -28,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
   // No subcommands: `audit-legacy-orphans` was a one-time tool, retired once
   // its production backfill had run (v0.13.47; removed 2026-10-21).
   if std::env::args().len() > 1 {
-    anyhow::bail!("usage: mica-api-server (takes no arguments)");
+    anyhow::bail!("usage: mica-server (takes no arguments)");
   }
 
   let config = AppConfig::from_env().context("failed to load configuration")?;

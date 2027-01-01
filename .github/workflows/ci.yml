@@ -32,7 +32,7 @@ on:
         type: boolean
         default: false
       build_release_cli:
-        description: 'Prebuild release mica-cli binaries (Windows x64 + Linux x64 musl) in parallel with CI (for Ship)'
+        description: 'Prebuild release mica binaries (Windows x64 + Linux x64 musl) in parallel with CI (for Ship)'
         type: boolean
         default: false
     outputs:
@@ -40,13 +40,13 @@ on:
         description: 'Uploaded deploy/web artifact name when client-web job ran'
         value: ${{ jobs.client-web.outputs.web_bundle_artifact }}
       server_bins_artifact:
-        description: 'Uploaded glibc-2.36 mica-api-server + mica-cli artifact name when server-bins job ran'
+        description: 'Uploaded glibc-2.36 mica-server + mica artifact name when server-bins job ran'
         value: ${{ jobs.server-bins.outputs.server_bins_artifact }}
       windows_installer_artifact:
         description: 'Uploaded Windows desktop installer artifact name when windows-installer job ran'
         value: ${{ jobs.windows-installer.outputs.windows_installer_artifact }}
       cli_artifact_prefix:
-        description: 'Uploaded prebuilt mica-cli artifact prefix (suffixed by -windows / -linux) when release-cli job ran'
+        description: 'Uploaded prebuilt mica artifact prefix (suffixed by -windows / -linux) when release-cli job ran'
         value: ${{ jobs.release-cli.outputs.cli_artifact_prefix }}
 
 concurrency:
@@ -226,9 +226,9 @@ jobs:
       - name: Edit pages through the MCP server
         run: |
           source scripts/lib-local.sh
-          cargo build --locked -p mica-api-server -p mica-cli
+          cargo build --locked -p mica-server -p mica
           DATABASE_URL=$(fresh_database mica_mcp_ci) python3 scripts/test-mcp-edits.py \
-            --cli target/debug/mica-cli --api target/debug/mica-api-server
+            --cli target/debug/mica --api target/debug/mica-server
       - name: MCP inspector (tools/list must survive a conforming client)
         if: needs.paths.outputs.mcp == 'true'
         env:
@@ -237,7 +237,7 @@ jobs:
         run: |
           set -euo pipefail
           npx -y @modelcontextprotocol/inspector@1 --cli \
-            ./target/debug/mica-cli mcp --method tools/list > tools.json
+            ./target/debug/mica mcp --method tools/list > tools.json
           python3 - <<'EOF'
           import json
           tools = json.load(open("tools.json"))["tools"]
@@ -445,12 +445,12 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            bin: mica-cli.exe
+            bin: mica.exe
             suffix: windows-x64.exe
             target: ''
             osname: windows
           - os: ubuntu-latest
-            bin: mica-cli
+            bin: mica
             suffix: linux-x64
             target: x86_64-unknown-linux-musl
             osname: linux
@@ -497,22 +497,24 @@ jobs:
           rustup target add x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: mica-cli-${{ matrix.osname }}-release
-      - name: Build mica-cli
+          shared-key: mica-${{ matrix.osname }}-release
+      - name: Build mica
         shell: bash
         run: |
           mkdir -p out
           if [ -n "${{ matrix.target }}" ]; then
-            cargo build --locked -p mica-cli --release --target "${{ matrix.target }}"
-            cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "out/mica-cli-${{ steps.ver.outputs.version }}-${{ matrix.suffix }}"
+            cargo build --locked -p mica --release --target "${{ matrix.target }}"
+            cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "out/mica-${{ steps.ver.outputs.version }}-${{ matrix.suffix }}"
           else
-            cargo build --locked -p mica-cli --release
-            cp "target/release/${{ matrix.bin }}" "out/mica-cli-${{ steps.ver.outputs.version }}-${{ matrix.suffix }}"
+            cargo build --locked -p mica --release
+            cp "target/release/${{ matrix.bin }}" "out/mica-${{ steps.ver.outputs.version }}-${{ matrix.suffix }}"
           fi
+          # The name `mica-cli update` asks for up to 0.15.27.
+          cp "out/mica-${{ steps.ver.outputs.version }}-${{ matrix.suffix }}" "out/mica-cli-${{ steps.ver.outputs.version }}-${{ matrix.suffix }}"
       - name: Write checksum manifest
         shell: bash
         working-directory: out
-        run: sha256sum mica-cli-* > "sha256-${{ matrix.osname }}.txt" && cat "sha256-${{ matrix.osname }}.txt"
+        run: sha256sum mica-* > "sha256-${{ matrix.osname }}.txt" && cat "sha256-${{ matrix.osname }}.txt"
       - name: Record prebuilt CLI artifact prefix
         id: cli-artifact
         shell: bash
@@ -525,7 +527,7 @@ jobs:
           if-no-files-found: error
 
   server-bins:
-    name: Server Binaries (glibc-2.36 mica-api-server + mica-cli)
+    name: Server Binaries (glibc-2.36 mica-server + mica)
     runs-on: ubuntu-latest
     if: needs.paths.outputs.container == 'true'
     needs: [paths, preflight]
@@ -538,7 +540,7 @@ jobs:
       - name: Resolve server-bins cache key (ignores workspace version bumps)
         id: bins-key
         run: echo "key=$(bash scripts/web-preview-cache-key.sh --server-bins-key)" >> "$GITHUB_OUTPUT"
-      - name: Cache bookworm Cargo build for mica-api-server + mica-cli
+      - name: Cache bookworm Cargo build for mica-server + mica
         uses: actions/cache@v5
         with:
           path: |
@@ -549,7 +551,7 @@ jobs:
           key: ${{ runner.os }}-bookworm-bins-${{ steps.bins-key.outputs.key }}
           restore-keys: |
             ${{ runner.os }}-bookworm-bins-
-      - name: Build glibc-2.36 mica-api-server + mica-cli in pinned bookworm builder
+      - name: Build glibc-2.36 mica-server + mica in pinned bookworm builder
         run: |
           set -euo pipefail
           sh scripts/check-migration-bytes.sh
@@ -566,17 +568,17 @@ jobs:
             -v "$PWD/.ci-bookworm-cache/target:/target" \
             -w /src \
             "$builder_img" \
-            cargo build --locked --release -p mica-api-server -p mica-cli
-          cp .ci-bookworm-cache/target/release/mica-api-server deploy/prebuilt/mica-api-server
-          cp .ci-bookworm-cache/target/release/mica-cli deploy/prebuilt/mica-cli
+            cargo build --locked --release -p mica-server -p mica
+          cp .ci-bookworm-cache/target/release/mica-server deploy/prebuilt/mica-server
+          cp .ci-bookworm-cache/target/release/mica deploy/prebuilt/mica
           # Trim final binaries, incremental scratch, unpacked crate sources, and stale
           # build outputs (>7d) so the bookworm cache stays lean under Actions' 10 GB quota.
           rm -rf \
             .ci-bookworm-cache/target/release/incremental \
-            .ci-bookworm-cache/target/release/mica-api-server \
-            .ci-bookworm-cache/target/release/mica-cli \
-            .ci-bookworm-cache/target/release/mica-api-server.d \
-            .ci-bookworm-cache/target/release/mica-cli.d \
+            .ci-bookworm-cache/target/release/mica-server \
+            .ci-bookworm-cache/target/release/mica \
+            .ci-bookworm-cache/target/release/mica-server.d \
+            .ci-bookworm-cache/target/release/mica.d \
             .ci-bookworm-cache/cargo/registry/src
           find .ci-bookworm-cache/target/release/deps .ci-bookworm-cache/target/release/build \
             -maxdepth 2 -mtime +7 -exec rm -rf {} + 2>/dev/null || true
@@ -655,6 +657,17 @@ jobs:
         with:
           name: ${{ needs.server-bins.outputs.server_bins_artifact }}
           path: deploy/prebuilt
+      - name: Package the server for machines without Docker, and run it
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nginx binutils
+          docker run -d --name package-postgres -e POSTGRES_USER=mica -e POSTGRES_PASSWORD=mica \
+            -p 127.0.0.1:55432:5432 postgres:18.6-alpine
+          for _ in $(seq 60); do docker exec package-postgres psql -h 127.0.0.1 -U mica -c 'select 1' >/dev/null 2>&1 && break; sleep 1; done
+          version=$(bash scripts/manifest-version.sh)
+          bash scripts/package-server.sh "$version" deploy/prebuilt/mica-server deploy/web "$RUNNER_TEMP/server-package"
+          DATABASE_URL=postgres://mica:mica@127.0.0.1:55432/mica \
+            bash scripts/test-server-package.sh "$RUNNER_TEMP/server-package/mica-server-$version-linux-x64.tar.gz"
+          docker rm -f package-postgres
       - name: Build Docker images
         run: |
           docker build -f deploy/Dockerfile.web -t mica-web:ci .

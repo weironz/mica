@@ -103,6 +103,7 @@ manifest_for_asset() {
   case "${1:-}" in
     Mica-*-android.apk) echo sha256-android.txt ;;
     Mica-*-linux-*.deb) echo sha256-linux-desktop.txt ;;
+    mica-server-*-linux-*) echo sha256-linux-server.txt ;;
     *-linux-*) echo sha256-linux.txt ;;
     *-macos-*) echo sha256-macos.txt ;;
     Mica-Setup-*) echo sha256-windows-installer.txt ;;

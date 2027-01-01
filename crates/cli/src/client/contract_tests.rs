@@ -3,7 +3,7 @@
 //!
 //! The common payloads are shared with the server (`mica-api-types`). These
 //! golds guard the wire shape itself: a rename compiles on both sides, but
-//! breaks an installed `mica-cli` against a newer deployed server.
+//! breaks an installed `mica` against a newer deployed server.
 
 use serde_json::Value;
 use uuid::Uuid;

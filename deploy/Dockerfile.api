@@ -21,8 +21,8 @@ RUN sh scripts/check-migration-bytes.sh
 # by cache-to=gha. Copy the binary out before the target mount is detached.
 RUN --mount=type=cache,id=mica-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=mica-cargo-target-1.100,target=/src/target,sharing=locked \
-    cargo build --locked --release -p mica-api-server \
- && cp target/release/mica-api-server /usr/local/bin/mica-api-server-staged
+    cargo build --locked --release -p mica-server \
+ && cp target/release/mica-server /usr/local/bin/mica-server-staged
 
 FROM debian:bookworm-slim AS runtime-base
 RUN apt-get update \
@@ -41,14 +41,14 @@ EXPOSE 8080
 # the timeout anyway. Compose also runs an init (`init: true`) as PID 1.
 HEALTHCHECK --interval=10s --timeout=3s --retries=10 \
   CMD ["curl", "-fsS", "--max-time", "2", "-o", "/dev/null", "http://127.0.0.1:8080/api/ready"]
-CMD ["mica-api-server"]
+CMD ["mica-server"]
 
 # Fast packaging target for CI/Ship runs that already compiled the glibc-2.36
 # binary inside `rust:1.100-slim-bookworm` with Actions cache.
 FROM runtime-base AS runtime-prebuilt
-ARG PREBUILT_BIN=deploy/prebuilt/mica-api-server
-COPY --chmod=0755 ${PREBUILT_BIN} /usr/local/bin/mica-api-server
+ARG PREBUILT_BIN=deploy/prebuilt/mica-server
+COPY --chmod=0755 ${PREBUILT_BIN} /usr/local/bin/mica-server
 
 # Default standalone target: compiles from source inside `build` above.
 FROM runtime-base AS runtime
-COPY --from=build /usr/local/bin/mica-api-server-staged /usr/local/bin/mica-api-server
+COPY --from=build /usr/local/bin/mica-server-staged /usr/local/bin/mica-server

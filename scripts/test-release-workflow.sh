@@ -92,7 +92,7 @@ assert 'MICA_PREVIEW_CACHE_DIR=' in img_job
 assert 'docker/build-push-action' in img_job
 
 publish = job('publish', release_text)
-assert re.search(r'^    needs: \[draft, windows, cli, images, linux-deb, android\]$', publish, re.M)
+assert re.search(r'^    needs: \[draft, windows, cli, server, images, linux-deb, android\]$', publish, re.M)
 assert 'verify_asset "Mica-${VERSION}-android.apk"' in publish
 assert 'verify_asset' in publish and 'generate-notes' in publish
 pub_cond = re.search(r'^    if: \$\{\{(.*?)\}\}\s*$', publish, re.M)

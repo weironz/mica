@@ -70,7 +70,7 @@ services:
     image: rust:1.100-slim-bookworm
     container_name: mica-api
     working_dir: /src
-    command: cargo run -p mica-api-server
+    command: cargo run -p mica-server
     depends_on:
       postgres:
         condition: service_healthy
@@ -81,7 +81,7 @@ services:
       DATABASE_MAX_CONNECTIONS: 10
       JWT_SECRET: change-me-in-development
       ACCESS_TOKEN_TTL_SECONDS: 86400
-      RUST_LOG: mica_api_server=debug,mica_app_core=debug,mica_infra=debug
+      RUST_LOG: mica_server=debug,mica_app_core=debug,mica_infra=debug
       CARGO_TERM_COLOR: never
       # The URL handed to a BROWSER must name a host the browser can reach —
       # not the compose service name.

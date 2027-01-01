@@ -2,7 +2,7 @@
 //!
 //! Speaks the real `/ws/workspaces/{ws}/documents/{doc}?v=1` yrs CRDT protocol
 //! (`sync.bootstrap`, `sync.push`, `sync.pull`, `sync.update`, `sync.ack`) against
-//! a live `mica-api-server` + PostgreSQL instance, then scrapes `/metrics`.
+//! a live `mica-server` + PostgreSQL instance, then scrapes `/metrics`.
 //!
 //! Scenarios:
 //!   1. Hot Room — N concurrent peers editing the SAME document simultaneously

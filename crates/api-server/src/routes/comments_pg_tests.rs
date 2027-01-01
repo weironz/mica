@@ -12,7 +12,7 @@
 //! missing one in CI — is a hard failure.
 //!
 //!   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-//!   cargo test -p mica-api-server comments_pg_tests
+//!   cargo test -p mica-server comments_pg_tests
 
 use super::comments::{ThreadDto, ThreadsResponse, list};
 use axum::{

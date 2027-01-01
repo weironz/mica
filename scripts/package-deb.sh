@@ -11,15 +11,15 @@ command -v dpkg-deb >/dev/null || { echo "dpkg-deb not found" >&2; exit 1; }
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications"
-cp "$binary" "$stage/usr/bin/mica"
-chmod 0755 "$stage/usr/bin/mica"
+cp "$binary" "$stage/usr/bin/mica-desktop"
+chmod 0755 "$stage/usr/bin/mica-desktop"
 
 cat > "$stage/usr/share/applications/io.github.weironz.Mica.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Mica
 Comment=Collaborative Markdown & Whiteboard Workspace (Pure Rust)
-Exec=/usr/bin/mica
+Exec=/usr/bin/mica-desktop
 Terminal=false
 Categories=Office;Utility;
 DESKTOP

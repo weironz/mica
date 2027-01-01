@@ -18,7 +18,7 @@ async function fillNshInput(page, testId, value) {
 /**
  * End-to-end black-box Playwright verification of Phase 1 Optional E2EE
  * Workspaces (`e2ee_v1`) running in real Chromium WebAssembly against live
- * Postgres + mica-api-server:
+ * Postgres + mica-server:
  *   1. Unified "+ 新建工作区" -> "启用端到端加密" checkbox hands name into wizard.
  *   2. Real Argon2id + XChaCha20-Poly1305 recovery code generation in WASM &
  *      server persistence (`POST /api/workspaces/e2ee`, zero plaintext workspace

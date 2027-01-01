@@ -15,3 +15,9 @@
   但 `block.rs:92` 仍可 panic。跟踪 [#415](https://github.com/y-crdt/y-crdt/issues/415)。
   服务端 `guarded_from_update` / `guarded_apply`、FFI `contain_yrs_panic`、CRC 与损坏缓存自愈继续保留。
   不据依赖升级改变注册策略，也不宣称任意输入全面安全。
+
+## 停发旧名命令行文件
+
+- `[等用户]` 命令行在 0.15.27 之后由 `mica-cli` 改名为 `mica`。为了让旧版 `mica-cli update` 还能找到新版，
+  每次发布同时附上旧文件名 `mica-cli-X.Y.Z-*`。等旧版基本没人用时停发：删掉 `ci.yml` / `release.yml` /
+  `release-artifacts.sh` / `release-publish.sh` / `release-canary.sh` 里的旧名。之后旧版更新会报 404，重跑安装脚本即可。

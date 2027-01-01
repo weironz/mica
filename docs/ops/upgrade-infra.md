@@ -141,7 +141,7 @@ postgres 容器**内部**跑,版本天然匹配。**这正是它当时把问题�
 ### 1. 停止写入
 
 ```bash
-docker compose stop api web mica-cli
+docker compose stop api web backup
 docker compose ps        # 只剩 postgres / rustfs
 ```
 

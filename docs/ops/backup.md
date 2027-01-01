@@ -9,10 +9,10 @@ services:
 | --- | --- | --- | --- |
 | **PostgreSQL**（账号、权限、CRDT、评论、分享） | **Databasus** | `mica-backup/mica_pg/` | `secret.key` |
 | **RustFS**（图片与附件字节） | **Zerobyte** (restic) | `mica-backup/mica_s3/` | `restic.pass` |
-| **Markdown 镜像导出**（脱离 Mica 可读兜底） | **`mica-backup` 容器**（`mica-cli backup daemon`）→ **Zerobyte** 接力 | `mica-backup/mica-md/` | `restic.pass` |
+| **Markdown 镜像导出**（脱离 Mica 可读兜底） | **`mica-backup` 容器**（`mica backup daemon`）→ **Zerobyte** 接力 | `mica-backup/mica-md/` | `restic.pass` |
 
 > **2026-11-21 瘦身说明**：`deploy/Dockerfile.cli` 已移除 `rustic`、`rclone` 与
-> `postgresql-client-18`，仅保留纯 Rust `mica-cli` 与 `ca-certificates`。常驻的
+> `postgresql-client-18`，仅保留纯 Rust `mica` 与 `ca-certificates`。常驻的
 > `backup` profile 容器只负责按 `BACKUP_HOUR` 增量导出 Markdown + 图片到卷目录
 > （`/var/lib/mica/export`），校验 `manifest.json` 覆盖完整性并上报 `HEALTHCHECK_URL`，
 > 随后由 Zerobyte 只读挂载该目录增量备份到 OSS `mica-backup/mica-md/`。
@@ -21,9 +21,9 @@ services:
 
 ```text
 [daily at BACKUP_HOUR (or on start unless BACKUP_ON_START=0)]
-  mica-backup container (mica-cli backup daemon):
+  mica-backup container (mica backup daemon):
     1. acquire exclusive OS lock (/tmp/mica-backup.lock)
-    2. mica-cli export --out /var/lib/mica/export   # incremental mirror + manifest.json
+    2. mica export --out /var/lib/mica/export   # incremental mirror + manifest.json
     3. verify every workspace in manifest.json exists on disk
     4. ping HEALTHCHECK_URL (or HEALTHCHECK_URL/fail on error)
 
@@ -40,7 +40,7 @@ have its mirrored directory on disk; otherwise the run fails and pings
 > (accounts, memberships, CRDT history, comments, share tokens) are captured by
 > **Databasus** (`mica-backup/mica_pg/`) + **Zerobyte** (`mica-backup/mica_s3/`).
 
-`mica-cli export` maintains a complete incremental Markdown/image mirror using
+`mica export` maintains a complete incremental Markdown/image mirror using
 read-scoped API access (`MICA_PAT`) over the internal Compose network
 (`MICA_SERVER=http://api:8080`). Unchanged pages and assets are reused from the local
 state cache; deleted pages and legacy `_pgdump/` files are pruned automatically so
@@ -50,7 +50,7 @@ Zerobyte only uploads live Markdown content.
 
 - 导出轮次持有 `/tmp/mica-backup.lock` 的操作系统独占锁，正常退出或进程被杀时由系统
   释放。**不要通过删除锁文件解除运行中任务的锁**。
-- 子进程 `mica-cli export` 总执行时限为 **2 小时**；超时会终止整个 Unix 进程组并回收
+- 子进程 `mica export` 总执行时限为 **2 小时**；超时会终止整个 Unix 进程组并回收
   子进程，失败上报 `${HEALTHCHECK_URL}/fail`。
 - `backup` 容器在 `deploy/docker-compose.yml` 中固定 `hostname: mica-backup`、启用
   `init: true`、限制内存上限 `MICA_BACKUP_MEMORY_LIMIT`（默认 `768m`），通过
@@ -63,7 +63,7 @@ Zerobyte only uploads live Markdown content.
 - 生产通过 `BACKUP_ON_START=0` 避免白天发版时立即触发导出；日常按 `BACKUP_HOUR`（默认
   `3`，配合 `TZ=Asia/Shanghai`）运行，必要时可手工触发：
   ```bash
-  docker exec mica-backup-1 mica-cli backup run
+  docker exec mica-backup-1 mica backup run
   ```
 
 ## Deploy inside the Docker stack
@@ -74,8 +74,8 @@ a plain `docker compose up -d` ignores it.
 1. **Mint a read-scoped Mica token** (PAT) — in the app (*Settings → API Tokens*), or
    with the CLI:
    ```bash
-   mica-cli auth login --email you@example.com
-   mica-cli auth token create --name backup --scope read   # secret printed ONCE
+   mica auth login --email you@example.com
+   mica auth token create --name backup --scope read   # secret printed ONCE
    ```
 2. **Configure `.env` / `.env.secrets`**:
    ```bash
@@ -92,7 +92,7 @@ a plain `docker compose up -d` ignores it.
 3. **Start the export sidecar & test one pass**:
    ```bash
    docker compose --profile backup up -d --no-deps backup
-   docker exec mica-backup-1 mica-cli backup run
+   docker exec mica-backup-1 mica backup run
    docker logs -f mica-backup-1
    ```
 4. **Configure Zerobyte relay（生产已按以下参数配置并验证，2026-11-21）**:

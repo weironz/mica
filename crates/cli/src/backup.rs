@@ -9,7 +9,7 @@
 //!
 //! - Exclusive OS lock (`/tmp/mica-backup.lock`) so overlapping runs never
 //!   corrupt the mirror directory.
-//! - Hard wall-clock deadline on the child `mica-cli export` process (killing
+//! - Hard wall-clock deadline on the child `mica export` process (killing
 //!   its Unix process group on timeout so no orphan continues writing).
 //! - Post-export manifest verification so a run only succeeds when every
 //!   workspace announced in `manifest.json` actually landed on disk.

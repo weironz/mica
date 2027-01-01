@@ -8,7 +8,7 @@ $api = $null
 $s3 = $null
 $createdDatabase = $false
 try {
-  if (-not $SkipBuild) { & cargo build -j4 -p mica-api-server --bin mica-api-server --example file_gc_test_driver; if ($LASTEXITCODE) { throw 'build failed' } }
+  if (-not $SkipBuild) { & cargo build -j4 -p mica-server --bin mica-server --example file_gc_test_driver; if ($LASTEXITCODE) { throw 'build failed' } }
   & docker exec mica-test-pg createdb -U mica $DbName
   if ($LASTEXITCODE) { throw 'fresh database required' }
   $createdDatabase = $true
@@ -40,7 +40,7 @@ try {
   $env:NO_PROXY='127.0.0.1,localhost'
   $env:no_proxy=$env:NO_PROXY
   $s3=Start-Process $bun -ArgumentList 'run',(Join-Path $Repo 'scripts/test-files-s3.mjs') -WorkingDirectory $Run -RedirectStandardOutput (Join-Path $Run 's3.log') -RedirectStandardError (Join-Path $Run 's3.err') -PassThru
-  $api=Start-Process (Join-Path $env:CARGO_TARGET_DIR 'debug/mica-api-server.exe') -WorkingDirectory $Run -RedirectStandardOutput (Join-Path $Run 'api.log') -RedirectStandardError (Join-Path $Run 'api.err') -PassThru
+  $api=Start-Process (Join-Path $env:CARGO_TARGET_DIR 'debug/mica-server.exe') -WorkingDirectory $Run -RedirectStandardOutput (Join-Path $Run 'api.log') -RedirectStandardError (Join-Path $Run 'api.err') -PassThru
   $ready=$false
   for($i=0;$i -lt 100;$i++) {
     try { $null=Invoke-RestMethod "$env:FILES_TEST_API/api/health"; $ready=$true; break } catch { Start-Sleep -Milliseconds 200 }
@@ -49,9 +49,9 @@ try {
   if($Filter) { & bun test (Join-Path $Repo 'scripts/test-files-quota.mjs') -t $Filter } else { & bun test (Join-Path $Repo 'scripts/test-files-quota.mjs') }
   $result=$LASTEXITCODE
   if($ModuleTests -and $result -eq 0) {
-    & cargo test -j4 -p mica-api-server --bin mica-api-server routes::files::
+    & cargo test -j4 -p mica-server --bin mica-server routes::files::
     if($LASTEXITCODE) { $result=$LASTEXITCODE }
-    if($result -eq 0) { & cargo test -j4 -p mica-api-server --bin mica-api-server blob_gc::; $result=$LASTEXITCODE }
+    if($result -eq 0) { & cargo test -j4 -p mica-server --bin mica-server blob_gc::; $result=$LASTEXITCODE }
   }
 } finally {
   if($api) { Stop-Process -Id $api.Id -Force -ErrorAction SilentlyContinue }

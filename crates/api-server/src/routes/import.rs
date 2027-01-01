@@ -1413,7 +1413,7 @@ async fn prefetch_external_images(
     tracing::warn!(
       refused,
       "import: images skipped unattempted — their host had already timed out repeatedly; \
-       they keep their original links (re-run `mica-cli rehost-images` from a network that \
+       they keep their original links (re-run `mica rehost-images` from a network that \
        can reach them)"
     );
   }

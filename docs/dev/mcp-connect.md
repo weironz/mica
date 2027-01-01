@@ -4,10 +4,10 @@ Mica 通过 [MCP](https://modelcontextprotocol.io) 向 AI Agent 暴露 **46 个�
 
 - **官方服务地址**：`https://mica.cloudcele.com`（自建实例换成你自己的域名）。
 - **两种接入方式**（共用完全相同的 46 个工具，按宿主环境选其一）：
-  1. **远程 Streamable HTTP（`https://mica.cloudcele.com/mcp`，推荐）**：**无需安装 `mica-cli`**，支持云端会话（Antigravity 云端会话、ChatGPT / Claude 远程连接器等）与本地 IDE/CLI；支持 **按工作区限权 PAT** 或 **OAuth 2.1（PKCE S256）**。
-  2. **本机 stdio（`mica-cli mcp`）**：需要把本机磁盘文件直接传给 `mica_add_image(file_path=…)`，或希望复用本机 `mica-cli auth login` 不在配置文件里落盘令牌时使用。
+  1. **远程 Streamable HTTP（`https://mica.cloudcele.com/mcp`，推荐）**：**无需安装 `mica`**，支持云端会话（Antigravity 云端会话、ChatGPT / Claude 远程连接器等）与本地 IDE/CLI；支持 **按工作区限权 PAT** 或 **OAuth 2.1（PKCE S256）**。
+  2. **本机 stdio（`mica mcp`）**：需要把本机磁盘文件直接传给 `mica_add_image(file_path=…)`，或希望复用本机 `mica auth login` 不在配置文件里落盘令牌时使用。
 
-设计取舍与安全边界见 [mcp-server.md](mcp-server.md)；不需要 MCP 的脚本场景可直接调 [HTTP API](api.md) 或 [mica-cli](cli.md)。
+设计取舍与安全边界见 [mcp-server.md](mcp-server.md)；不需要 MCP 的脚本场景可直接调 [HTTP API](api.md) 或 [mica](cli.md)。
 
 ---
 
@@ -32,7 +32,7 @@ Mica 通过 [MCP](https://modelcontextprotocol.io) 向 AI Agent 暴露 **46 个�
 - **勾选允许访问的工作区**（推荐最小权限隔离；后续可直接在原令牌上原地修改名称、权限与工作区白名单，无需更换密钥）；
 - 复制一次性显示的 `mica_pat_…`（也可以在「API 令牌」页直接一键复制 HTTP MCP 配置）。
 
-> 也可以用 CLI 创建：`mica-cli auth token create --name my-agent --scope read --scope write`。
+> 也可以用 CLI 创建：`mica auth token create --name my-agent --scope read --scope write`。
 
 ### 第二步：按客户端复制配置
 
@@ -118,11 +118,11 @@ http_headers = { Authorization = "Bearer mica_pat_…" }
 
 ---
 
-## 2. 方案 B：本机 stdio（`mica-cli mcp`）
+## 2. 方案 B：本机 stdio（`mica mcp`）
 
 适合**需要直接上传本机磁盘图片（`mica_add_image(file_path=…)`）**，或**希望配置文件不落盘任何令牌**的本机开发环境。
 
-### ① 安装 `mica-cli`（详见 [cli.md](cli.md)）
+### ① 安装 `mica`（详见 [cli.md](cli.md)）
 
 ```bash
 # macOS / Linux
@@ -134,9 +134,9 @@ irm https://raw.githubusercontent.com/weironz/mica/main/install.ps1 | iex
 ### ② 登录（推荐）或创建令牌
 
 ```bash
-mica-cli auth login --server https://mica.cloudcele.com --email you@example.com
+mica auth login --server https://mica.cloudcele.com --email you@example.com
 # 如需在无登录态环境通过环境变量注入：
-mica-cli auth token create --name my-agent --scope read --scope write
+mica auth token create --name my-agent --scope read --scope write
 ```
 
 在已经 `auth login` 过的机器上，`MICA_API_BASE_URL` 和 `MICA_PAT` 两个环境变量都可以省掉，配置文件里不存任何令牌。
@@ -145,7 +145,7 @@ mica-cli auth token create --name my-agent --scope read --scope write
 
 | 项 | 值 |
 | --- | --- |
-| 命令 | `mica-cli` 的**绝对路径**（`which mica-cli` / `where mica-cli`） |
+| 命令 | `mica` 的**绝对路径**（`which mica` / `where mica`） |
 | 参数 | `mcp`（只读接入用 `mcp --read-only`） |
 | `MICA_API_BASE_URL`（可选） | `https://mica.cloudcele.com` |
 | `MICA_PAT`（可选） | `mica_pat_…` |
@@ -153,11 +153,11 @@ mica-cli auth token create --name my-agent --scope read --scope write
 **Claude Code**
 
 ```bash
-claude mcp add --scope user mica -- /path/to/mica-cli mcp
+claude mcp add --scope user mica -- /path/to/mica mcp
 # 显式传入地址和令牌：
 claude mcp add --scope user mica \
   -e MICA_API_BASE_URL=https://mica.cloudcele.com -e MICA_PAT=mica_pat_… \
-  -- /path/to/mica-cli mcp
+  -- /path/to/mica mcp
 ```
 
 **Antigravity / Claude Desktop / Cursor / Windsurf / Cline / Gemini CLI**
@@ -166,7 +166,7 @@ claude mcp add --scope user mica \
 {
   "mcpServers": {
     "mica": {
-      "command": "/path/to/mica-cli",
+      "command": "/path/to/mica",
       "args": ["mcp"],
       "env": {
         "MICA_API_BASE_URL": "https://mica.cloudcele.com",
@@ -183,7 +183,7 @@ claude mcp add --scope user mica \
 
 ```toml
 [mcp_servers.mica]
-command = "/path/to/mica-cli"
+command = "/path/to/mica"
 args = ["mcp"]
 env = { MICA_API_BASE_URL = "https://mica.cloudcele.com", MICA_PAT = "mica_pat_…" }
 ```
@@ -195,7 +195,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 params = StdioServerParameters(
-    command="/path/to/mica-cli", args=["mcp"],
+    command="/path/to/mica", args=["mcp"],
     env={"MICA_API_BASE_URL": "https://mica.cloudcele.com", "MICA_PAT": "mica_pat_…"},
 )
 async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
@@ -203,7 +203,7 @@ async with stdio_client(params) as (read, write), ClientSession(read, write) as 
     print(await session.call_tool("mica_list_workspaces", {}))
 ```
 
-> **令牌安全**：不要把 PAT 提交进 git 仓库（如项目内的 `.mcp.json`）；写在命令行里的令牌会留在 shell 历史中。泄露后立即在设置页或 `mica-cli auth token list` → `auth token revoke <id>` 吊销并重建。
+> **令牌安全**：不要把 PAT 提交进 git 仓库（如项目内的 `.mcp.json`）；写在命令行里的令牌会留在 shell 历史中。泄露后立即在设置页或 `mica auth token list` → `auth token revoke <id>` 吊销并重建。
 
 ---
 
@@ -264,7 +264,7 @@ async with stdio_client(params) as (read, write), ClientSession(read, write) as 
 
 ## 5. 本机 stdio 凭证解析顺序
 
-仅对 `mica-cli` 本地命令生效（远程 HTTP `/mcp` 直接使用 HTTP `Authorization: Bearer` 头）：
+仅对 `mica` 本地命令生效（远程 HTTP `/mcp` 直接使用 HTTP `Authorization: Bearer` 头）：
 
 - **服务器**：`MICA_API_BASE_URL` → `--server` / `MICA_SERVER` → `auth login` 存下的配置
 - **令牌**：`--token` → `MICA_PAT` → `auth login` 存下的配置
@@ -282,12 +282,12 @@ async with stdio_client(params) as (read, write), ClientSession(read, write) as 
 | 远程 `/mcp` 返回 `403` | 令牌没有 `write` 权限、未勾选目标工作区白名单，或跨源浏览器的 `Origin` 不在允许列表 |
 | 远程 `/mcp` 返回 `429` / `503` | 触发每 IP 突发限流或单实例并发上限，退避重试并改用批量工具（`mica_apply_edits` / `mica_read_documents`） |
 | 远程模式 `mica_add_image` 拒绝 `file_path` | 远程 `/mcp` 刻意禁用服务端本地文件读取；改用 `url` 或先调 `mica_create_upload_url` 上传 |
-| 本机 stdio 报 `not signed in` / `no server` | 没解析到凭证或地址；设 `MICA_PAT` + `MICA_API_BASE_URL` 或先 `mica-cli auth login`（注意已停用旧变量 `MICA_TOKEN`） |
+| 本机 stdio 报 `not signed in` / `no server` | 没解析到凭证或地址；设 `MICA_PAT` + `MICA_API_BASE_URL` 或先 `mica auth login`（注意已停用旧变量 `MICA_TOKEN`） |
 | 本机已登录，但 MCP 里仍 `no server` | 宿主过滤了 `HOME`/`APPDATA` 环境变量；在 `env` 中传 `MICA_CONFIG` 绝对路径，或直接改用远程 HTTP `/mcp` |
 | Claude Code 显示已连接但无 `mica_*` 工具 | 没用 `--scope user`；`claude mcp remove mica --scope local` 后重新按 `--scope user` 添加并重启 |
 | `contains a raw control character where a LaTeX command should be` | JSON 中的 LaTeX 反斜杠没双写，改为 `"$\\times$"` 等形式 |
-| 升级了本机 `mica-cli` 但行为没变 | 客户端仍在复用旧子进程，重连 MCP 或重启客户端 |
+| 升级了本机 `mica` 但行为没变 | 客户端仍在复用旧子进程，重连 MCP 或重启客户端 |
 
 本机 stdio 协议日志输出在 stderr（stdout 为 JSON-RPC 通道），可用 `RUST_LOG=debug` 调高日志级别。
 
-本地回归测试：`scripts/test-mcp-edits.py --cli <mica-cli> --api <mica-api-server>`（需通过 `DATABASE_URL` 指定库名以 `mica_mcp_` 开头的专用临时 Postgres）。
+本地回归测试：`scripts/test-mcp-edits.py --cli <mica> --api <mica-server>`（需通过 `DATABASE_URL` 指定库名以 `mica_mcp_` 开头的专用临时 Postgres）。

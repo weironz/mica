@@ -60,7 +60,7 @@
 - 已发布的 SQL 迁移冻结，**包括注释与原始 LF 字节**；变更另加迁移并确保纳入 Git。新增迁移由 `crates/infra/build.rs` 跟踪，无须手动 touch 源码。
 - 带迁移部署必须先有经内容校验的还原点，不能用周期 backup sidecar 代替；备份管线用 `pipefail`，仅 `gzip -t` 不能证明 dump 有效，失败须中止部署。部署配置须来自目标 tag。
 - 普通 Mica 发版不得重建共享 Traefik 或覆盖其独立 slice；基础设施升级与应用发版分开。见 [Traefik 工作集保护](docs/ops/traefik-working-set.md)。
-- API 部署与 `mica-cli` / MCP 客户端升级分别生效；修改 MCP 代理后须更新用户实际调用的二进制并重连验证。
+- API 部署与 `mica` / MCP 客户端升级分别生效；修改 MCP 代理后须更新用户实际调用的二进制并重连验证。
 
 ## 文档维护
 

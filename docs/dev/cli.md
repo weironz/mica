@@ -1,4 +1,4 @@
-# mica-cli
+# mica
 
 A small, scriptable command-line client for a Mica server. It is a **thin HTTP
 client over the REST API** — the symmetric counterpart to the MCP server
@@ -9,12 +9,17 @@ dedicated tool (restic/rustic/rclone/borg) at it (see [`backup.md`](../ops/backu
 
 ## Install
 
+> Up to 0.15.27 this command was called `mica-cli`. `mica-cli update` still works: it
+> replaces the program in place and keeps the old file name, so MCP client configs
+> keep running. To switch, run the installer below, point scripts and configs at
+> `mica`, then delete `mica-cli`. Your sign-in carries over.
+
 **Already installed? Update in place:**
 
 ```bash
-mica-cli update           # to the latest release
-mica-cli update --check   # just say what's available, change nothing
-mica-cli update --to 0.13.28
+mica update           # to the latest release
+mica update --check   # just say what's available, change nothing
+mica update --to 0.13.28
 ```
 
 It talks to the GitHub release, not to a Mica server, so it works before
@@ -54,8 +59,8 @@ curl -fsSL https://raw.githubusercontent.com/weironz/mica/main/install.sh | sh
 The script downloads the prebuilt binary from the GitHub release (nothing is
 built), drops it in a per-user dir, and puts it on your `PATH`:
 
-- Windows → `%LOCALAPPDATA%\Mica\bin\mica-cli.exe`
-- Linux / macOS → `~/.local/bin/mica-cli` (override with `MICA_BIN_DIR`)
+- Windows → `%LOCALAPPDATA%\Mica\bin\mica.exe`
+- Linux / macOS → `~/.local/bin/mica` (override with `MICA_BIN_DIR`)
 
 Pin a specific version instead of latest:
 
@@ -70,14 +75,14 @@ MICA_VERSION=0.5.4 curl -fsSL https://raw.githubusercontent.com/weironz/mica/mai
 > On anything else, build from source. The binary is fetched from GitHub — if
 > that network is slow or blocked, prefer manual/source install below.
 
-**Manual.** Grab `mica-cli-<version>-<platform>` from the
+**Manual.** Grab `mica-<version>-<platform>` from the
 [GitHub Releases](https://github.com/weironz/mica/releases), make it executable,
 put it on your `PATH`.
 
 **From source** (pure Rust + rustls, no OpenSSL):
 
 ```bash
-cargo build --release -p mica-cli      # → target/release/mica-cli
+cargo build --release -p mica      # → target/release/mica
 ```
 
 ## Quick start
@@ -85,9 +90,9 @@ cargo build --release -p mica-cli      # → target/release/mica-cli
 ```bash
 export MICA_SERVER=https://mica.example.com
 
-mica-cli auth login --email you@example.com     # prompts for password, saves a token
-mica-cli ws list                                 # your workspaces
-mica-cli export --out ./mica-export              # every workspace → Markdown + images
+mica auth login --email you@example.com     # prompts for password, saves a token
+mica ws list                                 # your workspaces
+mica export --out ./mica-export              # every workspace → Markdown + images
 ```
 
 ## Configuration
@@ -111,8 +116,8 @@ fully stateless (nothing written to disk):
 
 `MICA_API_BASE_URL` is the standalone MCP server's historical name for the same
 setting, and `docs/dev/mcp-connect.md` tells people to set it — so **every** command
-accepts it, at the front of the chain. It used to be read by `mica-cli mcp`
-alone: a Claude config written exactly as documented made `mica-cli ws list`
+accepts it, at the front of the chain. It used to be read by `mica mcp`
+alone: a Claude config written exactly as documented made `mica ws list`
 answer "no server — … set MICA_SERVER" while the URL sat right there in the
 environment (reported 2026-08-28, fixed the same day). That is the token split
 below, one field over; both are now one chain apiece.
@@ -130,7 +135,7 @@ is trimmed, so `MICA_PAT=$(cat token.txt)` works.
 Stateless example (nothing saved, ideal for CI / a backup container):
 
 ```bash
-MICA_SERVER=https://mica.example.com MICA_PAT=mica_pat_… mica-cli export --out /export
+MICA_SERVER=https://mica.example.com MICA_PAT=mica_pat_… mica export --out /export
 ```
 
 ## Global options
@@ -148,9 +153,9 @@ Available on every command:
 ### `auth` — authentication
 
 ```bash
-mica-cli auth login [--email <E>] [--password <P>]   # log in, save token to config
-mica-cli auth whoami                                  # print the signed-in user
-mica-cli auth logout                                  # forget the saved token
+mica auth login [--email <E>] [--password <P>]   # log in, save token to config
+mica auth whoami                                  # print the signed-in user
+mica auth logout                                  # forget the saved token
 ```
 
 Password resolution for `login`: `--password` → `MICA_PASSWORD` → interactive
@@ -159,9 +164,9 @@ stdin prompt.
 #### `auth token` — long-lived API tokens (PATs)
 
 ```bash
-mica-cli auth token create --name <NAME> [--scope read|write]… [--expires-days <N>]
-mica-cli auth token list                              # never shows the secret
-mica-cli auth token revoke <ID>
+mica auth token create --name <NAME> [--scope read|write]… [--expires-days <N>]
+mica auth token list                              # never shows the secret
+mica auth token revoke <ID>
 ```
 
 - `--scope` is repeatable: `read` and/or `write` (`write` implies `read`).
@@ -174,16 +179,16 @@ mica-cli auth token revoke <ID>
 ### `ws` — workspaces
 
 ```bash
-mica-cli ws list        # list your workspaces (add --json for scripts)
+mica ws list        # list your workspaces (add --json for scripts)
 ```
 
 ### `page` — pages and folders
 
 ```bash
-mica-cli page list --ws <WS> [--parent <VIEW>] [--depth <N>] [--limit <N>] [--offset <N>] [--with-stats]
-mica-cli page read --ws <WS> <DOC_ID>...
-mica-cli page move --ws <WS> [--to <FOLDER_VIEW>] <VIEW_ID>...
-mica-cli page trash --ws <WS> --confirm <VIEW_ID>...
+mica page list --ws <WS> [--parent <VIEW>] [--depth <N>] [--limit <N>] [--offset <N>] [--with-stats]
+mica page read --ws <WS> <DOC_ID>...
+mica page move --ws <WS> [--to <FOLDER_VIEW>] <VIEW_ID>...
+mica page trash --ws <WS> --confirm <VIEW_ID>...
 ```
 
 **Two ids, and they are not interchangeable.** `page list` prints both: `view=`
@@ -213,9 +218,9 @@ mean long: deleted text leaves weight behind, so it is not a word count.
 ### `trash` — the recycle bin
 
 ```bash
-mica-cli trash list --ws <WS>
-mica-cli trash restore --ws <WS> <VIEW_ID>...      # bulk undo, subtrees included
-mica-cli trash empty --ws <WS> --confirm           # PERMANENT
+mica trash list --ws <WS>
+mica trash restore --ws <WS> <VIEW_ID>...      # bulk undo, subtrees included
+mica trash empty --ws <WS> --confirm           # PERMANENT
 ```
 
 `page trash` is reversible with `trash restore`; `trash empty` is not reversible
@@ -224,7 +229,7 @@ at all. Both ask for `--confirm`, and only one of them can be taken back.
 ### `import` — import archives
 
 ```bash
-mica-cli import <ARCHIVE>... [--ws <WS>] [--parent <VIEW>] [--name <NAME>] [--notion] [--no-rehost]
+mica import <ARCHIVE>... [--ws <WS>] [--parent <VIEW>] [--name <NAME>] [--notion] [--no-rehost]
 ```
 
 Each archive is watched to completion and a bad archive does not stop the rest.
@@ -239,7 +244,7 @@ the page still links to the origin, so treat that import as incomplete.
 ### `rehost-images` — pull external image links into Mica
 
 ```bash
-mica-cli rehost-images [--ws <WS>] [--remap <FILE>] [--drop <FILE>]
+mica rehost-images [--ws <WS>] [--remap <FILE>] [--drop <FILE>]
 ```
 
 Every item is attempted even after a failure: partial success is kept and
@@ -250,7 +255,7 @@ failed the process exits non-zero**, and per-item failure detail goes to stderr
 ### `export` — export workspaces to Markdown + images
 
 ```bash
-mica-cli export --out <DIR> [--ws <WORKSPACE_ID>] [--no-prune] [--full]
+mica export --out <DIR> [--ws <WORKSPACE_ID>] [--no-prune] [--full]
 ```
 
 - `--out <DIR>`：保存一份完整的 Markdown、结构 sidecar 与图片镜像。默认清理源端已删除的内容。
@@ -302,18 +307,18 @@ Only GETs — a **read-scoped** token suffices.
 
 ### `mcp` — Model Context Protocol server (for AI clients)
 
-`mica-cli mcp` serves the Mica tools to any MCP client (Claude Code / Desktop,
+`mica mcp` serves the Mica tools to any MCP client (Claude Code / Desktop,
 Cursor, Codex, Gemini, Windsurf …) over stdio. See [`mcp-connect.md`](mcp-connect.md)
 for the full tool list.
 
 ```bash
-mica-cli mcp [--read-only]        # serve over stdio (what the client launches)
+mica mcp [--read-only]        # serve over stdio (what the client launches)
 ```
 
 #### Registering it with a client
 
 Use the client's own command or config file; every client needs the same three
-things — the command (`mica-cli mcp`), the server URL and a token. Per-client
+things — the command (`mica mcp`), the server URL and a token. Per-client
 snippets (Claude Code, Claude Desktop, Cursor, VS Code, Codex CLI, custom agents),
 the official server address and troubleshooting are in
 [`mcp-connect.md`](mcp-connect.md).
@@ -321,13 +326,13 @@ the official server address and troubleshooting are in
 ## Backup
 
 Two different things share the word, and the doc used to claim the second did
-not exist ("`mica-cli` deliberately has no `backup` command") while the
+not exist ("`mica` deliberately has no `backup` command") while the
 production stack's container entrypoint *was* that command:
 
-- **`mica-cli export`** — every workspace as Markdown + images, for you to point
+- **`mica export`** — every workspace as Markdown + images, for you to point
   an external tool at: `rustic backup <out>`, `rclone sync <out> remote:`,
   `restic`/`borg`/`cron + tar`.
-- **`mica-cli backup run` / `backup daemon`** — the scheduled off-site backup
+- **`mica backup run` / `backup daemon`** — the scheduled off-site backup
   that carries content *plus* the database *plus* object bytes. `run` does one
   pass and exits non-zero if it covered less than it should; `daemon` runs one
   on start and then daily at `BACKUP_HOUR`. See [`backup.md`](../ops/backup.md).
@@ -338,15 +343,15 @@ up everything" looked identical — and did, in production, for months.
 
 ### The `mica-cli` Docker image
 
-`ENTRYPOINT` is `mica-cli backup daemon`, because the image exists to be the
+`ENTRYPOINT` is `mica backup daemon`, because the image exists to be the
 production stack's backup sidecar. **To use it as an ordinary CLI, override the
 entrypoint** — otherwise every argument is parsed as a flag of `backup daemon`
 and you get `error: unexpected argument 'ws' found`:
 
 ```bash
-docker run --rm --entrypoint mica-cli \
+docker run --rm --entrypoint mica \
   -e MICA_SERVER=https://your-server.example.com -e MICA_PAT=mica_pat_… \
-  <registry>/mica-cli:v0.13.37 ws list
+  <registry>/mica-cli:vX.Y.Z ws list
 ```
 
 ## Scripting / agents

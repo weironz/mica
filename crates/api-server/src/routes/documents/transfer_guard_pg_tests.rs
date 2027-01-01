@@ -11,7 +11,7 @@
 // real `documents` write through the REST markdown route, a real database.
 //
 //   $env:DATABASE_URL="postgres://mica:mica@127.0.0.1:5432/mica"
-//   cargo test -p mica-api-server a_content_write_during_the_blob_copy
+//   cargo test -p mica-server a_content_write_during_the_blob_copy
 use super::transfer::TransferRequest;
 use super::{MarkdownUpdateMode, UpdateMarkdownRequest, transfer_view, update_document_markdown};
 use axum::{

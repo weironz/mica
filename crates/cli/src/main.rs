@@ -1,4 +1,4 @@
-//! `mica-cli` — a command-line client for a Mica server.
+//! `mica` — a command-line client for a Mica server.
 //!
 //! It is a thin client over the REST API (see `client.rs`): every command maps
 //! to the same endpoints web/desktop use, so the CLI can never diverge from the
@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 #[derive(Parser)]
 #[command(
-  name = "mica-cli",
+  name = "mica",
   version,
   about = "Command-line client for a Mica server"
 )]
@@ -99,7 +99,7 @@ enum Command {
   /// flags plus a hardcoded map of six clients' config paths, and people reached
   /// for it instead of `claude mcp add`, the portable command they already know.
   ///
-  ///   claude mcp add --scope user mica -- <path-to-mica-cli> mcp
+  ///   claude mcp add --scope user mica -- <path-to-mica> mcp
   ///
   /// Passing no `-e` is the cleanest form: the server walks the same credential
   /// chain as every other subcommand (MICA_API_BASE_URL / MICA_SERVER for the
@@ -220,7 +220,7 @@ struct UpdateArgs {
   /// the README. Measured, not guessed: 0.13.27 refuses the subcommand.
   ///
   /// Named `--to`, not `--version`: clap already owns `--version` on every
-  /// command, and shadowing it would make `mica-cli update --version` print the
+  /// command, and shadowing it would make `mica update --version` print the
   /// version and exit instead of doing what it plainly reads as.
   #[arg(long, value_name = "X.Y.Z")]
   to: Option<String>,
@@ -253,7 +253,7 @@ struct ImportArgs {
   ///
   /// Much faster when the archive links to hosts this server cannot reach —
   /// those cost a timeout each. The links keep working; run
-  /// `mica-cli rehost-images` afterwards from a network that CAN reach them.
+  /// `mica rehost-images` afterwards from a network that CAN reach them.
   #[arg(long)]
   no_rehost: bool,
 }
@@ -690,7 +690,7 @@ fn cmd_import(cli: &Cli, cfg: &Config, args: &ImportArgs) -> Result<()> {
             }
             if job.image_failures_total > job.image_failures.len() {
               println!(
-                "      ({} of {} listed; retry with `mica-cli rehost-images`)",
+                "      ({} of {} listed; retry with `mica rehost-images`)",
                 job.image_failures.len(),
                 job.image_failures_total
               );
@@ -835,7 +835,7 @@ fn cmd_page_move(cli: &Cli, cfg: &Config, args: &PageMoveArgs) -> Result<()> {
 fn cmd_page_trash(cli: &Cli, cfg: &Config, args: &PageTrashArgs) -> Result<()> {
   if !args.confirm {
     bail!(
-      "refusing to trash {} view(s) without --confirm (reversible with `mica-cli trash restore`)",
+      "refusing to trash {} view(s) without --confirm (reversible with `mica trash restore`)",
       args.view_ids.len()
     );
   }
@@ -1226,8 +1226,8 @@ fn cmd_export(cli: &Cli, cfg: &Config, args: &ExportArgs) -> Result<()> {
 /// Serve MCP over stdio. Credentials resolve through the SAME chain every
 /// other command uses (env > flag > saved login), plus the standalone
 /// server's historical names (`MICA_API_BASE_URL`/`MICA_PAT`) so an existing
-/// Claude Code config keeps working after the binary merge — `mica-cli auth
-/// login` once and `mica-cli mcp` needs zero further configuration.
+/// Claude Code config keeps working after the binary merge — `mica auth
+/// login` once and `mica mcp` needs zero further configuration.
 fn cmd_mcp(cli: &Cli, cfg: &Config, args: &McpArgs) -> Result<()> {
   let base = resolve_server(cli, cfg).context(no_server_hint())?;
   // Same resolver as every other command — see [`pick_token`] for why this is
@@ -1256,7 +1256,7 @@ fn cmd_mcp(cli: &Cli, cfg: &Config, args: &McpArgs) -> Result<()> {
 ///
 /// ONE variable, `MICA_PAT`, and one definition of the order. Both used to be
 /// plural: the `mcp` subcommand read `MICA_PAT` while every other command read
-/// only `MICA_TOKEN`, so following the MCP docs and then running `mica-cli ws
+/// only `MICA_TOKEN`, so following the MCP docs and then running `mica ws
 /// list` reported "not logged in" without saying which name it wanted
 /// (2026-08-12). `MICA_PAT` is the survivor because it is the one the docs have
 /// always told people to set, so it is the one already in real MCP configs —
@@ -1285,7 +1285,7 @@ pub(crate) fn pick_token(
 ///
 /// `MICA_API_BASE_URL` is the standalone MCP server's historical name, and
 /// `docs/dev/mcp-connect.md` still (correctly) tells people to set it. It was read
-/// by `mica-cli mcp` alone: configure MCP exactly as documented, then run any
+/// by `mica mcp` alone: configure MCP exactly as documented, then run any
 /// other command, and you got "no server — … set MICA_SERVER" while staring at
 /// a server URL you had exported yourself. Reported 2026-08-28, as
 /// "MICA_API_BASE_URL 在 0.13.36 上不生效", which was true of every command but
@@ -1328,7 +1328,7 @@ fn resolve_server(cli: &Cli, cfg: &Config) -> Option<String> {
 /// What to say when no server resolved. Names every accepted spelling, so the
 /// message cannot send someone to look for a variable they already set.
 fn no_server_hint() -> &'static str {
-  "no server — pass --server <url>, set MICA_SERVER (or MICA_API_BASE_URL), or run `mica-cli auth login --server <url>`"
+  "no server — pass --server <url>, set MICA_SERVER (or MICA_API_BASE_URL), or run `mica auth login --server <url>`"
 }
 
 fn resolve_token(cli: &Cli, cfg: &Config) -> Option<String> {
@@ -1348,10 +1348,10 @@ fn no_token_hint() -> String {
     .is_some_and(|v| !v.trim().is_empty());
   if stale {
     return "not signed in — MICA_TOKEN is no longer read; rename it to MICA_PAT \
-            (or pass --token, or run `mica-cli auth login`)"
+            (or pass --token, or run `mica auth login`)"
       .to_string();
   }
-  "not signed in — pass --token, set MICA_PAT, or run `mica-cli auth login`".to_string()
+  "not signed in — pass --token, set MICA_PAT, or run `mica auth login`".to_string()
 }
 
 pub(crate) fn authed_client(cli: &Cli, cfg: &Config) -> Result<Client> {
@@ -1460,7 +1460,7 @@ mod tests {
   /// The SERVER order, pinned for the same reason the token order is — and it
   /// is the same bug twice: `mcp` read `MICA_API_BASE_URL`, every other command
   /// read only `MICA_SERVER`, so a Claude config written exactly as
-  /// docs/dev/mcp-connect.md says it should be made `mica-cli ws list` answer
+  /// docs/dev/mcp-connect.md says it should be made `mica ws list` answer
   /// "no server" (reported 2026-08-28).
   #[test]
   fn the_legacy_mcp_variable_is_accepted_by_every_command() {

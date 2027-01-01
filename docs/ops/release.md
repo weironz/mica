@@ -52,7 +52,9 @@ flowchart LR
 - **正式交付产物**：
   - **Windows 桌面安装包**：`Mica-Setup-X.Y.Z.exe` + `sha256-windows-installer.txt`（驱动桌面端应用内自动更新）
   - **容器镜像（同版本不可变 tag `vX.Y.Z`）**：`mica-api`、`mica-web`（纯 Rust WASM + Nginx）、`mica-cli`（备份 sidecar）同时推送至阿里云 ACR 与 Docker Hub
-  - **`mica-cli` 二进制**：`windows-x64.exe`、`linux-x64`（静态 musl）、可选 `macos-arm64`（各自附 `sha256-*.txt`）
+  - **`mica` 二进制**：`windows-x64.exe`、`linux-x64`（静态 musl）、可选 `macos-arm64`（各自附 `sha256-*.txt`）
+  - **`mica-cli-X.Y.Z-*`**：与上面相同的文件，供 0.15.27 及更早的 `mica-cli update` 找到新版；何时停发见[路线图](../plans/roadmap.md)
+  - **服务端包 `mica-server-X.Y.Z-linux-x64.tar.gz`**：与镜像相同的服务端和网页文件，加 nginx 配置、systemd 单元和说明，不用 Docker 也能部署；发布前由 `scripts/test-server-package.sh` 解包实际运行
   - **可选 Linux 桌面包**：`Mica-X.Y.Z-linux-amd64.deb`（手动勾选 `build_linux_deb` 或变量 `MICA_BUILD_LINUX_DEB=true` 时产出）
   - **原生 Android APK（Ship 默认随版发布）**：`Mica-X.Y.Z-android.apk` 和 `sha256-android.txt`（`Ship` 中 `build_android` 默认为 `true`，紧急纯服务端热修可手动取消勾选）。同一份 APK 支持 Android 8.0 及以上的 arm64、armv7 和 x86_64 设备，使用正式发布证书（APK Signature Scheme v2 + v3）签名；从 `<= v0.15.13`（历史调试签名）升级至新正式签名版时需先卸载旧版一次，之后版本均支持直接覆盖升级。
 
@@ -77,8 +79,8 @@ flowchart LR
    - **`rust`**：启动 `postgres:18.6-alpine`，执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、应用迁移、运行带可达 Postgres 的全量测试（`cargo_receipt` 校验实际通过数，禁止静默跳过）、`mica-core --features store` 及 `mica-md` 示例（去掉了冗余的额外 `cargo build`）。
    - **`client`**：基于 `scripts/web-preview-cache-key.sh` 缓存 `$HOME/.local`（按精确 `wasm-bindgen` 版本而非 `Cargo.lock` 整体，避免版本 bump 击穿）以及 `~/.cache/mica-preview` 中懒加载的 `math`/`mermaid` WASM 模块（通过 `MICA_PREVIEW_CACHE_DIR` 命中后跳过冷编但仍执行 gzip-9 预算门禁）；安装 Linux GUI 依赖及 `wasm32-unknown-unknown` / `brotli`，运行 `clients/mica_rust` 的 `clippy -D warnings`、全部单元与无头端到端测试（`cargo_receipt` 校验）、CSP 哈希一致检查（`test-web-csp-hashes.sh`）以及 `build-web-rust.sh`（含 4.0 MiB Brotli-11 预算检查），产出并上传 **`web-bundle-<sha>`**。
    - **`windows-installer`**（仅当 `Ship` 传入 `build_windows_installer: true` 时与 `rust` / `client` / `server-bins` 并行触发）：在 `windows-latest` 上先排除工作区与 Cargo/Rustup 目录的 Windows Defender 实时扫描，运行 `test-installer-wait.ps1`，复用 `shared-key: mica-rust-win-release` 的 Rust 缓存编译纯 Rust 桌面端并用 Inno Setup 打包，产出并上传 **`windows-installer-<sha>`**（含 `Mica-Setup-X.Y.Z.exe` 与 `sha256-windows-installer.txt`）。
-   - **`mcp`**：编译 `mica-cli` 并使用官方 `@modelcontextprotocol/inspector` 验证 `mica-cli mcp tools/list` schema 契约。
-   - **`server-bins`**：在 `rust:<pin>-slim-bookworm` 容器内预编译适配运行环境的 glibc-2.36 `mica-api-server` 与 `mica-cli` 二进制，检查迁移文件原始 LF 字节，上传 **`server-bins-<sha>`**。
+   - **`mcp`**：编译 `mica` 并使用官方 `@modelcontextprotocol/inspector` 验证 `mica mcp tools/list` schema 契约。
+   - **`server-bins`**：在 `rust:<pin>-slim-bookworm` 容器内预编译适配运行环境的 glibc-2.36 `mica-server` 与 `mica` 二进制，检查迁移文件原始 LF 字节，上传 **`server-bins-<sha>`**。
 3. **容器全栈与浏览器端到端（`ci.yml::container`）**：
    - 直接下载阶段一产出的 **`web-bundle-<sha>`** 与 **`server-bins-<sha>`**，通过 `Dockerfile.{web,api,cli}`（后两者走 `runtime-prebuilt` target）构建三份 CI 镜像并拉起容器栈；
    - 运行 `scripts/web-entry-cache-check.sh http://127.0.0.1` 校验缓存头、WASM MIME 与 CSP；
@@ -100,12 +102,12 @@ flowchart LR
    - 由 `release-version.sh` 统一解析版本并校验 `vX.Y.Z` tag 精确指向目标 `sha`；创建一个 **`draft: true`** 的 GitHub Release（所有子任务挂齐附件前对外不可见，`/releases/latest` 仍指向上一完整版本，保证 Windows 应用内更新器不会拉到半成品）。
 4. **跨平台产物并行构建与挂载**：
    - **`windows`**：在 `Ship` 链路下切换至轻量 `ubuntu-latest` 直接下载阶段一产出的 **`windows-installer-<sha>`** 并核对 SHA-256 后挂载至草稿 Release（仅 ~15s）；独立手调 `Release` / `release-dryrun.yml` 时自动回退到 `windows-latest`（含 Defender 排除）现场编译打包。
-   - **`cli`**：按 `release-cli-matrix.py` 在 Windows（含 Defender 排除）/ Ubuntu(`x86_64-unknown-linux-musl` 静态链接) / 可选 macOS 上并行编译 `mica-cli` 与 `sha256-<os>.txt`，上传至草稿 Release。
+   - **`cli`**：按 `release-cli-matrix.py` 在 Windows（含 Defender 排除）/ Ubuntu(`x86_64-unknown-linux-musl` 静态链接) / 可选 macOS 上并行编译 `mica` 与 `sha256-<os>.txt`，上传至草稿 Release。
    - **`images`**（`skip_images: false` 时生效）：脱离 `Ship` 单独运行 `release.yml` 时调用 `release-images.yml` 推送三份镜像。
    - **`linux-deb`（可选）**：勾选 `build_linux_deb` 或启用仓库变量 `MICA_BUILD_LINUX_DEB=true` 时，调用 `scripts/build-linux-deb.sh` 构建并挂载 `.deb` 与 `sha256-linux-desktop.txt`。
 5. **公开版本与并行成品验收（`release.yml::publish` + `Ship::canary`）**：
    - 待 `windows`、`cli`、`images` 和所选 Android、Linux 包全部就绪并核对 `releases/latest` 未被并发插队后，`publish` 对必需资产及已挂载可选资产逐一核对 `sha256-*.txt` 与 GitHub asset digest 一致；若发布正文为空则通过 GitHub `generate-notes` API 自动填充结构化变更日志与支持平台说明，随后将 Release 翻为正式公开版。
-   - **成品实机冒烟（`Ship::canary` → `.github/workflows/release-canary.yml`）**：在 `Ship` 正式发布后**与生产部署并行执行**（不拖慢上线），在干净 `ubuntu-latest`（GTK4 运行时）与 `windows-latest` 中下载刚公开的 `Mica-Setup-*.exe` / `mica-cli` / 可选 `.deb`，核对 SHA-256、验证前序版本的静默安装覆盖升级、版本号输出与首帧存活。
+   - **成品实机冒烟（`Ship::canary` → `.github/workflows/release-canary.yml`）**：在 `Ship` 正式发布后**与生产部署并行执行**（不拖慢上线），在干净 `ubuntu-latest`（GTK4 运行时）与 `windows-latest` 中下载刚公开的 `Mica-Setup-*.exe` / `mica` / 可选 `.deb`，核对 SHA-256、验证前序版本的静默安装覆盖升级、版本号输出与首帧存活。
 
 > ⚠️ 若 `publish` 阶段意外中断，草稿 Release 与全部已上传附件均安全保留，直接补跑以下命令即可公开：
 > ```bash
@@ -157,7 +159,7 @@ just ship X.Y.Z      # 失败重跑会自动复用同一 commit 已产出的构�
 # 或拆步执行：
 just release X.Y.Z            # bump 版本 + 双 Cargo.lock + 门禁 + commit + tag（不推送）
 git push origin main vX.Y.Z   # 推送标签与主分支
-just release-artifacts X.Y.Z  # 构建本机能产出的产物 → dist/vX.Y.Z/（Windows 下有 Docker 会自动用 mica-cli-musl-builder 编静态 Linux CLI）
+just release-artifacts X.Y.Z  # 构建本机能产出的产物 → dist/vX.Y.Z/（Windows 下有 Docker 会自动用 mica-musl-builder 编静态 Linux CLI）
 just release-images X.Y.Z     # 构建并推三个镜像到 ACR + Docker Hub
 just release-upload X.Y.Z     # 创建或更新 draft Release 并上传附件
 just release-publish X.Y.Z    # 逐项核对资产 digest 与 sha256-*.txt 一致后公开并设 latest
@@ -172,9 +174,10 @@ just release-publish X.Y.Z    # 逐项核对资产 digest 与 sha256-*.txt 一�
 | 产物 | 托管 CI（`release.yml`） | 本地机要求（`release-artifacts.sh`） |
 | --- | --- | --- |
 | `Mica-Setup-X.Y.Z.exe` + 校验和 | `windows-latest`（`windows` job） | Windows + Rust + Inno Setup 6 |
-| `mica-cli-X.Y.Z-windows-x64.exe` | `windows-latest`（`cli` 矩阵） | Windows + Rust |
-| `mica-cli-X.Y.Z-linux-x64`（静态 musl） | `ubuntu-latest`（`cli` 矩阵） | Linux 原生 `musl-tools` 或 Windows/macOS + Docker（缓存镜像 `mica-cli-musl-builder:<Rust 版本>`） |
-| `mica-cli-X.Y.Z-macos-arm64`（可选） | `macos-latest`（`build_macos_cli=true`） | macOS（默认非必需，设 `REQUIRE_MACOS=1` 才强制） |
+| `mica-X.Y.Z-windows-x64.exe` | `windows-latest`（`cli` 矩阵） | Windows + Rust |
+| `mica-X.Y.Z-linux-x64`（静态 musl） | `ubuntu-latest`（`cli` 矩阵） | Linux 原生 `musl-tools` 或 Windows/macOS + Docker（缓存镜像 `mica-musl-builder:<Rust 版本>`） |
+| `mica-server-X.Y.Z-linux-x64.tar.gz` | `ubuntu-latest`（`server` 任务；CI 的 `container` 任务在打标签前先试一遍） | 任意运行 Docker 的主机（`just release-images` 从镜像取出再打包） |
+| `mica-X.Y.Z-macos-arm64`（可选） | `macos-latest`（`build_macos_cli=true`） | macOS（默认非必需，设 `REQUIRE_MACOS=1` 才强制） |
 | `Mica-X.Y.Z-linux-amd64.deb`（可选） | `ubuntu-latest`（`build_linux_deb=true`） | Linux + GTK4/GStreamer 开发包（或容器化构建） |
 | `mica-api` / `mica-web` / `mica-cli` 镜像 | `ubuntu-latest`（`images` 矩阵） | 任意运行 Docker 的主机 |
 

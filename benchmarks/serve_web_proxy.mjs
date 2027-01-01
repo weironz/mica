@@ -2,7 +2,7 @@
 /**
  * Minimal zero-dependency local dev/perf origin server:
  *   - Serves static WebAssembly bundle from `deploy/web` (with proper MIME + Brotli support)
- *   - Reverse-proxies `/api/*`, `/ws/*`, `/metrics` (HTTP + WebSocket upgrade) to `mica-api-server`
+ *   - Reverse-proxies `/api/*`, `/ws/*`, `/metrics` (HTTP + WebSocket upgrade) to `mica-server`
  *
  * Used by `benchmarks/web_perf.mjs` so browser HttpOnly cookies and `/ws/` live on one origin.
  */
@@ -96,7 +96,7 @@ const server = http.createServer((req, res) => {
   }
 });
 
-// Tunnel WebSocket upgrade requests directly to mica-api-server.
+// Tunnel WebSocket upgrade requests directly to mica-server.
 server.on('upgrade', (req, clientSocket, head) => {
   const upstream = net.connect(opts.apiPort, opts.apiHost, () => {
     const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];

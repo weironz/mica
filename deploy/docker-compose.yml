@@ -353,12 +353,12 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       MICA_SERVER: http://api:8080
       MICA_PAT: ${MICA_BACKUP_TOKEN:-}                # a read-scoped Mica token
-      # Dead man's switch: `mica-cli backup daemon` pings this on success and
+      # Dead man's switch: `mica backup daemon` pings this on success and
       # <URL>/fail on a failed run. Unset → no ping.
       HEALTHCHECK_URL: ${HEALTHCHECK_URL:-}
       BACKUP_HOUR: ${BACKUP_HOUR:-3}
       # Set to "0" to skip the immediate run on container start/deploy and wait
-      # for BACKUP_HOUR (manual runs still work via `mica-cli backup run`).
+      # for BACKUP_HOUR (manual runs still work via `mica backup run`).
       BACKUP_ON_START: "${BACKUP_ON_START:-}"
     volumes:
       # Defaults to the named volume `mica-prod-backup`; set

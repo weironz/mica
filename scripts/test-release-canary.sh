@@ -5,9 +5,13 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/assets"
-printf '#!/usr/bin/env bash\nprintf "mica-cli %%s\\n" "${CANARY_VERSION:-1.2.3}"\n' > "$fixture/assets/mica-cli-1.2.3-linux-x64"
-chmod +x "$fixture/assets/mica-cli-1.2.3-linux-x64"
-(cd "$fixture/assets" && sha256sum mica-cli-1.2.3-linux-x64 > sha256-linux.txt)
+printf '#!/usr/bin/env bash\nprintf "mica %%s\\n" "${CANARY_VERSION:-1.2.3}"\n' > "$fixture/assets/mica-1.2.3-linux-x64"
+chmod +x "$fixture/assets/mica-1.2.3-linux-x64"
+(cd "$fixture/assets" && cp mica-1.2.3-linux-x64 mica-cli-1.2.3-linux-x64 && sha256sum mica-*1.2.3-linux-x64 > sha256-linux.txt)
+mkdir "$fixture/mica-server-1.2.3"
+touch "$fixture/mica-server-1.2.3/mica-server"
+tar -czf "$fixture/assets/mica-server-1.2.3-linux-x64.tar.gz" -C "$fixture" mica-server-1.2.3
+(cd "$fixture/assets" && sha256sum mica-server-1.2.3-linux-x64.tar.gz > sha256-linux-server.txt)
 cat > "$fixture/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -16,9 +20,9 @@ case "$*" in
   *'--json isDraft'*) echo "${CANARY_DRAFT:-false}" ;;
   *'--json assets'*)
     if [ "${CANARY_WINDOWS:-}" = 1 ]; then
-      printf '%s\n' Mica-Setup-1.2.3.exe mica-cli-1.2.3-windows-x64.exe
+      printf '%s\n' Mica-Setup-1.2.3.exe mica-1.2.3-windows-x64.exe
     else
-      echo 'mica-cli-1.2.3-linux-x64'
+      echo 'mica-1.2.3-linux-x64'
       if [ "${CANARY_DEB:-}" = 1 ]; then echo 'Mica-1.2.3-linux-amd64.deb'; fi
     fi ;;
   *'release download'*)
@@ -66,8 +70,8 @@ case "$1" in
   -f) echo 1.2.3 ;;
   -x)
     mkdir -p "$3/usr/bin"
-    printf '#!/usr/bin/env bash\nprintf "Mica %%s\\n" "$CANARY_DESKTOP_VERSION"\n' > "$3/usr/bin/mica"
-    chmod +x "$3/usr/bin/mica" ;;
+    printf '#!/usr/bin/env bash\nprintf "Mica %%s\\n" "$CANARY_DESKTOP_VERSION"\n' > "$3/usr/bin/mica-desktop"
+    chmod +x "$3/usr/bin/mica-desktop" ;;
   *) exit 3 ;;
 esac
 STUB
@@ -79,15 +83,15 @@ grep -Fq 'exited before first frame' "$fixture/output" || { cat "$fixture/output
 check fail 'desktop with the wrong core version is refused' CANARY_DEB=1 CANARY_DESKTOP_VERSION=1.2.30+10230
 grep -Fq 'delivered desktop reports' "$fixture/output" || { cat "$fixture/output"; exit 1; }
 
-printf '%064d  mica-cli-1.2.3-linux-x64\n' 0 > "$fixture/assets/sha256-linux.txt"
+printf '%064d  mica-1.2.3-linux-x64\n' 0 > "$fixture/assets/sha256-linux.txt"
 check fail 'corrupt delivered checksum'
 printf '%064d  wrong-asset\n' 0 > "$fixture/assets/sha256-linux.txt"
 check fail 'manifest must cover the actual executable'
 
 # Independent hosted Windows producers: installer and CLI own different manifests.
-cp "$fixture/assets/mica-cli-1.2.3-linux-x64" "$fixture/assets/mica-cli-1.2.3-windows-x64.exe"
+cp "$fixture/assets/mica-1.2.3-linux-x64" "$fixture/assets/mica-1.2.3-windows-x64.exe"
 printf 'installer fixture\n' > "$fixture/assets/Mica-Setup-1.2.3.exe"
-(cd "$fixture/assets" && sha256sum mica-cli-1.2.3-windows-x64.exe > sha256-windows.txt && sha256sum Mica-Setup-1.2.3.exe > sha256-windows-installer.txt)
+(cd "$fixture/assets" && sha256sum mica-1.2.3-windows-x64.exe > sha256-windows.txt && sha256sum Mica-Setup-1.2.3.exe > sha256-windows-installer.txt)
 cat > "$fixture/bin/cygpath" <<'STUB'
 #!/usr/bin/env bash
 echo "$2"

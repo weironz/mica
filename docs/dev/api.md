@@ -278,7 +278,7 @@ wrong for real deployments, the fix is to change the default.
 
 After two timeouts against one host, the rest of that host's images are skipped
 **unattempted** and keep their original links; the count is logged. Nothing is
-lost — re-run `mica-cli rehost-images` from a network that can reach them, which
+lost — re-run `mica rehost-images` from a network that can reach them, which
 is what that command is for. Or set `rehost_external=false` on the import to
 skip the step entirely and do it later.
 
@@ -382,7 +382,7 @@ gets it after updating.
 
 ## See also
 
-- [`cli.md`](cli.md) — `mica-cli`, a thin client over these endpoints
+- [`cli.md`](cli.md) — `mica`, a thin client over these endpoints
 - [`mcp-connect.md`](mcp-connect.md) — the same capabilities as MCP tools
 - [`sync-and-api.md`](../architecture/sync-and-api.md) — the sync **design**. Its endpoint lists
   are historical; this file is the current one

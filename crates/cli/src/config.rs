@@ -190,7 +190,7 @@ mod tests {
       .unwrap()
       .as_nanos();
     std::env::temp_dir().join(format!(
-      "mica-cli-{label}-{}-{nanos:x}.json",
+      "mica-{label}-{}-{nanos:x}.json",
       std::process::id()
     ))
   }
