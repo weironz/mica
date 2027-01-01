@@ -1,5 +1,5 @@
 // The stack the browser suite needs, without Docker: the API binary, the web bundle
-// served the way deploy/nginx.conf serves it, and an object store in memory.
+// served the way deploy/docker/nginx.conf serves it, and an object store in memory.
 //   node e2e/local_stack.mjs --api BIN --web DIR --database URL -- SUITE ARGS...
 // Runs e2e/suite.mjs against it, then stops everything it started.
 import assert from 'node:assert/strict';
@@ -91,9 +91,9 @@ const store = http.createServer((q, r) => {
 });
 
 // ── Web bundle ──────────────────────────────────────────────────────────────
-const nginx = fs.readFileSync(path.join(here, '../deploy/nginx.conf'), 'utf8');
+const nginx = fs.readFileSync(path.join(here, '../deploy/docker/nginx.conf'), 'utf8');
 const csp = nginx.match(/default "(default-src [^"]+)";/)?.[1];
-assert(csp, 'deploy/nginx.conf no longer holds the page policy where this looks for it');
+assert(csp, 'deploy/docker/nginx.conf no longer holds the page policy where this looks for it');
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.wasm': 'application/wasm',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.css': 'text/css',

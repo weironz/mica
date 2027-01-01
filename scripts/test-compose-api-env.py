@@ -39,7 +39,7 @@ PROBES = {
 
 def api_environment(compose: str, env: dict[str, str]) -> dict[str, str]:
     result = subprocess.run(
-        ["docker", "compose", "-f", str(ROOT / "deploy" / compose), "config", "--format", "json"],
+        ["docker", "compose", "-f", str(ROOT / "deploy/docker" / compose), "config", "--format", "json"],
         cwd=ROOT,
         env=env,
         check=True,
@@ -55,12 +55,12 @@ def check_child_reaping(env: dict[str, str]) -> None:
     orphans curl to PID 1 on every timeout, and each one stays a zombie."""
     for compose in ("docker-compose.yml", "docker-compose.single.yml"):
         result = subprocess.run(
-            ["docker", "compose", "-f", str(ROOT / "deploy" / compose), "config", "--format", "json"],
+            ["docker", "compose", "-f", str(ROOT / "deploy/docker" / compose), "config", "--format", "json"],
             cwd=ROOT, env=env, check=True, capture_output=True, text=True,
         )
         if json.loads(result.stdout)["services"]["api"].get("init") is not True:
             raise AssertionError(f"{compose}: api service must set `init: true`")
-    dockerfile = (ROOT / "deploy" / "Dockerfile.api").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "deploy/docker" / "Dockerfile.api").read_text(encoding="utf-8")
     probe = dockerfile.split("HEALTHCHECK", 1)[1].split("\n\n", 1)[0]
     cmd = probe.split(" CMD ", 1)[1].strip()
     if not cmd.startswith("["):
@@ -78,7 +78,7 @@ def check_traefik_working_set(env: dict[str, str]) -> None:
         "TRAEFIK_BASIC_AUTH": "test:unused",
     }
     result = subprocess.run(
-        ["docker", "compose", "-f", str(ROOT / "deploy/traefik/docker-compose.yml"),
+        ["docker", "compose", "-f", str(ROOT / "deploy/docker/traefik/docker-compose.yml"),
          "config", "--format", "json"],
         cwd=ROOT, env=probe_env, check=True, capture_output=True, text=True,
     )
@@ -97,7 +97,7 @@ def check_traefik_working_set(env: dict[str, str]) -> None:
         if actual != value:
             raise AssertionError(f"Traefik {key}: expected {value!r}, got {actual!r}")
     unit = configparser.ConfigParser()
-    unit.read(ROOT / "deploy/traefik" / service["cgroup_parent"], encoding="utf-8")
+    unit.read(ROOT / "deploy/docker/traefik" / service["cgroup_parent"], encoding="utf-8")
     if unit["Slice"].get("MemoryLow") != "128M":
         raise AssertionError("Traefik root protection must match its 128 MiB leaf reservation")
     if unit["Slice"].get("MemoryMin", "0") != "0":
@@ -124,7 +124,7 @@ def check_backup_service(env: dict[str, str]) -> None:
     result = subprocess.run(
         [
             "docker", "compose", "--profile", "backup",
-            "-f", str(ROOT / "deploy" / "docker-compose.yml"),
+            "-f", str(ROOT / "deploy/docker" / "docker-compose.yml"),
             "config", "--format", "json",
         ],
         cwd=ROOT, env=probe_env, check=True, capture_output=True, text=True,

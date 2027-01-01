@@ -96,7 +96,7 @@ for /f "delims=" %%i in ('gh auth token') do set "GITHUB_PERSONAL_ACCESS_TOKEN=%
 | 钉在哪 | 管什么 | 谁读它 |
 | --- | --- | --- |
 | `rust-toolchain.toml` | Rust | rustup(仓库内每次 `cargo`/`rustc` 自动生效) |
-| `deploy/Dockerfile.api`·`.cli`·`docker-compose.yml` 的 `rust:<版本>-slim-bookworm` | **出厂镜像**的 Rust | 三处必须与上一行同号 |
+| `deploy/docker/Dockerfile.api`·`.cli`·`docker-compose.yml` 的 `rust:<版本>-slim-bookworm` | **出厂镜像**的 Rust | 三处必须与上一行同号 |
 | `Cargo.lock` 里的 `wasm-bindgen` | 本机 `wasm-bindgen-cli`(Web 客户端与 `mica-md` npm 包) | `scripts/check-md-wasm-toolchain.sh`,不同号直接失败并给出安装命令 |
 
 **`just release` 会拒绝**本机 rustc ≠ `rust-toolchain.toml`、或三个镜像与钉子不同号。所以这不是「记得对齐」,是过不去。

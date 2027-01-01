@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 校验 deploy/helm/mica：lint、渲染两种形态，并确认缺必填项时直接报错。
+# 校验 deploy/kubernetes/mica：lint、渲染两种形态，并确认缺必填项时直接报错。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 helm=${HELM:-helm}
@@ -7,7 +7,7 @@ if ! command -v "$helm" >/dev/null; then
   [ -z "${CI:-}" ] || { echo "helm is required in CI" >&2; exit 1; }
   echo "SKIPPED: helm not installed, chart not checked"; exit 0
 fi
-chart=deploy/helm/mica
+chart=deploy/kubernetes/mica
 ok=(--set image.tag=v0.0.0 --set app.url=https://m.example.com --set objectStorage.publicUrl=https://s3.m.example.com)
 external=(--set postgresql.enabled=false --set objectStorage.rustfs.enabled=false --set existingSecret=mine)
 # 输出先存进变量再 grep：管道里的 grep -q 会让 helm 收到 SIGPIPE。
@@ -26,7 +26,7 @@ scaled=$(render "${ok[@]}" --set api.replicas=2,web.replicas=2)
 
 # 数据库和对象存储镜像须与 compose 相同，避免两套部署各升各的。
 for image in postgres rustfs/rustfs; do
-  want=$(sed -n "s#^ *image: \($image:[^ ]*\)#\1#p" deploy/docker-compose.yml)
+  want=$(sed -n "s#^ *image: \($image:[^ ]*\)#\1#p" deploy/docker/docker-compose.yml)
   grep -qE "image: docker.io/(library/)?$want\$" <<<"$bundled" \
     || { echo "chart and docker-compose.yml disagree on $image (compose: $want)" >&2; exit 1; }
 done

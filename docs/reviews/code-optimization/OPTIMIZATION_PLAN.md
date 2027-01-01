@@ -196,7 +196,7 @@
 
 ### P1-14 全站 1 GiB 请求体上限让匿名端点承担导入成本 — DONE
 
-- **文件 / 位置**：[nginx.conf:15](../../../deploy/nginx.conf#L15)、[nginx.conf:102-112](../../../deploy/nginx.conf#L102-L112)、[routes/mod.rs:249-250](../../../crates/api-server/src/routes/mod.rs#L249-L250)。
+- **文件 / 位置**：[nginx.conf:15](../../../deploy/docker/nginx.conf#L15)、[nginx.conf:102-112](../../../deploy/docker/nginx.conf#L102-L112)、[routes/mod.rs:249-250](../../../crates/api-server/src/routes/mod.rs#L249-L250)。
 - **问题 / 原因**：为 ZIP 导入设置的 `client_max_body_size 1g` 放在 `http` 全局；登录等所有公开路径也继承 1 GiB 上限。Nginx 的 `proxy_request_buffering` 默认开启，完整请求体可在进入应用的 2/8 MiB 限制前被读取和缓冲。依据：[Nginx 请求体限制](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size)、[代理请求缓冲](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering)。这是资源耗尽风险，未做流量攻击复现。
 - **推荐修改方式**：全局设小上限，仅给 `/api/workspaces/import` 精确路径开放 1 GiB，并保留应用端限制；增加 Nginx 配置测试验证匿名路径返回 413、合法 ZIP 仍可上传。
 - **风险**：当前无认证请求可占用大量入口层缓冲/磁盘；路径写错会阻断合法导入。
@@ -300,7 +300,7 @@
 
 ### P2-10 两份 Compose 的 API 环境变量允许清单已经漂移 — DONE
 
-- **文件 / 位置**：[docker-compose.yml:177-241](../../../deploy/docker-compose.yml#L177-L241)、[docker-compose.single.yml:110-150](../../../deploy/docker-compose.single.yml#L110-L150)、[.env.prod.example:79-99](../../../deploy/.env.prod.example#L79-L99)。
+- **文件 / 位置**：[docker-compose.yml:177-241](../../../deploy/docker/docker-compose.yml#L177-L241)、[docker-compose.single.yml:110-150](../../../deploy/docker/docker-compose.single.yml#L110-L150)、[.env.prod.example:79-99](../../../deploy/docker/.env.prod.example#L79-L99)。
 - **问题 / 原因**：Traefik 版显式转发注册、配额、邮件等配置；单机版仅转发较小子集。示例 `.env.prod` 明确教用户设置 `MICA_REGISTRATION_ENABLED` 和邮件参数，但单机 Compose 不会把这些变量交给 API，配置成为静默无效项。这既是功能问题，也是两份大段配置重复维护造成的架构漂移。
 - **推荐修改方式**：建立一份共享的 API environment 映射，或用脚本测试“示例声明的可调变量都进入两种 Compose 的 api 容器”；补 quickstart 配置冒烟。
 - **风险**：当前自托管操作者可能误以为注册或邮件已开启；合并配置时要保留两种入口各自不同的网络、域名设置。
@@ -350,4 +350,4 @@
 2. **再收紧权限和输入边界**：P1-01/02/03/04/05/10/14。上传与 SSRF 用隔离测试服务/桶验证，避免碰生产数据；会话与撤权用可控 Future、持续 WS 测试。
 3. **最后治理刷新、性能和交付**：剩余 P1、P2、P3。对搜索/渲染优化保留前后基准；Compose 和部署脚本先加配置/状态断言，再调整复用结构。
 
-本轮刻意未把**已由用户拍板接受**的公开 S3 默认凭据和单机 HTTP 快速安装重新列为待修缺陷；它们的风险已在 [AGENTS.md](../../../AGENTS.md)、[docker-compose.single.yml](../../../deploy/docker-compose.single.yml) 与 [roadmap.md](../../plans/roadmap.md) 明示。审查发现中的并发攻击/时序项需要在隔离环境用上述回归确认影响范围，不能把“CI 目前通过”解释为这些交错已被覆盖。
+本轮刻意未把**已由用户拍板接受**的公开 S3 默认凭据和单机 HTTP 快速安装重新列为待修缺陷；它们的风险已在 [AGENTS.md](../../../AGENTS.md)、[docker-compose.single.yml](../../../deploy/docker/docker-compose.single.yml) 与 [roadmap.md](../../plans/roadmap.md) 明示。审查发现中的并发攻击/时序项需要在隔离环境用上述回归确认影响范围，不能把“CI 目前通过”解释为这些交错已被覆盖。

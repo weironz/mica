@@ -12,7 +12,9 @@ or newer). The package holds the same server and web app as the Docker images:
 | `server.env.example` | Settings |
 
 You also need **PostgreSQL 16 or later**, **nginx**, and for images and attachments an
-**S3-compatible store** such as RustFS.
+**S3-compatible store** such as RustFS that allows cross-origin requests from Mica's
+address. A walk-through that sets up all of them on one server, in Chinese:
+[二进制部署](https://github.com/weironz/mica/blob/main/docs/ops/binary.md).
 
 ## Install
 
@@ -47,7 +49,7 @@ You also need **PostgreSQL 16 or later**, **nginx**, and for images and attachme
    ```
 
 5. nginx. This replaces its whole configuration; on a machine that serves other
-   sites too, merge the `http` block into yours instead:
+   sites too, move those to `/etc/mica/nginx/http/` first:
 
    ```sh
    sudo cp /opt/mica/nginx.conf /etc/nginx/nginx.conf
@@ -55,13 +57,18 @@ You also need **PostgreSQL 16 or later**, **nginx**, and for images and attachme
    ```
 
    It listens on port 80. Use HTTPS for anything but a test on your own machine:
-   put a proxy that holds the certificate in front, or add to the `server` block
+   put a proxy that holds the certificate in front, or write this to
+   `/etc/mica/nginx/server/https.conf`, which `nginx.conf` includes:
 
    ```nginx
    listen 443 ssl;
    ssl_certificate     /path/to/fullchain.pem;
    ssl_certificate_key /path/to/privkey.pem;
+   if ($scheme = http) { return 301 https://$host$request_uri; }
    ```
+
+   Keep your own settings there (`server/` for this site, `http/` for other ones)
+   and not in `nginx.conf`, which every upgrade replaces.
 
 Open your address and create your account: the first one is always allowed and
 becomes the administrator. To let others sign up, set
@@ -82,7 +89,7 @@ Then repeat step 2 with the new version, and
 
 ```sh
 sudo cp /opt/mica/mica-server.service /etc/systemd/system/
-sudo cp /opt/mica/nginx.conf /etc/nginx/nginx.conf    # with your own changes, if any
+sudo cp /opt/mica/nginx.conf /etc/nginx/nginx.conf
 sudo systemctl daemon-reload
 sudo systemctl restart mica-server
 sudo nginx -t && sudo systemctl reload nginx

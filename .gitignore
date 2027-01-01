@@ -35,6 +35,7 @@
 docker-compose.override.yml
 clients/mica_rust/installer/Output/
 deploy/web/
+deploy/prebuilt/
 dist/
 .env
 .mcp.json

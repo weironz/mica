@@ -1,7 +1,10 @@
 # QUICKSTART: one server, reached by IP, no reverse proxy to set up.
 #
-#   cp deploy/.env.prod.example .env.prod   # then edit (SERVER_IP, MICA_VERSION)
-#   docker compose --env-file .env.prod -f deploy/docker-compose.single.yml up -d
+#   cp deploy/docker/.env.prod.example .env.prod   # then edit (SERVER_IP, MICA_VERSION)
+#   docker compose --env-file .env.prod -f deploy/docker/docker-compose.single.yml up -d
+#
+# Started from a checkout of 0.15.27 or earlier? Add `-p deploy`, or this starts an
+# empty stack beside yours: docs/ops/deploy.md, "Running Compose from a checkout".
 #
 # Then open http://<SERVER_IP>/. Migrations are embedded in the API binary and
 # run at startup, so there is no separate migrate step.
@@ -10,7 +13,7 @@
 # already carries nginx, its config and the pure-Rust WebAssembly bundle;
 # `mica-api` is the same binary the maintainer's own server runs.
 #
-# The only difference from deploy/docker-compose.yml (that server's stack) is the
+# The only difference from deploy/docker/docker-compose.yml (that server's stack) is the
 # front door: it publishes no host ports and is routed by an existing Traefik
 # with TLS, this one publishes :80 directly. Same images, same versions.
 #
@@ -142,7 +145,7 @@ services:
     image: ${MICA_REGISTRY:-willdockerhub}/mica-api:${MICA_VERSION:?set MICA_VERSION in .env.prod — pick one from https://github.com/weironz/mica/releases}
     restart: unless-stopped
     # An init as PID 1 reaps orphaned children; the server itself does not
-    # (gh#168: healthcheck zombies). See deploy/Dockerfile.api.
+    # (gh#168: healthcheck zombies). See deploy/docker/Dockerfile.api.
     init: true
     logging: *default-logging
     # mlock for the search index (MICA_SEARCH_INDEX_MLOCK): keeps ~75 MB of
@@ -221,8 +224,8 @@ services:
       rustfs:
         condition: service_started
 
-  # Self-contained: the image is nginx plus deploy/nginx.conf plus the built
-  # web bundle (see deploy/Dockerfile.web). It serves the app AND proxies
+  # Self-contained: the image is nginx plus deploy/docker/nginx.conf plus the built
+  # web bundle (see deploy/docker/Dockerfile.web). It serves the app AND proxies
   # /api and /ws to api:8080 — which is why this stack needs no Traefik and no
   # mounted config. Nothing here reads the repo, so the compose file is the only
   # file you need on the server.

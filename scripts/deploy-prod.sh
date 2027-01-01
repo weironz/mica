@@ -9,7 +9,7 @@
 # rather than nested strings; this script only decides WHAT to deploy.
 #
 # The one thing it must get right is provenance: the compose file comes from the
-# TAG, never from the working tree. `scp deploy/docker-compose.yml` once shipped
+# TAG, never from the working tree. `scp deploy/docker/docker-compose.yml` once shipped
 # prod a compose from a DIFFERENT version because the branch had moved on, and
 # nothing announced it — the deploy simply succeeded with a file nobody had
 # reviewed as part of that release.
@@ -92,7 +92,9 @@ fi
 # committed by accident.
 compose=$(mktemp -t mica-compose.XXXXXX)
 trap 'rm -f "$compose"' EXIT
-git show "$tag:deploy/docker-compose.yml" > "$compose"
+# Up to 0.15.27 the file was directly in deploy/; a rollback still needs it there.
+git show "$tag:deploy/docker/docker-compose.yml" > "$compose" 2>/dev/null \
+  || git show "$tag:deploy/docker-compose.yml" > "$compose"
 echo "==> compose from $tag ($(wc -l < "$compose") lines)"
 
 # "${@:2}" so extra flags pass through — `just deploy-prod 0.13.27 --check --diff`

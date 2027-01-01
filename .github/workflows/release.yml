@@ -405,7 +405,7 @@ jobs:
       - name: Build the server (without CI's)
         if: ${{ inputs.server_bins_artifact == '' }}
         run: |
-          docker build -f deploy/Dockerfile.api -t mica-api:package .
+          docker build -f deploy/docker/Dockerfile.api -t mica-api:package .
           mkdir -p deploy/prebuilt
           container=$(docker create mica-api:package)
           docker cp "$container:/usr/local/bin/mica-server" deploy/prebuilt/mica-server

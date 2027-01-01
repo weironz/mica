@@ -134,9 +134,9 @@ build-all: build-cli build-web build-api
 
 [doc("Build the prod images locally (CI-outage fallback)")]
 docker-build tag: build-web
-    docker build --provenance=false --sbom=false -f deploy/Dockerfile.api -t {{hub_acr}}/mica-api:{{tag}} .
-    docker build --provenance=false --sbom=false -f deploy/Dockerfile.web -t {{hub_acr}}/mica-web:{{tag}} .
-    docker build --provenance=false --sbom=false -f deploy/Dockerfile.cli -t {{hub_acr}}/mica-cli:{{tag}} .
+    docker build --provenance=false --sbom=false -f deploy/docker/Dockerfile.api -t {{hub_acr}}/mica-api:{{tag}} .
+    docker build --provenance=false --sbom=false -f deploy/docker/Dockerfile.web -t {{hub_acr}}/mica-web:{{tag}} .
+    docker build --provenance=false --sbom=false -f deploy/docker/Dockerfile.cli -t {{hub_acr}}/mica-cli:{{tag}} .
 
 [doc("Push locally built images to ACR (CI-outage fallback)")]
 docker-push tag:

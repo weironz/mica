@@ -86,7 +86,7 @@ pub fn share_router() -> Router<AppState> {
 /// or form is the only credential, so neither may sit behind the auth scope-guard.
 ///
 /// **Both need an nginx rule.** They are exact-match `location`s proxied to the
-/// backend ahead of the SPA fallback (deploy/nginx.conf, nginx.dev.conf); without
+/// backend ahead of the SPA fallback (deploy/docker/nginx.conf, nginx.dev.conf); without
 /// one, the link lands on index.html and the user sees the app instead of the
 /// page. Adding a third page here means adding it there too.
 pub fn reset_router() -> Router<AppState> {

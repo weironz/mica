@@ -15,8 +15,8 @@
 #      and the first boot quietly burns retries instead of failing loudly.
 #   2. `docker network create traefik-network` — the app stack declares that
 #      network `external: true` and refuses to start without it.
-#   3. Install/start deploy/traefik/traefik.slice, then this stack.
-#   4. The Mica stack (deploy/docker-compose.yml).
+#   3. Install/start deploy/docker/traefik/traefik.slice, then this stack.
+#   4. The Mica stack (deploy/docker/docker-compose.yml).
 name: traefik
 
 services:

@@ -7,13 +7,13 @@
 # the app with it — and that anyone who already runs Prometheus can point it at
 # `/metrics` and ignore this directory entirely.
 #
-#   docker compose -f deploy/monitoring/docker-compose.yml up -d
+#   docker compose -f deploy/docker/monitoring/docker-compose.yml up -d
 #
 # It attaches to Mica's compose network as an EXTERNAL network, because that is
 # the only route to `/metrics` (nginx does not proxy it). Set MICA_NETWORK to
 # match the stack you are watching — `docker network ls` will show it:
 #
-#   prod (deploy/docker-compose.yml)   mica_default          <- the default here
+#   prod (deploy/docker/docker-compose.yml)   mica_default          <- the default here
 #   dev  (docker-compose.yml)          <repo-dir>_default    e.g. mica-will-laptop_default
 #
 # Both UIs bind to LOOPBACK. A metrics UI on the public internet is a free map

@@ -101,7 +101,7 @@ release. It drives the same API and hosts the MCP server (`mica mcp`). See
 [docs/dev/cli.md](docs/dev/cli.md).
 
 **Server** — run it with Docker (below), or without: releases include
-`mica-server-*-linux-x64.tar.gz` with [instructions](deploy/server-package/README.md).
+`mica-server-*-linux-x64.tar.gz` with [instructions](deploy/binary/README.md).
 
 **Web** — self-hosted pure-Rust WebAssembly client (Chrome, Firefox, Safari), see below.
 
@@ -113,7 +113,7 @@ building from source.
 
 ## 🏗 Self-hosting
 
-Two compose files and a Helm chart ship in `deploy/`. The single-server one is **self-contained** —
+Two compose files, a Helm chart and the files for running without Docker ship in [`deploy/`](deploy/README.md). The single-server one is **self-contained** —
 PostgreSQL and RustFS (S3-compatible storage) run alongside the app, so you don't
 need to bring your own.
 
@@ -175,21 +175,31 @@ anything you would mind being read off the wire.
 <details>
 <summary><b>Behind an existing Traefik — HTTPS, no host ports</b></summary>
 
-`deploy/docker-compose.yml` is the canonical stack: label routing plus Let's
+`deploy/docker/docker-compose.yml` is the canonical stack: label routing plus Let's
 Encrypt, pulling published images rather than building. Set `MICA_VERSION` to pin
 a release. See [Deployment](docs/ops/deploy.md#behind-traefik-the-canonical-production-stack).
 
 </details>
 
 <details>
+<summary><b>Without Docker — Linux package, systemd and nginx</b></summary>
+
+Releases after 0.15.27 include `mica-server-X.Y.Z-linux-x64.tar.gz`: the server, the web
+app, an nginx configuration and a systemd unit. Bring your own PostgreSQL and S3 store.
+[Instructions](deploy/binary/README.md) · [full walk-through in Chinese](docs/ops/binary.md),
+with file storage, HTTPS and backups.
+
+</details>
+
+<details>
 <summary><b>Kubernetes — Helm chart</b></summary>
 
-`deploy/helm/mica` runs the same images with PostgreSQL and RustFS included, or
+`deploy/kubernetes/mica` runs the same images with PostgreSQL and RustFS included, or
 with your own database and S3. It needs an Ingress controller and two hostnames:
 one for the app, one for file storage.
 
 ```sh
-helm install mica deploy/helm/mica -n mica --create-namespace \
+helm install mica deploy/kubernetes/mica -n mica --create-namespace \
   --set image.tag=v<release> \
   --set app.url=https://mica.example.com \
   --set objectStorage.publicUrl=https://s3.mica.example.com

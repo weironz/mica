@@ -11,7 +11,7 @@ services:
 | **RustFS**（图片与附件字节） | **Zerobyte** (restic) | `mica-backup/mica_s3/` | `restic.pass` |
 | **Markdown 镜像导出**（脱离 Mica 可读兜底） | **`mica-backup` 容器**（`mica backup daemon`）→ **Zerobyte** 接力 | `mica-backup/mica-md/` | `restic.pass` |
 
-> **2026-11-21 瘦身说明**：`deploy/Dockerfile.cli` 已移除 `rustic`、`rclone` 与
+> **2026-11-21 瘦身说明**：`deploy/docker/Dockerfile.cli` 已移除 `rustic`、`rclone` 与
 > `postgresql-client-18`，仅保留纯 Rust `mica` 与 `ca-certificates`。常驻的
 > `backup` profile 容器只负责按 `BACKUP_HOUR` 增量导出 Markdown + 图片到卷目录
 > （`/var/lib/mica/export`），校验 `manifest.json` 覆盖完整性并上报 `HEALTHCHECK_URL`，
@@ -52,7 +52,7 @@ Zerobyte only uploads live Markdown content.
   释放。**不要通过删除锁文件解除运行中任务的锁**。
 - 子进程 `mica export` 总执行时限为 **2 小时**；超时会终止整个 Unix 进程组并回收
   子进程，失败上报 `${HEALTHCHECK_URL}/fail`。
-- `backup` 容器在 `deploy/docker-compose.yml` 中固定 `hostname: mica-backup`、启用
+- `backup` 容器在 `deploy/docker/docker-compose.yml` 中固定 `hostname: mica-backup`、启用
   `init: true`、限制内存上限 `MICA_BACKUP_MEMORY_LIMIT`（默认 `768m`），通过
   `${MICA_EXPORT_HOST_DIR:-mica-prod-backup}:/var/lib/mica/export` 暴露导出目录：
   - 默认使用命名卷 `mica-prod-backup`（宿主机路径通常为

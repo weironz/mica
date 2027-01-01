@@ -114,7 +114,7 @@ http_headers = { Authorization = "Bearer mica_pat_…" }
 
 > 回调地址要求：`https://…` 或本机回环 `http://127.0.0.1` / `http://localhost` / `http://[::1]`（不含 `#fragment`）。
 
-**自建实例开启远程 `/mcp`**：服务端通过环境变量 `MICA_MCP_HTTP_ENABLED=1` 开启（Compose 已显式透传，`deploy/nginx.conf` 已转发 `/mcp`、`/.well-known/oauth-*`、`/oauth/*` 与 `/api/public/mcp-{uploads,downloads}/*`）。
+**自建实例开启远程 `/mcp`**：服务端通过环境变量 `MICA_MCP_HTTP_ENABLED=1` 开启（Compose 已显式透传，`deploy/docker/nginx.conf` 已转发 `/mcp`、`/.well-known/oauth-*`、`/oauth/*` 与 `/api/public/mcp-{uploads,downloads}/*`）。
 
 ---
 

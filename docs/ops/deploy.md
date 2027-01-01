@@ -2,7 +2,10 @@
 
 **Without Docker:** every release after 0.15.27 has `mica-server-X.Y.Z-linux-x64.tar.gz`
 with the server, the web app, an nginx configuration and a systemd unit. Its
-[README](../../deploy/server-package/README.md) covers installing and upgrading.
+[README](../../deploy/binary/README.md) covers installing and upgrading; the
+[full guide](binary.md) (Chinese) also sets up PostgreSQL, file storage, HTTPS and backups.
+
+**Kubernetes:** see [Kubernetes](kubernetes.md).
 
 **Upgrading from 0.15.27 or earlier:** the programs were renamed, the images were
 not. In the `mica-api` image `mica-api-server` is now `mica-server`; in the `mica-cli`
@@ -10,7 +13,7 @@ image `mica-cli` is now `mica`. Change your own scripts that run them, such as
 `docker exec … mica-cli backup run`, and a `RUST_LOG` that names `mica_api_server`
 (now `mica_server`).
 
-Two compose files ship in `deploy/`:
+Two compose files ship in `deploy/docker/`:
 
 - **`docker-compose.yml`** — the canonical production stack, behind an existing
   **Traefik** (label routing + Let's Encrypt, HTTPS, no host ports). This is what
@@ -27,7 +30,7 @@ format, memory hard limits, or host VM settings.
 
 The Compose files expose `MICA_CGROUP_PARENT` and soft reservations for API
 (192 MiB), PostgreSQL (256 MiB), RustFS (256 MiB), and Web (16 MiB). The supplied
-`deploy/mica.slice` protects up to 720 MiB in aggregate. This is best effort
+`deploy/docker/mica.slice` protects up to 720 MiB in aggregate. This is best effort
 reclaim protection, not an allocation. A zero-protection ancestor can limit
 effective protection even when the container's own `memory.low` is nonzero;
 see the [kernel's cgroup v2 documentation](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html#memory-interface-files).
@@ -35,7 +38,7 @@ see the [kernel's cgroup v2 documentation](https://www.kernel.org/doc/html/lates
 From a checkout, install and start the Mica-only unit before opting in:
 
 ```sh
-sudo install -m 644 deploy/mica.slice /etc/systemd/system/mica.slice
+sudo install -m 644 deploy/docker/mica.slice /etc/systemd/system/mica.slice
 sudo systemctl daemon-reload
 sudo systemctl enable --now mica.slice
 ```
@@ -103,7 +106,7 @@ Ansible 控制端运行 `python ansible/tests/test_database_host_pin.py`，可�
 
 nginx serves the web bundle and reverse-proxies `/api` + `/ws` to the Rust
 backend; PostgreSQL and RustFS run alongside. Ships via
-`deploy/docker-compose.single.yml`.
+`deploy/docker/docker-compose.single.yml`.
 
 ```
 browser ── :80 nginx ──┬── /            static web bundle (deploy/web)
@@ -148,8 +151,8 @@ docker compose --env-file .env.prod -f docker-compose.single.yml up -d
 > [Secrets](#secrets-what-you-generate-and-what-generates-itself).
 
 Already have the repo checked out on the server? Then it is just
-`cp deploy/.env.prod.example .env.prod` and point `-f` at
-`deploy/docker-compose.single.yml` — but a checkout is not required, and that is
+`cp deploy/docker/.env.prod.example .env.prod` and point `-f` at
+`deploy/docker/docker-compose.single.yml` — but a checkout is not required, and that is
 the point: the server needs Docker and nothing else.
 
 Nothing is built: `mica-api` and `mica-web` are pulled, and the web image
@@ -162,6 +165,20 @@ binary and run automatically at startup.
 > Local dev (host-run api on :8080, python http.server on :8090) collides with
 > the prod stack on :9000 — stop it first on a shared machine:
 > `pkill -x mica-server; docker compose down`.
+
+### Running Compose from a checkout
+
+Compose names a project after the directory of its first file. The files moved from
+`deploy/` to `deploy/docker/` after 0.15.27, so a stack started with
+`-f deploy/docker-compose…` and no project name was called `deploy`, and the same command
+with the new path starts a second, **empty** one called `docker`. Keep the old name:
+
+```bash
+docker compose -p deploy --env-file .env.prod -f deploy/docker/docker-compose.single.yml up -d
+```
+
+or put `COMPOSE_PROJECT_NAME=deploy` in `.env.prod`. `docker compose ls` shows the name
+in use. Downloaded files in a directory of their own, as above, are not affected.
 
 ## Upgrades
 
@@ -236,7 +253,7 @@ which thing. As of 2026-08-29 the four that are OURS all read
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | what RustFS itself is configured WITH — compose sets these from `S3_*`; you never set them | **the RustFS image** |
 | `ALICLOUD_ACCESS_KEY` / `ALICLOUD_SECRET_KEY` | creating machines/DNS with OpenTofu (`dr/aliyun/`). Never on the node — only on a laptop or in CI | **the OpenTofu provider** |
 
-> **2026-11-21 备份瘦身说明**：原 `RUSTFS_S3_ACCESS_KEY_ID` / `RUSTFS_S3_SECRET_ACCESS_KEY` 与 `OSS_ACCESS_KEY_ID` / `OSS_SECRET_ACCESS_KEY` 已从 `deploy/docker-compose.yml` 的 `backup` 服务移除——RustFS 与 OSS 的异地备份凭据现由宿主机独立的 Databasus / Zerobyte（`/data/backup-services/`）管理，Mica 侧的 `backup` 容器只需一个只读 PAT `MICA_BACKUP_TOKEN`（见 [`backup.md`](backup.md)）。
+> **2026-11-21 备份瘦身说明**：原 `RUSTFS_S3_ACCESS_KEY_ID` / `RUSTFS_S3_SECRET_ACCESS_KEY` 与 `OSS_ACCESS_KEY_ID` / `OSS_SECRET_ACCESS_KEY` 已从 `deploy/docker/docker-compose.yml` 的 `backup` 服务移除——RustFS 与 OSS 的异地备份凭据现由宿主机独立的 Databasus / Zerobyte（`/data/backup-services/`）管理，Mica 侧的 `backup` 容器只需一个只读 PAT `MICA_BACKUP_TOKEN`（见 [`backup.md`](backup.md)）。
 
 The last two keep their spelling because renaming them would mean nothing reads
 them. That is the whole reason the set is not uniform, and it is worth knowing
@@ -371,7 +388,7 @@ admin may change them. Everyone else sees the section read-only.
 * **No admin at all?** The server warns at boot (`no account on this instance is
   an admin`). Set `MICA_ADMIN_EMAIL` and restart.
 
-Remember that `deploy/docker-compose.yml`'s `environment:` block is an explicit
+Remember that `deploy/docker/docker-compose.yml`'s `environment:` block is an explicit
 allowlist — a variable set in `.env` but absent from that block never reaches
 the process.
 
@@ -387,7 +404,7 @@ both content AND a `pg_dump` of Postgres — see [`backup.md`](backup.md).
 
 ## 慢查询观测（PostgreSQL）
 
-两份 compose（`deploy/docker-compose.yml`、`docker-compose.single.yml`）给 postgres 加了启动参数，迁移 `0039` 创建统计视图：
+两份 compose（`deploy/docker/docker-compose.yml`、`docker-compose.single.yml`）给 postgres 加了启动参数，迁移 `0039` 创建统计视图：
 
 | 参数 | 作用 |
 | --- | --- |
@@ -495,7 +512,7 @@ this is a deliberate maintenance task, never a casual `image:` tag bump.
 两层保护各 128 MiB**。仓库 Compose 和 provisioning 均保存此配置；普通 Mica 发版
 不管理 Traefik。已有生产节点已应用，**不要仅为同步文档再次重建共享入口**。
 
-`deploy/docker-compose.yml` — used for mica.cloudcele.com. No host
+`deploy/docker/docker-compose.yml` — used for mica.cloudcele.com. No host
 ports; Traefik (label routing, `letsencrypt` certresolver) terminates TLS
 for both the app (`DOMAIN`) and RustFS (`S3_DOMAIN`, e.g.
 `s3.mica.cloudcele.com` — needs its own DNS A record; presigned URLs embed

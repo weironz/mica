@@ -491,7 +491,7 @@ pub enum ConfigError {
 /// exited at startup with `JWT_SECRET is empty` instead of minting a key.
 ///
 /// Blank is not an edge case — it is what the documented install PRODUCES.
-/// `deploy/.env.prod.example` ships the key with an empty value, and compose
+/// `deploy/docker/.env.prod.example` ships the key with an empty value, and compose
 /// resolves `${JWT_SECRET:-}` to an empty string rather than leaving the
 /// variable unset, so the container always sees `JWT_SECRET=""`. Only a hand-run
 /// binary with the variable genuinely absent took the mint path; every real
@@ -520,7 +520,7 @@ fn resolve_jwt_secret(
 /// [`AppConfig`] — same shape as [`registration_open`], and for the same reason:
 /// the polarity IS the feature.
 ///
-/// The hole this closes: `deploy/.env.prod.example` shipped `JWT_SECRET=change-me`
+/// The hole this closes: `deploy/docker/.env.prod.example` shipped `JWT_SECRET=change-me`
 /// and nothing checked it, so an operator who copied the template and missed one
 /// line got a working instance whose token signing key is a constant published in
 /// a public repository — anyone could mint a token for any user, and no revocation
@@ -603,7 +603,7 @@ mod jwt_secret_strength {
 
   #[test]
   fn production_refuses_the_shipped_placeholder() {
-    // The exact string deploy/.env.prod.example used to carry.
+    // The exact string deploy/docker/.env.prod.example used to carry.
     let err = validate_jwt_secret("change-me", Environment::Production).unwrap_err();
     assert!(err.to_string().contains("placeholder"), "{err}");
   }
@@ -656,7 +656,7 @@ mod jwt_secret_resolution {
   const GOOD: &str = "0123456789abcdef0123456789abcdef";
 
   /// What `docker compose` hands the container for an unset `JWT_SECRET`, and
-  /// what `deploy/.env.prod.example` ships. Must mean "mint one", not "refuse".
+  /// what `deploy/docker/.env.prod.example` ships. Must mean "mint one", not "refuse".
   #[test]
   fn blank_means_mint_it_in_production() {
     let resolved = resolve_jwt_secret(Some(String::new()), Environment::Production)

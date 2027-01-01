@@ -99,7 +99,8 @@ Mica 是一个 Markdown 工作区。笔记以 Markdown 存储——存在你自�
 
 ## 🏗 自托管
 
-`deploy/` 下有两份 compose。单机版是**自带全套的**——PostgreSQL 和 RustFS
+[`deploy/`](deploy/README.md) 下按方式分目录：`docker/`（两份 compose）、`kubernetes/`（Helm，见[说明](docs/ops/kubernetes.md)）、
+`binary/`（不用 Docker，见[二进制部署](docs/ops/binary.md)）。单机版是**自带全套的**——PostgreSQL 和 RustFS
 (S3 兼容存储)跟应用一起跑,不需要你自备。
 
 <details>
@@ -119,8 +120,8 @@ vi .env.prod          # 只有两行要填:SERVER_IP(浏览器用的地址)和
 docker compose --env-file .env.prod -f docker-compose.single.yml up -d
 ```
 
-服务器上已经 clone 了仓库?那就 `cp deploy/.env.prod.example .env.prod`、
-`-f` 指向 `deploy/docker-compose.single.yml` 即可 —— 但**并不需要** clone,
+服务器上已经 clone 了仓库?那就 `cp deploy/docker/.env.prod.example .env.prod`、
+`-f` 指向 `deploy/docker/docker-compose.single.yml` 即可 —— 但**并不需要** clone,
 这正是重点:服务器上只要有 Docker。
 
 **什么都不用构建** —— 镜像全部是拉的,服务器上只需要 Docker。然后打开
@@ -138,7 +139,7 @@ docker compose --env-file .env.prod -f docker-compose.single.yml up -d
 <details>
 <summary><b>挂在已有 Traefik 后面 —— HTTPS,不占宿主端口</b></summary>
 
-`deploy/docker-compose.yml` 是权威生产栈:label 路由 + Let's Encrypt,
+`deploy/docker/docker-compose.yml` 是权威生产栈:label 路由 + Let's Encrypt,
 拉已发布镜像而非本地构建。用 `MICA_VERSION` 钉版本。
 见[部署文档](docs/ops/deploy.md#behind-traefik-the-canonical-production-stack)。
 

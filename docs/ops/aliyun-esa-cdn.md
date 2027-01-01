@@ -6,7 +6,7 @@
 
 ## 一、概述与适用场景
 
-Mica 纯 Rust Web 端在生产环境由 [deploy/nginx.conf](../../deploy/nginx.conf) 托管，核心体积集中在经过 Brotli-11 预压缩的主应用 WASM 包（`v0.15.5` 实测 `mica_rust_bg.wasm` 约 `2.51 MB`）与初始化脚本。
+Mica 纯 Rust Web 端在生产环境由 [deploy/docker/nginx.conf](../../deploy/docker/nginx.conf) 托管，核心体积集中在经过 Brotli-11 预压缩的主应用 WASM 包（`v0.15.5` 实测 `mica_rust_bg.wasm` 约 `2.51 MB`）与初始化脚本。
 
 当用户从跨地区/海外网络直连国内源站 ECS 时，高 RTT（常见 `200~400 ms`）会导致 TCP/TLS 握手耗时长、单流吞吐受限。接入阿里云 **ESA 全球边缘节点** 后：
 
@@ -17,7 +17,7 @@ Mica 纯 Rust Web 端在生产环境由 [deploy/nginx.conf](../../deploy/nginx.c
 
 ## 二、源站缓存契约与流量边界
 
-在配置 ESA 之前，需先理解源站（Traefik + Nginx + `mica-server`）已经定义好的精确缓存契约与流量路径（见 [deploy/nginx.conf](../../deploy/nginx.conf) 与 [crates/api-server/src/routes/files.rs](../../crates/api-server/src/routes/files.rs)）：
+在配置 ESA 之前，需先理解源站（Traefik + Nginx + `mica-server`）已经定义好的精确缓存契约与流量路径（见 [deploy/docker/nginx.conf](../../deploy/docker/nginx.conf) 与 [crates/api-server/src/routes/files.rs](../../crates/api-server/src/routes/files.rs)）：
 
 | 路径 / 资源匹配 | 源站 `Cache-Control` 行为 | CDN 处理原则 | 说明 |
 | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ Mica 纯 Rust Web 端在生产环境由 [deploy/nginx.conf](../../deploy/nginx.c
 
 1. **业务类型**：选择 **`网站页面`**（「加速小文件和 API 请求混合的网站业务」）；不要选大文件下载/音视频点播，也不要误选带增值付费标记的选项。
 2. **防盗刷功能**：暂**不一键勾选**，避免高频编辑同步或多标签并发请求触发误拦截（后续如有需要可在「安全防护」按需细化）。
-3. **规则模版开关（`不使用规则模版`）**：**保持关闭（不使用模版）**。源站 [deploy/nginx.conf](../../deploy/nginx.conf) 已配好完备的 `Cache-Control` 与 `Vary` 策略，不使用预设模版可避免模板自动注入“强制全站静态缓存”或“忽略 `?v=` 查询参数”的规则。
+3. **规则模版开关（`不使用规则模版`）**：**保持关闭（不使用模版）**。源站 [deploy/docker/nginx.conf](../../deploy/docker/nginx.conf) 已配好完备的 `Cache-Control` 与 `Vary` 策略，不使用预设模版可避免模板自动注入“强制全站静态缓存”或“忽略 `?v=` 查询参数”的规则。
 
 点击 **完成** 后，记录列表中会生成该记录专属的 **CNAME 地址**（形如 `<YOUR_DOMAIN>.xx.initac.com`），复制保存备用。
 

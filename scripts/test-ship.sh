@@ -129,9 +129,10 @@ grep -q 'binaryen >= 118' "$fixture/out5b" || { cat "$fixture/out5b"; echo 'FAIL
 img_repo="$fixture/img-repo"
 img_log="$fixture/img-calls.log"
 img_push_count="$fixture/img-push-count"
-mkdir -p "$img_repo/scripts" "$img_repo/deploy" "$fixture/img-bin" "$fixture/images/html"
+mkdir -p "$img_repo/scripts" "$img_repo/deploy/docker" "$fixture/img-bin" "$fixture/images/html"
 cp "$source_root/scripts/release-images.sh" "$source_root/scripts/package-server.sh" "$source_root/scripts/lib-local.sh" "$img_repo/scripts/"
-cp -R "$source_root/deploy/server-package" "$source_root/deploy/nginx.conf" "$img_repo/deploy/"
+cp -R "$source_root/deploy/binary" "$img_repo/deploy/"
+cp "$source_root/deploy/docker/nginx.conf" "$img_repo/deploy/docker/"
 echo server > "$fixture/images/mica-server"
 echo page > "$fixture/images/html/index.html"
 cat > "$img_repo/scripts/manifest-version.sh" <<EOF

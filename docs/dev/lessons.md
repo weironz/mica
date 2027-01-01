@@ -653,7 +653,7 @@ locale 探测、`runZonedGuarded` 之前**。于是 `main()` 走不到 `register
 
 ```sh
 # 挂载方式与 job 完全一致,验配置本身
-docker run --rm -v "$PWD/deploy/nginx.dev.conf:/etc/nginx/nginx.conf:ro" nginx:alpine nginx -t
+docker run --rm -v "$PWD/deploy/docker/nginx.dev.conf:/etc/nginx/nginx.conf:ro" nginx:alpine nginx -t
 # 步骤脚本的 shell 语义(尤其 set -e 与 && 的相互作用)
 bash -n <<<'<该步骤 run 的内容>'
 # YAML 用拒绝重复键的 loader —— safe_load 漏重复键而 GHA 严格拒绝
@@ -714,7 +714,7 @@ bash -n <<<'<该步骤 run 的内容>'
 - **绕法:API 跑在宿主机上**,`docker stop mica-api` 腾出 8080,然后用 compose 里同一套
   环境变量 `cargo run -p mica-api-server`(DATABASE_URL 指 `127.0.0.1:5432`,S3 指
   `127.0.0.1:9000`,两个端口都已 publish)。这样浏览器和服务端解析到同一个地方,
-  `deploy/nginx.dev.conf` 本来就把 `/api/` 代到 `host.docker.internal:8080`,web 端
+  `deploy/docker/nginx.dev.conf` 本来就把 `/api/` 代到 `host.docker.internal:8080`,web 端
   (:8090)不用改。生产没这个问题:那边 `S3_ENDPOINT` 是真正可达的对象存储地址。
 
 ### Route 看不到父级的重建(改完东西,你操作的那个面板是最后知道的)

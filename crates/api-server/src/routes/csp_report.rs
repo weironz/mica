@@ -1,5 +1,5 @@
 //! `POST /api/csp-report` — where browsers send violations of the web app's
-//! `Content-Security-Policy-Report-Only` header (deploy/nginx.conf points the
+//! `Content-Security-Policy-Report-Only` header (deploy/docker/nginx.conf points the
 //! policy's `report-uri` here).
 //!
 //! The policy is in observation mode: before it is ever enforced, someone has to
