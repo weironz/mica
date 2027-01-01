@@ -732,12 +732,45 @@ VM 和 k8s 上一模一样。所以边界还要再推一条 —— §7.2 说「O
 | 前置条件 | 一条命令查 | 不满足会怎样 |
 | --- | --- | --- |
 | **阿里云可用额度 ≥ 100 元** | `aliyun bssopenapi QueryAccountBalance` | 开不出按量付费实例。**实测被它挡过一次** |
-| **这三个在 GitHub Secrets**:`MICA_BACKUP_PASSWORD`、`ALICLOUD_ACCESS_KEY`、`ALICLOUD_SECRET_KEY`(后两个在节点上叫 `OSS_*`,同一把 key) | `gh secret list --repo weironz/mica` | **仓库打不开或够不着,前面所有备份等于零**。这是恢复链上仅剩要「被携带」的秘密(§2.2)—— 口令解密、OSS 那对负责"连得上",少任何一个都读不到 |
+| **恢复密钥在密码库,且与节点上的一致**:Databasus `secret.key`、Zerobyte `restic.pass` | 下方命令 ①,与密码库里那份的 sha256 比对 | **备份完好但永远打不开**。两把各管一半:`secret.key` 解 PostgreSQL,`restic.pass` 解对象与 Markdown 镜像 |
+| **能读 OSS 的凭据在密码库** | 人工确认,并用它列一次 `mica-backup/` | 密钥都在,却连不上仓库 |
 | **DR 的 SSH 私钥在密码管理器** | 人工确认 | 机器建得出来,进不去。公钥进 CI 变量即可(它本来就公开),**要命的是私钥** —— 只存在某台笔记本上的私钥,在那台笔记本也没了的时候等于没有 |
-| **`_config` lineage 真的在产出** | `rustic snapshots --filter-label _config` | 凭据没进备份,重建到"栈起来了、是空的"就停住(v0.13.40 起该 leg 失败会让整个 run 失败,所以这条主要是防"没升上去") |
-| **死人开关配着,而且够得着** | `docker exec mica-backup-1 sh -c 'curl -s -o /dev/null -w "%{http_code}" $HEALTHCHECK_URL'` → 期望 **200** | §8 那次静默 13 天,根因就是这条缺着。**只查"配了没"不够**:一个 404 的 URL 看起来配好了,而且永远不会响 |
-| **`_pgdump` lineage 是新鲜的** | `rustic snapshots --filter-label _pgdump`(**别 `tail`**,输出按 hostname 分组) | §8 那次:静默中断 13 天 |
+| **`.env.secrets` 在密码库,且是最新的** | 下方命令 ①,同上比对 | 它**不再随备份走**(旧 `_config` 谱系已随 2026-11-21 瘦身下线)。丢了它,数据能恢复,但 JWT、邮件等凭据要全部重新签发 |
+| **死人开关配着,而且够得着** | 下方命令 ② → 期望 **200**(会真的记一次成功 ping) | §8 那次静默 13 天,根因就是这条缺着。**只查"配了没"不够**:一个 404 的 URL 看起来配好了,而且永远不会响。⚠️ 它现在**只覆盖 Markdown 导出**,不覆盖 Databasus 与 Zerobyte,所以下面两行要单独查 |
+| **PostgreSQL 异地备份是新鲜的**(Databasus,每日) | 下方命令 ③ → 至少列出一个 36 小时内的文件,大小与往日相当 | §8 那次:静默中断 13 天 |
+| **对象与 Markdown 快照是新鲜的**(Zerobyte,每日) | 下方命令 ④ → 两个仓库的最新快照都在 36 小时内 | 数据库回来了,图片和附件全是 404 |
 | **域名解析的控制权** | `aliyun alidns DescribeDomainRecords --DomainName <域名>` | 机器起来了,没人能访问 |
+
+命令 ①–④ 都在生产节点上跑,只读备份仓库。2027-01-01 按 [`backup.md`](backup.md) 的现行
+布局写成,**尚未在节点上实跑**;第一次跑通后把这句改成日期。
+
+```bash
+# ① 密钥指纹(只输出哈希,不输出内容)
+sha256sum /data/backup-services/databasus-data/secret.key \
+  /root/.zerobyte-recovery/restic.pass /data/mica/.env.secrets
+
+# ② 死人开关。镜像里没有 curl,所以从宿主机发
+curl -s -o /dev/null -w '%{http_code}\n' "$(docker exec mica-backup-1 printenv HEALTHCHECK_URL)"
+
+# ③ ④ 借 Zerobyte 镜像里的 rclone / restic,一次性容器
+ZB_IMG=ghcr.io/nicotsx/zerobyte:v0.44.2
+RCLONE_CONF=/data/backup-services/zerobyte-secrets/rclone.conf
+
+# ③ PostgreSQL:36 小时内的备份文件
+docker run --rm --entrypoint rclone \
+  -v "$RCLONE_CONF":/root/.config/rclone/rclone.conf:ro \
+  "$ZB_IMG" lsl --max-age 36h aliyun-backups:mica-backup/mica_pg
+
+# ④ 对象与 Markdown:最新快照(--no-lock:不往仓库里写锁)
+for repo in mica_s3 mica-md; do
+  docker run --rm --entrypoint restic \
+    -v /root/.zerobyte-recovery/restic.pass:/pass:ro \
+    -v "$RCLONE_CONF":/root/.config/rclone/rclone.conf:ro \
+    "$ZB_IMG" -r "rclone:aliyun-backups:mica-backup/$repo" -p /pass --no-lock snapshots --latest 1
+done
+```
+
+这些只证明备份**在、且新鲜**,不证明**能恢复** —— 后者只有走一遍 [`dr-drill.md`](dr-drill.md) 才知道。
 
 **什么时候查**:发版的时候。这不是最优节奏,是**唯一真实存在的执行点** —— 与
 `roadmap.md` 里「否定式条目只在发版时被看到」是同一个道理。一条需要靠记性执行的检查,
