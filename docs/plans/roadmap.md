@@ -21,3 +21,9 @@
 - `[等用户]` 命令行在 0.15.27 之后由 `mica-cli` 改名为 `mica`。为了让旧版 `mica-cli update` 还能找到新版，
   每次发布同时附上旧文件名 `mica-cli-X.Y.Z-*`。等旧版基本没人用时停发：删掉 `ci.yml` / `release.yml` /
   `release-artifacts.sh` / `release-publish.sh` / `release-canary.sh` 里的旧名。之后旧版更新会报 404，重跑安装脚本即可。
+
+## 备份恢复新链路手工复演
+
+- `[等用户]` 按 [dr-drill.md](../ops/dr-drill.md) 在空机上手工走一遍 Databasus + Zerobyte 恢复链路，
+  重点是标为 `[待复演]` 的步骤 4、6、7，并记录新链路的 RTO。需要异机保存的 `secret.key`、`restic.pass`
+  和 OSS 只读凭据。2027-01-01 核实：旧链路的自动演练工作流已删除，新链路尚无实机演练记录。

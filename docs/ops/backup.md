@@ -170,8 +170,9 @@ Markdown path, so block ids and comments are not carried.
 ### What this restores, and what it does not
 
 **The content export is not an instance restore.** Putting an instance back is the
-database plus the object bytes, both below — that path is exercised end to end by
-`.github/workflows/dr-drill.yml`. The content export exists for two other things:
+database plus the object bytes, both below. That path is drilled by hand, following
+[`dr-drill.md`](dr-drill.md); its Databasus and Zerobyte steps have not yet been run
+on a real machine. The content export exists for two other things:
 
 1. **Your notes are readable without Mica.** Verified 2026-08-30: restoring one
    workspace lineage out of the repository yields the original directory tree,
@@ -207,7 +208,7 @@ used, working feature — the operator has imported archives by hand. What has
 never been run as one exercise is the CHAIN: restore a lineage out of the
 repository, zip it, import it, check the result against the original. That is
 deliberately not automated, because **recovery is the database plus the objects**
-— the path the drill covers. This leg is the fallback for when that path is gone,
+— the path the manual drill covers. This leg is the fallback for when that path is gone,
 and the reason your notes do not need Mica to be readable.
 
 ## Restore overview (Databasus + Zerobyte)
