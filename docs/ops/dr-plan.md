@@ -101,47 +101,36 @@
 > `content` 是**兜底** —— 以及「笔记不依赖 Mica 也能读」。所以它不进演练,也不该被
 > 列成一条待验证的恢复腿。细节见 [`backup.md`](backup.md)。
 
-### 2.2 第三类:凭据(不备这类,前两类备得再好也白搭)—— **已修,v0.13.40**
+### 2.2 第三类:凭据(不备这类,前两类备得再好也白搭)—— **归宿是密码库**
 
-节点 `/data/mica/.env.secrets`,里面有 `POSTGRES_PASSWORD`、JWT secret、S3 / RustFS keys、
-邮件 AK、`MICA_BACKUP_TOKEN`,以及 **`RUSTIC_PASSWORD`**。
+> 2027-01-01 按 Databasus + Zerobyte 链路改写。旧做法(凭据随 rustic 的 `_config` 谱系进备份、
+> 仓库口令放 GitHub Secrets)已随 2026-11-21 瘦身下线,经过见 §12 与 Git 历史。
 
-~~**它现在哪儿都没备,且与数据同一块盘。**~~ 这一条从 2026-07-30 写下起原样躺了一个月,
-直到 **08-29 的演练把它变成了一堵墙**:重建出来的机器一路走到「栈起来了、是空的」,
-然后**停在这里** —— 灌数据要凭据,而凭据只存在于一个人的密码管理器里。
+节点 `/data/mica/.env.secrets` 里有 `POSTGRES_PASSWORD`、JWT secret、S3 keys、邮件 AK、
+`MICA_BACKUP_TOKEN`。**§12 的三路自动备份都不含它**:Databasus 只备数据库,Zerobyte 只备对象与
+Markdown 镜像。节点没了,它就只剩密码库里那一份 —— **改过它,就要同步更新密码库**。
 
-**v0.13.40 起 `.env.secrets` 只读挂进 backup 容器,作为第四条 leg(`_config` lineage)
-进备份**;没挂载则该 leg 记为 skipped,而 skipped **默认让整个 run 失败** —— 「凭据没备份」
-必须响亮,不能是日志里一行没人看的话。
+这条的分量是 2026-08-29 的演练量出来的:重建的机器一路走到「栈起来了、是空的」,
+然后**停在这里** —— 灌数据要凭据,而凭据只在一个人的密码管理器里。
 
-**有三样它解不掉,而且不可能解掉。** 打开这个仓库需要:
+**必须带在节点外面的一共四样:**
 
-```
-MICA_BACKUP_PASSWORD          # rustic 的仓库口令
-OSS_ACCESS_KEY_ID             # 连得上 OSS 才读得到仓库
-OSS_SECRET_ACCESS_KEY
-```
+| 凭据 | 打开什么 | 丢了会怎样 |
+| --- | --- | --- |
+| Databasus `secret.key` | `mica-backup/mica_pg/` | 数据库备份**永久不可读** |
+| Zerobyte `restic.pass` | `mica-backup/mica_s3/`、`mica-backup/mica-md/` | 对象与 Markdown 备份**永久不可读** |
+| 能读 OSS 的 AccessKey | 连上上面三个目录 | 可在阿里云重新签发,前提是还能登录账号 |
+| `.env.secrets` | 实例自身 | 数据能恢复,但 JWT、邮件等凭据要重新签发 |
 
-> **这三个是节点上的环境变量名。** 在 GitHub Secrets 里,后两个存的是
-> **`ALICLOUD_ACCESS_KEY` / `ALICLOUD_SECRET_KEY`** —— 因为这台装机上它就是同一把
-> 阿里云 key(既开机器、也读桶),给同一把钥匙起两个名字本身就是"乱"的来源。
-> **代价要说清**:于是**一把凭据既能读你全部数据、又能创建和销毁基础设施**。
-> `backup.md` 仍然推荐给备份角色单独开一把桶级最小权限的 RAM key —— 那是更好的
-> 形态,现在这个是明确选择,不是默认。
+前两样丢了**无法补救**。它们在节点上也各有一份,但那份和数据在同一台机器上,
+**保险柜的密码不能只锁在保险柜里**。
 
-这三个**全都在这个文件里**,而这个文件在仓库里。**保险柜的密码锁在保险柜里。**
-所以它们仍然必须被带在外面 —— 但**只剩这三个**,不是十三个。
+**不放 GitHub Secrets。** 2026-08-29 曾为了无人值守演练把旧仓库口令放在那里,代价是
+持有仓库的人就持有数据。自动演练工作流已删除(§12),没有东西再需要它;而 `secret.key` 与
+`restic.pass` 同时能解开 Assay 的备份,放进去泄露影响更大。
 
-〔第一版这里写的是「只剩一个」,漏了 OSS 那对:只想到 rustic 的加密口令,没想到
-"连得上"本身也要凭据。这正是 §9 那类前提 —— **在真跑一遍之前,它看起来是成立的**。〕
-
-**带在哪(2026-08-29,用户拍板)**:GitHub Secrets。好处是恢复链路上**不需要人**;
-代价说清楚 —— **持有那个仓库的人就持有数据**。这与 §7.2 里「不防账号级风险」是同一档
-取舍,不是新开的口子,但它把"账号"从阿里云一家扩到了两家。
-
-> 想把三个降回一个,唯一干净的办法是**给 DR 实例挂一个 OSS 只读的 RAM 角色** ——
-> 机器凭身份读桶,不带 key。今天不做:它要改 tofu、改 rustic 的凭据来源,而收益
-> 是"少存两个 Secret"。**先记着,别现在做。**
+OSS 凭据建议用**桶级最小权限、只读**的 RAM key,不要复用能创建和销毁机器的
+`ALICLOUD_ACCESS_KEY`。怎么核对这四样还在、还对得上,见 §9。
 
 > **有一样刻意不在这三层里**:`TRAEFIK_BASIC_AUTH`(Traefik 面板的 basic auth)。
 > 它守的是个面板不是数据、`htpasswd -nbB` 一条命令就能重生、丢了立刻可见(登不进去)。
@@ -150,25 +139,14 @@ OSS_SECRET_ACCESS_KEY
 > 另一个栈。**真正的规则比「全都要进 git 或备份」窄:丢了找不回来、或者丢了没人知道的,
 > 才必须进。** 重建出来的节点换一个新面板口令,代价到此为止。
 
-**还原(必须在起栈之前)**。新机器上只有这个镜像,所以还原不能依赖已经跑起来的栈 ——
-`mica-cli backup restore-config` 就是为这一刻加的(v0.13.41):
+**还原(必须在起栈之前)**。`POSTGRES_PASSWORD` 在 Postgres 首次初始化时就写死,后补会对不上。
+从密码库取出后放到位:
 
 ```bash
-docker run --rm -v /data/mica:/restore --entrypoint /usr/local/bin/mica-cli   -e RUSTIC_PASSWORD -e OSS_BUCKET -e OSS_ENDPOINT -e OSS_REGION -e OSS_ROOT   -e OSS_ACCESS_KEY_ID -e OSS_SECRET_ACCESS_KEY   <registry>/mica-cli:<版本> backup restore-config
-install -m 600 /data/mica/etc/mica/env.secrets /data/mica/.env.secrets
+install -m 600 <从密码库取出的文件> /data/mica/.env.secrets
 ```
 
-⚠️ **v0.13.41 上 `--entrypoint` 不能省**:那一版的 ENTRYPOINT 是整条
-`mica-cli backup daemon`,不覆盖的话参数接在后面,拼成
-`backup daemon backup restore-config`。**下一版起 ENTRYPOINT 只是二进制、
-`CMD` 提供默认参数**,那时 `--entrypoint` 可有可无(留着也无害)。
-
-> 做成命令而不是在文档里贴一段 `rustic.toml`:那些 repository 选项只有一种写法对
-> (`enable_virtual_host_style` 是 OSS 必需的,当初是踩出来的),抄一份进 runbook 就是
-> 第二处表示,会和 `render_rustic_conf` 悄悄漂移。
-
-⚠️ **顺序是硬的**:`POSTGRES_PASSWORD` 在这个文件里,而 postgres 用它 initdb。
-先起栈再还原凭据 = 库是用旧口令建的、配置写着新口令,谁都连不上。
+只做数据演练时不必用生产凭据,可当场随机生成一份,见 [`dr-drill.md`](dr-drill.md) 第 4 步。
 
 ### 2.3 Traefik / ACME 证书（2026-07-30 查实）
 
@@ -781,19 +759,22 @@ done
 
 ## 10. 怎么复核这份文档还成立
 
-最容易腐烂的是第 1 节那些数字。一条命令重新取证：
+最容易腐烂的是第 0 节那些 ✅。分三步重新取证:
 
-```bash
-ssh root@mica.cloudcele.com 'docker logs mica-backup-1 2>&1 | grep -E "pg_dump|snapshotted" | tail -5; docker exec mica-backup-1 rustic snapshots --filter-label _pgdump 2>&1 | tail -3'
-```
+1. **备份在不在、新不新鲜、密钥对不对得上**:跑 §9 的命令 ①–④。
+2. **Markdown 导出这一棒有没有跑完**(Zerobyte 接力的就是它的产物):
 
-- 若仍见 `WARN: MICA_BACKUP_PGURL unset` → 5.1 还没做，第 0 节结论原样成立
-- 若 `_pgdump` 谱系有快照且新鲜 → 更新第 3 节 DB 那一列，把 RPO 从 ∞ 改成实际节奏
+   ```bash
+   ssh root@mica.cloudcele.com 'docker logs --since 36h mica-backup-1 2>&1 | grep mica-backup: | tail -5'
+   ```
 
-还有一件只能靠真演练回答的：**第 3 节的 RTO 至今是空的。** 要填上它，得在一台干净机器上
-从 OSS 拉备份、把服务起到 `/api/ready` 绿，然后记下耗时。这条路没人走过，所以现在
-「多久能恢复」这个问题**没有答案**，只有猜测。命令级的工作表是 [`dr-drill.md`](dr-drill.md)，**但全部标着
-`[推演]`** —— 一份没走过的 runbook 和没有 runbook 的差别，只是它看起来像有答案。
+   看到 `verified N workspace(s)` 才算成功;没有输出,说明 36 小时内一次都没跑。
+3. **哪一项对不上,就改第 0 节**,并写上核实日期。
+
+**这些都回答不了「多久能恢复」。** 第 3 节的 RTO(人工 ≈ 10 分钟、CI 11 分 50 秒 / 49 分 43 秒)
+是在旧 `rustic` + `rclone` 链路上测的。**新链路至今没有数字**:要在一台干净机器上按
+[`dr-drill.md`](dr-drill.md) 走完,其中第 4、6、7 步仍标着 `[待复演]`。一份没走过的 runbook 和
+没有 runbook 的差别,只是它看起来像有答案。
 
 ⚠️ **SSH 别猛敲**：连太密会被云上游限流（一个会话十几次后清一色 `Connection closed`，
 等 ~7 分钟自然恢复）。一次 ssh 里用 heredoc 跑完所有检查。
