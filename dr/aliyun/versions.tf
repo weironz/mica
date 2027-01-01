@@ -18,8 +18,8 @@ terraform {
   # 本地 state 随 job 一起消失,于是它刚建出来的机器变成 tofu 再也管不到的孤儿 ——
   # 不会报错,只是一直计费,直到有人翻控制台才发现。
   #
-  # 桶用现成的备份桶加一个自己的前缀。与备份互不重叠:rustic 在 OSS_ROOT=mica 下,
-  # 对象镜像在 mica-blobs/ 下,谁也 prune 不到 tofu/。
+  # 桶用现成的备份桶加一个自己的前缀 tofu/,与备份互不重叠:旧 rustic 仓库在 mica/、
+  # 旧对象镜像在 mica-blobs/;现行备份的路径是 mica_pg/、mica_s3/、mica-md/。
   #
   # 凭据走 ALICLOUD_ACCESS_KEY / ALICLOUD_SECRET_KEY,与 provider 同一对。
   backend "oss" {

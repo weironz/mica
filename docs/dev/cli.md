@@ -276,7 +276,7 @@ mica export --out <DIR> [--ws <WORKSPACE_ID>] [--no-prune] [--full]
 
 每次只下载并解开一个页面的 ZIP。变化内容先暂存到磁盘，完整下载且目录版本校验成功后，
 逐文件原子替换，再更新成功版本记录和清理旧文件。失败不创建成功版本；安装期间中断时，
-下次重建该工作区。未变化文件不改写，适合继续交给 rustic 去重快照。
+下次重建该工作区。未变化文件不改写，适合继续交给 Zerobyte（restic）去重快照。
 
 资源边界：清单由 PostgreSQL 扫描权威 CRDT state 的摘要，不解码正文、不下载附件，
 也不把全工作区 state 传给 API 进程；它仍有数据库扫描成本。内存以单页及该页附件总量为界，
@@ -332,10 +332,11 @@ production stack's container entrypoint *was* that command:
 - **`mica export`** — every workspace as Markdown + images, for you to point
   an external tool at: `rustic backup <out>`, `rclone sync <out> remote:`,
   `restic`/`borg`/`cron + tar`.
-- **`mica backup run` / `backup daemon`** — the scheduled off-site backup
-  that carries content *plus* the database *plus* object bytes. `run` does one
-  pass and exits non-zero if it covered less than it should; `daemon` runs one
-  on start and then daily at `BACKUP_HOUR`. See [`backup.md`](../ops/backup.md).
+- **`mica backup run` / `backup daemon`** — the same export on a schedule, for
+  the production stack. `run` does one pass and exits non-zero if a workspace is
+  missing from it; `daemon` runs one on start (unless `BACKUP_ON_START=0`) and
+  then daily at `BACKUP_HOUR`. It does not carry the database or the object
+  bytes: Databasus and Zerobyte do. See [`backup.md`](../ops/backup.md).
 
 The reason the second is code and not the `mica-backup.sh` pair it replaced: a
 shell run is just an exit code, so "backed up less than you think" and "backed
@@ -343,13 +344,12 @@ up everything" looked identical — and did, in production, for months.
 
 ### The `mica-cli` Docker image
 
-`ENTRYPOINT` is `mica backup daemon`, because the image exists to be the
-production stack's backup sidecar. **To use it as an ordinary CLI, override the
-entrypoint** — otherwise every argument is parsed as a flag of `backup daemon`
-and you get `error: unexpected argument 'ws' found`:
+The image exists to be the production stack's export sidecar: `ENTRYPOINT` is the
+`mica` binary and `CMD` is `backup daemon`. Arguments replace the `CMD`, so it
+also works as an ordinary CLI:
 
 ```bash
-docker run --rm --entrypoint mica \
+docker run --rm \
   -e MICA_SERVER=https://your-server.example.com -e MICA_PAT=mica_pat_… \
   <registry>/mica-cli:vX.Y.Z ws list
 ```
