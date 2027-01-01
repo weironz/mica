@@ -127,7 +127,7 @@ Release 公开后，`Ship` 并行启动 `deploy` 和成品 `canary`（同样支�
 2. **强制先彩排、后真上**：
    - 每次部署**必先**执行 `scripts/deploy-prod.sh "$VERSION" --check --diff` 针对真实生产节点完成只读 dry-run（检查节点可达性、Postgres/RustFS 健康状态、还原点目录可写性及 compose/env diff），彩排通过后才正式运行 `scripts/deploy-prod.sh "$VERSION"`（手调 `Deploy` 时传 `-f check=true` 则彩排完即停）。
 3. **幂等编排、旧镜像修剪与防呆保障（`ansible/deploy.yml`）**：
-   - **配置来源锁定**：`docker-compose.yml` 通过 `git show vX.Y.Z:deploy/docker-compose.yml` 严格从目标 tag 提取；`.env` 由 `ansible/host_vars/mica-prod.yml` 渲染（拒绝凭据键入库、拒绝删减节点已有配置键），节点 `.env.secrets` 仅人工维护、playbook 永不修改。
+   - **配置来源锁定**：`docker-compose.yml` 通过 `git show vX.Y.Z:deploy/docker/docker-compose.yml` 严格从目标 tag 提取；`.env` 由 `ansible/host_vars/mica-prod.yml` 渲染（拒绝凭据键入库、拒绝删减节点已有配置键），节点 `.env.secrets` 仅人工维护、playbook 永不修改。
    - **迁移前内容校验还原点**：比对节点当前 `MICA_VERSION` 与目标 tag 间的 `migrations/` 变更，只要存在新 SQL 迁移（或历史无法确定）即在部署前通过 `set -o pipefail` 落盘 `pg_dump | gzip`，并使用 `awk` 同时校验 dump 结尾标记与核心数据表存在（不只依赖 `gzip -t`），失败立刻中止。
    - **只动应用面、不惊动数据面与共用网关**：数据面（`postgres` / `rustfs`）只检健康、不重建；只从阿里云 VPC 仓库 pull `api` / `web`（及已启用的 `backup` sidecar），`--no-deps` 重建并等待健康检查；普通 Mica 发版绝不改动或重启共享 Traefik（见 [traefik-working-set.md](traefik-working-set.md)）。
    - **部署后安全旧镜像清理**：应用健康稳定后自动清理悬空层，并对 `mica-api` / `mica-web` / `mica-cli` 保留最近 3 个版本（额外保护目标版本、上一版本及正在运行容器的镜像 ID），防止连续发版累积撑爆节点磁盘。

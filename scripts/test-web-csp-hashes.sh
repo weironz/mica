@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enforce that deploy/nginx.conf and deploy/nginx.dev.conf allow index.html's
+# Enforce that deploy/docker/nginx.conf and deploy/docker/nginx.dev.conf allow index.html's
 # inline <script> blocks strictly by sha256 hash (zero 'unsafe-inline' in script-src),
 # and that both configs stay in lockstep with clients/mica_rust/web/index.html.
 set -euo pipefail
@@ -15,7 +15,7 @@ want = {
     "'sha256-%s'" % base64.b64encode(hashlib.sha256(s.encode('utf-8')).digest()).decode('ascii')
     for s in inline
 }
-for conf in ('deploy/nginx.conf', 'deploy/nginx.dev.conf'):
+for conf in ('deploy/docker/nginx.conf', 'deploy/docker/nginx.dev.conf'):
     text = Path(conf).read_text(encoding='utf-8')
     m = re.search(r"script-src ('self'[^;]*);", text)
     assert m, f'{conf}: no script-src in the CSP'

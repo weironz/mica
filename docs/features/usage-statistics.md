@@ -295,7 +295,7 @@
 
 ### 5.3 独立监控文档规划：`docs/ops/metrics.md`
 
-实施时同步新增 `docs/ops/metrics.md`（并在 `docs/README.md` 与 `deploy/monitoring/README.md` 链接），包含：
+实施时同步新增 `docs/ops/metrics.md`（并在 `docs/README.md` 与 `deploy/docker/monitoring/README.md` 链接），包含：
 1. `/metrics` 架构定位、网络暴露边界与 60 秒快照缓存机制；
 2. 完整指标字典（HTTP / CRDT / DB Pool / Blob GC / Process / 知识库容量与活动全量表格）；
 3. 常用 PromQL 查询集合（1d / 7d / 30d 写作趋势、Top 工作区、容量增长预测 `predict_linear`）；
@@ -361,5 +361,5 @@
 | --- | --- | --- |
 | **M1. 单一字数引擎与存储基建** | `crates/mica-core/src/word_count.rs` + `usage_stats.rs`（小时桶折叠与 streak 计算）；Postgres `0040_usage_stats.sql` + `sync.rs` co-write 与回填；本地 SQLite schema 升级与 `derive_projections_from_doc` 扩展 | Rust 与 Dart 字数统计对中/英/混排/标点黄金样例 100% 一致；真实 Postgres 迁移 + 回填测试通过；小时桶在 `+480` / `-300` / `0` 跨日折叠单测通过 |
 | **M2. 云端 API 与本地 FFI 同构接口** | `crates/api-server/src/routes/stats.rs`（`/api/stats/overview`、`/api/stats/activity`）；桌面 FFI 暴露 `local_usage_overview` / `local_usage_activity`；`ApiClient` 与本地适配器接线 | 真实 Postgres 集成测试覆盖权限隔离（仅可见所属工作区）、导入排除、去重编辑页数；本地 FFI 单测验证与云端输出口径一致 |
-| **M3. Prometheus `/metrics` 与文档** | 扩展 `crates/api-server/src/metrics.rs` 存量 Gauge 与活动 Counter；新增 `docs/ops/metrics.md` 并更新 `docs/README.md` 与 `deploy/monitoring/README.md` | `metrics.rs` 单测覆盖新指标渲染格式、0 值系列与截断保护；`cargo clippy -- -D warnings` 全绿 |
+| **M3. Prometheus `/metrics` 与文档** | 扩展 `crates/api-server/src/metrics.rs` 存量 Gauge 与活动 Counter；新增 `docs/ops/metrics.md` 并更新 `docs/README.md` 与 `deploy/docker/monitoring/README.md` | `metrics.rs` 单测覆盖新指标渲染格式、0 值系列与截断保护；`cargo clippy -- -D warnings` 全绿 |
 | **M4. 设置页 UI 与端到端验收** | 新建 `lib/ui/usage_stats_panel.dart`；`SettingsDialog` 新增 `initialSection` 与「使用统计」页签；`AccountMenu` 增加入口；补齐中英文 `arb` | Widget 测试覆盖云端/本地双模式、空态、排序与跨窗口竞态；通过 `check-file-size.sh`、`blue_accent_policy_test`、`segmented_choice_test`；Web 端 Playwright 截图核验浅/深色与宽/窄窗口 |

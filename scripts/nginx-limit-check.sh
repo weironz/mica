@@ -15,7 +15,7 @@
 # this reads the config as blocks and asserts WHERE the big value may appear.
 set -euo pipefail
 
-CONF="${1:-deploy/nginx.conf}"
+CONF="${1:-deploy/docker/nginx.conf}"
 ROUTES="${2:-crates/api-server/src/routes/mod.rs}"
 
 fail() { printf '\n  REFUSED: %s\n' "$*" >&2; exit 1; }

@@ -66,7 +66,7 @@ MICA_APP_BASE_URL=https://mica.cloudcele.com   # 重置链接的域名前缀(com
 配置**缺项不会崩**:`MICA_MAIL_BACKEND=directmail` 但必填项缺失时,启动 WARN 并回退
 LogMailer(重置链接仍能从日志里拿到)。
 
-env 清单同时在 `deploy/docker-compose.yml` 的 api service 里有注释。
+env 清单同时在 `deploy/docker/docker-compose.yml` 的 api service 里有注释。
 
 ## 限流 & 安全
 

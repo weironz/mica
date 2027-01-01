@@ -1,6 +1,6 @@
 # Kubernetes 部署（Helm）
 
-Chart 在 [`deploy/helm/mica`](../../deploy/helm/mica)，装的是与 compose 相同的发布镜像：API、Web、PostgreSQL 和 RustFS（S3 兼容存储）。需要 Kubernetes 1.25+、Helm 3、一个 Ingress 控制器和一个默认 StorageClass。
+Chart 在 [`deploy/kubernetes/mica`](../../deploy/kubernetes/mica)，装的是与 compose 相同的发布镜像：API、Web、PostgreSQL 和 RustFS（S3 兼容存储）。需要 Kubernetes 1.25+、Helm 3、一个 Ingress 控制器和一个默认 StorageClass。
 
 ## 安装
 
@@ -11,7 +11,7 @@ RELEASE=X.Y.Z   # 从 https://github.com/weironz/mica/releases 选一个版本
 git clone --depth 1 --branch "v$RELEASE" https://github.com/weironz/mica && cd mica
 ```
 
-如果所选版本里还没有 `deploy/helm`，改用 `main` 分支的 Chart，`image.tag` 仍填所选版本。
+0.15.27 及更早的版本里没有 `deploy/kubernetes`：改用 `main` 分支的 Chart，`image.tag` 仍填所选版本。
 
 写一个 `values.yaml`：
 
@@ -31,13 +31,13 @@ ingress:
 ```
 
 ```sh
-helm install mica deploy/helm/mica -n mica --create-namespace -f values.yaml
+helm install mica deploy/kubernetes/mica -n mica --create-namespace -f values.yaml
 kubectl -n mica rollout status deploy/mica-api
 ```
 
 数据库迁移在 API 启动时自动执行；数据库还没就绪时 API 会重启一两次，属正常现象。打开 `app.url`，注册的第一个账号可直接使用，之后公开注册默认关闭。
 
-其他环境变量（管理员邮箱、开放注册、发信等）写进 `api.env`，密码类写进 `api.secretEnv`；名称见 [`.env.prod.example`](../../deploy/.env.prod.example)。全部选项见 [`values.yaml`](../../deploy/helm/mica/values.yaml)。
+其他环境变量（管理员邮箱、开放注册、发信等）写进 `api.env`，密码类写进 `api.secretEnv`；名称见 [`.env.prod.example`](../../deploy/docker/.env.prod.example)。全部选项见 [`values.yaml`](../../deploy/kubernetes/mica/values.yaml)。
 
 ## 密码
 
@@ -73,7 +73,7 @@ kubectl -n mica exec -i mica-postgresql-0 -- pg_restore -l < mica.dump | tail -3
 文件存储（`data-mica-rustfs-0`）用集群的卷快照备份。改好 `image.tag` 后：
 
 ```sh
-helm upgrade mica deploy/helm/mica -n mica -f values.yaml
+helm upgrade mica deploy/kubernetes/mica -n mica -f values.yaml
 ```
 
 PostgreSQL 主版本不能直接改镜像，做法见 [upgrade-infra.md](upgrade-infra.md)。

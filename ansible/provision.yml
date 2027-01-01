@@ -197,7 +197,7 @@
 
     - name: Install the independent Traefik slice
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../deploy/traefik/traefik.slice"
+        src: "{{ playbook_dir }}/../deploy/docker/traefik/traefik.slice"
         dest: /etc/systemd/system/traefik.slice
         mode: "0644"
         backup: true
@@ -212,7 +212,7 @@
 
     - name: Ship the Traefik compose file
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../deploy/traefik/docker-compose.yml"
+        src: "{{ playbook_dir }}/../deploy/docker/traefik/docker-compose.yml"
         dest: "{{ traefik_dir }}/docker-compose.yaml"
         mode: "0644"
         backup: true

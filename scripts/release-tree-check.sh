@@ -18,11 +18,17 @@ client_lock=$(sed -n "/^name = \"mica-rust\"$/{n;s/^version = \"\(.*\)\"$/\1/p;}
 for doc in README.md docs/ops/deploy.md; do
   pinned=$(sed -nE 's/.*RELEASE=([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$doc" | sed -n '1p')
   [ "$pinned" = "$version" ] || fail "$doc pins the quickstart to '$pinned', expected '$version'"
+  # The files it downloads have to be in the release it names.
+  source=HEAD
+  if git rev-parse -q --verify "v$version^{commit}" >/dev/null; then source=v$version; fi
+  while IFS= read -r file; do
+    git cat-file -e "$source:$file" 2>/dev/null || fail "$doc downloads $file, which $source does not have"
+  done < <(sed -n 's#.*/v$RELEASE/\([^"]*\)".*#\1#p' "$doc")
 done
 
 rust_pin=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)
 [ -n "$rust_pin" ] || fail "could not read rust-toolchain.toml"
-for image in deploy/Dockerfile.api deploy/Dockerfile.cli docker-compose.yml; do
+for image in deploy/docker/Dockerfile.api deploy/docker/Dockerfile.cli docker-compose.yml; do
   grep -Fq "rust:${rust_pin%.*}-slim-bookworm" "$image" \
     || fail "$image must build with the Rust pin $rust_pin"
 done

@@ -62,7 +62,7 @@ jobs:
       # exactly when you least want the deploy path to be missing.
       #
       # The compose still comes from the tag — scripts/deploy-prod.sh fetches it
-      # and reads it with `git show v<version>:deploy/docker-compose.yml`. So
+      # and reads it with `git show v<version>:deploy/docker/docker-compose.yml`. So
       # "which compose" follows the release while "how to deploy" follows main,
       # which is the split that was wanted all along.
       #

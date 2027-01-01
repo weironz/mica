@@ -54,9 +54,9 @@ services:
   # The API. Runs from source with the official Rust toolchain image — this file
   # never builds an image.
   #
-  # There used to be a second service here that built deploy/Dockerfile.api.
-  # Nothing used it: prod is deploy/docker-compose.yml (shipped by
-  # `just deploy-prod`), parity is deploy/docker-compose.single.yml running the
+  # There used to be a second service here that built deploy/docker/Dockerfile.api.
+  # Nothing used it: prod is deploy/docker/docker-compose.yml (shipped by
+  # `just deploy-prod`), parity is deploy/docker/docker-compose.single.yml running the
   # REAL images, and `just docker-build` calls `docker build` directly. Its only
   # live effect was that a bare `docker compose up -d` compiled the whole
   # workspace in --release inside a container — and its S3_ENDPOINT still
@@ -119,11 +119,11 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./deploy/nginx.dev.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/docker/nginx.dev.conf:/etc/nginx/nginx.conf:ro
       - ./deploy/web:/usr/share/nginx/html:ro
 
 # No scraper here, same as production: `/metrics` is part of the app, a scraper
-# is not. `deploy/monitoring/` has a prometheus + grafana stack that attaches to
+# is not. `deploy/docker/monitoring/` has a prometheus + grafana stack that attaches to
 # this network when you want to look at the series.
 
 volumes:

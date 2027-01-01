@@ -190,7 +190,7 @@ just dev-down   # 全停
 | Web 端 | `just dev-web` 后刷新 `:8090` | 经 nginx,**必须手工重新构建**。Web 端只连页面自己的源 |
 
 `:8090` 与生产同构:SPA 深链回退(`try_files`)、`/api` 同源代理、`/ws` 的 WebSocket `Upgrade`
-头转发都在 `deploy/nginx.dev.conf`,生产用的也是 nginx(`deploy/Dockerfile.web`)。
+头转发都在 `deploy/docker/nginx.dev.conf`,生产用的也是 nginx(`deploy/docker/Dockerfile.web`)。
 
 `just seed-dev` 灌的是 [`seeds/dev_seed.sql`](../../seeds/dev_seed.sql):**demo@mica.dev / password123**
 外加一个名为 `demo` 的工作区。幂等,`docker compose down -v` 之后重跑即可。**顺序不能反**——

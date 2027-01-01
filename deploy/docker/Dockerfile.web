@@ -1,8 +1,8 @@
 # Self-contained web image: nginx + the prebuilt pure-Rust WebAssembly bundle.
 # Build context is the repo root AFTER `just build-web` staged deploy/web:
-#   docker build -f deploy/Dockerfile.web -t willdockerhub/mica-web:vX.Y .
+#   docker build -f deploy/docker/Dockerfile.web -t willdockerhub/mica-web:vX.Y .
 FROM nginx:1.31.10-alpine
-COPY --chmod=0644 deploy/nginx.conf /etc/nginx/nginx.conf
+COPY --chmod=0644 deploy/docker/nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=0755 deploy/web /usr/share/nginx/html
 # Precompress any JS/WASM assets missing `.br` so nginx serves `.br` directly
 # (skip installing/running brotli when scripts/build-web-rust.sh already emitted `.br`).

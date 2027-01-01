@@ -206,7 +206,7 @@ sw_src = sw_src.replace("__WASM_HASH__", wh).replace("__PREVIEW_HASH__", ph)
 open(sw_path, "w", encoding="utf-8", newline="\n").write(sw_src)
 PY
 # W5: Precompress JS/WASM assets with Brotli-11 once (reused directly by
-# deploy/Dockerfile.web) and enforce the initial startup payload budget.
+# deploy/docker/Dockerfile.web) and enforce the initial startup payload budget.
 if ! command -v brotli >/dev/null 2>&1; then
   echo "FAIL: brotli CLI not found on PATH; required for W5 Brotli-11 size gate" >&2
   exit 1

@@ -56,7 +56,7 @@ pub async fn ping_pg_pool(pool: &PgPool) -> Result<(), sqlx::Error> {
 /// already validated when it was.
 ///
 /// **Why the database and not a file.** The api container has no volume
-/// (`deploy/docker-compose.single.yml`), so a file would vanish on every
+/// (`deploy/docker/docker-compose.single.yml`), so a file would vanish on every
 /// container recreate and quietly sign everyone out on each upgrade; and two api
 /// replicas would each mint their own and reject the other's tokens. One row is
 /// shared by construction.

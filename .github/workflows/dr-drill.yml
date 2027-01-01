@@ -213,7 +213,8 @@ jobs:
         env:
           DR_HOST: ${{ steps.infra.outputs.ip }}
         run: |
-          git show "v${{ inputs.version }}:deploy/docker-compose.yml" > /tmp/compose.yml
+          git show "v${{ inputs.version }}:deploy/docker/docker-compose.yml" > /tmp/compose.yml 2>/dev/null \
+            || git show "v${{ inputs.version }}:deploy/docker-compose.yml" > /tmp/compose.yml
           ansible-playbook -i ansible/inventory.yml ansible/deploy.yml \
             -e target=mica-dr -e version=${{ inputs.version }} -e compose_src=/tmp/compose.yml
 

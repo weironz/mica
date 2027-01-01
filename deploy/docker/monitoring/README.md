@@ -9,14 +9,14 @@ Prometheus 的人可以直接指过来,整个目录当不存在。
 ## 起
 
 ```bash
-docker compose -f deploy/monitoring/docker-compose.yml up -d
+docker compose -f deploy/docker/monitoring/docker-compose.yml up -d
 ```
 
 它以**外部网络**方式接进 Mica 的 compose 网络 —— 那是通往 `/metrics` 的唯一路径(nginx 不代理它)。
 默认接生产栈的 `mica_default`;接本地 dev 栈要改:
 
 ```bash
-MICA_NETWORK=$(basename "$PWD")_default docker compose -f deploy/monitoring/docker-compose.yml up -d
+MICA_NETWORK=$(basename "$PWD")_default docker compose -f deploy/docker/monitoring/docker-compose.yml up -d
 ```
 
 网络名对不对,`docker network ls` 一看便知。
@@ -81,4 +81,4 @@ mica_workspace_bytes_used * on(workspace_id) group_left(name) mica_workspace_inf
 有意的。告警规则得先有人接、有人值、有下班时间的约定,否则只是把噪音写进配置文件。指标先攒着,
 等真需要时按当时的痛点写规则,比现在凭空猜阈值准。
 
-完整指标字典、暴露边界、PromQL 配方与推荐告警规则见 [docs/ops/metrics.md](../../docs/ops/metrics.md)，源码实现位于 `crates/api-server/src/metrics.rs`。
+完整指标字典、暴露边界、PromQL 配方与推荐告警规则见 [docs/ops/metrics.md](../../../docs/ops/metrics.md)，源码实现位于 `crates/api-server/src/metrics.rs`。

@@ -34,7 +34,7 @@ spec:
       containers:
         - name: postgres
           image: {{ .Values.postgresql.image }}
-          # 参数与 deploy/docker-compose.yml 一致：迁移 0039 需要 pg_stat_statements；
+          # 参数与 deploy/docker/docker-compose.yml 一致：迁移 0039 需要 pg_stat_statements；
           # 慢查询日志不记录参数，因为里面有正文和邮箱。
           args:
             - postgres

@@ -45,7 +45,7 @@ BACKUP_ON_START=0
 MICA_VERSION=v0.15.6
 ```
 
-> 说明：`RUSTFS_S3_ACCESS_KEY_ID` / `RUSTFS_S3_SECRET_ACCESS_KEY`、`MICA_BACKUP_PASSWORD` 与 `MICA_BACKUP_PGURL` 已于 2026-11-21 随 `rustic/rclone` 从 `deploy/docker-compose.yml` 彻底下线，新装机不再填写。
+> 说明：`RUSTFS_S3_ACCESS_KEY_ID` / `RUSTFS_S3_SECRET_ACCESS_KEY`、`MICA_BACKUP_PASSWORD` 与 `MICA_BACKUP_PGURL` 已于 2026-11-21 随 `rustic/rclone` 从 `deploy/docker/docker-compose.yml` 彻底下线，新装机不再填写。
 
 ---
 
@@ -153,7 +153,7 @@ DR_HOST=$(cd dr/aliyun && tofu output -raw public_ip) \
 
 ```bash
 RELEASE=0.15.6   # 改为当时生产正在跑的 tag（不低于被恢复数据库对应 schema 版本）
-git show "v$RELEASE:deploy/docker-compose.yml" > /tmp/compose.yml
+git show "v$RELEASE:deploy/docker/docker-compose.yml" > /tmp/compose.yml   # 0.15.27 及更早：deploy/docker-compose.yml
 DR_HOST=$(cd dr/aliyun && tofu output -raw public_ip) \
   sh scripts/ansible-in-docker.sh ansible/deploy.yml \
   -e target=mica-dr -e version="$RELEASE" -e compose_src=/tmp/compose.yml

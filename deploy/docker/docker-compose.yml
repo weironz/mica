@@ -148,7 +148,7 @@ services:
     image: ${MICA_REGISTRY:-registry.cn-shenzhen.aliyuncs.com/willspace}/mica-api:${MICA_VERSION:?set MICA_VERSION in .env — pick one from https://github.com/weironz/mica/releases}
     restart: unless-stopped
     # An init as PID 1 reaps orphaned children; the server itself does not
-    # (gh#168: healthcheck zombies). See deploy/Dockerfile.api.
+    # (gh#168: healthcheck zombies). See deploy/docker/Dockerfile.api.
     init: true
     logging: *default-logging
     # mlock for the search index (MICA_SEARCH_INDEX_MLOCK): keeps ~75 MB of
@@ -370,7 +370,7 @@ services:
 # format, on the compose network only — see crates/api-server/src/metrics.rs);
 # WHO scrapes it is a separate, optional decision that belongs to whoever runs
 # the box, not to Mica's deployment. A ready-made prometheus + grafana stack
-# lives in `deploy/monitoring/` — point it at this stack's network and it works,
+# lives in `deploy/docker/monitoring/` — point it at this stack's network and it works,
 # skip it and Mica is unaffected.
 
 networks:

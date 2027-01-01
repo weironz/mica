@@ -3,7 +3,7 @@
 //!
 //! Server-rendered and mounted OUTSIDE `/api`, like the share and email pages —
 //! they must be reachable without logging in, and by a plain link someone can
-//! send. **Both need an nginx rule** (`deploy/nginx.conf`, `nginx.dev.conf`):
+//! send. **Both need an nginx rule** (`deploy/docker/nginx.conf`, `nginx.dev.conf`):
 //! without an exact-match `location` proxied ahead of the SPA fallback,
 //! `try_files` answers with `index.html` and the page silently becomes the app.
 //!

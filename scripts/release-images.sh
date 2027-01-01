@@ -52,7 +52,7 @@ else
 
   for img in api web cli; do
     note "build mica-$img:v$version"
-    docker build --provenance=false --sbom=false -f "deploy/Dockerfile.$img" \
+    docker build --provenance=false --sbom=false -f "deploy/docker/Dockerfile.$img" \
       -t "$acr/mica-$img:v$version" -t "$hub/mica-$img:v$version" .
   done
   printf '%s\n' "$sha" > "$out/.images-built"

@@ -108,7 +108,7 @@ GET /s/{token}   (无 auth)
 
 ## 部署
 
-`deploy/nginx.conf`:在 SPA fallback **之前**加 `location /s/ { proxy_pass http://api:8080; ... }`,
+`deploy/docker/nginx.conf`:在 SPA fallback **之前**加 `location /s/ { proxy_pass http://api:8080; ... }`,
 否则 `/s/{token}` 会被前端路由吞掉。
 
 ## 安全守则(8 条)

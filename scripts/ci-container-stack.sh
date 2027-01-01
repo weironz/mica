@@ -14,7 +14,7 @@
 # shell state. Locally both are unset and the name is a stable `mica-ci-local-0`
 # — still not `mica`.
 #
-# CONCURRENCY: deploy/docker-compose.single.yml hardcodes host ports 80/9000 and
+# CONCURRENCY: deploy/docker/docker-compose.single.yml hardcodes host ports 80/9000 and
 # ${RUSTFS_CONSOLE_PORT:-9001}, and declares no `container_name:`. So two stacks
 # can share a daemon only if those ports differ; with the defaults they cannot.
 # A self-hosted runner executes one job at a time, which is what keeps this
@@ -33,7 +33,7 @@ project=${MICA_CI_COMPOSE_PROJECT:-mica-ci-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_
 compose() {
   docker compose --project-directory . --project-name "$project" \
     --env-file e2e/.env.ci \
-    -f deploy/docker-compose.single.yml \
+    -f deploy/docker/docker-compose.single.yml \
     -f e2e/docker-compose.from-source.yml "$@"
 }
 

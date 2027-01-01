@@ -24,5 +24,5 @@ check plugin-protocol "$all" crates/mica-plugin-protocol/src/manifest.rs
 check md-core "$all" crates/md-core/src/lib.rs
 check workflow "$all" .github/workflows/ci.yml
 check unknown "$all" new-module/build.config
-check deploy 'container' deploy/nginx.conf
+check deploy 'container' deploy/docker/nginx.conf
 echo 'CI job selection (pure Rust): passed'

@@ -7,10 +7,10 @@
 
 | 项目 | 最终值 | 仓库 / 生产位置 |
 | --- | --- | --- |
-| 内存硬上限 | `256m` = 268435456 bytes | `deploy/traefik/docker-compose.yml` / `/data/traefik/docker-compose.yaml` |
+| 内存硬上限 | `256m` = 268435456 bytes | `deploy/docker/traefik/docker-compose.yml` / `/data/traefik/docker-compose.yaml` |
 | 容器软保护 | `mem_reservation: 128m` = 134217728 bytes | 同上；对应 leaf `memory.low` |
 | 独立父组 | `cgroup_parent: traefik.slice` | 同上；不要放进 `mica.slice` 或修改共享 `system.slice` |
-| 根组软保护 | `MemoryLow=128M` = 134217728 bytes | `deploy/traefik/traefik.slice` / `/etc/systemd/system/traefik.slice` |
+| 根组软保护 | `MemoryLow=128M` = 134217728 bytes | `deploy/docker/traefik/traefik.slice` / `/etc/systemd/system/traefik.slice` |
 | RAM + swap 策略 | YAML 整数 `memswap_limit: -1` | 保留 Traefik 原有无限 swap 策略；没有关闭宿主机 swap |
 | 强保护 | root / leaf `memory.min=0` | 没有使用 `MemoryMin` 或锁住 Traefik 全部内存 |
 
@@ -60,7 +60,7 @@ Traefik 在 D 状态等待缺页读盘：既有 `swap_readpage` 路径，也有
    `/data/traefik` 文件、不重启 Traefik、不停用其 slice。不要把入口混进普通发版。
 2. **新节点 / 容灾重建**：使用包含本次资源修复或更新的受审阅仓库 checkout。
    `ansible/provision.yml` 先检查 systemd + cgroup v2，安装并启用
-   `deploy/traefik/traefik.slice`，再安装包含四个资源字段的 Traefik Compose。
+   `deploy/docker/traefik/traefik.slice`，再安装包含四个资源字段的 Traefik Compose。
    入口基础设施来源不必跟随待恢复的旧应用 tag；旧模板会丢掉保护。
 3. **Compose 文件名**：仓库源为 `.yml`，生产与 provisioning 目标统一为
    `/data/traefik/docker-compose.yaml`。Ansible 显式指定 `files: [docker-compose.yaml]`，
@@ -99,7 +99,7 @@ fi
 从受审阅的 Mica 仓库目录安装 unit：
 
 ```sh
-sudo install -m 644 deploy/traefik/traefik.slice /etc/systemd/system/traefik.slice
+sudo install -m 644 deploy/docker/traefik/traefik.slice /etc/systemd/system/traefik.slice
 ```
 
 仅向已有入口 Compose 合并上述四个资源字段后：

@@ -1,6 +1,6 @@
 # Mica Prometheus 指标与监控参考
 
-> 对应实现：[crates/api-server/src/metrics.rs](../../crates/api-server/src/metrics.rs) · 监控示例栈：[deploy/monitoring/README.md](../../deploy/monitoring/README.md) · 使用统计设计：[docs/features/usage-statistics.md](../features/usage-statistics.md)
+> 对应实现：[crates/api-server/src/metrics.rs](../../crates/api-server/src/metrics.rs) · 监控示例栈：[deploy/docker/monitoring/README.md](../../deploy/docker/monitoring/README.md) · 使用统计设计：[docs/features/usage-statistics.md](../features/usage-statistics.md)
 
 本文档是 `mica-server` 暴露的 `/metrics` 端点的权威参考，覆盖采集架构、网络暴露边界、完整指标字典、常用 PromQL 查询与推荐告警规则。
 
@@ -10,7 +10,7 @@
 
 - **端点路径**：`GET /metrics`（挂载在根路由，**不**在 `/api` 前缀下），返回 Prometheus text exposition format `0.0.4`（`text/plain; version=0.0.4; charset=utf-8`）。
 - **无第三方指标库依赖**：指标注册表与直方图在 `crates/api-server/src/metrics.rs` 中零依赖手写，避免高基数标签泄露与依赖膨胀。
-- **结构性网络隔离**：生产 `deploy/nginx.conf` 仅将 `/api/`、`/ws/`、`/s/`、`/reset-password`、`/verify-email` 反向代理至后端，公网请求 `GET /metrics` 会落入 SPA fallback 返回 `index.html`，绝不泄露任何 `mica_*` 序列。Prometheus 通过 Docker Compose 内部网络直接抓取 `http://api:8080/metrics`。
+- **结构性网络隔离**：生产 `deploy/docker/nginx.conf` 仅将 `/api/`、`/ws/`、`/s/`、`/reset-password`、`/verify-email` 反向代理至后端，公网请求 `GET /metrics` 会落入 SPA fallback 返回 `index.html`，绝不泄露任何 `mica_*` 序列。Prometheus 通过 Docker Compose 内部网络直接抓取 `http://api:8080/metrics`。
   > 如果未来 nginx 放宽代理规则，必须同步为 `/metrics` 增加鉴权或显式拒绝公网访问。
 - **数据库快照缓存（60 秒 TTL）**：所有存量业务与容量指标（`DbSnapshot`）均复用 `DB_SNAPSHOT_TTL = 60s` 内存缓存；单次抓取不会触发全表扫描。若数据库短暂不可用，自动回退上一次成功快照，避免监控面板误报归零。
 - **高基数保护**：

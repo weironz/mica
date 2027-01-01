@@ -36,7 +36,7 @@
 # It used to have company: node-deploy-policy.sh, the node-side deploy fence,
 # stayed in shell for the same reason. That one is gone (2026-08-25 — deploying
 # is ansible/deploy.yml now, and the fence it enforced was retired with it; see
-# docs/ops/cd-plan.md §4.1). This is the only script left in deploy/.
+# docs/ops/cd-plan.md §4.1). This is the only script left here.
 set -euo pipefail
 
 DUMP=${1:?usage: restore-drill.sh /data/mica/<dump>.sql.gz}

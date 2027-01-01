@@ -1,6 +1,6 @@
 # 基础设施手动升级(Postgres 大版本 / RustFS)
 
-**这份文档管的是 `deploy/docker-compose.yml` 里那两个第三方镜像的版本号。**
+**这份文档管的是 `deploy/docker/docker-compose.yml` 里那两个第三方镜像的版本号。**
 应用自身的发版走 `docs/ops/release.md`,和这里无关 —— 两件事**不要在同一次操作里做**,
 出了问题分不清是谁的锅。
 
@@ -103,7 +103,7 @@ df -h /data          # dump 约等于库大小,先确认盘装得下
 版本,而 `pg_dump` **拒绝 dump 比自己新的服务端**("aborting because of server version
 mismatch")。所以升完服务端,客户端旧了就等于那条路径静默死掉。
 
-2026-08-28 升级时漏了这一步:`deploy/Dockerfile.cli` 里是 `postgresql-client-16`,
+2026-08-28 升级时漏了这一步:`deploy/docker/Dockerfile.cli` 里是 `postgresql-client-16`,
 服务端上了 18.6,**异地数据库备份从此做不成**。当时没发现,是因为它被另一个故障挡在
 后面(见 `dr-plan.md` 第 8 节),而且那天部署前的备份**成功了** —— 因为那条路径在
 postgres 容器**内部**跑 pg_dump,版本自然匹配,恰好把问题遮住。
@@ -128,11 +128,11 @@ docker exec mica-backup-1 pg_dump --version
 
 | 位置 | 钉的是什么 |
 | --- | --- |
-| `deploy/docker-compose.yml` | 生产的 `image: postgres:X` |
-| `deploy/docker-compose.single.yml` | 单机版同上 |
+| `deploy/docker/docker-compose.yml` | 生产的 `image: postgres:X` |
+| `deploy/docker/docker-compose.single.yml` | 单机版同上 |
 | `docker-compose.yml`(仓库根) | 本地 dev 栈 —— **改了它,本机旧数据卷也要一起处理**,否则下次 `just dev` 直接 crash-loop |
 | `.github/workflows/ci.yml`(两处 service) | CI 的测试库。不改不会立刻坏,但 CI 与生产跑在不同大版本上,等于测试环境不再代表生产 |
-| `deploy/Dockerfile.cli` | `postgresql-client-N` —— **就是被漏掉的那个** |
+| `deploy/docker/Dockerfile.cli` | `postgresql-client-N` —— **就是被漏掉的那个** |
 
 `ansible/deploy.yml` 里那句 `docker exec mica-postgres-1 pg_dump` 不在此列:它在
 postgres 容器**内部**跑,版本天然匹配。**这正是它当时把问题遮住的原因** —— 部署前

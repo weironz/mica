@@ -125,6 +125,7 @@
 | [traefik-working-set.md](ops/traefik-working-set.md) | 共享入口最终配置、缺页 I/O 根因、部署保留方式与空闲 TLS / 目录验收 |
 | [deploy.md](ops/deploy.md) | 部署、凭据、管理员、删账号 |
 | [kubernetes.md](ops/kubernetes.md) | **Kubernetes 部署（Helm chart）**：安装、密码、外部数据库 / S3、备份升级与限制 |
+| [binary.md](ops/binary.md) | **二进制部署（不用 Docker）**：systemd、nginx、PostgreSQL、RustFS、HTTPS，以及备份、升级、回退 |
 | [aliyun-esa-cdn.md](ops/aliyun-esa-cdn.md) | 阿里云边缘安全加速（ESA）CDN 接入配置、WASM 缓存与 WebSocket 避坑、验收命令与跨区实测基线 |
 | [metrics.md](ops/metrics.md) | **Prometheus `/metrics` 指标字典、网络隔离边界、PromQL 配方与告警参考** |
 | [backup.md](ops/backup.md) | 备份与恢复 |

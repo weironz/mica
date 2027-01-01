@@ -108,7 +108,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: deploy/Dockerfile.${{ matrix.img }}
+          file: deploy/docker/Dockerfile.${{ matrix.img }}
           target: ${{ (!matrix.web && inputs.server_bins_artifact != '') && 'runtime-prebuilt' || '' }}
           provenance: false
           sbom: false

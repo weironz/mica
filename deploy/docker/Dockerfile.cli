@@ -3,7 +3,7 @@
 # `/var/lib/mica/export` on schedule. Off-site encryption, dedup, retention and
 # upload to Aliyun OSS (`mica-backup/mica-md`) are owned by Zerobyte; PostgreSQL
 # and RustFS backups are owned by Databasus and Zerobyte respectively.
-#   docker build -f deploy/Dockerfile.cli -t willdockerhub/mica-cli:vX.Y .
+#   docker build -f deploy/docker/Dockerfile.cli -t willdockerhub/mica-cli:vX.Y .
 
 # ── mica (thin API client) ───────────────────────────────────────────────
 # bookworm builder to match the bookworm-slim runtime's glibc; mica is pure

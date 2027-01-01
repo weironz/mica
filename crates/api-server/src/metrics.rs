@@ -44,7 +44,7 @@
 //! # Exposure
 //!
 //! Mounted on the ROOT router as `/metrics`, deliberately NOT under `/api`:
-//! `deploy/nginx.conf` only proxies `/s/`, `/reset-password`, `/verify-email`,
+//! `deploy/docker/nginx.conf` only proxies `/s/`, `/reset-password`, `/verify-email`,
 //! `/api/` and `/ws/` to this process, so `/metrics` is unreachable from the
 //! public internet while staying reachable inside the compose network.
 //! Structural, not a shared token nobody rotates.
