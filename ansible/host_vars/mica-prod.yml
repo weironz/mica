@@ -34,14 +34,18 @@ mica_env:
   S3_BUCKET: "mica"
   S3_REGION: "us-east-1"
 
-  # Backup: the rustic repo and the OSS bucket behind it. Credentials for both
-  # are in .env.secrets (MICA_BACKUP_TOKEN / MICA_BACKUP_PASSWORD / OSS_*).
+  # Legacy keys of the old rustic/rclone backup; nothing reads them since
+  # 2026-11-21. Kept until cleaned from /data/mica/.env (deploy.yml key-drop guard).
   MICA_BACKUP_REPO: "opendal:s3:/mica"
   OSS_BUCKET: "mica-backup-cloudcele"
   OSS_BLOB_BUCKET: "mica-backup-cloudcele"
   OSS_ENDPOINT: "https://oss-cn-shenzhen.aliyuncs.com"
   OSS_REGION: "oss-cn-shenzhen"
   OSS_ROOT: "mica"
+
+  # Backup: the sidecar only exports Markdown, with MICA_BACKUP_TOKEN from
+  # .env.secrets. Databasus and Zerobyte own the off-site copies and hold their
+  # own credentials (docs/ops/backup.md).
   BACKUP_HOUR: "3"
   # Do not trigger a full backup immediately during daytime deploys; rely on
   # the 03:00 schedule (and manual `mica backup run` when needed).

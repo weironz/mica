@@ -223,7 +223,7 @@
     #
     # DELIBERATELY NOT BACKED UP, and the reasoning is worth keeping because the
     # first attempt (2026-08-29) got it wrong: it was made to fall back to
-    # /data/mica/.env.secrets, which IS in the backup. That crossed a boundary
+    # /data/mica/.env.secrets, which was in the backup then. That crossed a boundary
     # this repo is otherwise careful about — that file is the MICA stack's, read
     # by `docker compose --env-file`, whose `environment:` block is an explicit
     # allow-list; Traefik is a separate stack that predates Mica on the node.

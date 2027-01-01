@@ -1,9 +1,9 @@
 # The DR DRILL node's non-secret configuration.
 #
-# A near-copy of mica-prod.yml, differing only where it must: the domains (a
-# test subdomain, so repeated drills do not burn Let's Encrypt's 5-duplicate-
-# certificates-per-week limit on the real name) and MICA_BACKUP_REPO, which is
-# READ-ONLY here — a drill must never write into the production backup lineage.
+# A near-copy of mica-prod.yml, differing where it must: the domains (a test
+# subdomain, so repeated drills do not burn Let's Encrypt's 5-duplicate-
+# certificates-per-week limit on the real name). A drill must never write into
+# the production backups: no backup schedules here (docs/ops/dr-drill.md).
 #
 # Same rule as prod: CREDENTIALS DO NOT BELONG HERE.
 mica_env:
@@ -17,6 +17,7 @@ mica_env:
   S3_BUCKET: "mica"
   S3_REGION: "us-east-1"
 
+  # Legacy keys of the old rustic/rclone backup; nothing reads them any more.
   MICA_BACKUP_REPO: "opendal:s3:/mica"
   OSS_BUCKET: "mica-backup-cloudcele"
   OSS_BLOB_BUCKET: "mica-backup-cloudcele"

@@ -38,8 +38,8 @@ all:
     # use the variables, and scripts/restore-drill.sh reads mica_dir out of THIS
     # file first.
     #
-    # The backup is unaffected either way: it stores the file at its CONTAINER
-    # path (/etc/mica/env.secrets), which compose decides, so a backup taken on
-    # one layout restores onto another.
+    # NOT covered: Zerobyte mounts the Markdown export by its host path, so a
+    # move also means updating MICA_EXPORT_HOST_DIR (host_vars/mica-prod.yml) and
+    # the mount in /data/backup-services/compose.yaml (docs/ops/backup.md).
     mica_dir: /data/mica
     traefik_dir: /data/traefik
