@@ -213,6 +213,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
   let sink_ref: ElementRef = element_ref();
   let paper_ref: ElementRef = element_ref();
   let paper_bounds = signal((640.0_f32, 520.0_f32));
+  let paper_page_top = signal(0.0_f32);
   let scroll_offset_y = signal(0.0_f32);
   let autoscroll_speed = signal(0.0_f32);
   let bubble_recalc_rev = signal(0u64);
@@ -371,6 +372,7 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
     caret_blink_on,
     sink_clear_rev,
     marquee_selected,
+    paper_page_top,
     inline_math_edit,
     inner_drag_hit,
     last_pointer_is_touch,
@@ -581,6 +583,12 @@ pub fn secondary_rich_editor_view(props: SecondaryEditorProps) -> impl IntoEleme
           if (page_width.get_untracked() - w).abs() > 4.0 {
             page_width.set(w);
           }
+          let pref_top = paper_ref;
+          spawn(async move {
+            if let Some(m) = pref_top.measure().await {
+              let _ = paper_page_top.try_set(m.page.y.0);
+            }
+          });
         })
         .child(
           // Scoped hidden native IME sink (all keyboard events scoped to this sink!).

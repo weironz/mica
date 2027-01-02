@@ -187,6 +187,7 @@ pub fn editor_view(
   let autoscroll_last_xy = signal((0.0_f32, 0.0_f32));
   let bubble_anchor: Signal<(f32, f32)> = signal((120.0, 48.0));
   let bubble_recalc_rev = signal(0u64);
+  let paper_page_top = signal(0.0_f32);
   let ime_sink_pos: Signal<(f32, f32)> = signal((0.0, 0.0));
   let preferred_caret_x: Signal<Option<f32>> = signal(None);
 
@@ -1406,6 +1407,7 @@ pub fn editor_view(
     caret_blink_on,
     sink_clear_rev,
     marquee_selected: marquee.selected_range,
+    paper_page_top,
     inline_math_edit,
     inner_drag_hit,
     last_pointer_is_touch,
@@ -1693,6 +1695,12 @@ pub fn editor_view(
         .on_layout(move |b: &Bounds<Points>| {
           paper_bounds.set((b.size.width.0, b.size.height.0));
           slash.box_size.set((b.size.width.0, b.size.height.0));
+          let pref_top = paper_ref;
+          spawn(async move {
+            if let Some(m) = pref_top.measure().await {
+              let _ = paper_page_top.try_set(m.page.y.0);
+            }
+          });
           if has_text_selection.get_untracked() {
             bubble_recalc_rev.update(|v| *v = v.wrapping_add(1));
           }

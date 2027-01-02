@@ -148,6 +148,7 @@ fn TableCellMidCaretHarness() -> impl nsh_core::prelude::IntoElement {
     table_selection: signal(None),
     table_drag_anchor: signal(None),
     marquee_selected: signal(None),
+    paper_page_top: signal(0.0_f32),
     body_blank_marquee_ready: signal(false),
     marquee_origin_page: signal(None),
     editor_focused: signal(false),

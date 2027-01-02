@@ -625,6 +625,7 @@ cloudinit文件\n";
     table_selection: signal(None),
     table_drag_anchor: signal(None),
     marquee_selected: signal(None),
+    paper_page_top: signal(0.0_f32),
     body_blank_marquee_ready: signal(false),
     marquee_origin_page: signal(None),
     editor_focused: signal(true),
@@ -807,6 +808,7 @@ fn EditorLinkClickHarness() -> impl nsh_core::prelude::IntoElement {
     table_selection: signal(None),
     table_drag_anchor: signal(None),
     marquee_selected: signal(None),
+    paper_page_top: signal(0.0_f32),
     body_blank_marquee_ready: signal(false),
     marquee_origin_page: signal(None),
     editor_focused: signal(false),
@@ -3071,5 +3073,110 @@ fn regression_issue_213_android_soft_keyboard_enter_splits_paragraph_and_confirm
   app.submit("id:mica-editor-ime-sink").unwrap();
   app
     .wait_for_gone("id:slash-menu", std::time::Duration::from_secs(3))
+    .unwrap();
+}
+
+/// Issue #229: moving the pointer upward from a non-focused code block card
+/// onto its top-right external toolbar MUST keep the toolbar mounted and
+/// clickable instead of firing `on_mouse_leave` and vanishing.
+#[test]
+fn regression_code_block_hover_toolbar_stays_visible_when_moving_cursor_onto_toolbar() {
+  let mut config = EngineConfig::new(windowed_root::<mica_rust::MicaAppInMemory>());
+  config.viewport = size(px(1280.0), px(820.0));
+  config.environment.os = nsh_core::platform::Os::Windows;
+  let mut app = Headless::start(config).unwrap();
+  app.wait_for("欢迎使用 Mica").unwrap();
+  app.press("id:new-page-btn").unwrap();
+  app.wait_for("新页面").unwrap();
+
+  let mut paste = nsh_core::PasteEvent::default();
+  paste.text = concat!(
+    "关键输出（跨 boot 状态变化）：\n\n",
+    "```bash\necho hello\nsudo journalctl --list-boots\n```\n\n",
+    "收尾正文段落",
+  )
+  .into();
+  app.paste("id:mica-editor-ime-sink", &paste).unwrap();
+  app.wait_for("关键输出（跨 boot 状态变化）：").unwrap();
+  app.wait_for("收尾正文段落").unwrap();
+  app.wait_for("id:code-block-card").unwrap();
+
+  // Resting state: caret is in the trailing prose paragraph, NOT inside the
+  // code block, so the toolbar must be hidden.
+  app
+    .wait_for_gone(
+      "id:code-block-toolbar",
+      std::time::Duration::from_millis(200),
+    )
+    .unwrap();
+
+  // Hovering the code block card reveals the external top-right toolbar.
+  app.hover("id:code-block-card").unwrap();
+  app.wait_for("id:code-block-toolbar").unwrap();
+  app.wait_for("id:code-lang-btn").unwrap();
+  {
+    let nodes = app.screen().layout_nodes();
+    let tb = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some("code-block-toolbar"))
+      .expect("code-block-toolbar visible on card hover")
+      .bounds;
+    let card = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some("code-block-card"))
+      .expect("code-block-card laid out")
+      .bounds;
+    let scroll = nodes
+      .iter()
+      .find(|n| n.test_id.as_deref() == Some("code-block-scroll"))
+      .expect("code-block-scroll laid out")
+      .bounds;
+    assert!(
+      tb.origin.y.0 + tb.size.height.0 <= card.origin.y.0 + 0.5,
+      "code-block-toolbar must sit outside above the shaded code card (toolbar={tb:?}, card={card:?})"
+    );
+    assert!(
+      tb.origin.y.0 + tb.size.height.0 <= scroll.origin.y.0,
+      "code-block-toolbar must not overlap code-block-scroll (toolbar={tb:?}, scroll={scroll:?})"
+    );
+    let tb_right = tb.origin.x.0 + tb.size.width.0;
+    let card_right = card.origin.x.0 + card.size.width.0;
+    assert!(
+      (tb_right - card_right).abs() <= 1.5,
+      "code-block-toolbar right edge should align flush with code card right edge (tb_right={tb_right}, card_right={card_right})"
+    );
+  }
+
+  // Moving the pointer upward onto `code-lang-btn` (outside the card bounds)
+  // MUST keep the toolbar alive well past the 75ms leave debounce window.
+  app.hover("id:code-lang-btn").unwrap();
+  assert!(
+    app
+      .wait_for_gone(
+        "id:code-block-toolbar",
+        std::time::Duration::from_millis(180),
+      )
+      .is_err(),
+    "toolbar must remain visible while cursor hovers toolbar outside code card"
+  );
+
+  // Clicking the toolbar button opens the language picker and switches the language.
+  app.press("id:code-lang-btn").unwrap();
+  app.wait_for("id:code-lang-picker").unwrap();
+  app.type_text("id:code-lang-search", "log").unwrap();
+  app.wait_for("id:code-lang-log").unwrap();
+  app.press("id:code-lang-log").unwrap();
+  app
+    .wait_for_gone("id:code-lang-picker", std::time::Duration::from_millis(300))
+    .unwrap();
+  app.wait_for("Log (日志) ▾").unwrap();
+
+  // Moving the pointer away from both card and toolbar hides the toolbar again.
+  app.hover("id:page-title-input").unwrap();
+  app
+    .wait_for_gone(
+      "id:code-block-toolbar",
+      std::time::Duration::from_millis(500),
+    )
     .unwrap();
 }

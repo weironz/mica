@@ -206,6 +206,7 @@ pub struct BlockRenderEnv {
   pub caret_blink_on: Signal<bool>,
   pub sink_clear_rev: Signal<u64>,
   pub marquee_selected: Signal<Option<(usize, usize)>>,
+  pub paper_page_top: Signal<f32>,
   pub inline_math_edit: Signal<Option<crate::editor_positioning::InlineMathEdit>>,
   /// Records `(page_x, page_y)` when an inner `text_box` / `code_text_box`
   /// already handled the current `on_mouse_move` so the enclosing full-width

@@ -10,7 +10,9 @@ use nsh_base::{ScrollbarMode, button, input, scrollbar};
 use nsh_core::{
   SubmitBehavior,
   color::Rgba,
-  element::{Align, ElementRef, Placement, element_ref, overlay, scroll, text_measurer},
+  element::{
+    Align, ElementRef, OverlayPosition, Placement, element_ref, overlay, scroll, text_measurer,
+  },
   geometry::{Axis, Bounds, Length, Point, Points, px, relative},
   prelude::*,
 };
@@ -397,9 +399,14 @@ pub(crate) fn render_code_block_view(
   let editor_focused = env.editor_focused;
   let caret_blink_on = env.caret_blink_on;
   let sink_clear_rev = env.sink_clear_rev;
+  let paper_page_top = env.paper_page_top;
   let ai_cb = use_context::<CodeAiCallback>();
 
-  let hovered = signal(false);
+  let card_hovered = signal(false);
+  let toolbar_hovered = signal(false);
+  let hover_active = signal(false);
+  let toolbar_clipped_top = signal(false);
+  let hover_leave_gen = Rc::new(std::cell::Cell::new(0u64));
   let lang_open = signal(false);
   let lang_query = signal(String::new());
   let lang_search_focused = signal(false);
@@ -417,9 +424,30 @@ pub(crate) fn render_code_block_view(
     let alive_cleanup = row_alive.clone();
     cleanup(move || alive_cleanup.set(false));
   }
+  let schedule_hover_clear = {
+    let alive_hover = row_alive.clone();
+    let gen_cell = hover_leave_gen.clone();
+    Rc::new(move || {
+      let tok = gen_cell.get().wrapping_add(1);
+      gen_cell.set(tok);
+      let alive_chk = alive_hover.clone();
+      let gen_chk = gen_cell.clone();
+      spawn(async move {
+        timer(Duration::from_millis(75)).await;
+        if alive_chk.get()
+          && gen_chk.get() == tok
+          && !card_hovered.get_untracked()
+          && !toolbar_hovered.get_untracked()
+        {
+          let _ = hover_active.try_set(false);
+        }
+      });
+    })
+  };
   let alive_editor_layout = row_alive.clone();
   let alive_scroll_layout = row_alive;
 
+  let card_ref: ElementRef = element_ref();
   let lang_btn_ref: ElementRef = element_ref();
   let ai_btn_ref: ElementRef = element_ref();
   let more_btn_ref: ElementRef = element_ref();
@@ -1260,6 +1288,7 @@ pub(crate) fn render_code_block_view(
     })
     .child(
       view()
+        .element_ref(&card_ref)
         .test_id("code-block-card")
         .focusable(false)
         .relative()
@@ -1275,15 +1304,26 @@ pub(crate) fn render_code_block_view(
             CODE_CARD_PAD_BOTTOM_NORMAL
           })
         })
-        .on_mouse_enter(move |_: &MouseEvent| {
-          if drag_anchor.get_untracked().is_none()
-            && table_drag.get_untracked().is_none()
-            && !blank_marquee_ready.get_untracked()
-          {
-            hovered.set(true);
+        .on_mouse_enter({
+          let gen_card_enter = hover_leave_gen.clone();
+          move |_: &MouseEvent| {
+            if drag_anchor.get_untracked().is_none()
+              && table_drag.get_untracked().is_none()
+              && !blank_marquee_ready.get_untracked()
+            {
+              gen_card_enter.set(gen_card_enter.get().wrapping_add(1));
+              card_hovered.set(true);
+              hover_active.set(true);
+            }
           }
         })
-        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .on_mouse_leave({
+          let clear_card = schedule_hover_clear.clone();
+          move |_: &MouseEvent| {
+            card_hovered.set(false);
+            clear_card();
+          }
+        })
         .on_press_down(move |e: &PressEvent| {
           *pending_card_touch_down.borrow_mut() = None;
           let text_u16_len = utf16_len(&live_src.get_untracked());
@@ -1370,200 +1410,262 @@ pub(crate) fn render_code_block_view(
           },
         ))
         .child(code_h_scrollbar)
-        // Floating top-right hover/active toolbar placed strictly OUTSIDE above
-        // the code card (`bottom: 100%`, `right: 0`) so the shaded code surface
-        // keeps its exact content height while never obscuring the first line
-        // of code. The 3px bottom padding bridges the gap without dropping
-        // hover; suppressed during drag-selection so toolbar buttons never
-        // intercept DOM `elementFromPoint` hits mid-drag.
+        // Floating top-right hover/active toolbar rendered in a top-level
+        // `overlay()` anchored above `code-block-card` (`Placement::Top`,
+        // `Align::End`, `offset(-1px)`) so the shaded code surface keeps its
+        // exact content height, never obscures line 1, and NEVER gets clipped
+        // or loses hover to an earlier recycled `virtual_list` cell above it
+        // (`#229`). The 4px bottom padding + 1px overlap bridges any DPI gap;
+        // dual hover tracking with a 75ms leave debounce keeps the toolbar
+        // alive across the transition. Suppressed during drag-selection so
+        // toolbar buttons never intercept pointer hits mid-drag.
         .child(when(
           move || {
             drag_anchor.get().is_none()
-              && (hovered.get()
+              && (hover_active.get()
                 || is_caret_in_block.get()
                 || (!reading_mode.get() && (lang_open.get() || ai_open.get() || more_open.get()))
                 || copied.get())
           },
-          move || {
-            view()
-              .absolute()
-              .bottom(relative(1.0))
-              .right(px(0.0))
-              .pb(px(3.0))
-              .z_index(20)
-              .on_press_down(|_: &PressEvent| {})
-              .child(
-                view()
-                  .test_id("code-block-toolbar")
-                  .h(px(24.0))
-                  .px(px(4.0))
-                  .rounded(px(5.0))
-                  .bg(move || palette(dark_mode.get()).code_bg)
-                  .border_1()
-                  .border_color(move || palette(dark_mode.get()).border_normal)
-                  .flex_row()
-                  .items_center()
-                  .gap(px(2.0))
-                  .child(when(
-                    move || !reading_mode.get(),
-                    move || {
-                      button()
-                        .element_ref(&lang_btn_ref)
-                        .test_id("code-lang-btn")
-                        .accessibility_label(ui("选择代码语言"))
-                        .h(px(20.0))
-                        .px(px(6.0))
-                        .rounded(px(3.0))
+          {
+            let gen_tb = hover_leave_gen.clone();
+            let clear_tb = schedule_hover_clear.clone();
+            move || {
+              let gen_enter = gen_tb.clone();
+              let clear_leave = clear_tb.clone();
+              overlay()
+                .anchor(&card_ref)
+                .placement(Placement::Top)
+                .align(Align::End)
+                .offset(px(-1.0))
+                .margin(px(4.0))
+                .on_position(move |pos: &OverlayPosition| {
+                  let clipped = pos.placement != Placement::Top
+                    || pos.bounds.origin.y.0 + pos.bounds.size.height.0
+                      < paper_page_top.get_untracked() + 4.0;
+                  if toolbar_clipped_top.get_untracked() != clipped {
+                    toolbar_clipped_top.set(clipped);
+                  }
+                })
+                .child(
+                  view()
+                    .pb(px(4.0))
+                    .opacity(move || {
+                      if toolbar_clipped_top.get()
+                        && !lang_open.get()
+                        && !ai_open.get()
+                        && !more_open.get()
+                      {
+                        0.0_f32
+                      } else {
+                        1.0_f32
+                      }
+                    })
+                    .pointer_events(move || {
+                      if toolbar_clipped_top.get()
+                        && !lang_open.get()
+                        && !ai_open.get()
+                        && !more_open.get()
+                      {
+                        nsh_core::PointerEvents::None
+                      } else {
+                        nsh_core::PointerEvents::Auto
+                      }
+                    })
+                    .on_mouse_enter(move |_: &MouseEvent| {
+                      gen_enter.set(gen_enter.get().wrapping_add(1));
+                      toolbar_hovered.set(true);
+                      hover_active.set(true);
+                    })
+                    .on_mouse_leave(move |_: &MouseEvent| {
+                      toolbar_hovered.set(false);
+                      clear_leave();
+                    })
+                    .on_press_down(|_: &PressEvent| {})
+                    .child(
+                      view()
+                        .test_id("code-block-toolbar")
+                        .h(px(24.0))
+                        .px(px(4.0))
+                        .rounded(px(5.0))
+                        .bg(move || palette(dark_mode.get()).code_bg)
+                        .border_1()
+                        .border_color(move || palette(dark_mode.get()).border_normal)
                         .flex_row()
                         .items_center()
-                        .gap(px(3.0))
-                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                        .on_press(move || {
-                          ai_open.set(false);
-                          more_open.set(false);
-                          lang_query.set(String::new());
-                          lang_search_focused.set(false);
-                          lang_open.set(!lang_open.get_untracked());
-                        })
+                        .gap(px(2.0))
+                        .child(when(
+                          move || !reading_mode.get(),
+                          move || {
+                            button()
+                              .element_ref(&lang_btn_ref)
+                              .test_id("code-lang-btn")
+                              .accessibility_label(ui("选择代码语言"))
+                              .h(px(20.0))
+                              .px(px(6.0))
+                              .rounded(px(3.0))
+                              .flex_row()
+                              .items_center()
+                              .gap(px(3.0))
+                              .hover(move |s| {
+                                s.bg(palette(dark_mode.get_untracked()).surface_hover)
+                              })
+                              .on_press(move || {
+                                ai_open.set(false);
+                                more_open.set(false);
+                                lang_query.set(String::new());
+                                lang_search_focused.set(false);
+                                lang_open.set(!lang_open.get_untracked());
+                              })
+                              .child(
+                                text(move || {
+                                  let badge = live_lang.get().1;
+                                  format!("{} ▾", code_language_badge_label(&badge))
+                                })
+                                .text_size(px(12.0))
+                                .text_color(move || palette(dark_mode.get()).text_muted),
+                              )
+                          },
+                        ))
+                        .child(when(
+                          move || {
+                            reading_mode.get() && {
+                              let badge = live_lang.get().1;
+                              !badge.trim().is_empty() && !badge.eq_ignore_ascii_case("auto")
+                            }
+                          },
+                          move || {
+                            view()
+                              .test_id("code-lang-readonly")
+                              .h(px(20.0))
+                              .px(px(6.0))
+                              .rounded(px(3.0))
+                              .items_center()
+                              .justify_center()
+                              .child(
+                                text(move || {
+                                  let badge = live_lang.get().1;
+                                  code_language_badge_label(&badge).to_string()
+                                })
+                                .text_size(px(12.0))
+                                .text_color(move || palette(dark_mode.get()).text_muted),
+                              )
+                          },
+                        ))
+                        .child(when(
+                          move || live_line_count.get() > CODE_COLLAPSE_THRESHOLD_LINES,
+                          move || {
+                            button()
+                              .test_id("code-collapse-btn")
+                              .accessibility_label(ui("折叠或展开代码块"))
+                              .h(px(20.0))
+                              .px(px(6.0))
+                              .rounded(px(3.0))
+                              .items_center()
+                              .justify_center()
+                              .hover(move |s| {
+                                s.bg(palette(dark_mode.get_untracked()).surface_hover)
+                              })
+                              .on_press(move || collapsed.set(!collapsed.get_untracked()))
+                              .child(
+                                text(move || if collapsed.get() { "展开" } else { "折叠" })
+                                  .text_size(px(11.5))
+                                  .text_color(move || palette(dark_mode.get()).text_muted),
+                              )
+                          },
+                        ))
+                        .child(when(
+                          move || {
+                            !reading_mode.get()
+                              || live_line_count.get() > CODE_COLLAPSE_THRESHOLD_LINES
+                              || {
+                                let badge = live_lang.get().1;
+                                !badge.trim().is_empty() && !badge.eq_ignore_ascii_case("auto")
+                              }
+                          },
+                          move || {
+                            view()
+                              .w(px(1.0))
+                              .h(px(12.0))
+                              .mx(px(2.0))
+                              .bg(move || palette(dark_mode.get()).border_normal)
+                          },
+                        ))
+                        .child(when(
+                          move || !reading_mode.get(),
+                          move || {
+                            button()
+                              .element_ref(&ai_btn_ref)
+                              .test_id("code-ai-btn")
+                              .accessibility_label(ui("AI 代码助手"))
+                              .w(px(22.0))
+                              .h(px(20.0))
+                              .rounded(px(3.0))
+                              .items_center()
+                              .justify_center()
+                              .hover(move |s| {
+                                s.bg(palette(dark_mode.get_untracked()).surface_hover)
+                              })
+                              .on_press(move || {
+                                lang_open.set(false);
+                                more_open.set(false);
+                                ai_open.set(!ai_open.get_untracked());
+                              })
+                              .child(dynamic(move || {
+                                mica_icons::sparkles_icon(palette(dark_mode.get()).text_muted_hex)
+                              }))
+                          },
+                        ))
                         .child(
-                          text(move || {
-                            let badge = live_lang.get().1;
-                            format!("{} ▾", code_language_badge_label(&badge))
-                          })
-                          .text_size(px(12.0))
-                          .text_color(move || palette(dark_mode.get()).text_muted),
+                          button()
+                            .test_id("code-copy-btn")
+                            .accessibility_label(ui("复制代码"))
+                            .w(px(22.0))
+                            .h(px(20.0))
+                            .rounded(px(3.0))
+                            .items_center()
+                            .justify_center()
+                            .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
+                            .on_press(move || {
+                              copy_with_reset(live_src.get_untracked(), copied, copy_gen)
+                            })
+                            .child(dynamic(move || {
+                              let dark = dark_mode.get();
+                              if copied.get() {
+                                mica_icons::check_icon(if dark { "#4ADE80" } else { "#16A34A" })
+                              } else {
+                                mica_icons::copy_icon(palette(dark).text_muted_hex)
+                              }
+                            })),
                         )
-                    },
-                  ))
-                  .child(when(
-                    move || {
-                      reading_mode.get() && {
-                        let badge = live_lang.get().1;
-                        !badge.trim().is_empty() && !badge.eq_ignore_ascii_case("auto")
-                      }
-                    },
-                    move || {
-                      view()
-                        .test_id("code-lang-readonly")
-                        .h(px(20.0))
-                        .px(px(6.0))
-                        .rounded(px(3.0))
-                        .items_center()
-                        .justify_center()
-                        .child(
-                          text(move || {
-                            let badge = live_lang.get().1;
-                            code_language_badge_label(&badge).to_string()
-                          })
-                          .text_size(px(12.0))
-                          .text_color(move || palette(dark_mode.get()).text_muted),
-                        )
-                    },
-                  ))
-                  .child(when(
-                    move || live_line_count.get() > CODE_COLLAPSE_THRESHOLD_LINES,
-                    move || {
-                      button()
-                        .test_id("code-collapse-btn")
-                        .accessibility_label(ui("折叠或展开代码块"))
-                        .h(px(20.0))
-                        .px(px(6.0))
-                        .rounded(px(3.0))
-                        .items_center()
-                        .justify_center()
-                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                        .on_press(move || collapsed.set(!collapsed.get_untracked()))
-                        .child(
-                          text(move || if collapsed.get() { "展开" } else { "折叠" })
-                            .text_size(px(11.5))
-                            .text_color(move || palette(dark_mode.get()).text_muted),
-                        )
-                    },
-                  ))
-                  .child(when(
-                    move || {
-                      !reading_mode.get()
-                        || live_line_count.get() > CODE_COLLAPSE_THRESHOLD_LINES
-                        || {
-                          let badge = live_lang.get().1;
-                          !badge.trim().is_empty() && !badge.eq_ignore_ascii_case("auto")
-                        }
-                    },
-                    move || {
-                      view()
-                        .w(px(1.0))
-                        .h(px(12.0))
-                        .mx(px(2.0))
-                        .bg(move || palette(dark_mode.get()).border_normal)
-                    },
-                  ))
-                  .child(when(
-                    move || !reading_mode.get(),
-                    move || {
-                      button()
-                        .element_ref(&ai_btn_ref)
-                        .test_id("code-ai-btn")
-                        .accessibility_label(ui("AI 代码助手"))
-                        .w(px(22.0))
-                        .h(px(20.0))
-                        .rounded(px(3.0))
-                        .items_center()
-                        .justify_center()
-                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                        .on_press(move || {
-                          lang_open.set(false);
-                          more_open.set(false);
-                          ai_open.set(!ai_open.get_untracked());
-                        })
-                        .child(dynamic(move || {
-                          mica_icons::sparkles_icon(palette(dark_mode.get()).text_muted_hex)
-                        }))
-                    },
-                  ))
-                  .child(
-                    button()
-                      .test_id("code-copy-btn")
-                      .accessibility_label(ui("复制代码"))
-                      .w(px(22.0))
-                      .h(px(20.0))
-                      .rounded(px(3.0))
-                      .items_center()
-                      .justify_center()
-                      .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                      .on_press(move || copy_with_reset(live_src.get_untracked(), copied, copy_gen))
-                      .child(dynamic(move || {
-                        let dark = dark_mode.get();
-                        if copied.get() {
-                          mica_icons::check_icon(if dark { "#4ADE80" } else { "#16A34A" })
-                        } else {
-                          mica_icons::copy_icon(palette(dark).text_muted_hex)
-                        }
-                      })),
-                  )
-                  .child(when(
-                    move || !reading_mode.get(),
-                    move || {
-                      button()
-                        .element_ref(&more_btn_ref)
-                        .test_id("code-more-btn")
-                        .accessibility_label(ui("代码块更多操作"))
-                        .w(px(22.0))
-                        .h(px(20.0))
-                        .rounded(px(3.0))
-                        .items_center()
-                        .justify_center()
-                        .hover(move |s| s.bg(palette(dark_mode.get_untracked()).surface_hover))
-                        .on_press(move || {
-                          lang_open.set(false);
-                          ai_open.set(false);
-                          more_open.set(!more_open.get_untracked());
-                        })
-                        .child(dynamic(move || {
-                          mica_icons::more_dots(palette(dark_mode.get()).text_muted_hex)
-                        }))
-                    },
-                  )),
-              )
+                        .child(when(
+                          move || !reading_mode.get(),
+                          move || {
+                            button()
+                              .element_ref(&more_btn_ref)
+                              .test_id("code-more-btn")
+                              .accessibility_label(ui("代码块更多操作"))
+                              .w(px(22.0))
+                              .h(px(20.0))
+                              .rounded(px(3.0))
+                              .items_center()
+                              .justify_center()
+                              .hover(move |s| {
+                                s.bg(palette(dark_mode.get_untracked()).surface_hover)
+                              })
+                              .on_press(move || {
+                                lang_open.set(false);
+                                ai_open.set(false);
+                                more_open.set(!more_open.get_untracked());
+                              })
+                              .child(dynamic(move || {
+                                mica_icons::more_dots(palette(dark_mode.get()).text_muted_hex)
+                              }))
+                          },
+                        )),
+                    ),
+                )
+            }
           },
         ))
         // Top-level `overlay()` Language Picker — NEVER occluded by boards below!
