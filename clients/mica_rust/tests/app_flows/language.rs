@@ -199,6 +199,13 @@ fn english_reaches_every_part_of_the_app_and_switches_live() {
 
 /// Rust source with comments and literals blanked, and its string literals.
 fn lex(src: &str) -> (Vec<char>, Vec<(usize, String)>) {
+  let normalized;
+  let src = if src.contains("\r\n") {
+    normalized = src.replace("\r\n", "\n");
+    normalized.as_str()
+  } else {
+    src
+  };
   let c: Vec<char> = src.chars().collect();
   let (mut code, mut strings, mut i) = (c.clone(), Vec::new(), 0);
   let at = |i: usize| c.get(i).copied().unwrap_or('\0');
@@ -328,6 +335,8 @@ fn is_data(file: &str, text: &str) -> bool {
 
 #[test]
 fn every_chinese_string_in_the_source_has_english() {
+  assert_eq!(lex("\"甲\\\r\n  乙\r\n丙\"").1[0].1, "甲乙\n丙");
+  assert_eq!(lex("r#\"甲\r\n乙\"#").1[0].1, "甲\n乙");
   let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
   let mut dirs: Vec<_> = [
     "src",
